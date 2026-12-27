@@ -30,6 +30,8 @@ pub struct Remote {
 }
 
 const CHUNK: u64 = 1_048_576
+/// Long enough for gigabytes. A question to a live service deserves less.
+const MAX_SECONDS: u64 = 1800
 
 /// The lowercase hex SHA-256 of a file and its length, read a piece at a time to its end.
 pub fn digest_file(path: str) -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -68,10 +70,11 @@ pub fn fetch_pinned(cache: str, url: str, sha256: str, max_bytes: u64) -> Fetche
 /// Asks a live service, whose answer may differ each time. With `reuse`, the answer already in
 /// `cache` is returned instead, so a run can be repeated offline. If that copy is damaged and the
 /// service now says something else, this fails: a repeated run never changes its data quietly.
-pub fn fetch_live(cache: str, url: str, max_bytes: u64, reuse: bool) -> Fetched
+/// A try ends after `max_seconds`, and no other begins once that long has passed.
+pub fn fetch_live(cache: str, url: str, max_bytes: u64, reuse: bool, max_seconds: u64 = MAX_SECONDS) -> Fetched
     needs { std.sys.Fs, std.sys.Process }
     fails { Error, std.sys.IoError }
-    requires max_bytes > 0
+    requires max_bytes > 0 && max_seconds > 0
 {
     let index = std.path.join(cache, "url-${hex(std.crypto.sha256(url))}")
     let want: Option<str> = .None
@@ -80,7 +83,7 @@ pub fn fetch_live(cache: str, url: str, max_bytes: u64, reuse: bool) -> Fetched
         if cached(cache, url, sha) is .Some(got) { return got }
         want = .Some(sha.clone())
     }
-    let got = download(cache, url, max_bytes, want, "=https", "")?.file
+    let got = download(cache, url, max_bytes, want, "=https", "", max_seconds)?.file
     std.sys.Fs.write_atomic(index, "${got.source.sha256} $url")?
     got
 }
@@ -187,7 +190,7 @@ priv struct Answer { file: Fetched, at: u64, size: u64, tag: str }
 /// Downloads to a temporary name, checks the bytes, then moves the file to the name of its digest.
 /// `range` is empty for a whole file, or written as in HTTP: `0-99`, or `-100` for the last 100 bytes.
 priv fn download(
-    cache: str, url: str, max_bytes: u64, want: Option<str>, protocols: str, range: str,
+    cache: str, url: str, max_bytes: u64, want: Option<str>, protocols: str, range: str, max_seconds: u64 = MAX_SECONDS,
 ) -> Answer
     needs { std.sys.Fs, std.sys.Process }
     fails { Error, std.sys.IoError }
@@ -197,7 +200,7 @@ priv fn download(
     // shortcut: a killed run leaves its part file behind; delete `part/` when nothing is running.
     defer { if !kept { let _ = try std.sys.Fs.remove(part) } }
     let cmd = std.sys.command("curl")
-    cmd.args = curl_args(url, part, max_bytes, protocols, range)
+    cmd.args = curl_args(url, part, max_bytes, protocols, range, max_seconds)
     let out = std.sys.Process.run_status(cmd)?
     if !(out.status is .Code(0)) {
         let said = out.stderr.trim()
@@ -251,15 +254,15 @@ priv fn new_part(cache: str, url: str) -> str needs { std.sys.Fs } fails { std.s
 }
 
 /// Only the named protocols, including after redirects, and nothing from the user's own curl settings.
-priv fn curl_args(url: str, to: str, max_bytes: u64, protocols: str, range: str) -> Vec<str> {
+priv fn curl_args(url: str, to: str, max_bytes: u64, protocols: str, range: str, max_seconds: u64 = MAX_SECONDS) -> Vec<str> {
     let args: Vec<str> = [
         // Must come first: a user's .curlrc can turn off certificate checks.
         "--disable",
         "--fail", "--silent", "--show-error", "--location",
         "--proto", protocols.clone(), "--proto-redir", protocols.clone(),
-        "--connect-timeout", "20", "--max-time", "1800",
+        "--connect-timeout", "20", "--max-time", "$max_seconds",
         // Without the second limit a server can ask for an hour's wait before each retry.
-        "--retry", "4", "--retry-connrefused", "--retry-max-time", "600",
+        "--retry", "4", "--retry-connrefused", "--retry-max-time", "${std.num.min(600, max_seconds)}",
         "--max-filesize", "$max_bytes",
         "--write-out", "%{http_code}\\n%header{content-range}\\n%header{etag}",
         "--output", to.clone(),
