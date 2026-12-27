@@ -135,25 +135,33 @@ test "a fast tone is followed far beyond the coarse channel it starts in" {
     }
 }
 
+/// Scan `i` of five, 320 s apart, at `mhz`. The scans of the target hold a tone whose drift changes as fast as the turning
+/// Earth can make it at 26.9 GHz: by up to 3.04 * 2 pi / 86164 Hz/s each second (see "a drift that changes as the Earth
+/// turns is followed"), which is 16 channels off a straight line after 640 s.
+priv fn bending(mhz: f64, i: u64) -> std.bytes.Bytes {
+    let bend = 3.04 * 6.2832 / 86164.0 / 2.7939677
+    let scan = 15.0 * 18.253611
+    let after = 320.0 * i.to_f64()
+    // Within one scan it is as good as straight.
+    let steps = 9.0 + bend * after * scan
+    let at = 30_000.0 + 9.0 * after / scan + 0.5 * bend * after * after
+    let tone: Vec<(f64, f64, f64)> = if i % 2 == 0 { [(at - steps * after / scan, steps, 60.0)] } else { [] }
+    recording(mhz, after, tone, 1 + i)
+}
+
 test "a drift may change as fast as the Earth turns it at the frequency searched" {
     provide { std.tasks.PoolTasks } {
-        // At 26.9 GHz the turning Earth changes a drift by up to 3.04 * 2 pi / 86164 Hz/s each second (see "a drift
-        // that changes as the Earth turns is followed"): 16 channels off a straight line after 640 s. The same
-        // tone at 1.4 GHz would have to change 19 times as fast as the Earth can make it.
-        let bend = 3.04 * 6.2832 / 86164.0 / 2.7939677
-        let scan = 15.0 * 18.253611
+        // The same tone at 1.4 GHz would have to change 19 times as fast as the Earth can make it.
         for (mhz, found) in [(26_900.0f64, 1u64), (1420.0f64, 0u64)] {
-            let files: Vec<std.bytes.Bytes> = []
-            for i in 0..5 {
-                let after = 320.0 * i.to_f64()
-                // Within one scan it is as good as straight.
-                let steps = 9.0 + bend * after * scan
-                let at = 30_000.0 + 9.0 * after / scan + 0.5 * bend * after * after
-                let tone: Vec<(f64, f64, f64)> = if i % 2 == 0 { [(at - steps * after / scan, steps, 60.0)] } else { [] }
-                files.push(recording(mhz, after, tone, 1 + i))
-            }
-            assert surveyed(files, .Real)?.detections.len() == found
+            assert surveyed([bending(mhz, i) for i in 0..5], .Real)?.detections.len() == found
         }
+        // Each band has its own frequency.
+        let files: Vec<std.bytes.Bytes> = []
+        for i in 0..5 {
+            files.push(recording(1420.0, 320.0 * i.to_f64(), [], 21 + i))
+            files.push(bending(1420.0 + 9_119_647_000.0 * 2.7939677e-6, i))
+        }
+        assert surveyed_in(2, files)?.detections.len() == 1
     }
 }
 
@@ -437,6 +445,11 @@ test "files that are not the bands of the same scans are refused" {
             (b.clone(), a.clone()), (a.clone(), a.clone()), (a.clone(), recording(1420.0 + 0.5 * SMALL.to_f64() * foff, 0.0, [], 4)),
             (a.clone(), recording(1420.0 + (BAND_2 + 0.5) * foff, 0.0, [], 5)), (a.clone(), recording(1420.0 + BAND_2 * foff, 320.0, [], 6)),
         ] { assert (try surveyed_in(2, [low.clone(), high.clone()])) is .Err(.Unsupported(_)) }
+        // A band that points at another source. The name begins at byte 35.
+        let other = b.view_of().to_vec()
+        for i in 0..9 { other[35 + i] = 88 }
+        assert read_header(other)?.source_name == "XXXXXXXXX"
+        assert (try surveyed_in(2, [a.clone(), std.bytes.Bytes.from_vec(move other)])) is .Err(.Unsupported(_))
         // A band is missing from one of the scans.
         let views: Vec<[u8]> = [a.view_of(), b.view_of(), a.view_of()]
         assert (try survey(views, [true, false], [source() for _ in 0..3], .Real, EASY)) is .Err(.Unsupported(_))
