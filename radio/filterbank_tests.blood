@@ -38,10 +38,27 @@ priv fn file_of(nbits: u32, samples: u64) -> std.bytes.Bytes {
 test "a header is read with its units" {
     let h = read_header(file_of(32, 3))?
     assert h.source_name == "Voyager1"
-    assert (h.ra_deg - 258.0416666667).abs() < 1.0e-9
-    assert (h.dec_deg + 12.5125).abs() < 1.0e-9
+    assert h.ra_deg is .Some(ra) && (ra - 258.0416666667).abs() < 1.0e-9
+    assert h.dec_deg is .Some(dec) && (dec + 12.5125).abs() < 1.0e-9
     assert h.nchans == 4 && h.nsamples == 3
     assert h.freq(2) == 8420.0
+}
+
+test "a header that does not say where the telescope pointed gives no place" {
+    let whole = file_of(32, 1)
+    // The two fields follow HEADER_START, source_name and Voyager1. Each is a length, 7 letters and 8 bytes.
+    let at: u64 = 4 + 12 + 4 + 11 + 4 + 8
+    let without = std.bytes.Bytes.new()
+    without.push_bytes(whole.view_of()[0..at])
+    without.push_bytes(whole.view_of()[at + 38..])
+    let h = read_header(without)?
+    assert h.source_name == "Voyager1" && h.ra_deg is .None && h.dec_deg is .None && h.tstart == 57650.78
+    let not_a_number = std.bytes.Bytes.new()
+    not_a_number.push_bytes(whole.view_of()[0..at + 11])
+    not_a_number.push_u64_le(std.f64.NAN.to_bits())
+    not_a_number.push_bytes(whole.view_of()[at + 19..])
+    let odd = read_header(not_a_number)?
+    assert odd.ra_deg is .None && odd.dec_deg is .Some(_)
 }
 
 test "a file cut anywhere in its header is refused, never a crash" {
