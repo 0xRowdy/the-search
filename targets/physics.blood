@@ -1,0 +1,127 @@
+namespace targets
+
+// IAU 2015 nominal values (Resolution B3) and the exact au (IAU 2012), in km and K.
+const EARTH_RADIUS: f64 = 6378.1
+const SUN_RADIUS: f64 = 695_700.0
+const SUN_K: f64 = 5772.0
+const AU: f64 = 149_597_870.7
+
+/// Edges of the band where a rocky planet with the right air could keep surface water. The two
+/// middle ones come from climate models and make the narrow zone. The outer ones come from the
+/// history of Venus and Mars and make the wide zone.
+@derive(Copy, Eq, Show)
+pub enum Edge {
+    RecentVenus
+    RunawayGreenhouse
+    MaximumGreenhouse
+    EarlyMars
+}
+
+/// Starlight at an edge, Earth = 1. Kopparapu et al. 2014 (arXiv:1404.5292), Eq. 4 and Table 1, for
+/// a planet of 1 Earth mass. At 0.1 and 5 Earth masses their inner edge is 10% lower and 7% higher.
+pub fn edge_light(edge: Edge, star_k: f64) -> f64 requires star_k >= 2600.0 && star_k <= 7200.0 {
+    let (s, a, b, c, d): (f64, f64, f64, f64, f64) = match edge {
+        .RecentVenus => (1.776, 2.136e-4, 2.533e-8, -1.332e-11, -3.097e-15),
+        .RunawayGreenhouse => (1.107, 1.332e-4, 1.58e-8, -8.308e-12, -1.931e-15),
+        .MaximumGreenhouse => (0.356, 6.171e-5, 1.698e-9, -3.198e-12, -5.575e-16),
+        .EarlyMars => (0.32, 5.547e-5, 1.526e-9, -2.874e-12, -5.011e-16),
+    }
+    let t = star_k - 5780.0
+    s + t * (a + t * (b + t * (c + t * d)))
+}
+
+/// Temperature of a black planet that spreads its heat evenly. Kempton et al. 2018
+/// (arXiv:1805.03671), Eq. 3. `orbit` is in star radii.
+pub fn equilibrium_k(star_k: f64, orbit: f64) -> f64 {
+    star_k * std.f64.sqrt(1.0 / orbit) * std.f64.pow(0.25, 0.25)
+}
+
+/// Eq. 3 again, from the light received (Earth = 1): Earth's own temperature, scaled.
+pub fn warmth(light: Amount) -> Amount {
+    product(equilibrium_k(SUN_K, AU / SUN_RADIUS), [(light, 0.25)])
+}
+
+/// The "small temperate sample" of Kempton et al. 2018, section 2.2: under 2 Earth radii, with
+/// between 0.2 and 2 times Earth's starlight.
+pub const SMALL: f64 = 2.0
+pub const TEMPERATE_MIN: f64 = 0.2
+pub const TEMPERATE_MAX: f64 = 2.0
+
+/// Transmission spectroscopy metric: about the signal-to-noise of 10 hours with JWST, if the planet
+/// has clear air. Kempton et al. 2018, Eq. 1. Sizes and mass in Earth units, the star's radius in
+/// Sun units. `.None` above 10 Earth radii, which the paper does not cover.
+pub fn tsm(size: Amount, mass: Amount, light: Amount, star_radius: Amount, j_mag: f64) -> Option<Amount> {
+    let scale = tsm_scale(size.best, light.best)?
+    let k = scale * std.f64.pow(10.0, -j_mag / 5.0)
+    .Some(product(k, [(size, 3.0), (warmth(light), 1.0), (mass, -1.0), (star_radius, -2.0)]))
+}
+
+/// Table 1, except for small temperate planets (section 2.2): those get the 0.167 of Tables 2 and 3,
+/// which supposes heavy air. Table 1 supposes hydrogen above 1.5 Earth radii, 7 times easier to see.
+priv fn tsm_scale(size: f64, light: f64) -> Option<f64> {
+    if size < SMALL && light >= TEMPERATE_MIN && light <= TEMPERATE_MAX { return .Some(0.167) }
+    if size < 1.5 { return .Some(0.190) }
+    if size < 2.75 { return .Some(1.26) }
+    if size < 4.0 { return .Some(1.28) }
+    if size < 10.0 { .Some(1.15) } else { .None }
+}
+
+/// Emission spectroscopy metric: about the signal-to-noise of the planet's heat in one eclipse with
+/// JWST. Kempton et al. 2018, Eq. 4. `ratio` is the planet's radius over the star's.
+pub fn esm(ratio: Amount, planet_k: Amount, star_k: Amount, k_mag: f64) -> Amount {
+    let day = product(1.10, [(planet_k, 1.0)])
+    product(4.29e6 * std.f64.pow(10.0, -k_mag / 5.0), [(glow(day), 1.0), (glow(star_k), -1.0), (ratio, 2.0)])
+}
+
+priv fn glow(t: Amount) -> Amount { Amount { best: planck(t.best), lo: planck(t.lo), hi: planck(t.hi), how: t.how } }
+
+/// Planck's law at 7.5 micrometres, up to a constant factor that cancels in `esm`.
+priv fn planck(k: f64) -> f64 {
+    // h c / (7.5 um * k_B), from the exact SI values.
+    let x = 6.62607015e-34 * 299_792_458.0 / (7.5e-6 * 1.380649e-23)
+    1.0 / std.f64.expm1(x / k)
+}
+
+/// Widest angle between planet and star in milliarcseconds. `orbit` in au. Mamajek & Stapelfeldt
+/// 2024 (arXiv:2402.12414), section 2.
+pub fn separation_mas(orbit: Amount, distance_pc: f64) -> Amount { product(1000.0 / distance_pc, [(orbit, 1.0)]) }
+
+/// The planet's reflected light over the star's: C = p phi(alpha) (R/r)^2, same paper. `phase` is
+/// the angle Sun-planet-observer in radians, half pi at the widest separation. Supposes the paper's
+/// geometric albedo of 0.2.
+pub fn contrast(size: Amount, orbit: Amount, phase: f64) -> Amount {
+    let lambert = (std.f64.sin(phase) + (std.f64.PI - phase) * std.f64.cos(phase)) / std.f64.PI
+    product(0.2 * lambert * std.f64.pow(EARTH_RADIUS / AU, 2.0), [(size, 2.0), (orbit, -2.0)])
+}
+
+/// Mass from size when nobody weighed the planet: Chen & Kipping 2017 as given by Kempton et al.
+/// 2018, Eq. 2. The range adds the scatter of real planets, Chen & Kipping (arXiv:1603.08614) Table 1.
+pub fn estimate_mass(size: Amount) -> Amount requires size.best < 14.26 {
+    let (k, power, scatter): (f64, f64, f64) = if size.best < 1.23 { (0.9718, 3.58, 0.0403) } else { (1.436, 1.70, 0.146) }
+    let spread = std.f64.exp(2.0 * power * scatter)
+    let real = Amount { best: 1.0, lo: 1.0 / spread, hi: spread, how: .Estimated }
+    product(k, [(size, power), (real, 1.0)])
+}
+
+/// Size from mass when the planet does not cross its star. `minimum` means only m sin i is known:
+/// the orbit's tilt is anyone's guess, and 95% of random tilts have sin i above 0.312. The best value
+/// then stands for the middle tilt, 60 degrees.
+pub fn estimate_size(mass: Amount, minimum: bool) -> Amount {
+    let (middle, most): (f64, f64) = if minimum { (1.0 / 0.8660, 1.0 / 0.3122) } else { (1.0, 1.0) }
+    let (best, _) = size_of(mass.best * middle)
+    let (lo, lo_scatter) = size_of(mass.lo)
+    let (hi, hi_scatter) = size_of(mass.hi * most)
+    Amount {
+        best,
+        lo: lo * std.f64.exp(-2.0 * lo_scatter),
+        hi: hi * std.f64.exp(2.0 * hi_scatter),
+        how: .Estimated,
+    }
+}
+
+/// Size and its scatter from Chen & Kipping 2017, Table 1. From 0.414 Jupiter masses (131.6 Earths)
+/// up, size hardly changes with mass (power -0.044), so the value there stands for all of them.
+priv fn size_of(mass: f64) -> (f64, f64) {
+    if mass < 2.04 { return (1.008 * std.f64.pow(mass, 0.279), 0.0403) }
+    (0.808 * std.f64.pow(std.f64.min(mass, 131.6), 0.589), 0.146)
+}

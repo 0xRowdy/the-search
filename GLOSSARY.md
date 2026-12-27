@@ -18,8 +18,9 @@ its sources.
 **Status**: what the evidence supports, computed from the checks: `Rejected`, `Noise`, `Unvetted` or
 `FollowUp`. `FollowUp` is the top of the ladder. _Avoid_: confirmed, candidate for life.
 
-**Target**: one thing in the sky that was looked at, such as a star. Six scans of one star are one
-target.
+**Target**: one thing in the sky to look at, such as a star or a planet. Six scans of one star are one
+target. A high place in `the-search targets` says that a target can be studied well, never that anything
+was found there. _Avoid_: candidate, habitable planet.
 
 **Trials**: how many independent places a search looked, over all its targets. It turns a local
 false-alarm probability into a search-wide one, so it is never smaller than the number of targets.
@@ -35,6 +36,10 @@ _Avoid_: smoke test, demo.
 **Completeness**: the fraction of injections recovered, with its interval.
 
 **Limit**: what a null result rules out, such as the weakest transmitter that would have been seen.
+
+**Habitable zone**: the range of starlight in which a rocky planet with the right air could have liquid water
+on its surface. The _narrow_ limits come from climate models, the _wide_ ones from what Venus and Mars were once
+like.
 
 **Source**: the URL and SHA-256 of the exact bytes a number came from.
 
