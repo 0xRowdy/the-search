@@ -466,7 +466,11 @@ const ABCXYZ: str = "f312795e322c87461a6f3c49e09897c59ca0d5a36245d2a00f08cbc66ee
 
 /// What went wrong with fetching bytes 0 to 2 and 6 to 8, or "" if nothing did.
 priv fn pieces_trouble(sha: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    try { let _ = fetch_pieces("c", URL, [(0, 3), (6, 3)], sha)?; "" } catch {
+    trouble_with([(0, 3), (6, 3)], sha)?
+}
+
+priv fn trouble_with(pieces: Vec<(u64, u64)>, sha: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    try { let _ = fetch_pieces("c", URL, pieces, sha)?; "" } catch {
         Error.Digest { want, got, .. } => "want $want got $got"
         Error.Transfer { detail, .. } => detail.clone()
         Error.Changed { want, got, .. } => "want $want got $got"
@@ -504,5 +508,27 @@ test "answers that are not the pieces are errors that say why, and are not kept"
             provide { FakeCurl(whole[0..n].clone(), "206") } { assert pieces_trouble(ABCXYZ)? == other }
         }
         assert files("c")? == 0 && std.sys.Fs.list("c/part")?.is_empty()
+    }
+}
+
+/// Stands in for curl with a server that sends nothing: says after how long it gave up.
+layer StalledCurl(): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let limit = ""
+        for i in 1..cmd.args.len() { if cmd.args[i - 1] == "--max-time" { limit = cmd.args[i].clone() } }
+        std.sys.Output { status: .Code(28), stdout: "", stderr: "gave up after $limit s" }
+    }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+test "a server that stalls is given up in a time that fits the pieces" {
+    provide { std.sys.MemFs, StalledCurl() } {
+        // A minute, and a second for every 50 kB: 0 s for 6 bytes and what comes with them, 200 s for 10 MB.
+        assert pieces_trouble(ABCXYZ)? == "gave up after 60 s"
+        assert trouble_with([(0, 3), (6, 10_000_000)], ABCXYZ)? == "gave up after 260 s"
     }
 }
