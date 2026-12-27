@@ -1,0 +1,83 @@
+namespace roman
+
+/// STScI's public bucket. Only `roman/public/` comes from the telescope: the same bucket also holds
+/// simulations, and nothing inside those files says so.
+const PUBLIC: str = "https://stpubdata.s3.us-east-1.amazonaws.com/"
+
+/// The level-4 catalogue of one exposure of one detector.
+@derive(Eq, Show)
+pub struct Listed {
+    pub url: str
+    /// Nineteen digits: the programme, the plan it was carried out under, and the visit.
+    pub visit: str
+    pub detector: u64
+    /// Lowercase, such as `f146`.
+    pub filter: str
+    pub size: u64
+    /// The ETag with its quotes, as the server also sends it with the file.
+    pub tag: str
+}
+
+/// One page of the bucket's list of a programme's single exposures.
+pub struct Page {
+    pub files: Vec<Listed>
+    /// Where the next page starts, if there is one.
+    pub next: Option<str>
+}
+
+/// The address of a page. `after` is empty for the first one.
+pub fn page_url(program: u64, after: str) -> str {
+    let next = if after.is_empty() { "" } else { "&start-after=$after" }
+    "${PUBLIC}?list-type=2&prefix=${prefix(program)}$next"
+}
+
+priv fn prefix(program: u64) -> str {
+    let digits = "$program"
+    while digits.len() < 5 { digits = "0$digits" }
+    "roman/public/$program/L4/r$digits"
+}
+
+/// Reads the bucket's answer. Coadded images of the programme are left out: their names come after all
+/// single exposures, with `_` where an exposure has its plan number.
+pub fn Page.read(xml: str, program: u64) -> Page fails { Bad } {
+    let page = Page { files: [], next: .None }
+    let last = ""
+    let entries = xml.split("<Contents>")
+    for i in 1..entries.len() {
+        last = between(entries[i], "<Key>", "</Key>")?
+        let name = last.strip_prefix(prefix(program)) ?? fail Bad.Catalogue("the bucket listed $last, which was not asked for")
+        if name.starts_with("_") { return page }
+        if !name.ends_with("_cat.parquet") { continue }
+        // r0101801003001001001_0001_wfi01_f146_cat.parquet
+        let words = last.split("/L4/r")[1].split("_")
+        if words.len() != 5 || !words[2].starts_with("wfi") { continue }
+        page.files.push(Listed {
+            url: "${PUBLIC}$last"
+            visit: words[0].clone()
+            detector: std.num.parse_u64(words[2].strip_prefix("wfi") ?? "") ?? fail Bad.Catalogue("no detector in $last")
+            filter: words[3].clone()
+            size: std.num.parse_u64(between(entries[i], "<Size>", "</Size>")?) ?? fail Bad.Catalogue("no size for $last")
+            tag: between(entries[i], "<ETag>", "</ETag>")?.replace("&quot;", "\"")
+        })
+    }
+    if between(xml, "<IsTruncated>", "</IsTruncated>")? == "true" {
+        // An empty page that promises more would ask for itself forever.
+        if last.is_empty() { fail Bad.Catalogue("the bucket's list of files stops halfway") }
+        page.next = .Some(last)
+    }
+    page
+}
+
+priv fn between(s: str, open: str, close: str) -> str fails { Bad } {
+    let from = (s.find(open) ?? fail Bad.Catalogue("no $open in the bucket's list")) + open.len()
+    let to = s.find_from(close, from) ?? fail Bad.Catalogue("no $close in the bucket's list")
+    s[from..to].clone()
+}
+
+/// The address of a catalogue whose name is known.
+pub fn catalogue_url(program: u64, visit: str, exposure: u64, detector: u64, filter: str) -> str
+    requires exposure < 10 && detector < 100
+{
+    let nn = if detector < 10 { "0$detector" } else { "$detector" }
+    "${PUBLIC}roman/public/$program/L4/r${visit}_000${exposure}_wfi${nn}_${filter}_cat.parquet"
+}

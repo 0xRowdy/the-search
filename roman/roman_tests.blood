@@ -1,0 +1,352 @@
+namespace roman
+
+const CATALOGUE: str = "roman/testdata/synthetic_catalogue.parquet"
+
+/// Reads a whole catalogue the way it is read from the archive: the footer, then only the ranges asked for.
+priv fn read_catalogue(d: [u8]) -> Exposure fails { Bad, parquet.Bad } {
+    let f = parquet.File.open(d, d.len())?
+    let parts: Vec<Vec<u8>> = []
+    for (at, len) in ranges(f)? { parts.push(std.slice.to_vec(d[at..at + len])) }
+    Exposure.read(f, parts)?
+}
+
+/// Why a catalogue was refused, after replacing one piece of text behind a given word.
+priv fn refusal(d: Vec<u8>, behind: str, from: str, to: str) -> str fails { parquet.Bad } {
+    let changed = d.clone()
+    let start = std.bytes.find(d, 0, d.len(), std.bytes.of_str(behind))
+    let at = std.bytes.find(d, start, d.len(), std.bytes.of_str(from))
+    assert at < d.len() && from.len() == to.len()
+    for i in 0..to.len() { changed[at + i] = to.byte(i) }
+    try { let _ = read_catalogue(changed)?; "accepted" } catch {
+        Bad.Catalogue { detail } => detail.clone()
+        parquet.Bad.Unsupported { detail } => detail.clone()
+        _ => ?
+    }
+}
+
+test "a catalogue gives its measured sources, and counts the others" {
+    provide { std.sys.Host } {
+        // The order of the columns does not matter.
+        for name in ["catalogue", "reversed"] {
+            let e = read_catalogue(std.sys.Fs.read("roman/testdata/synthetic_$name.parquet")?)?
+            check_sources(e)
+        }
+    }
+}
+
+priv fn check_sources(e: Exposure) {
+    assert e.program == "1018" && e.detector == "WFI01" && e.filter == "F146"
+    // astropy 7: the mean of 61361.67598699074 and 61361.67679225694.
+    assert (e.at - 61361.67638962384).abs() < 1.0e-8
+    // Left out: no position, flux or error; a flux of -5 or 0; an error of 0; an infinite flux or error; and
+    // places that do not exist, at RA 360 and -0.1 and at Dec 90.1.
+    assert e.seen.len() == 3 && e.unmeasured == 11
+    let s = e.seen[0]
+    assert s.ra == 80.41302732 && s.dec == -69.49338359 && s.flux == 734290.25 && s.err == 1017.3791
+    assert s.image_flags == 1073745926 && s.psf_flags == 0 && s.warning_flags == 0
+    let s = e.seen[1]
+    assert s.ra == 359.999 && s.image_flags == 4 && s.psf_flags == 8 && s.warning_flags == 1
+    assert e.seen[2].ra == 0.0 && e.seen[2].dec == 90.0
+}
+
+test "what is not a good Roman image is refused with a reason" {
+    provide { std.sys.Host } {
+        let d = std.sys.Fs.read(CATALOGUE)?
+        assert refusal(d, "meta.telescope", "ROMAN", "WEBB!")? == "not from an image by Roman"
+        assert refusal(d, "exposure.type", "WFI_IMAGE", "WFI_GRISM")? == "not from an image by Roman"
+        assert refusal(d, "engineering_quality", "OK", "NO")? == "the exposure's quality is NO, not OK"
+        assert refusal(d, "start_time", "2026-11", "2026-13")? == "2026-13-17T16:13:25.276 is not a time"
+        assert refusal(d, "roman.meta.telescope", "telescope", "telescape")? == "no roman.meta.telescope in the file"
+        assert refusal(d, "schema", "psf_flux_err", "psf_flux_bad")? == "no column psf_flux_err"
+        let groups = std.sys.Fs.read("parquet/testdata/synthetic_plain.parquet")?
+        assert refusal(groups, "PAR1", "PAR1", "PAR1")?.ends_with("row groups instead of 1")
+    }
+}
+
+priv fn refused(f: parquet.File, parts: Vec<Vec<u8>>) -> str fails { parquet.Bad } {
+    try { let _ = Exposure.read(f, parts)?; "accepted" } catch {
+        Bad.Catalogue { detail } => detail.clone()
+        _ => ?
+    }
+}
+
+test "parts that do not fit the file are refused" {
+    provide { std.sys.Host } {
+        let d = std.sys.Fs.read(CATALOGUE)?
+        let f = parquet.File.open(d, d.len())?
+        let parts: Vec<Vec<u8>> = []
+        for (at, len) in ranges(f)? { parts.push(std.slice.to_vec(d[at..at + len])) }
+        // Only what is needed: not the columns that lie between.
+        let total: u64 = 0
+        for p in parts { total += p.len() }
+        assert parts.len() == 3 && total < d.len() / 2
+        assert refused(f, parts.slice(0, 2))? == "2 parts instead of 3"
+        let _ = parts[1].pop()?
+        assert refused(f, parts)?.starts_with("a part of ")
+    }
+}
+
+test "times become modified Julian dates" {
+    // astropy 7, Time(..., scale="utc").mjd.
+    assert (mjd("2026-11-17T16:13:25.276")? - 61361.67598699074).abs() < 1.0e-9
+    assert mjd("2000-02-29T00:00:00")? == 51603.0 && mjd("1950-01-01T00:00:00")? == 33282.0
+    assert (mjd("1999-12-31T23:59:59.5")? - 51543.999994212965).abs() < 1.0e-9
+    assert mjd("2000-01-01T00:00:00")? == 51544.0 && mjd("1900-01-01T00:00:00")? == 15020.0 && mjd("2099-12-31T00:00:00")? == 88068.0
+    // A leap second.
+    assert (mjd("2016-12-31T23:59:60.5")? - 57754.0).abs() < 1.0e-5
+    for bad in [
+        "1899-12-31T00:00:00", "2100-01-01T00:00:00", "2026-00-17T00:00:00", "2026-13-17T00:00:00", "2026-11-00T00:00:00", "2026-11-32T00:00:00",
+        "2026-11-17T24:00:00", "2026-11-17T23:60:00", "2026-11-17T23:59:61",
+    ] { assert (try mjd(bad)).is_err() }
+    for bad in ["", "2026-11-17", "2026-11-17T16:13", "2026-11-17 16:13:25", "x-11-17T16:13:25", "2026-11-17T25:13:25", "NaN-11-17T16:13:25"] {
+        assert (try mjd(bad)).is_err()
+    }
+}
+
+/// Two entries as the bucket sent them on 2026-12-27, with a coadded image after them.
+const PAGE: str = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>stpubdata</Name><Prefix>roman/public/1018/L4/r01018</Prefix><KeyCount>2</KeyCount><MaxKeys>2</MaxKeys><IsTruncated>true</IsTruncated><Contents><Key>roman/public/1018/L4/r0101801003001001001_0001_wfi01_f146_cat.parquet</Key><LastModified>2026-12-09T00:53:11.000Z</LastModified><ETag>&quot;42f77d377d3f5d37fbd88f13f3fe2d16&quot;</ETag><Size>43971990</Size><StorageClass>STANDARD</StorageClass></Contents><Contents><Key>roman/public/1018/L4/r0101801003001001001_0001_wfi01_f146_segm.asdf</Key><LastModified>2026-12-09T00:53:05.000Z</LastModified><ETag>&quot;02bc3cc850073e514b3cedf8f66fef6a&quot;</ETag><Size>71659888</Size><StorageClass>STANDARD</StorageClass></Contents></ListBucketResult>
+    """
+
+test "the bucket's list gives the catalogues, and where to go on" {
+    let page = Page.read(PAGE, 1018)?
+    assert page.files.len() == 1
+    let x = page.files[0].clone()
+    assert x.url == "https://stpubdata.s3.us-east-1.amazonaws.com/roman/public/1018/L4/r0101801003001001001_0001_wfi01_f146_cat.parquet"
+    assert x.url == catalogue_url(1018, "0101801003001001001", 1, 1, "f146")
+    assert x.visit == "0101801003001001001" && x.detector == 1 && x.filter == "f146"
+    assert x.size == 43971990 && x.tag == "\"42f77d377d3f5d37fbd88f13f3fe2d16\""
+    let next = page.next ?? ""
+    assert next == "roman/public/1018/L4/r0101801003001001001_0001_wfi01_f146_segm.asdf"
+    assert page_url(1018, "") == "https://stpubdata.s3.us-east-1.amazonaws.com/?list-type=2&prefix=roman/public/1018/L4/r01018"
+    assert page_url(1018, next).ends_with("&start-after=$next")
+
+    assert Page.read(PAGE.replace("<IsTruncated>true", "<IsTruncated>false"), 1018)?.next is .None
+    assert catalogue_url(1018, "0101801003001001001", 1, 10, "f146").ends_with("_0001_wfi10_f146_cat.parquet")
+    // Names of another make are passed over.
+    for name in ["0001_cgi01_f146_cat.parquet", "0001_wfi01_f146_new_cat.parquet"] {
+        assert Page.read(PAGE.replace("0001_wfi01_f146_segm.asdf", name), 1018)?.files.len() == 1
+    }
+    // Coadded images come last in the list, so the first one ends it.
+    let coadd = Page.read(PAGE.replace("r0101801003001001001_0001_wfi01_f146_segm.asdf", "r01018_p_v02001_f146_cat.parquet"), 1018)?
+    assert coadd.files.len() == 1 && coadd.next is .None
+}
+
+test "a list that is not one, or of something else, is refused" {
+    assert (try Page.read("<html>busy</html>", 1018)).is_err()
+    assert (try Page.read(PAGE, 1055)).is_err()
+    assert (try Page.read(PAGE.replace("<Size>", "<Sighs>"), 1018)).is_err()
+    assert (try Page.read(PAGE.replace("<IsTruncated>", "<Is>"), 1018)).is_err()
+    assert (try Page.read("<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>", 1018)).is_err()
+}
+
+/// SYNTHETIC exposures.
+priv fn exposure(at: f64, stars: Vec<(f64, f64, f64)>) -> Exposure {
+    let seen: Vec<Seen> = []
+    for (ra, dec, flux) in stars {
+        seen.push(Seen { ra, dec, flux: flux.to_f32(), err: (flux / 1000.0).to_f32(), image_flags: 4, psf_flags: 1, warning_flags: 0 })
+    }
+    Exposure { at, program: "1018", detector: "WFI01", filter: "F146", seen, unmeasured: 0 }
+}
+
+test "detections of one source are joined, across 0h and at high declination too" {
+    let f = Field.new("F146", 50.0)
+    // At declination 60, 100 mas of right ascension is 50 mas on the sky.
+    f.add(exposure(1.0, [(359.99999999, 60.0, 100.0), (10.0, -69.5, 200.0)]))?
+    f.add(exposure(2.0, [(10.0, -69.5 + 40.0 / MAS, 210.0), (0.00000001, 60.0, 110.0), (10.0, -69.5 - 60.0 / MAS, 300.0)]))?
+    f.add(exposure(3.0, [(359.99999999 + 90.0 / MAS - 360.0, 60.0, 120.0), (10.0 + 110.0 / MAS, 60.0, 130.0)]))?
+    assert f.curves.len() == 4 && f.frames.len() == 3
+    // One exposure's new sources are numbered from south to north.
+    let c = f.curves[1]
+    assert c.points.len() == 3 && c.points[1].flux == 110.0 && c.points[1].frame == 1 && c.points[2].flux == 120.0
+    assert (c.points[2].east - 45.0).abs() < 0.01 && c.points[2].north.abs() < 0.01
+    assert c.points[2].image_flags == 4 && c.points[2].psf_flags == 1 && c.points[2].warning_flags == 0
+    let c = f.curves[0]
+    assert c.points.len() == 2 && (c.points[1].north - 40.0).abs() < 0.01
+    assert f.curves[2].points.len() == 1 && f.curves[3].points[0].flux == 130.0
+    // All four again, each 1 mas away.
+    f.add(exposure(4.0, [(10.0 + 111.0 / MAS, 60.0, 131.0), (10.0, -69.5 - 61.0 / MAS, 301.0), (10.0, -69.5 + 1.0 / MAS, 211.0), (0.0, 60.0, 121.0)]))?
+    assert f.curves.len() == 4 && f.curves[0].points[2].flux == 211.0 && f.curves[1].points[3].flux == 121.0
+    assert f.curves[2].points[1].flux == 301.0 && f.curves[3].points[1].flux == 131.0
+
+    let f = Field.new("F146", 50.0)
+    f.add(exposure(1.0, [(0.00000001, 0.0, 100.0)]))?
+    f.add(exposure(2.0, [(360.0 - 36.0 / MAS, 0.0, 101.0)]))?
+    assert f.curves.len() == 1 && (f.curves[0].points[1].east + 36.036).abs() < 0.001
+}
+
+test "the nearest detection wins a source, and the other one is counted" {
+    let f = Field.new("F146", 50.0)
+    f.add(exposure(1.0, [(10.0, 0.0, 100.0), (10.0, 80.0 / MAS, 500.0)]))?
+    // 30 and 45 mas north of the first source, and 50 and 35 mas south of the second.
+    f.add(exposure(2.0, [(10.0, 30.0 / MAS, 101.0), (10.0, 45.0 / MAS, 501.0)]))?
+    assert f.curves[0].points[1].flux == 101.0 && f.curves[1].points[1].flux == 501.0 && f.frames[1].crowded == 0
+    f.add(exposure(3.0, [(10.0, 20.0 / MAS, 102.0), (10.0, -5.0 / MAS, 103.0), (10.0, 10.0 / MAS, 104.0)]))?
+    assert f.curves[0].points[2].flux == 103.0 && f.curves[0].points.len() == 3 && f.curves[1].points.len() == 2
+    assert f.frames[2].crowded == 2 && f.frames[2].seen == 3 && f.curves.len() == 2
+    // The closer one may also come second.
+    f.add(exposure(4.0, [(10.0, -20.0 / MAS, 105.0), (10.0, 5.0 / MAS, 106.0)]))?
+    assert f.curves[0].points[3].flux == 106.0
+    assert (try f.add(Exposure { filter: "F087", ..exposure(5.0, []) })).is_err()
+}
+
+/// SYNTHETIC: 400 stars in 20 exposures, in no order of brightness. The brighter ones scatter by up to 1%
+/// and the fainter ones by up to 4%; star 7 swings by 20%; the whole of exposure 5 is 10% too bright;
+/// exposure 6 saw almost nothing.
+priv fn crowd() -> Field fails { Bad } {
+    let f = Field.new("F146", 50.0)
+    let rng = std.rand.seeded(1)
+    for e in 0..20 {
+        let stars: Vec<(f64, f64, f64)> = []
+        let n: u64 = if e == 6 { 20 } else { 400 }
+        for i in 0..n {
+            let flux = 1000.0 * (1.0 + (i * 37 % 400).to_f64() / 100.0)
+            let noise = if flux > 3000.0 { 0.02 } else { 0.08 } * (rng.unit() - 0.5)
+            let swing = if i == 7 { 0.2 * std.f64.sin(e.to_f64()) } else { 0.0 }
+            let level = if e == 5 { 1.1 } else { 1.0 }
+            // Star 9 is where two sources take turns.
+            let shift = if i == 9 { 20.0 * std.f64.cos(e.to_f64() * 2.0) / MAS } else { 0.0 }
+            stars.push((10.0 + shift, 5.0 + i.to_f64() * 0.001, flux * level * (1.0 + noise + swing)))
+        }
+        f.add(exposure(e.to_f64(), stars))?
+    }
+    f
+}
+
+test "a frame that is too bright is levelled, and one with few stars is left out" {
+    let f = crowd()?
+    let levels = f.levels(10)
+    assert ((levels[5] ?? 0.0) - 1.1).abs() < 0.005 && ((levels[4] ?? 0.0) - 1.0).abs() < 0.005
+    assert levels[6] is .None && f.levels(21)[5] is .None
+    let (at, flux) = f.series(3, levels)
+    assert at.len() == 19 && flux.len() == 19 && !at.contains(6.0)
+    // Star 3 has 2,110 nJy.
+    assert (flux[5] / 2110.0 - 1.0).abs() < 0.05
+}
+
+test "the star that varies is the least steady, and a wandering source is left out" {
+    let f = crowd()?
+    let ranked = f.steadiness(f.levels(10), 10, 5.0)
+    assert ranked.len() == 399
+    assert ranked[0].curve == 7 && ranked[0].ratio > 5.0 && ranked[0].points == 19
+    for i in 1..ranked.len() { assert ranked[i].ratio <= ranked[i - 1].ratio && ranked[i].curve != 9 }
+    // The fainter stars scatter four times as much, which is ordinary for their brightness.
+    assert ranked[8].ratio < 2.5
+    // The first 20 stars have 20 points, but only 19 in frames with a level.
+    assert f.steadiness(f.levels(10), 20, 5.0).is_empty()
+    for s in f.steadiness(f.levels(10), 10, 100.0) {
+        // numpy: 1.4826 times the median absolute deviation of 20 cos(2 e) for e in 0..20, over the
+        // square root of 2 because it moves along one axis only, times the cosine of the declination.
+        if s.curve == 9 { assert (s.wander_mas - 14.48609).abs() < 0.01 }
+    }
+}
+
+/// SYNTHETIC: 130 stars from faint to bright in 10 exposures. Each pair of neighbours swings by 0.1% more than
+/// the pair before it, one up while the other is down, so that no exposure is brighter than another. Star 3
+/// also moves 6 mas east and 8 mas north and back. One more star misses the last exposure.
+priv fn ladder() -> Field fails { Bad } {
+    let f = Field.new("F146", 50.0)
+    for e in 0..10 {
+        let stars: Vec<(f64, f64, f64)> = []
+        for i in 0..(if e < 9 { 131u64 } else { 130 }) {
+            let swing = 0.001 * (i / 2 + 1).to_f64() * (if (e + i) % 2 == 0 { 1.0 } else { -1.0 })
+            let away = if i == 3 && e % 2 == 1 { 1.0 / MAS } else { 0.0 }
+            stars.push((10.0 + 6.0 * away, i.to_f64() * 0.001 + 8.0 * away, (1000.0 + 10.0 * i.to_f64()) * (1.0 + swing)))
+        }
+        f.add(exposure(e.to_f64(), stars))?
+    }
+    f
+}
+
+test "a star is compared with the 50 on each side of it in brightness" {
+    let f = ladder()?
+    let all = f.steadiness(f.levels(10), 10, 5.3)
+    assert all.len() == 130
+    // By hand. A swing of a gives a scatter of 1.4826 a. The middle of stars 0 to 51 lies between 25 and 26,
+    // which swing by 1.3% and 1.4%, and the middle of 79 to 129 is star 104, with 5.3%.
+    for (curve, swing, peers) in [(1u64, 0.001f64, 0.0135f64), (60, 0.031, 0.031), (129, 0.065, 0.053)] {
+        let s = all[all.find_index { s => s.curve == curve } ?? 999]
+        assert (s.scatter / (1.4826 * swing) - 1.0).abs() < 1.0e-3 && (s.ratio / (swing / peers) - 1.0).abs() < 1.0e-3
+        assert s.points == 10 && (s.flux - 1000.0 - 10.0 * curve.to_f64()).abs() < 0.01
+    }
+    // 1.4826 times the root mean square of 3 and 4 mas is 5.24 mas.
+    assert f.steadiness(f.levels(10), 10, 5.2).len() == 129
+}
+
+test "only 50 or more well measured stars set the level of a frame" {
+    for (good, enough) in [(50u64, true), (49, false)] {
+        let f = Field.new("F146", 50.0)
+        for e in 0..3 {
+            // 80 stars with errors of 5% are all brighter in the last exposure. They have no say.
+            let x = exposure(e.to_f64(), [(10.0, i.to_f64() * 0.001, if i >= good && e == 2 { 1300.0 } else { 1000.0 }) for i in 0..good + 80])
+            for i in good..good + 80 { x.seen[i].err = 50.0 }
+            f.add(x)?
+        }
+        assert f.levels(3) == (if enough { [.Some(1.0), .Some(1.0), .Some(1.0)] } else { [.None, .None, .None] })
+    }
+}
+
+test "median and spread" {
+    assert median([5.0, 1.0, 4.0, 2.0, 3.5]) == 3.5 && median([3.0, 1.0, 2.0]) == 2.0 && median([4.0, 1.0, 3.0, 2.0]) == 2.5
+    // The distances from 3 are 2, 1, 0, 1 and 97.
+    assert spread([1.0, 2.0, 3.0, 4.0, 100.0]) == 1.4826
+}
+
+test "the nearest curve in the brightness range is found" {
+    let f = crowd()?
+    // Star 7 has 3,590 nJy, which is AB 22.51, and the next stars are 3.6 arcseconds away.
+    assert (ab_mag(3590.0) - 22.5123).abs() < 1.0e-3 && ab_mag(3631.0e9).abs() < 1.0e-9
+    assert f.nearest(10.0, 5.0070001, 300.0, 10, 22.0, 23.0) is .Some(7)
+    assert f.nearest(10.0, 5.0070001, 300.0, 10, 20.0, 22.0) is .None
+    assert f.nearest(10.0, 5.0070001, 300.0, 10, 23.0, 25.0) is .None
+    assert f.nearest(10.0, 5.0070001, 300.0, 21, 20.0, 25.0) is .None && f.nearest(10.0, 5.0070001, 300.0, 20, 20.0, 25.0) is .Some(7)
+    assert f.nearest(10.0, 5.0075, 300.0, 10, 20.0, 25.0) is .None
+    assert f.nearest(10.0, 5.0074, 5000.0, 10, 20.0, 25.0) is .Some(7)
+    assert f.nearest(10.0, 5.0076, 5000.0, 10, 20.0, 25.0) is .Some(8)
+}
+
+test "the period agrees with astropy's" {
+    // astropy 7: the highest power of LombScargle(t, f, nterms=2) from 0.2 to 1 day, on a grid of 200
+    // steps to a peak and then narrowed down with scipy. `left` is 1 - power. In all three the next best
+    // peak, one cycle in 12 days away, is almost as good.
+    let known: Vec<(f64, f64, f64)> = [
+        (0.4476355, 0.44768909, 0.00313798), (0.6090853, 0.60901273, 0.00366480), (0.2893677, 0.28936503, 0.00305162),
+    ]
+    for (days, want, left) in known {
+        let at: Vec<f64> = []
+        let flux: Vec<f64> = []
+        for i in 0..60 {
+            let x = i.to_f64()
+            let t = 61361.0 + x * 0.0137 + (i % 7).to_f64() * 0.0019 + if i >= 25 { 12.0 } else { 0.0 }
+            let turn = 2.0 * std.f64.PI * t / days
+            at.push(t)
+            flux.push(1.0 + 0.12 * std.f64.sin(turn) + 0.045 * std.f64.cos(2.0 * turn + 0.7) + 0.008 * std.f64.sin(x * x))
+        }
+        let p = period(at, flux, 0.2, 1.0) ?? Period { days: 0.0, left: 1.0 }
+        assert (p.days / want - 1.0).abs() < 3.0e-5 && (p.left - left).abs() < 1.0e-5
+        // The order of the points does not matter.
+        let back = period(Vec.from_fn(60) { i => at[59 - i] }, Vec.from_fn(60) { i => flux[59 - i] }, 0.2, 1.0) ?? Period { days: 0.0, left: 1.0 }
+        assert (back.days / want - 1.0).abs() < 3.0e-5
+    }
+}
+
+test "no period without variation, time or points, and none from times that cannot tell" {
+    let at = Vec.from_fn(20) { i => i.to_f64() }
+    assert period(at, Vec.filled(20, 5.0), 0.2, 1.0) is .None
+    assert period(Vec.filled(20, 1.0), at, 0.2, 1.0) is .None
+    assert period(at.slice(0, 9), at.slice(0, 9), 0.2, 1.0) is .None
+    assert period(at.slice(0, 10), at.slice(0, 10), 0.2, 1.0) is .Some(_)
+    // A period of 0.18 days is not found if only longer ones are asked for.
+    let times = Vec.from_fn(60) { i => i.to_f64() * 0.013 }
+    let wave = Vec.from_fn(60) { i => std.f64.sin(2.0 * std.f64.PI * times[i] / 0.18) }
+    let (near, all) = (period(times, wave, 0.2, 1.0), period(times, wave, 0.1, 1.0))
+    if near is .Some(p) { assert p.days >= 0.1999 } else { assert false }
+    if all is .Some(p) { assert (p.days - 0.18).abs() < 0.001 && p.left < 0.001 } else { assert false }
+    // Nor one of 0.4 days if only shorter ones are.
+    let slow = Vec.from_fn(60) { i => std.f64.sin(2.0 * std.f64.PI * times[i] / 0.4) }
+    if period(times, slow, 0.1, 0.3) is .Some(p) { assert p.days <= 0.3001 } else { assert false }
+    // Once a day, a period of one day looks constant, and the sines add nothing.
+    let p = period(at, at, 0.99999, 1.0) ?? Period { days: 0.0, left: 0.0 }
+    assert p.left > 0.0 && p.left <= 1.000001
+}
