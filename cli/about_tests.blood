@@ -481,6 +481,23 @@ test "about: a saved report says what was found and missed, if it is about this 
     }
 }
 
+test "about: with several searches of a star it is said which found and which missed what" {
+    let all = provide { std.sys.Host } { ross()? }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let scan = "https://bldata.berkeley.edu/pipeline/AGBT16A_999_200/holding/spliced_blc0001020304050607_guppi_57532_03272_GJ447_0009.gpuspec.0000.h5"
+        let ours = saved_report(.Radio, "GJ 447", scan)
+        let quiet = evidence.Report { detections: [], recovered: [], ..ours.clone() }
+        let other = saved_report(.Radio, "HIP 99427", "https://x/HIP99427.h5")
+        for (file, r) in [("a.json", ours), ("b.json", quiet), ("c.json", other)] { std.sys.write_text(file, std.json.encode(Judged { report: r.clone(), statuses: [] }))? }
+        let both = section(said(["about", "Ross 128", "a.json", "b.json", "c.json"], all)?.1, "Breakthrough")
+        assert both.contains("found in a.json: Unvetted: ") && both.contains(" in b.json: nothing above the threshold ")
+        assert both.contains("missed in a.json: Completeness: ") && both.contains(" in b.json: Completeness was not measured") && !both.contains("in c.json:")
+        // One search of the star needs no such line, and neither does one beside a report of another star.
+        let one = section(said(["about", "Ross 128", "a.json", "c.json"], all)?.1, "Breakthrough")
+        assert one.contains("found Unvetted: ") && !one.contains("in a.json:")
+    }
+}
+
 test "about: reports of the other channels go to their telescopes" {
     let all = provide { std.sys.Host } { ross()? }
     provide { std.sys.MemFs, std.tasks.PoolTasks } {
@@ -598,7 +615,10 @@ test "about: what nobody has explained is never cut, and stands first" {
     // What is left to do about it: the checks that could not run, and what would refute it.
     let missing = evidence.Check { name: "c", outcome: .NotRun("no data"), detail: "" }
     let open = evidence.Detection { checks: [evidence.Check { outcome: .Survived, ..missing.clone() }, missing.clone(), missing], refute: "a second look", ..one.clone() }
-    assert found_lines([open], [.Unvetted]) == ["Unvetted: not explained, but not fully checked. a is odd. 2 of 3 checks could not run. Would refute it: a second look"]
+    assert found_lines([open.clone()], [.Unvetted]) == ["Unvetted: not explained, but not fully checked. a is odd. 2 of 3 checks could not run. Would refute it: a second look"]
+    // A radio tone's summary ends without a full stop.
+    let tone = evidence.Detection { summary: "A tone at 1928.503200 MHz, S/N 47.4", ..open }
+    assert found_lines([tone.clone()], [.Unvetted])[0].contains("S/N 47.4. 2 of 3 checks") && found_lines([tone], [.Rejected])[0].ends_with("S/N 47.4.")
     let made_up = evidence.Detection { origin: .Simulated, ..one }
     assert found_lines([made_up], [.Unvetted])[0].starts_with("SIMULATED. ")
 }
