@@ -176,3 +176,20 @@ test "random damage gives an answer or an error, in memory the file can justify"
         }
     }
 }
+
+test "a soft link to the samples is refused by name" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read(PLAIN)?
+        // The only entry of the root group's symbol table node, after 8 bytes: the name at byte 8 of the heap, then
+        // what h5py 3.16.0 wrote for `f["data"] = h5py.SoftLink(...)`: no address, type 2, and where the heap has the
+        // name of the other object. Here that is the same name.
+        let node = find_bytes(file, b"SNOD")
+        let link = b"\x08\0\0\0\0\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\x02\0\0\0\0\0\0\0\x08\0\0\0\0\0\0\0"
+        assert std.bytes.eq(file[node + 8..node + 16], link[0..8])
+        assert refusal(patched(file, node + 8, link)) == "unsupported: /data is only a link to data"
+        // A name past the end of the heap is damage.
+        assert refusal(patched(file, node + 32, b"\xff\xff\xff\xff")) == ""
+        let far = patched(file, node + 8, link)
+        assert refusal(patched(far, node + 32, b"\xff\xff\xff\xff")) == "truncated"
+    }
+}
