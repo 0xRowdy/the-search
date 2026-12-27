@@ -265,19 +265,30 @@ because a made-up swarm is in no picture: the 1.6% above comes on top.
 
 ### How rare that makes them
 
-No check explains 16 stars. Suppose all 16 have a swarm. By Poisson's distribution as many as 24.3 can then be expected (95%
+No check explains 16 stars. Suppose that all 16 had a swarm. By Poisson's distribution as many as 24.3 can then be expected (95%
 limit). Of 4,930,568 stars with a swarm at 200 K that hides 50%, at least 18.0% come through the cuts and the checks, and the pictures
 lose at most 2.2% of those, if noise alone moves their light. So:
 
     24.3 / (4,930,568 x 0.180 x 0.978) = 2.8e-5
 
-**Fewer than 1 star in 35,000 within 300 pc has such a swarm**, if swarms are as we model them and are as likely around any star. The
-report says so, worked out from its own numbers.
+**Fewer than 1 star in 35,000 within 300 pc has a swarm of that kind**, if swarms are as we model them and any star is as likely to have
+one as any other. The report says so, worked out from its own numbers.
+
+The limit is for that kind only, the easiest to find. None of the 16 looks like one: their fits take 5 to 28% of the light, and
+those of the made-up swarms that pass the cuts 32 to 65%. They are counted all the same, because leaving them out would be a choice made
+after seeing them. If the checks treat all kinds alike, which nobody has measured, the cuts give 1 in 25,000 for 10% at 200 K, 1 in
+14,000 for 5% at 120 K and 1 in 160 for 3% at 200 K
+([review](https://github.com/0xRowdy/the-search/pull/62#issuecomment-8129612924)). And if only the faintest quarter of the stars had
+swarms, the limit would hold in 29% of such searches and not in 95%, because fewer of those are found.
+
+Four more stars left the count through the check for galaxies in sharper pictures, whose limits were set after seeing them. With
+them it is 1 in 30,000.
 
 [Hephaistos I](https://arxiv.org/abs/2201.11123), Table 1, has 4.8e-4 for the same distance and the same 50%, at 300 K: 1 star in 2,100. That
-is the share of stars whose colours would fit a swarm, with no look at each one. Ours is 17 times lower because the checks explain nearly all
-of them. For 90% hidden the paper has 8.6e-5. We measured the way through the checks only for 200 K and 50%, so we give no other limit. 16
-stars that nobody has explained are no sign that swarms exist: see the control above.
+is the share of stars whose colours would fit a swarm, with no look at each one. It also counts stars that WISE did not detect, where a
+swarm could hide under its limit. Ours is 17 times lower because the checks explain nearly all
+of them. For 90% hidden the paper has 8.6e-5. We measured the way through the checks only for 200 K and 50%, so the report gives no other
+limit. 16 stars that nobody has explained are no sign that swarms exist: see the control above.
 
 ## Limits of the archive
 
