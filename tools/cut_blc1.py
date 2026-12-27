@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cuts the part of the blc1 observation that `the-search verify blc1` reads out of the original files.
+"""Cuts the part of the blc1 observation that `the-search verify radio-blc1` reads out of the original files.
 
     tools/cut_blc1.py FOLDER [OUT]
 
@@ -15,12 +15,11 @@ import pathlib
 import sys
 import urllib.request
 
-WEB = "http://blpd2.ssl.berkeley.edu/PKSUWL"
 # Band, and the first channel of the cut: 1024 channels below those of 712.002, 856.0023 and 982.0026 MHz, where blc1
 # and its lookalikes are (Sheikh et al. 2021, arXiv:2111.06350, table 1 and figure 5).
 BANDS = [("blc01", 2096652), ("blc02", 6291035), ("blc03", 5766826)]
 WIDTH, CHANNELS = 2048, 2**25
-# The first nine scans: name, spectra, bytes in the header.
+# The first nine scans from 13:02:35 on, when the telescope first points at the target: name, spectra, bytes in the header.
 SCANS = [
     ("ProxCen_S_2019-04-29T13:02:35", 107, 306), ("1421-490_S_2019-04-29T13:34:59", 18, 307),
     ("ProxCen_S_2019-04-29T13:47:46", 107, 306), ("1934-638_S_2019-04-29T14:21:18", 18, 307),
