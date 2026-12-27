@@ -43,3 +43,36 @@ test "aimed: files that start together are one scan" {
     assert aimed([(1.0, "a"), (1.0, "a"), (2.0, "b"), (2.0, "b"), (3.0, "a"), (3.0, "a")]) == [true, false, true]
     assert aimed([(1.0, "a"), (1.0, "a"), (1.0, "a")]) == [true]
 }
+
+test "wrong arguments: the last line says which, and nothing is searched" {
+    let cases: Vec<(Vec<str>, str)> = [
+        (["heat", "500"], "heat takes one number, the parsecs to search: more than 0 and at most 300. It cannot use \"500\""),
+        (["sky", "--nope"], "sky takes nothing, or RA DEC ARCSEC [MOST] in the ranges above. It cannot use \"--nope\""),
+        (["verify", "nope"], "verify takes nothing, or one of the parts above. It cannot use \"nope\""),
+        (["radio"], "radio needs the files of one scan or more"),
+        (["seach"], "there is no command \"seach\""),
+    ]
+    for (args, why) in cases {
+        provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+            assert guarded(args) == 2
+            let out = std.sys.Fs.read_text("out")?
+            assert out.starts_with("usage: the-search COMMAND\n") && out.ends_with("\nthe-search: $why\n")
+        }
+    }
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        assert guarded(["--help"]) == 0
+        assert std.sys.Fs.read_text("out")? == "$USAGE\n"
+    }
+}
+
+test "a file that is no scan is named, and a long question is left out of what went wrong" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let said = try { let _ = radio_files(["radio/testdata/synthetic_bitshuffle.h5", "README.md"], .None, .Simulated)?; "" } catch {
+            radio.Bad.Header { detail } => detail.clone()
+            _ => ?
+        }
+        assert said.starts_with("README.md, ")
+    }
+    assert briefly("https://example.org/a?b=c") == "https://example.org/a?b=c"
+    assert briefly("https://example.org/a?${std.text.repeat("b", 200)}") == "https://example.org/a?..."
+}
