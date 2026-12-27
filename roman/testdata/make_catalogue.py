@@ -1,4 +1,4 @@
-# Writes synthetic_catalogue.parquet, and the same with its columns in reverse: SYNTHETIC. Made-up sources in the layout of a Roman level-4
+# Writes synthetic_catalogue.parquet, the same with its columns in reverse, and the same without rows: SYNTHETIC. Made-up sources in the layout of a Roman level-4
 # catalogue: the same column names, types, order, compression and footer notes, but not all columns.
 # Run from the repository root: uv run --no-project --with pyarrow==27.0.0 python roman/testdata/make_catalogue.py
 import pyarrow as pa
@@ -30,7 +30,8 @@ notes = {
     "roman.meta.instrument.optical_element": "F146",
     "synthetic": "made by make_catalogue.py; no telescope saw this",
 }
-for name, cols in [("catalogue", columns), ("reversed", columns[::-1])]:
+empty = [(n, t, []) for n, t, _ in columns]
+for name, cols in [("catalogue", columns), ("reversed", columns[::-1]), ("empty", empty)]:
     table = pa.table(
         [pa.array(v, t) for _, t, v in cols],
         schema=pa.schema([(n, t) for n, t, _ in cols], metadata=notes),

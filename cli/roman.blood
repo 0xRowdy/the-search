@@ -93,14 +93,21 @@ const ROMAN_USAGE: str = """
 /// What `the-search roman` found out, as printed by --json.
 @derive(std.Json)
 struct RomanSummary {
+    note: str
     programme: u64
     detector: u64
     filter: str
     origin: evidence.Origin
-    /// Exposures the archive holds, how many were read, and why any of those was not used.
+    /// Exposures the archive holds, and how many of them are on STScI's lists of recommended visits. If any
+    /// are, only those are read. `None` if the lists could not be read.
     listed: u64
+    recommended: Option<u64>
+    /// Exposures joined, and why any other that was read is not among them.
     used: u64
     skipped: Vec<str>
+    /// How many of those used have too few stars in common with the others to be levelled, because they
+    /// point elsewhere or saw little. They count below, but no scatter is taken from them.
+    unlevelled: u64
     first_mjd_utc: f64
     last_mjd_utc: f64
     measurements: u64
@@ -131,6 +138,11 @@ struct RomanCurve {
     /// Scatter as a fraction of the flux, and against sources of the same brightness.
     scatter: f64
     ratio: f64
+    /// Share of the points with a remark by the pipeline: about the source's pixels, about the fit that
+    /// measured it, or a warning. In programme 1018 nearly every star brighter than AB 18 has the first kind.
+    image_flagged: f64
+    psf_flagged: f64
+    warning_flagged: f64
     points: Vec<RomanPoint>
 }
 
@@ -145,6 +157,9 @@ struct RomanPoint {
     psf_flags: i64
     warning_flags: i64
 }
+
+/// Printed with every result, as text and as JSON.
+const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. Changes of about 1% can come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole."
 
 /// The text STScI asks for (roman-docs.stsci.edu, "Roman Acknowledgements and Citation Guidelines").
 priv fn roman_citation(programme: u64) -> str {
@@ -183,15 +198,45 @@ priv fn roman_ask(args: Vec<str>) -> Option<RomanAsk> {
     .Some(ask)
 }
 
-/// How many catalogues fit the question, and those to read, spread evenly over them.
-priv fn roman_pick(files: Vec<roman.Listed>, ask: RomanAsk) -> (u64, Vec<archive.Remote>) {
+/// How many catalogues fit the question, how many of those are of recommended `visits` if these are known,
+/// and which to read: spread evenly over the recommended ones, or over all if there are none.
+priv fn roman_pick(files: Vec<roman.Listed>, ask: RomanAsk, visits: Option<Vec<str>>) -> (u64, Option<u64>, Vec<archive.Remote>) {
     let all: Vec<archive.Remote> = []
+    let good: Vec<archive.Remote> = []
     for x in files {
         if x.detector != ask.detector || x.filter != ask.filter { continue }
-        all.push(archive.Remote { url: x.url.clone(), size: x.size, tag: x.tag.clone() })
+        let of = archive.Remote { url: x.url.clone(), size: x.size, tag: x.tag.clone() }
+        if visits is .Some(v) && v.contains(x.visit) { good.push(of.clone()) }
+        all.push(move of)
     }
-    let n = std.num.min(ask.exposures, all.len())
-    (all.len(), Vec.from_fn(n) { k => all[k * all.len() / n].clone() })
+    let from = if good.is_empty() { all.clone() } else { good.clone() }
+    let n = std.num.min(ask.exposures, from.len())
+    (all.len(), if visits is .Some(_) { .Some(good.len()) } else { .None }, Vec.from_fn(n) { k => from[k * from.len() / n].clone() })
+}
+
+/// The visits STScI recommends and the lists that say so, or why they could not be read.
+priv fn roman_visits() -> Result<(Vec<str>, Vec<evidence.Source>), str>
+    needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError }
+{
+    try {
+        let page = archive.fetch_live(CACHE, roman.DATASETS, 10_000_000, false)?
+        let visits: Vec<str> = []
+        let sources: Vec<evidence.Source> = []
+        for url in roman.visit_lists(std.sys.Fs.read_text(page.path) ?? "")? {
+            // The address of a list names its version, so a copy stays good.
+            let list = archive.fetch_live(CACHE, url, 10_000_000, true)?
+            for v in roman.visits(std.sys.Fs.read_text(list.path) ?? "")? { visits.push(v.clone()) }
+            sources.push(list.source.clone())
+        }
+        .Ok((visits, sources))
+    } catch {
+        roman.Bad.Catalogue { detail } => .Err(detail.clone())
+        archive.Error.Transfer { url, detail } => .Err("$url: $detail")
+        archive.Error.Digest { url, .. } => .Err("$url changed")
+        archive.Error.Changed { url, .. } => .Err("$url changed")
+        _ => ?
+    }
 }
 
 priv fn roman_command(args: Vec<str>, json: bool) -> u8
@@ -202,7 +247,13 @@ priv fn roman_command(args: Vec<str>, json: bool) -> u8
         std.sys.Stdio.eprintln(ROMAN_USAGE)
         return 2
     }
-    let (listed, picked) = roman_pick(roman_list(ask.programme)?, ask)
+    let visits: Option<Vec<str>> = .None
+    let lists: Vec<evidence.Source> = []
+    match roman_visits()? {
+        .Ok((v, s)) => { visits = .Some(v.clone()); lists = s.clone() }
+        .Err(why) => std.sys.Stdio.eprintln("cannot read STScI's lists of recommended visits: $why")
+    }
+    let (listed, recommended, picked) = roman_pick(roman_list(ask.programme)?, ask, visits)
     if picked.is_empty() {
         std.sys.Stdio.eprintln("the-search: programme ${ask.programme} has no catalogues of detector ${ask.detector} through ${ask.filter}")
         return 1
@@ -214,11 +265,12 @@ priv fn roman_command(args: Vec<str>, json: bool) -> u8
     std.sys.Stdio.eprintln("reading $n of $listed exposures, about ${bytes / 1_000_000} MB the first time")
     let run = roman_join(picked, std.text.ascii_upper_str(ask.filter))?
     if run.field.frames.is_empty() { fail RomanFailure { what: "none of the $n catalogues can be used. The first: ${run.skipped[0]}" } }
-    let summary = roman_summary(run, ask.programme, ask.detector, listed)
+    run.sources.append_cloned(lists)
+    let summary = roman_summary(run, ask.programme, ask.detector, listed, recommended)
     if json {
         std.sys.Stdio.write_out("${std.json.encode(summary)}\n")?
     } else {
-        std.sys.Stdio.write_out(roman_text(move summary))?
+        std.sys.Stdio.write_out(roman_text(summary))?
     }
     0
 }
@@ -244,7 +296,7 @@ priv fn roman_list(programme: u64) -> Vec<roman.Listed>
 /// Curves shown at each end of the ranking.
 const ROMAN_SHOWN: u64 = 10
 
-priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64) -> RomanSummary {
+priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64, recommended: Option<u64>) -> RomanSummary {
     let f = run.field
     let used = f.frames.len()
     // Programme 1055 looked at two fields in turn, so a source is in half of its exposures at most.
@@ -271,10 +323,13 @@ priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64)
     for mag in 0..40 {
         if bins[mag].len() >= 50 { brightness.push(RomanBin { ab_mag: mag, light_curves: bins[mag].len(), scatter: roman.median(bins[mag].clone()) }) }
     }
+    let unlevelled: u64 = 0
+    for x in levels { if x is .None { unlevelled += 1 } }
     let shown = std.num.min(ROMAN_SHOWN, ranked.len())
     RomanSummary {
+        note: ROMAN_NOTE
         programme, detector, filter: f.filter.clone(), origin: .Real
-        listed, used, skipped: run.skipped.clone()
+        listed, recommended, used, skipped: run.skipped.clone(), unlevelled
         first_mjd_utc: first, last_mjd_utc: last
         measurements, sources: f.curves.len(), light_curves: ranked.len(), min_points, crowded
         position_scatter_mas: if wander.is_empty() { .None } else { .Some(roman.median(wander)) }
@@ -288,8 +343,14 @@ priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64)
 
 priv fn roman_curve(f: roman.Field, levels: Vec<Option<f64>>, s: roman.Steadiness) -> RomanCurve {
     let c = f.curves[s.curve]
+    let flagged: Vec<f64> = [0.0, 0.0, 0.0]
+    for p in c.points {
+        let flags = [p.image_flags, p.psf_flags, p.warning_flags]
+        for k in 0..3 { if flags[k] != 0 { flagged[k] += 1.0 / c.points.len().to_f64() } }
+    }
     RomanCurve {
         ra: c.ra, dec: c.dec, ab_mag: roman.ab_mag(s.flux), scatter: s.scatter, ratio: s.ratio
+        image_flagged: flagged[0], psf_flagged: flagged[1], warning_flagged: flagged[2]
         points: Vec.from_fn(c.points.len()) { i =>
             let p = c.points[i]
             let frame = p.frame.to_u64()
@@ -301,23 +362,33 @@ priv fn roman_curve(f: roman.Field, levels: Vec<Option<f64>>, s: roman.Steadines
     }
 }
 
-priv fn roman_text(move s: RomanSummary) -> str {
+priv fn roman_text(s: RomanSummary) -> str {
     let out = "Roman programme ${s.programme}, detector ${s.detector}, filter ${s.filter}. Real data.\n"
     out.push("${s.used} of ${s.listed} exposures, MJD ${num(s.first_mjd_utc, 3)} to ${num(s.last_mjd_utc, 3)}\n")
+    out.push(match s.recommended {
+        .None => "STScI's lists of recommended visits could not be read, so some of these may be unfit for use\n"
+        .Some(0) => "None of the ${s.listed} is on STScI's lists of recommended visits\n"
+        .Some(n) => "$n of the ${s.listed} are on STScI's lists of recommended visits; the others were left out\n"
+    })
     if !s.skipped.is_empty() { out.push("${s.skipped.len()} more could not be used; --json says why\n") }
+    if s.unlevelled > 0 { out.push("${s.unlevelled} of those used share too few stars with the others: they point elsewhere or saw little\n") }
     out.push("${s.measurements} measurements of ${s.sources} sources\n")
     out.push("${s.light_curves} light curves with at least ${s.min_points} points and a steady position\n")
     if s.position_scatter_mas is .Some(x) { out.push("positions of stars of magnitude 18 to 20 repeat to ${num(x, 1)} mas per axis\n") }
     out.push("\nAB mag  light curves  typical scatter\n")
     for b in s.brightness { out.push("${b.ab_mag}      ${align_right("${b.light_curves}", 12)}  ${align_right("${num(100.0 * b.scatter, 2)}%", 15)}\n") }
-    for (title, curves) in [("Least steady", s.least_steady), ("Most steady", s.most_steady)] {
-        out.push("\n$title, against sources of the same brightness\n        RA        Dec  AB mag  points  scatter  times typical\n")
+    for (title, curves) in [("Least steady", s.least_steady.clone()), ("Most steady", s.most_steady.clone())] {
+        out.push("\n$title, against sources of the same brightness\n        RA        Dec  AB mag  points  scatter  times typical  image flag  fit flag  warning\n")
         for c in curves {
             out.push("${align_right(num(c.ra, 5), 10)} ${align_right(num(c.dec, 5), 10)} ${align_right(num(c.ab_mag, 2), 7)} ${align_right("${c.points.len()}", 7)} ")
-            out.push("${align_right("${num(100.0 * c.scatter, 1)}%", 8)} ${align_right(num(c.ratio, 1), 14)}\n")
+            out.push("${align_right("${num(100.0 * c.scatter, 1)}%", 8)} ${align_right(num(c.ratio, 1), 14)}")
+            for (share, width) in [(c.image_flagged, 12u64), (c.psf_flagged, 10), (c.warning_flagged, 9)] {
+                out.push(align_right("${num(100.0 * share, 0)}%", width))
+            }
+            out.push("\n")
         }
     }
-    out.push("\nSources that vary are usually variable stars, blends or flaws in the data. None has been checked here.\n\n${s.citation}\n")
+    out.push("\nThe last three columns give the share of points with that remark by STScI's pipeline.\n\n${s.note}\n\n${s.citation}\n")
     out
 }
 
