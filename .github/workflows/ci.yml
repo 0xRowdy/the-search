@@ -31,18 +31,32 @@ jobs:
       - name: Install the pinned Blood compiler
         run: tools/install-blood.sh "$HOME/blood" >> "$GITHUB_PATH"
       # Files are named by their SHA-256 and checked on every use, so a stale cache can only cost time.
-      - name: Keep the known-answer data
+      - name: Take the known-answer data from an earlier run
+        id: earlier
         if: matrix.part == 'slow'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: data
-          key: data-${{ hashFiles('cli/verify*.blood') }}
+          key: data-newest
           restore-keys: data-
           enableCrossOsArchive: true
       - name: Gate
         run: tools/gate.sh "$PART"
         env:
           PART: ${{ matrix.part }}
+      # The names say what the files hold, so the list of names stands for the data.
+      - name: Name the data by what is in it
+        id: now
+        # Also after a failure: what the other archives sent need not be asked for again.
+        if: ${{ !cancelled() && matrix.part == 'slow' }}
+        run: echo "key=data-$(find data -type f -maxdepth 1 | LC_ALL=C sort | shasum -a 256 | cut -c1-64)" >> "$GITHUB_OUTPUT"
+      - name: Keep it if there is something new
+        if: ${{ !cancelled() && matrix.part == 'slow' && steps.now.outputs.key != steps.earlier.outputs.cache-matched-key }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: data
+          key: ${{ steps.now.outputs.key }}
+          enableCrossOsArchive: true
       - name: The gate must leave the checkout unchanged
         run: git diff --exit-code && test -z "$(git status --porcelain)"
 

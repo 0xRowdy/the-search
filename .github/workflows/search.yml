@@ -78,7 +78,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-  # One issue for each star, once: the search comes back to it every 16 nights.
+  # One issue for each star, once: the search comes back to it every 16 nights. It cannot happen yet: one check of
+  # the sky channel can never run on public alerts, so nothing gets past `Unvetted` (docs/research/05-sky-channel.md).
   follow-up:
     if: always() && github.ref == 'refs/heads/main' && needs.sky.outputs.follow_up != ''
     needs: sky
@@ -107,3 +108,33 @@ jobs:
             title="Sky search: a person should look at $star"
             if ! printf '%s\n' "$known" | grep -qxF "$title"; then gh issue create --title "$title" --body "$body"; fi
           done
+
+  # One open issue at a time, so a week of failures is one thread and not seven. It closes itself.
+  # `always()`, because a job that runs out of time counts as cancelled and not as failed.
+  report:
+    if: always() && github.ref == 'refs/heads/main'
+    needs: [sky, follow-up]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SKY: ${{ needs.sky.result }}
+          FOLLOW_UP: ${{ needs.follow-up.result }}
+        run: |
+          title="Nightly sky search fails"
+          body="sky: $SKY, follow-up: $FOLLOW_UP. If sky failed, a broker did not answer, nothing was searched or the program
+          could not be built. If follow-up failed, a star that a person should look at has no issue yet. $RUN"
+          # Only this workflow's own issue: anyone can open one with the same title.
+          open=$(gh issue list --state open --author "github-actions[bot]" --limit 100 --json number,title \
+            --jq "map(select(.title == \"$title\"))[0].number // empty")
+          # `follow-up` is skipped when there is nothing to look at.
+          if [ "$SKY" = success ] && [ "$FOLLOW_UP" != failure ] && [ "$FOLLOW_UP" != cancelled ]; then
+            if [ -n "$open" ]; then gh issue close "$open" --comment "It works again. $RUN"; fi
+          elif [ -n "$open" ]; then gh issue comment "$open" --body "$body"
+          else gh issue create --title "$title" --body "$body"; fi
