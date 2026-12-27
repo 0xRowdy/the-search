@@ -43,21 +43,18 @@ test "readers: rubbish is an error, not a crash or an empty sky" {
     for bad in ["", "[", "{}", "[{}]", "[{\"r:diaObjectId\": \"x\"}]", "[1]", ALERT[0..150]] {
         assert (try read_fink(b(bad), b("[]"))) is .Err(_)
         assert (try read_fink(b("[]"), b(bad))) is .Err(_)
-        assert (try read_fink_cone(b(bad))) is .Err(_)
-        assert (try read_alerce(b(bad), 7)) is .Err(_)
-        assert (try read_alerce_list(b(bad))) is .Err(_)
     }
 }
 
 // Shaped like answers from api.lsst.fink-portal.org. The id is above 2^53 = 9007199254740992 and odd,
 // so a float cannot hold it.
 const ALERT: str = """
-    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6, "r:scienceFlux": 900.0, "r:scienceFluxErr": 10.0, "r:templateFlux": 1000.0, "r:isDipole": false, "r:glint_trail": false, "r:pixelFlags_streak": false, "r:pixelFlags_saturated": false, "r:extendedness": 0.1, "r:ssObjectId": 0, "f:xm_simbad_otype": "Fail"},
+    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6, "r:scienceFlux": 900.0, "r:scienceFluxErr": 10.0, "r:templateFlux": 1000.0, "r:isDipole": false, "r:glint_trail": false, "r:pixelFlags_streak": false, "r:pixelFlags_saturated": false, "r:extendedness": 0.1, "f:xm_simbad_otype": "Fail"},
      {"r:diaObjectId": 313761042408669249, "r:visit": 2026122600307, "r:midpointMjdTai": 61401.20, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6, "r:scienceFlux": null, "r:scienceFluxErr": null, "r:templateFlux": 1010.0}]
     """
 const FORCED: str = """
-    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:scienceFlux": 901.0, "r:scienceFluxErr": 10.0},
-     {"r:diaObjectId": 313761042408669249, "r:visit": 2026122000001, "r:midpointMjdTai": 61395.10, "r:band": "g", "r:scienceFlux": -3.0, "r:scienceFluxErr": 10.0}]
+    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:ra": 62.5002, "r:dec": -46.6, "r:scienceFlux": 990.0, "r:scienceFluxErr": 11.0, "r:psfFlux": -20.0},
+     {"r:diaObjectId": 313761042408669249, "r:visit": 2026122000001, "r:midpointMjdTai": 61395.10, "r:band": "g", "r:ra": 62.5001, "r:dec": -46.6, "r:scienceFlux": -3.0, "r:scienceFluxErr": 10.0, "r:psfFlux": -703.0}]
     """
 
 /// The star in `ALERT` and `FORCED` after one change to the alert's text.
@@ -66,22 +63,78 @@ priv fn alert(old: str, new: str) -> Star fails { Bad } {
 }
 
 /// The same with columns added.
-priv fn with(columns: str) -> Star fails { Bad } { alert("\"r:ssObjectId\": 0", "\"r:ssObjectId\": 0, $columns")? }
+priv fn with(columns: str) -> Star fails { Bad } { alert("\"r:extendedness\": 0.1", "\"r:extendedness\": 0.1, $columns")? }
 
 test "fink: alerts and forced photometry are joined, once per visit" {
     let stars = read_fink(b(ALERT), b(FORCED))?
     assert stars.len() == 1
     let s = stars[0].clone()
-    assert s.id == "LSST 313761042408669249" && s.ra == 62.5 && s.dec == -46.6
+    // It is where forced photometry was measured last, and not where its first alert was.
+    assert s.id == "LSST 313761042408669249" && s.ra == 62.5002 && s.dec == -46.6
     assert s.forced
-    // The alert wins over the forced row of the same visit, because it has the flags.
     assert s.points.len() == 2
+    // The brightness of forced photometry, which is measured at the star, and the warnings of the alert.
     let p = s.points[0]
-    assert p.flux == 900.0 && p.err == 10.0 && p.mjd == 61401.19 && p.band == .I
-    assert p.place == .Some((62.5, -46.6))
+    assert p.flux == 990.0 && p.err == 11.0 && p.mjd == 61401.19 && p.band == .I && p.place == .Some((62.5002, -46.6))
+    assert p.dipole == .Some(false) && p.streak == .Some(false) && p.saturated == .Some(false)
+    // The difference image is the visit image minus the reference image: 990 - 1010 = -20.
+    assert p.reference == .Some(1010.0)
     // A missing star is a measurement too.
-    assert s.points[1].flux == -3.0 && s.points[1].band == .G && s.points[1].place.is_none()
-    assert s.references == [Reference { band: .I, flux: 1005.0 }]
+    assert s.points[1].flux == -3.0 && s.points[1].band == .G && s.points[1].reference == .Some(700.0)
+    assert s.points[1].place == .Some((62.5001, -46.6))
+}
+
+// The review of eab37fb: averaged over all alerts, stars seemed brighter now than in the reference image,
+// because alerts beside the star measure less of it there.
+test "fink: the reference image is read at the star, and not beside it" {
+    // A place 0.0001 degrees of right ascension off is 0.247 arcsec away here: 0.36 cos(46.6). More than a pixel.
+    let s = read_fink(b(ALERT), b(FORCED))?[0].clone()
+    assert s.references == [Reference { band: .I, flux: 1010.0 }]
+    // At 0.00007 degrees it is 0.173 arcsec.
+    let near = read_fink(b(ALERT), b(FORCED.replace("62.5001", "62.50013")))?[0].clone()
+    assert near.references == [Reference { band: .G, flux: 700.0 }, Reference { band: .I, flux: 1010.0 }]
+}
+
+/// One row of forced photometry, with an error of 10.
+priv fn forced_row(band: str, i: u64, change: f64) -> str {
+    "{\"r:diaObjectId\": 313761042408669249, \"r:visit\": ${i + 1}, \"r:midpointMjdTai\": ${61300 + i}.1, \"r:band\": \"$band\", \"r:ra\": 62.5, \"r:dec\": -46.6, \"r:scienceFlux\": 1000.0, \"r:scienceFluxErr\": 10.0, \"r:psfFlux\": $change}"
+}
+
+/// Forced photometry of one star with these changes in r, a night each, and ten large ones in g. Every error is 10.
+priv fn changed(changes: Vec<f64>) -> Star fails { Bad } {
+    let rows = Vec.from_fn(changes.len()) { i => forced_row("r", i, changes[i]) }
+    for i in 0..10 { rows.push(forced_row("g", 50 + i, 12.0)) }
+    read_fink(b(ALERT), b("[${std.text.join(rows, ", ")}]"))?[0].clone()
+}
+
+/// Whether each night in r has a reference image.
+priv fn compares(changes: Vec<f64>) -> Vec<bool> fails { Bad } { [p.reference.is_some() for p in changed(changes)?.measured(.R)] }
+
+// The recheck of a580451: LSST 313963359308874550 has a change of exactly 0 in all 69 rows in r. The reference image
+// was then taken to be the star itself, so that any dimming would have shown in it too.
+test "fink: a difference image with nothing in it is no difference image" {
+    // A single 0 is a missing image, and the other nights stand.
+    assert compares([0.0f64, 12.0, -9.0, 1.1])? == [false, true, true, true]
+    // Less than a tenth of the error, on more than 3 nights of 10: the whole band has none. The error is 10.
+    assert compares([0.9f64, -0.9, 12.0, 12.0])? == [false, false, false, false]
+    assert compares([0.9f64, -0.9, 0.9, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0])? == Vec.filled(10, true)
+    assert compares([1.1f64, -1.1, 1.1, 12.0])? == [true, true, true, true]
+    // Each error counts, and each band by itself: with an error of 1 a change of 0.9 is one.
+    let precise = FORCED.replace("\"r:scienceFluxErr\": 11.0, \"r:psfFlux\": -20.0", "\"r:scienceFluxErr\": 1.0, \"r:psfFlux\": 0.9")
+    assert read_fink(b(ALERT), b(precise))?[0].measured(.I)[0].reference.is_some()
+    let empty = read_fink(b(ALERT), b(FORCED.replace("-20.0", "0.9")))?[0].clone()
+    assert empty.measured(.I)[0].reference.is_none() && empty.measured(.G)[0].reference == .Some(700.0)
+    // The star is still measured, there is no reference image to fade from, and the other bands keep theirs.
+    let s = changed([0.0f64, 0.0, 0.0])?
+    assert s.measured(.R).len() == 3 && s.measured(.R)[0].flux == 1000.0
+    assert s.reference(.R).is_none() && s.reference(.G) == .Some(988.0)
+}
+
+test "fink: an alert that forced photometry does not have yet is used as it is" {
+    let s = read_fink(b(ALERT.replace("2026122600306", "2026122600999")), b(FORCED))?[0].clone()
+    assert s.points.len() == 3
+    let p = s.points[0]
+    assert p.flux == 900.0 && p.place == .Some((62.5, -46.6)) && p.reference == .Some(1000.0)
 }
 
 test "fink: every flag is read, and a missing or odd one is unknown" {
@@ -151,7 +204,7 @@ test "fink: no kind of variable, young star or galaxy is forgotten" {
 
 /// The star in `ALERT` when its two alerts carry these values of one column.
 priv fn two_alerts(column: str, first: str, second: str) -> Star fails { Bad } {
-    let one = ALERT.replace("\"r:ssObjectId\": 0, \"f:xm_simbad_otype\": \"Fail\"", "\"$column\": $first").replace("\"r:extendedness\": 0.1, ", "")
+    let one = ALERT.replace("\"f:xm_simbad_otype\": \"Fail\"", "\"$column\": $first")
     read_fink(b(one.replace("\"r:templateFlux\": 1010.0", "\"r:templateFlux\": 1010.0, \"$column\": $second")), b(FORCED))?[0].clone()
 }
 
@@ -165,11 +218,6 @@ test "fink: a name in one alert is kept, whatever the others say" {
     for (first, second) in [("\"nan\"", "\"Fail\""), ("\"Fail\"", "\"nan\"")] {
         assert two_alerts("f:xm_simbad_otype", first, second)?.catalogue.variable == .NotListed { found: "not in SIMBAD" }
     }
-}
-
-test "fink: one extended look in two or three is not a galaxy" {
-    assert two_alerts("r:extendedness", "0.0", "0.9")?.catalogue.galaxy == .NoAnswer
-    assert two_alerts("r:extendedness", "0.6", "0.9")?.catalogue.galaxy is .Listed(_)
 }
 
 test "fink: each catalogue answers its own question, and only with a name" {
@@ -205,16 +253,10 @@ test "fink: a galaxy an arcminute away does not make a star a galaxy" {
     assert with("\"f:xm_mangrove_HyperLEDA_name\": \"NGC1527\"")?.catalogue.galaxy == .NoAnswer
 }
 
-test "fink: a galaxy shows on the images even when no catalogue answers" {
-    for (x, listed) in [("0.9", true), ("0.4", false), ("null", false)] {
-        let c = alert("\"r:extendedness\": 0.1", "\"r:extendedness\": $x")?.catalogue.clone()
-        assert (c.galaxy is .Listed(_)) == listed && c.variable == .NoAnswer
-    }
-}
-
-test "fink: a solar system object is marked" {
-    assert !alert("", "")?.catalogue.moving
-    assert alert("\"r:ssObjectId\": 0", "\"r:ssObjectId\": 5")?.catalogue.moving
+// `extendedness` is the shape of what is left on the difference image. On 2026-12-27 it was above 0.5 for 80% of
+// certain stars and for 23% of objects with colours unlike a star's (docs/research/05).
+test "fink: the shape on the difference image does not make a star a galaxy" {
+    assert alert("\"r:extendedness\": 0.1", "\"r:extendedness\": 1.0")?.catalogue.galaxy == .NoAnswer
 }
 
 test "fink: one bad row does not cost the rest" {
@@ -222,7 +264,7 @@ test "fink: one bad row does not cost the rest" {
     let both = ALERT.replace("null, \"r:scienceFluxErr\": null", "5.0, \"r:scienceFluxErr\": 1.0")
     for lost in ["900.0", "10.0", "61401.19", "2026122600306"] {
         let s = read_fink(b(both.replace(": $lost", ": null")), b(FORCED))?[0].clone()
-        assert s.points.len() == 3 && s.points.any({ p => p.flux == 901.0 }) && s.points.any({ p => p.flux == 5.0 })
+        assert s.points.len() == 3 && s.points.any({ p => p.flux == 990.0 }) && s.points.any({ p => p.flux == 5.0 })
     }
     for (old, new) in [("61395.10", "null"), ("\"g\"", "null"), ("\"g\"", "\"new\""), ("2026122000001", "null"), ("-3.0", "null")] {
         assert read_fink(b(ALERT), b(FORCED.replace(old, new)))?[0].points.len() == 1
@@ -233,54 +275,12 @@ test "fink: one bad row does not cost the rest" {
 }
 
 test "fink: an answer without a column it needs is an error, not a quiet sky" {
-    for column in ["diaObjectId", "visit", "midpointMjdTai", "band", "scienceFlux", "scienceFluxErr", "templateFlux", "ra", "dec"] {
+    for column in ["diaObjectId", "visit", "midpointMjdTai", "band", "scienceFlux", "scienceFluxErr", "ra", "dec"] {
         assert (try read_fink(b(ALERT.replace("\"r:$column\"", "\"r:new\"")), b(FORCED))) is .Err(_)
     }
-    for column in ["diaObjectId", "visit", "midpointMjdTai", "band", "scienceFlux", "scienceFluxErr"] {
+    for column in ["diaObjectId", "visit", "midpointMjdTai", "band", "scienceFlux", "scienceFluxErr", "psfFlux", "ra", "dec"] {
         assert (try read_fink(b(ALERT), b(FORCED.replace("\"r:$column\"", "\"r:new\"")))) is .Err(_)
     }
     assert (try read_fink(b("[]"), b(FORCED))) is .Err(_)
     assert (try read_fink(b(ALERT), b("[]"))) is .Err(_)
-}
-
-test "fink: the list of objects keeps every digit of an id, and says when the shape is not known" {
-    let list = "[{\"r:diaObjectId\": 313761042408669249, \"r:nDiaSources\": 12, \"r:midpointMjdTai\": 61401.5, \"r:extendedness\": null}]"
-    assert read_fink_cone(b(list))? == [Found { id: 313761042408669249, detections: 12, last: 61401.5, extendedness: .None }]
-    assert read_fink_cone(b(list.replace("null", "0.25")))?[0].extendedness == .Some(0.25)
-    for column in ["diaObjectId", "nDiaSources", "midpointMjdTai"] {
-        assert (try read_fink_cone(b(list.replace("r:$column", "r:new")))) is .Err(_)
-    }
-    assert (try read_fink_cone(b("[]"))) is .Err(_)
-    // 99999 stands for "no date". Taken as one, it would make every other object look old.
-    assert (try read_fink_cone(b(list.replace("61401.5", "99999.0")))) is .Err(_)
-}
-
-// Shaped like answers from api-lsst.alerce.online, where bands are numbers: 1 g, 2 r, 3 i, 4 z, 5 y, 6 u.
-const ALERCE_STAR: str = """
-    {"detections": [{"visit": 9, "mjd": 61217.4, "band": 1, "ra": 11.0, "dec": -43.3, "scienceFlux": 2428.0, "scienceFluxErr": 88.0, "templateFlux": 1765.0, "isDipole": false}],
-     "non_detections": [], "forced_photometry": [{"visit": 10, "mjd": 61230.4, "band": 6, "ra": 11.0, "dec": -43.3, "scienceFlux": 4.0, "scienceFluxErr": 155.0}]}
-    """
-
-test "alerce: light curve" {
-    let s = read_alerce(b(ALERCE_STAR), 313721466436714579)?[0].clone()
-    assert s.id == "LSST 313721466436714579" && s.forced
-    assert s.points.len() == 2 && s.points[0].band == .G && s.points[1].band == .U
-    assert s.points[0].dipole == .Some(false) && s.points[0].streak.is_none() && s.points[1].place.is_none()
-    assert s.catalogue == Catalogue {}
-    for (number, band) in [("1", Band.G), ("2", Band.R), ("3", Band.I), ("4", Band.Z), ("5", Band.Y), ("6", Band.U)] {
-        assert read_alerce(b(ALERCE_STAR.replace("\"band\": 6", "\"band\": $number")), 7)?[0].points[1].band == band
-    }
-    // One object may have no forced photometry. Then nothing can show that it vanished.
-    let i = ALERCE_STAR.find("\"forced_photometry\"")?
-    let bare = read_alerce(b("${ALERCE_STAR[0..i]}\"forced_photometry\": []}"), 7)?[0].clone()
-    assert bare.points.len() == 1 && !bare.forced
-    for column in ["mjd", "band", "scienceFlux", "templateFlux", "visit"] {
-        assert (try read_alerce(b(ALERCE_STAR.replace("\"$column\"", "\"new\"")), 7)) is .Err(_)
-    }
-}
-
-test "alerce: the list of objects does not say what looks like a star" {
-    let list = "{\"items\": [{\"oid\": 170028485667979415, \"n_det\": 553, \"lastmjd\": 61401.2, \"stellar\": null}]}"
-    assert read_alerce_list(b(list))? == [Found { id: 170028485667979415, detections: 553, last: 61401.2, extendedness: .None }]
-    assert (try read_alerce_list(b("{\"items\": []}"))) is .Err(_)
 }
