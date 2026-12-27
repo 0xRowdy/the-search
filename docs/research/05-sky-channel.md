@@ -362,9 +362,9 @@ brightness, which is not measured on the difference image, so this check is stri
 - `scienceFlux` is the star itself, `psfFlux` the difference image, and the first minus the second the reference image,
   all at the same place. Where an alert is within 0.05 arcsec of the forced measurement, its `templateFlux` agrees with that
   to 0.7% for nine in ten.
-- **Where Rubin has no difference image, the change is 0 and not missing.** That holds for 58 of the 1392 bands of these
-  stars: more than half of the changes there are smaller than a tenth of the error, and most are exactly 0. In the other
-  bands 3 of 100 are that small and none is 0. We leave the reference image out for such a band. Else it would be the star
+- **Where Rubin has no difference image, the change is 0 and not missing.** That holds for 61 of the 1392 bands of these
+  stars: more than 3 in 10 of the changes there are smaller than a tenth of the error, and most are exactly 0. In the other
+  bands 3 of 100 are that small, never more than 2 in 10, and none is 0. We leave the reference image out for such a band. Else it would be the star
   itself, and would dim with it.
 - **Alerts of these objects never name an asteroid.** `ssObjectId` is empty when an alert belongs to an object, so the
   check for moving objects uses only whether the star was seen at its place before.
