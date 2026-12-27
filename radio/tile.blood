@@ -13,17 +13,19 @@ pub struct Noise {
 /// Whether a block of channels lost a spectrum. Its samples then count for nothing.
 priv fn lacks(n: Noise, row: u64, block: u64) -> bool { !n.lost.is_empty() && n.lost[row * n.mid.len() + block] }
 
-/// The same noise, if it was measured on a scan that lost some spectra: `lost` is what `clean` gives. A sum over
-/// fewer spectra has less spread, so the spread is scaled up to that of a whole scan.
-pub fn Noise.without(n: Noise, lost: Vec<bool>) -> Noise requires n.mid.len() > 0 && lost.len() % n.mid.len() == 0 {
-    let blocks = n.mid.len()
+/// How much less spread a sum over all spectra has in a block that lost some of them. 1 if none are lost.
+priv fn shrunk(lost: Vec<bool>, blocks: u64, block: u64) -> f64 {
+    if lost.is_empty() { return 1.0 }
     let rows = lost.len() / blocks
-    let sigma: Vec<f64> = []
-    for b in 0..blocks {
-        let there: u64 = 0
-        for t in 0..rows { if !lost[t * blocks + b] { there += 1 } }
-        sigma.push(if there == rows { n.sigma[b] } else { n.sigma[b] * std.f64.sqrt(rows.to_f64() / there.to_f64()) })
-    }
+    let there: u64 = 0
+    for t in 0..rows { if !lost[t * blocks + block] { there += 1 } }
+    std.f64.sqrt(there.to_f64() / rows.to_f64())
+}
+
+/// The same noise, if it was measured on a scan that lost some spectra: `lost` is what `clean` gives. The spread is
+/// scaled up to that of a whole scan.
+pub fn Noise.without(n: Noise, lost: Vec<bool>) -> Noise requires n.mid.len() > 0 && lost.len() % n.mid.len() == 0 {
+    let sigma = [n.sigma[b] / shrunk(lost, n.mid.len(), b) for b in 0..n.mid.len()]
     Noise { span: n.span, mid: n.mid.clone(), sigma, lost: lost.clone() }
 }
 
@@ -81,8 +83,9 @@ pub fn clean(mut g: Grid, first: u64, coarse: u64, span: u64) -> Vec<bool> requi
     lost
 }
 
-/// The fewest equal samples side by side that mean lost data. Noise kept as 32-bit numbers does not repeat itself.
-const ALIKE: u64 = 32
+/// The fewest equal samples side by side that mean lost data. Noise kept as 32-bit numbers does not repeat itself: 28
+/// files from Green Bank and Parkes, 13.7 billion samples, never have more than 2.
+const ALIKE: u64 = 8
 
 /// Which spectra are lost in each block of `span` channels: those with a run of equal samples that touches it. What
 /// is lost need not start where a block does. Empty if nothing is.
@@ -132,7 +135,7 @@ priv fn leave_out(mut g: Grid, from: u64, to: u64, gone: Vec<u64>) {
 pub fn Spectra.at(s: Spectra, row: u64, col: u64) -> f32 { s.power[row * s.width + col] }
 
 /// Channels `from..from + width` of every spectrum, scaled so that noise has mean 0 and the sum of
-/// one channel over all spectra has standard deviation 1. Scaling each sample by its own channel's
+/// one channel over all spectra that were not lost has standard deviation 1. Scaling each sample by its own channel's
 /// noise keeps a line that crosses into a louder stretch from looking bright. Channels outside the
 /// data, unusable ones and padding rows are zero.
 priv fn load_tile(s: Spectra, noise: Noise, from: i64, width: u64, reversed: bool) -> Grid {
@@ -164,7 +167,7 @@ priv fn flatten(mut row: [f32], noise: Noise, first: u64, rows: u64) {
             continue
         }
         let mid = (noise.mid[b] / rows.to_f64()).to_f32()
-        let scale = (1.0 / noise.sigma[b]).to_f32()
+        let scale = (1.0 / (noise.sigma[b] * shrunk(noise.lost, noise.mid.len(), b))).to_f32()
         while i + 8 <= end {
             let x = std.simd.f32x8.sub(std.simd.f32x8.load_slice(row, i), std.simd.f32x8.splat(mid))
             std.simd.f32x8.store_slice(std.simd.f32x8.mul(x, std.simd.f32x8.splat(scale)), mut row, i)

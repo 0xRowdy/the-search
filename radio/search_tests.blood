@@ -221,3 +221,23 @@ test "a line that crosses a brighter one gets no strength from it" {
         assert clear == [bright] && robbed.len() == 1 && robbed[0].snr < 5.0
     }
 }
+
+test "a scan that lost spectra is searched as deeply as the spectra it kept allow" {
+    provide { std.tasks.PoolTasks } {
+        // Power 1000 with a spread of 30, so 16,000 and 120 for the sum. Three of 16 spectra are lost, and `clean` gave
+        // them the level of the others. No noise is added here, so S/N comes out as calculated.
+        let power: Vec<f32> = Vec.filled(16 * 4096, 1000.0)
+        // One channel in each spectrum, S/N 40 in a whole scan: 40 * 120 / 16 in each.
+        for t in 3..16 { power[t * 4096 + 2000 + t] += 300.0f32 }
+        let s = Spectra { rows: 16, width: 4096, power }
+        let kept = std.f64.sqrt(13.0 / 16.0)
+        // What `local_noise` finds in the sum of 13 spectra.
+        let noise = Noise { span: 4096, mid: [16_000.0], sigma: [120.0 * kept], lost: [] }.without([t < 3 for t in 0..16])
+        let hits = search(s, noise, Limits { max_steps: 40, min_snr: 10.0, method: .Full })
+        assert hits.len() == 1 && hits[0].chan == 2000 && hits[0].steps == 15
+        // 13 of 16 samples, against the spread of 13 spectra. The careful sum of the same line says the same.
+        let want = 40.0 * 13.0 / 16.0 / kept
+        assert (hits[0].snr - want).abs() < 0.01
+        assert (along(Hit { wide: 1, ..hits[0] }, [], s, noise).snr - want).abs() < 0.01
+    }
+}
