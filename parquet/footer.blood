@@ -47,14 +47,6 @@ pub struct Group {
     values: u64
     at: u64
     len: u64
-    range: Range
-}
-
-/// The least and greatest value of a chunk, if the file says so in a form that can be trusted.
-@derive(Copy) priv enum Range {
-    Unknown
-    Ints { low: i64, high: i64 }
-    Floats { low: f64, high: f64 }
 }
 
 /// What the end of a file says about the rest of it.
@@ -93,7 +85,6 @@ pub fn File.open(end: [u8], size: u64) -> File fails { Bad } {
     let raw: Vec<RawGroup> = []
     let notes: Vec<(str, str)> = []
     let rows: Option<u64> = .None
-    let ordered: Vec<bool> = []
     let last: i64 = 0
     loop {
         let f = field(mut t, mut last)?
@@ -112,10 +103,6 @@ pub fn File.open(end: [u8], size: u64) -> File fails { Bad } {
                 let (item, n) = list(mut t, f)?
                 for _ in 0..n { notes.push(note(mut t, item)?) }
             }
-            7 => {
-                let (item, n) = list(mut t, f)?
-                for _ in 0..n { ordered.push(is_type_ordered(mut t, item)?) }
-            }
             8 => fail Bad.Unsupported("an encrypted file")
             _ => skip(mut t, f, 0)?
         }
@@ -127,7 +114,7 @@ pub fn File.open(end: [u8], size: u64) -> File fails { Bad } {
     for g in raw {
         if g.rows > rows - seen { fail Bad.Corrupt("groups hold more than the file's $rows rows") }
         seen += g.rows
-        groups.push(group(g, leaves, ordered, size - len)?)
+        groups.push(group(g, leaves, size - len)?)
     }
     if seen != rows { fail Bad.Corrupt("groups hold $seen of the file's $rows rows") }
     File { rows, leaves: move leaves, groups: move groups, notes: move notes }
@@ -157,23 +144,6 @@ pub fn File.note(f: File, key: str) -> Option<str> {
 pub fn File.span(f: File, group: u64, leaf: u64) -> (u64, u64) {
     let c = f.groups[group].chunks[leaf]
     (c.at, c.len)
-}
-
-/// Whether a group may hold a value from `low` to `high`. False only if the file's own statistics
-/// rule it out, so a group can be passed over without reading it.
-pub fn File.may_hold_int(f: File, group: u64, leaf: u64, low: i64, high: i64) -> bool {
-    match f.groups[group].chunks[leaf].range {
-        Range.Ints { low: a, high: b } => b >= low && a <= high
-        _ => true
-    }
-}
-
-/// `may_hold_int` for `F32` and `F64` columns. Says nothing about NaNs.
-pub fn File.may_hold_float(f: File, group: u64, leaf: u64, low: f64, high: f64) -> bool {
-    match f.groups[group].chunks[leaf].range {
-        Range.Floats { low: a, high: b } => b >= low && a <= high
-        _ => true
-    }
 }
 
 /// A node of the schema's tree, as stored.
@@ -311,8 +281,6 @@ priv struct RawChunk {
     len: Option<u64> = .None
     data_at: Option<u64> = .None
     dictionary_at: u64 = 0
-    low: Vec<u8> = []
-    high: Vec<u8> = []
 }
 
 priv fn raw_group(mut t: Thrift, item: Field) -> RawGroup fails { Bad } {
@@ -367,37 +335,8 @@ priv fn column_meta(mut t: Thrift, item: Field) -> RawChunk fails { Bad } {
             7 => { c.len = .Some(count(mut t, f)?) }
             9 => { c.data_at = .Some(count(mut t, f)?) }
             11 => { c.dictionary_at = count(mut t, f)? }
-            12 => statistics(mut t, f, mut c)?
             _ => skip(mut t, f, 0)?
         }
-    }
-}
-
-/// Fields 1 and 2 are an older pair of bounds whose order was never settled, so they are not used.
-priv fn statistics(mut t: Thrift, item: Field, mut c: RawChunk) fails { Bad } {
-    expect(item, STRUCT)?
-    let last: i64 = 0
-    loop {
-        let f = field(mut t, mut last)?
-        if f.kind == STOP { return () }
-        match f.id {
-            5 => { c.high = binary(mut t, f)?.to_vec() }
-            6 => { c.low = binary(mut t, f)?.to_vec() }
-            _ => skip(mut t, f, 0)?
-        }
-    }
-}
-
-/// Whether a column's statistics use the usual order of its type.
-priv fn is_type_ordered(mut t: Thrift, item: Field) -> bool fails { Bad } {
-    expect(item, STRUCT)?
-    let usual = false
-    let last: i64 = 0
-    loop {
-        let f = field(mut t, mut last)?
-        if f.kind == STOP { return usual }
-        if f.id == 1 { usual = true }
-        skip(mut t, f, 0)?
     }
 }
 
@@ -422,7 +361,7 @@ priv fn text(d: [u8]) -> str fails { Bad } {
 }
 
 /// Checks a group against the schema. Column chunks must lie in the first `room` bytes of the file.
-priv fn group(g: RawGroup, leaves: Vec<Leaf>, ordered: Vec<bool>, room: u64) -> Group fails { Bad } {
+priv fn group(g: RawGroup, leaves: Vec<Leaf>, room: u64) -> Group fails { Bad } {
     if g.chunks.len() != leaves.len() {
         fail Bad.Corrupt("a group with ${g.chunks.len()} of ${leaves.len()} columns")
     }
@@ -440,27 +379,7 @@ priv fn group(g: RawGroup, leaves: Vec<Leaf>, ordered: Vec<bool>, room: u64) -> 
         if at < 4 || at > room || len > room - at { fail Bad.Corrupt("column ${leaf.path} lies outside the file") }
         if c.physical != leaf.physical { fail Bad.Corrupt("column ${leaf.path} changes type") }
         if leaf.lists == 0 && values != g.rows { fail Bad.Corrupt("column ${leaf.path} has $values values in ${g.rows} rows") }
-        let range = if i < ordered.len() && ordered[i] { range(leaf.kind, c.low, c.high) } else { Range.Unknown }
-        chunks.push(Chunk { codec: c.codec, values, at, len, range })
+        chunks.push(Chunk { codec: c.codec, values, at, len })
     }
     Group { rows: g.rows, chunks: move chunks }
-}
-
-priv fn range(kind: Kind, low: [u8], high: [u8]) -> Range {
-    let size: u64 = match kind { .I32 | .F32 => 4, .I64 | .F64 => 8, _ => 0 }
-    if size == 0 || low.len() != size || high.len() != size { return .Unknown }
-    match kind {
-        .I32 => Range.Ints { low: std.bytes.load_i32_le(low, 0).to_i64(), high: std.bytes.load_i32_le(high, 0).to_i64() }
-        .I64 => Range.Ints { low: std.bytes.load_i64_le(low, 0), high: std.bytes.load_i64_le(high, 0) }
-        .F32 => floats(
-            std.f32.from_bits(std.bytes.load_u32_le(low, 0)).to_f64(),
-            std.f32.from_bits(std.bytes.load_u32_le(high, 0)).to_f64(),
-        )
-        _ => floats(std.f64.from_bits(std.bytes.load_u64_le(low, 0)), std.f64.from_bits(std.bytes.load_u64_le(high, 0)))
-    }
-}
-
-/// A bound that is NaN says nothing.
-priv fn floats(low: f64, high: f64) -> Range {
-    if low.is_nan() || high.is_nan() { Range.Unknown } else { Range.Floats { low, high } }
 }

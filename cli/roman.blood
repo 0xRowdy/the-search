@@ -87,7 +87,7 @@ const ROMAN_USAGE: str = """
     usage: the-search roman PROGRAMME [--detector N] [--filter NAME] [--exposures N] [--json]
 
       Joins the catalogues of one Roman detector (1 to 18, default 1) into light curves. Reads N
-      exposures (default 100), spread evenly over those STScI recommends: 1 to 4 MB each, kept in data/.
+      exposures (default 100), spread evenly over those STScI recommends: 1 to 6 MB each, kept in data/.
     """
 
 /// What `the-search roman` found out, as printed by --json.
@@ -159,9 +159,9 @@ struct RomanCurve {
     psf_flagged: f64
     warning_flagged: f64
     points: Vec<RomanPoint>
-    /// Exposures without a measurement of it. It was not listed, for example because it was too faint or beyond
-    /// the edge, or its row was left out, or it was measured too far from here and counts as another source.
+    /// Exposures without a measurement of it, and for each of them why, in the words of `roman_why`.
     missing_mjd_utc: Vec<f64>
+    missing_why: Vec<str>
 }
 
 @derive(Copy, std.Json)
@@ -177,7 +177,7 @@ struct RomanPoint {
 }
 
 /// Printed with every result, as text and as JSON.
-const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. A star that gives no light in an exposure is not listed there, or its row has no usable measurement, so it shows here at most as a missing point. Some changes come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole. In programme 1018 (filter F146, two runs 12 days apart) that leaves false steps of up to about 1%. It can be more: in programme 1043, over about a month, one well measured star in ten differs by more than 2% through F146, 3% through F087 and 4% to 7% through F062."
+const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. A star that gives no light in an exposure is not listed there, or its row has no usable measurement, so it shows here at most as a missing point. For each missing point of the stars shown, the report says what the exposure has at that place: the star, seen and not measured; a measurement less than 0.2 arcseconds off, which is nearly always the star itself; or nothing (not listed). An exposure that did not cover the place says nothing about the star. Not listed does not mean gone. A faint star was probably too faint in that exposure. Of the stars brighter than AB 21 that are not listed in an exposure of programme 1018, 9 in 10 lie within the bounds of a listed neighbour, whose row probably took their light. A star can also lie on bad pixels, or have moved by more than 0.2 arcseconds. Some changes come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole. In programme 1018 (filter F146, two runs 12 days apart) that leaves false steps of up to about 1%. It can be more: in programme 1043, over about a month, one well measured star in ten differs by more than 2% through F146, 3% through F087 and 4% to 7% through F062."
 
 /// The text STScI asks for (roman-docs.stsci.edu, "Roman Acknowledgements and Citation Guidelines").
 priv fn roman_citation(programme: u64) -> str {
@@ -277,9 +277,9 @@ priv fn roman_command(args: Vec<str>, json: bool) -> u8
         return 1
     }
     let n = picked.len()
-    // The columns that are read are about a twelfth of a catalogue.
+    // The columns that are read are about an eighth of a catalogue.
     let bytes = n * ROMAN_END
-    for x in picked { bytes += x.size / 12 }
+    for x in picked { bytes += x.size / 8 }
     std.sys.Stdio.eprintln("reading $n of $listed exposures, about ${bytes / 1_000_000} MB the first time")
     let run = roman_join(picked, std.text.ascii_upper_str(ask.filter))?
     if run.field.frames.is_empty() { fail RomanFailure { what: "none of the $n catalogues can be used. The first: ${run.skipped[0]}" } }
@@ -330,7 +330,7 @@ priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64,
     let crowded: u64 = 0
     let (first, last) = (std.f64.INFINITY, -std.f64.INFINITY)
     for x in f.frames {
-        crowded += x.crowded
+        crowded += x.crowded.len()
         first = std.num.min(first, x.at)
         last = std.num.max(last, x.at)
     }
@@ -349,7 +349,7 @@ priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64,
     for x in f.frames { if x.at < ROMAN_FOCUSED { unfocused += 1 } }
     let exposures = [RomanExposure {
         mjd_utc: x.at, measured: x.seen
-        no_fitted_position: x.left_out.nowhere, fitted_flux_not_above_zero: x.left_out.dark, no_usable_error: x.left_out.unsure
+        no_fitted_position: roman_left_out(x, .NoPosition), fitted_flux_not_above_zero: roman_left_out(x, .NoLight), no_usable_error: roman_left_out(x, .NoError)
     } for x in f.frames]
     let unlevelled: u64 = 0
     for x in levels { if x is .None { unlevelled += 1 } }
@@ -369,12 +369,29 @@ priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64,
     }
 }
 
+priv fn roman_left_out(x: roman.Frame, why: roman.Missing) -> u64 {
+    let n: u64 = 0
+    for r in x.left_out { if r.why == why { n += 1 } }
+    n
+}
+
+priv fn roman_why(why: roman.Missing) -> str {
+    match why {
+        .NoPosition => "seen, not measured: no fitted position"
+        .NoLight => "seen, not measured: a fitted flux of zero or below"
+        .NoError => "seen, not measured: no usable flux or error"
+        .Other => "measured off its place: less than 0.2 arcseconds away, probably the star itself"
+        .NotCovered => "not covered: outside the exposure or at its edge"
+        .NotKnown => "not known: this exposure cannot be compared with the others"
+        .NotListed => "not listed"
+    }
+}
+
 priv fn roman_curve(f: roman.Field, levels: Vec<Option<f64>>, s: roman.Steadiness) -> RomanCurve {
     let c = f.curves[s.curve]
+    let missing = f.missing(s.curve, levels)
     let flagged: Vec<u64> = [0, 0, 0]
-    let there = Vec.filled(f.frames.len(), false)
     for p in c.points {
-        there[p.frame.to_u64()] = true
         let flags = [p.image_flags, p.psf_flags, p.warning_flags]
         for k in 0..3 { if flags[k] != 0 { flagged[k] += 1 } }
     }
@@ -390,7 +407,8 @@ priv fn roman_curve(f: roman.Field, levels: Vec<Option<f64>>, s: roman.Steadines
                 image_flags: p.image_flags.to_i64(), psf_flags: p.psf_flags.to_i64(), warning_flags: p.warning_flags.to_i64()
             }
         }
-        missing_mjd_utc: [f.frames[i].at for i in 0..there.len() if !there[i]]
+        missing_mjd_utc: [f.frames[i].at for (i, _) in missing]
+        missing_why: [roman_why(why) for (_, why) in missing]
     }
 }
 
@@ -425,10 +443,18 @@ priv fn roman_text(s: RomanSummary) -> str {
                 out.push(align_right("${num(100.0 * share, 0)}%", width))
             }
             out.push("\n")
+            if !c.missing_why.is_empty() { out.push("            no point in ${c.missing_why.len()}: ${roman_tally(c.missing_why)}\n") }
         }
     }
     out.push("\nThe last three columns give the share of points with that remark by STScI's pipeline.\n\n${s.note}\n\n${s.citation}\n")
     out
+}
+
+/// How often each reason is given, in the order in which they first appear.
+priv fn roman_tally(whys: Vec<str>) -> str {
+    let count: Map<str, u64> = Map.new()
+    for w in whys { count.insert(w.clone(), (count.lookup(w) ?? 0) + 1) }
+    std.text.join(["$n $w" for (w, n) in count.entries()], "; ")
 }
 
 /// Fills up with spaces on the left.

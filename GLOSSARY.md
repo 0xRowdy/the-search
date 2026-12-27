@@ -39,6 +39,9 @@ have been written down.
 **Copy**: a tone at another frequency that moves as a track does. One that is also there in the OFF scans
 explains the track as interference. The papers on blc1 call it a lookalike.
 
+**Other drift**: a control for copies. The track is made to move less or more than the tone does. If the band follows such a
+track as well, a copy says nothing.
+
 **Burst**: what a transmitter sends in one go, a few thousandths of a second long and many channels wide. A straight line
 through several of them can look like a **track**.
 
@@ -59,6 +62,10 @@ _Avoid_: smoke test, demo.
 
 **Light curve**: the brightness of one star or other point of light over time, one point for each exposure
 that saw it.
+
+**Missing point**: an exposure in which a light curve has no measurement. The star was _seen, not measured_ (its row has
+no usable fit), or something was _measured off its place_, which is nearly always the star itself, or it was _not
+covered_, or it was _not listed_, or the exposure cannot tell (_not known_). None of these says that the star is gone. _Avoid_: vanished.
 
 **Habitable zone**: the range of starlight in which a rocky planet with the right air could have liquid water
 on its surface. The _narrow_ limits come from climate models, the _wide_ ones from what Venus and Mars were once
