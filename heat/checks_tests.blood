@@ -1,0 +1,191 @@
+namespace heat
+
+// A piece of AllWISE Atlas image 3539p000_ac51 in W3, 60 arcseconds around candidate G of Hephaistos II,
+// from irsa.ipac.caltech.edu on 2026-12-27. NASA data, free to reuse.
+const G_W3: str = "heat/testdata/g_w3.fits"
+
+priv fn picture() -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read(G_W3) ?? [] }
+
+test "the centre of the heat is where astropy puts it" {
+    provide { std.sys.Host } {
+        let im = read_image(picture())?
+        // The same windowed centroid in numpy with astropy's WCS: 6.20594 east, -0.76984 north. A Gaussian
+        // fitted by astropy gives 5.12 and -0.60, so the method matters by an arcsecond when light is faint.
+        let (east, north) = im.offset(353.88520, -0.07360, 6.5).get()?
+        assert near(east, 6.20594, 1.0e-3) && near(north, -0.76984, 1.0e-3)
+        // Off the picture there is nothing to measure.
+        assert im.offset(353.90, -0.07360, 6.5) is .None
+    }
+}
+
+priv fn image_error(file: [u8]) -> str {
+    match try read_image(file) { .Ok(_) => "read", .Err(e) => reason(e.clone()) }
+}
+
+test "a damaged or different picture is refused" {
+    provide { std.sys.Host } {
+        let file = picture()
+        assert image_error(file.view_of()[0..5000]) == "the header has no end"
+        assert image_error(file.view_of()[0..13_000]) == "the file ends too early"
+        let text = std.text.from_utf8_lossy(file.view_of()[0..5760])
+        for (was, is, why) in [
+            ("BITPIX  =                  -32", "BITPIX  =                   16", "BITPIX is not -32"),
+            ("'RA---SIN'", "'RA---TAN'", "CTYPE1 is not 'RA---SIN'"),
+            ("CROTA2  =             0.000000", "CROTA2  =             1.000000", "turned"),
+            ("CRVAL1  =", "CRVALX  =", "no usable CRVAL1"),
+        ] {
+            assert text.contains(was)
+            assert image_error(std.bytes.of_str("${text.replace(was, is)}${" ".repeat(9000)}")) == why
+        }
+    }
+}
+
+// By hand: 3600 mas a year for 6 years is 21.6 arcseconds or 0.006 degrees; at declination 60 a degree of
+// right ascension is half as wide.
+test "a star is moved back to when WISE looked" {
+    let s = star_of([5.0f64; 10], .None)
+    s.ra = 100.0
+    s.dec = 60.0
+    s.pm_ra = 3600.0
+    s.pm_dec = -3600.0
+    let (ra, dec) = place_in(s, 2010.0)
+    assert near(ra, 99.988, 1.0e-9) && near(dec, 60.006, 1.0e-9)
+}
+
+// Hephaistos IV (arXiv:2607.09460), section 5.1: 1.2e-5 within 3.25 arcseconds and 1.1e-6 within 1.
+test "chance galaxies are as common as published" {
+    assert near(chance_galaxies(3.25, 1.0), 1.2e-5, 0.05e-5)
+    assert near(chance_galaxies(1.0, 1.0), 1.1e-6, 0.05e-6)
+}
+
+const VIZIER: str = "#INFO\tCatalogsExamined=6\t\n#Name: VIII/65\n#Name: VIII/65/nvss\n#Column\t_r\t(F5.2)\n_r\tNVSS\narcsec\t \n-----\t--------------\n 4.44\t233532-000425\n\n#Name: J/ApJS/255/30/comp\n_r\tCompName\narcsec\t \n------\t----\n 5.690\tVLASS1QLCIR J233532.86-000424.9\n 9.1\tother\n\n"
+
+test "VizieR's answer is read, and half an answer is refused" {
+    let got = read_near(VIZIER)?
+    assert got.len() == 3
+    assert got[0] == Near { catalogue: "VIII/65/nvss", arcsec: 4.44 }
+    assert got[2] == Near { catalogue: "J/ApJS/255/30/comp", arcsec: 9.1 }
+    for half in [VIZIER.replace("=6", "=5"), "<html>busy</html>"] {
+        let r = try read_near(half)
+        assert r is .Err(_)
+    }
+}
+
+test "the 100 micron value is read and not the reddening" {
+    let xml = "<result><desc> E(B-V) Reddening </desc><refPixelValue> 0.0284 (mag) </refPixelValue></result><result><desc> 100 Micron Emission </desc><refPixelValue>\n  1.4510 (MJy/sr)\n</refPixelValue></result>"
+    assert read_haze(xml)? == 1.451
+    let none = try read_haze("<results status=\"error\"/>")
+    assert none is .Err(_)
+}
+
+priv fn outcome_of(name: str, s: Star, around: Surroundings) -> str {
+    let c = Excess { star: s.clone(), fit: Fit { rmse: 0.1, template: 0, kelvin: 200.0, cover: 0.1, models: 1, mean_kelvin: 200.0, sd_kelvin: 10.0, mean_cover: 0.1, sd_cover: 0.01 } }
+    for k in checks(c, around, usual_flicker(Vec.filled(20, star_of([5.0f64; 10], .None))), 5.0e6) {
+        if k.name == name {
+            return match k.outcome { .Survived => "survived", .Explained => "explained", .NotRun(_) => "not run" }
+        }
+    }
+    "no such check"
+}
+
+// Hephaistos II, Eqs. A1 and A2, by hand: a red giant at absolute G 0 and colour 1.2 (7 * 1.2 - 3 = 5.4), a
+// white dwarf at 12 and 0.5 (3 * 0.5 + 5 = 6.5), and a red dwarf at 10.2 and 2.3 (11.9) that is 90% hidden.
+test "giants and white dwarfs are told from ordinary stars, hidden or not" {
+    let fit = Fit { rmse: 0.1, template: 0, kelvin: 200.0, cover: 0.1, models: 1, mean_kelvin: 200.0, sd_kelvin: 10.0, mean_cover: 0.1, sd_cover: 0.01 }
+    let giant = star_of([0.0, 0.5, -0.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], .None)
+    let white = star_of([12.0, 12.2, 11.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], .None)
+    let hidden = two_templates()[1].clone()
+    for b in 0..10 { hidden.mag[b] += 2.5 }
+    assert evolved(Excess { star: giant, fit: fit.clone() }) && evolved(Excess { star: white, fit: fit.clone() })
+    assert evolved(Excess { star: hidden.clone(), fit: fit.clone() })
+    fit.cover = 0.9
+    assert !evolved(Excess { star: hidden, fit })
+}
+
+priv fn nothing_known() -> Surroundings { Surroundings { w3: .None, w4: .None, near: .None, haze: .None } }
+
+test "silence from an archive is never survival" {
+    let s = star_of([5.0f64; 10], .None)
+    for name in ["background galaxy", "heat beside the star", "radio source", "nebula", "published follow-up", "dust disk", "young star"] {
+        assert outcome_of(name, s, nothing_known()) == "not run"
+    }
+}
+
+test "each check tells an ordinary explanation from none" {
+    let s = star_of([5.0f64; 10], .None)
+    let clear = nothing_known()
+    clear.near = .Some([])
+    clear.haze = .Some(4.0)
+    assert outcome_of("radio source", s, clear) == "survived"
+    assert outcome_of("nebula", s, clear) == "survived"
+    assert outcome_of("dust disk", s, clear) == "not run"
+    clear.haze = .Some(4.1)
+    assert outcome_of("nebula", s, clear) == "explained"
+    // No survey looks this far south.
+    s.dec = -85.0
+    assert outcome_of("radio source", s, clear) == "not run"
+    for (catalogue, name) in [("J/other/PASA/38.58/galreg", "radio source"), ("J/ApJS/225/15/table3", "dust disk")] {
+        clear.near = .Some([Near { catalogue: catalogue.clone(), arcsec: 1.0 }])
+        assert outcome_of(name, s, clear) == "explained"
+    }
+    s.halpha = .Some((0.2, 0.3))
+    assert outcome_of("young star", s, clear) == "survived"
+    s.halpha = .Some((0.2, 0.5))
+    assert outcome_of("young star", s, clear) == "not run"
+    // Absolute 5 at 100 pc is apparent 10. At 10 pc it is 5, too bright for WISE in W1.
+    assert outcome_of("too bright for WISE", s, clear) == "survived"
+    s.pc = 10.0
+    assert outcome_of("too bright for WISE", s, clear) == "not run"
+    s.id = 2644370304260053376
+    assert outcome_of("published follow-up", s, clear) == "explained"
+}
+
+test "candidate G's heat is beside the star, and moving the star to it clears the check" {
+    provide { std.sys.Host } {
+        let s = star_of([5.0f64; 10], .None)
+        s.ra = 353.88516
+        s.dec = -0.073612
+        s.snr3 = 5.0
+        s.epoch3 = 2016.0
+        let around = nothing_known()
+        around.w3 = .Some(read_image(picture())?)
+        around.w4 = .Some(read_image(picture())?)
+        s.snr4 = 5.0
+        assert outcome_of("heat beside the star", s, around) == "explained"
+        s.ra += 6.2 / 3600.0
+        s.dec -= 0.8 / 3600.0
+        assert outcome_of("heat beside the star", s, around) == "survived"
+        around.w4 = .None
+        assert outcome_of("heat beside the star", s, around) == "not run"
+    }
+}
+
+test "the best a candidate can reach is unvetted, because WISE cannot rule out a galaxy" {
+    provide { std.sys.Host } {
+        let s = swarmed()
+        s.halpha = .Some((0.2, 0.1))
+        s.ra = 353.88516 + 6.2 / 3600.0
+        s.dec = -0.073612 - 0.8 / 3600.0
+        s.epoch3 = 2016.0
+        let around = Surroundings { w3: .Some(read_image(picture())?), w4: .Some(read_image(picture())?), near: .Some([]), haze: .Some(1.0) }
+        let c = Excess { star: s.clone(), fit: Fit { rmse: 0.1, template: 0, kelvin: 275.0, cover: 0.15, models: 9, mean_kelvin: 268.0, sd_kelvin: 37.0, mean_cover: 0.17, sd_cover: 0.02 } }
+        let source = evidence.Source { url: "https://example.org/a", sha256: "ab".repeat(32), bytes: 1 }
+        let usual = usual_flicker(Vec.filled(20, s.clone()))
+        let d = report_on(c, .None, two_templates(), around, usual, 5.0e6, [source.clone()])
+        assert d.status() == .Unvetted
+        assert d.id == "heat-1" && d.ln_p_local is .None && d.trials == 5.0e6
+        // The template is 3.26 in W3 and the star -1.55, moved by 0.25 on average from G to Ks.
+        assert d.summary.starts_with("5.1 mag too bright at 12 micrometres and 6.9 at 22, S/N 20.0 and 10.0. Fits something at 268 +- 37 K that takes up 17.0 +- 2.0% of the light")
+        around.haze = .Some(9.0)
+        assert report_on(c, .None, two_templates(), around, usual, 5.0e6, [source.clone()]).status() == .Rejected
+    }
+}
+
+test "the tile that holds a star is the one it is closest to, across 0 degrees too" {
+    let tiles = read_tiles("coadd_id,crval1,crval2\n0000m016_ac51,0.0,-1.514444\n0015p000_ac51,1.530364,0.0\n3539p000_ac51,353.950917,0.0\n3585p000_ac51,358.469636,0.0\n")?
+    // Excess G; its picture above came from this tile.
+    assert nearest_tile(tiles, 353.88516, -0.07361) == "3539p000_ac51"
+    assert nearest_tile(tiles, 359.9, -1.4) == "0000m016_ac51"
+    let bad = try read_tiles("coadd_id,crval1,crval2\n<error>\n")
+    assert bad is .Err(_)
+}

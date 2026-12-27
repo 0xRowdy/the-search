@@ -1,0 +1,196 @@
+namespace heat
+
+/// Lowest signal-to-noise in W3 and in W4 (Hephaistos II, section 4.1).
+pub const MIN_SNR: f64 = 3.5
+/// Highest RUWE, Gaia's measure of how badly one still star explains the positions (section 3.5.3).
+pub const MAX_RUWE: f64 = 1.4
+/// Highest scatter in G compared with other stars as bright (section 3.5.2).
+pub const MAX_VARIABILITY: f64 = 2.0
+/// Lowest probability from Gaia that the source is a single star (section 3.5.5).
+pub const MIN_STAR_PROB: f64 = 0.9
+
+/// Why a star was dropped, in the order the reasons are tried. All are cuts of Hephaistos II.
+@derive(Copy, Eq, Show)
+pub enum Cut {
+    /// WISE has no W3 or no W4 detection, or marks an image fault.
+    NoHeat
+    /// No model comes close enough.
+    Misfit
+    Extended
+    Variable
+    BadAstrometry
+    NotAStar
+    /// Too little signal in W3 or W4.
+    Faint
+    /// H-alpha in emission: a young star, still taking in gas.
+    Young
+}
+
+/// The reason in words that go after "dropped".
+pub fn Cut.words(c: Cut) -> str {
+    match c {
+        .NoHeat => "without a clean W3 and W4 detection"
+        .Misfit => "that no swarm model fits"
+        .Extended => "as extended"
+        .Variable => "as variable"
+        .BadAstrometry => "for doubtful positions"
+        .NotAStar => "as maybe not a single star"
+        .Faint => "for S/N below $MIN_SNR in W3 or W4"
+        .Young => "for H-alpha in emission"
+    }
+}
+
+/// A star with more infrared light than it should have, in the way some swarm model says.
+pub struct Excess {
+    pub star: Star
+    /// Against the grid the search used.
+    pub fit: Fit
+}
+
+/// Middle value of `flicker` for each half magnitude of apparent G: what is normal for a star that bright.
+pub struct Usual {
+    middle: Vec<f64>
+}
+
+const FLICKER_BINS: u64 = 44
+
+priv fn flicker_bin(s: Star) -> u64 {
+    let g = s.mag[0] + 5.0 * std.f64.log10(s.pc) - 5.0
+    std.f64.clamp(g * 2.0, 0.0, (FLICKER_BINS - 1).to_f64()).to_u64()
+}
+
+pub fn usual_flicker(stars: [Star]) -> Usual {
+    let bins: Vec<Vec<f64>> = Vec.from_fn(FLICKER_BINS) { _ => [] }
+    for s in stars { bins[flicker_bin(s)].push(s.flicker) }
+    let middle: Vec<f64> = []
+    for i in 0..FLICKER_BINS {
+        std.slice.sort(mut bins[i])
+        let n = bins[i].len()
+        // Too few stars say nothing about what is usual.
+        middle.push(if n < 10 { std.f64.NAN } else { bins[i][n / 2] })
+    }
+    Usual { middle: move middle }
+}
+
+/// How much a star flickers compared with others as bright: "G_var" in Hephaistos II, section 3.5.2, after
+/// Vioque et al. 2020. `None` if there are too few others.
+pub fn Usual.variability(u: Usual, s: Star) -> Option<f64> {
+    let usual = u.middle[flicker_bin(s)]
+    if usual.is_nan() { .None } else { .Some(s.flicker / usual) }
+}
+
+/// Whether H-alpha is in emission at three standard deviations (Hephaistos II, section 3.5.1).
+priv fn emits(s: Star) -> bool {
+    match s.halpha { .Some((width, error)) => width + 3.0 * error < 0.0, .None => false }
+}
+
+/// The first reason to drop a star, or how it fits.
+pub fn judge(s: Star, models: Models, usual: Usual) -> std.Result<Fit, Cut> {
+    if !s.clean || s.snr3 <= 0.0 || s.snr4 <= 0.0 { return .Err(.NoHeat) }
+    let .Some(fit) = models.fit(s.mag) else { return .Err(.Misfit) }
+    if s.ext_flag != 0 { return .Err(.Extended) }
+    if usual.variability(s) is .Some(v) && v > MAX_VARIABILITY { return .Err(.Variable) }
+    if s.ruwe > MAX_RUWE { return .Err(.BadAstrometry) }
+    if s.star_prob <= MIN_STAR_PROB { return .Err(.NotAStar) }
+    if s.snr3 < MIN_SNR || s.snr4 < MIN_SNR { return .Err(.Faint) }
+    if emits(s) { return .Err(.Young) }
+    .Ok(fit)
+}
+
+/// What became of a group of stars.
+pub struct Sifted {
+    pub kept: Vec<Excess>
+    /// How many were dropped for each reason, in the order of `Cut`.
+    pub dropped: Vec<(Cut, u64)>
+}
+
+/// Judges every star.
+pub fn sift(stars: [Star], models: Models, usual: Usual) -> Sifted needs { std.tasks.Tasks } {
+    let kept: Vec<Excess> = []
+    let dropped: Vec<(Cut, u64)> = [
+        (.NoHeat, 0), (.Misfit, 0), (.Extended, 0), (.Variable, 0), (.BadAstrometry, 0), (.NotAStar, 0),
+        (.Faint, 0), (.Young, 0),
+    ]
+    let verdicts = std.tasks.par_map_dynamic(stars, 256) { s => judge(s, models, usual) }
+    for i in 0..stars.len() {
+        match verdicts[i] {
+            .Ok(fit) => kept.push(Excess { star: stars[i].clone(), fit: fit.clone() })
+            .Err(why) => for k in 0..dropped.len() { if dropped[k].0 == why { dropped[k].1 += 1 } }
+        }
+    }
+    Sifted { kept: move kept, dropped: move dropped }
+}
+
+/// What a star would show with nothing around it, in all ten bands, and its luminosity: the template with
+/// the closest colours from G to Ks, moved to the star's brightness.
+priv fn bare(s: Star, templates: [Star]) -> ([f64; 10], f64) {
+    let least = std.f64.INFINITY
+    let out: ([f64; 10], f64) = (s.mag, 0.0)
+    for t in templates {
+        let .Some(lum) = t.lum else { continue }
+        let shift: f64 = 0.0
+        for b in 0..6 { shift += (s.mag[b] - t.mag[b]) / 6.0 }
+        let miss: f64 = 0.0
+        for b in 0..6 { miss += std.f64.pow(s.mag[b] - t.mag[b] - shift, 2.0) }
+        if miss >= least { continue }
+        least = miss
+        let mag = t.mag
+        for b in 0..10 { mag[b] += shift }
+        out = (mag, lum * to_flux(shift))
+    }
+    out
+}
+
+/// The control: the same star with its infrared surprise turned around, so that one too faint in W1 to W4
+/// becomes one too bright by as much. No swarm, dust or neighbour makes a star too faint in infrared, so
+/// whatever passes shows how often noise and poor templates fool the search.
+pub fn turned_around(s: Star, templates: [Star]) -> Star {
+    let (plain, _) = bare(s, templates)
+    let out = s.clone()
+    for b in W1..W4 + 1 { out.mag[b] = 2.0 * plain[b] - s.mag[b] }
+    out
+}
+
+/// The same star with a made-up swarm, as WISE would have measured it. W3 and W4 are the bare star and the
+/// swarm plus fresh noise. Where WISE saw nothing it gives a limit of two standard deviations or more, so
+/// half the limit is at least the noise.
+pub fn with_fake_swarm(s: Star, templates: [Star], cover: f64, kelvin: f64, mut rng: std.rand.Rng) -> Star
+    requires cover >= 0.0 && cover < 1.0 && kelvin > 0.0
+{
+    let (plain, lum) = bare(s, templates)
+    let start = s.mag
+    start[W3] = plain[W3]
+    start[W4] = plain[W4]
+    let out = s.clone()
+    out.mag = with_swarm(start, lum, cover, kelvin)
+    let (mag3, snr3) = measured(out.mag[W3], s.mag[W3], s.snr3, mut rng)
+    let (mag4, snr4) = measured(out.mag[W4], s.mag[W4], s.snr4, mut rng)
+    out.mag[W3] = mag3
+    out.mag[W4] = mag4
+    out.snr3 = snr3
+    out.snr4 = snr4
+    out
+}
+
+/// A noisy magnitude and its signal-to-noise. Below 2 AllWISE gives no detection.
+priv fn measured(truth: f64, was: f64, was_snr: f64, mut rng: std.rand.Rng) -> (f64, f64) {
+    let noise = to_flux(was) / (if was_snr > 0.0 { was_snr } else { 2.0 })
+    let flux = to_flux(truth) + noise * rng.normal()
+    let snr = flux / noise
+    if snr < 2.0 { (was, 0.0) } else { (to_mag(flux), snr) }
+}
+
+/// Completeness: gives every star of a fair sample a made-up swarm and counts how many come through every
+/// cut. The first cut is WISE seeing it at all.
+pub fn recovered(stars: [Star], templates: [Star], models: Models, usual: Usual, cover: f64, kelvin: f64, seed: u64) -> evidence.Rate
+    needs { std.tasks.Tasks }
+    requires cover >= 0.0 && cover < 1.0 && kelvin > 0.0
+{
+    let back = std.tasks.par_map_dynamic(stars, 64) { s =>
+        let rng = std.rand.seeded(seed ^ s.id.to_u64())
+        judge(with_fake_swarm(s, templates, cover, kelvin, mut rng), models, usual) is .Ok(_)
+    }
+    let hits: u64 = 0
+    for b in back { if b { hits += 1 } }
+    evidence.Rate.of(hits, stars.len())
+}

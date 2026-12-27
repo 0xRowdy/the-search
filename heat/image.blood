@@ -1,0 +1,173 @@
+namespace heat
+
+/// A piece of an AllWISE Atlas image: brightness on a north-up grid.
+pub struct Image {
+    width: u64
+    height: u64
+    /// Where the grid's zero point is: degrees on the sky, and pixels counted from 1.
+    ra0: f64
+    dec0: f64
+    x0: f64
+    y0: f64
+    /// Degrees per pixel. The first is negative: east is to the left.
+    dx: f64
+    dy: f64
+    pixels: Vec<f32>
+}
+
+const DEGREE: f64 = 0.017453292519943295
+
+const CARD: u64 = 80
+const BLOCK: u64 = 2880
+
+/// Reads a FITS file (Pence et al. 2010, A&A 524, A42) as IRSA cuts them: one image of 32-bit floats in the
+/// SIN projection, not turned.
+pub fn read_image(file: [u8]) -> Image fails { Bad } {
+    let end: u64 = 0
+    loop {
+        if (end + 1) * CARD > file.len() { fail Bad.Image("the header has no end") }
+        if card(file, end).trim() == "END" { break }
+        end += 1
+    }
+    for (key, want) in [("BITPIX", "-32"), ("NAXIS", "2"), ("CTYPE1", "'RA---SIN'"), ("CTYPE2", "'DEC--SIN'")] {
+        if (value(file, end, key) ?? "") != want { fail Bad.Image("$key is not $want") }
+    }
+    if number(file, end, "CROTA2")? != 0.0 { fail Bad.Image("turned") }
+    let width = number(file, end, "NAXIS1")?
+    let height = number(file, end, "NAXIS2")?
+    if !(width >= 1.0 && width <= 5000.0 && height >= 1.0 && height <= 5000.0) { fail Bad.Image("odd size") }
+    let n = width.to_u64() * height.to_u64()
+    let at = ((end + 1) * CARD + BLOCK - 1) / BLOCK * BLOCK
+    if at + n * 4 > file.len() { fail Bad.Image("the file ends too early") }
+    let dx = number(file, end, "CDELT1")?
+    let dy = number(file, end, "CDELT2")?
+    if !(dx < 0.0 && dy > 0.0) { fail Bad.Image("not north up and east left") }
+    Image {
+        width: width.to_u64(), height: height.to_u64(), dx, dy,
+        ra0: number(file, end, "CRVAL1")?, dec0: number(file, end, "CRVAL2")?,
+        x0: number(file, end, "CRPIX1")?, y0: number(file, end, "CRPIX2")?,
+        pixels: Vec.from_fn(n) { i => std.f32.from_bits(std.bytes.load_u32_be(file, at + i * 4)) },
+    }
+}
+
+priv fn card(file: [u8], i: u64) -> str { std.text.from_utf8_lossy(file[i * CARD..(i + 1) * CARD]) }
+
+priv fn value(file: [u8], cards: u64, key: str) -> Option<str> {
+    for i in 0..cards {
+        let c = card(file, i)
+        if c.len() != CARD || c[0..8].trim() != key || c[8..10] != "= " { continue }
+        return .Some(c[10..c.find_from("/", 10) ?? CARD].trim())
+    }
+    .None
+}
+
+priv fn number(file: [u8], cards: u64, key: str) -> f64 fails { Bad } {
+    let x = std.num.parse_f64(value(file, cards, key) ?? "") ?? std.f64.NAN
+    if !x.is_finite() { fail Bad.Image("no usable $key") }
+    x
+}
+
+/// Where a star was at `year` if it was at `ra`, `dec` in 2016.0, degrees.
+pub fn place_in(s: Star, year: f64) -> (f64, f64) {
+    let t = (year - 2016.0) / 3.6e6
+    (s.ra + s.pm_ra * t / std.f64.cos(s.dec * DEGREE), s.dec + s.pm_dec * t)
+}
+
+/// Full width at half maximum of the point-spread function in W1 to W4, arcseconds (Wright et al. 2010,
+/// abstract).
+pub const FWHM: [f64; 4] = [6.1, 6.4, 6.5, 12.0]
+
+/// How far the light near a place is centred from it, in arcseconds east and north. `None` if the place is
+/// too near the edge or no light there has a centre.
+///
+/// This is the windowed centroid of SExtractor (Bertin & Arnouts 1996; "XWIN" in its manual): the mean
+/// position of the light under a Gaussian as wide as the point-spread function, moved until it settles.
+pub fn Image.offset(im: Image, ra: f64, dec: f64, fwhm: f64) -> Option<(f64, f64)> requires fwhm > 0.0 {
+    let (d, d0) = (dec * DEGREE, im.dec0 * DEGREE)
+    let a = (ra - im.ra0) * DEGREE
+    let east = std.f64.cos(d) * std.f64.sin(a)
+    let north = std.f64.sin(d) * std.f64.cos(d0) - std.f64.cos(d) * std.f64.sin(d0) * std.f64.cos(a)
+    // Pixels counted from 0.
+    let x = im.x0 - 1.0 + east / DEGREE / im.dx
+    let y = im.y0 - 1.0 + north / DEGREE / im.dy
+    let scale = im.dy * 3600.0
+    let edge = 2.0 * fwhm / scale
+    if !(x > edge && y > edge && x < im.width.to_f64() - 1.0 - edge && y < im.height.to_f64() - 1.0 - edge) { return .None }
+    let sky = im.background(x, y, 2.0 * fwhm / scale)
+    let sigma = fwhm / 2.3548 / scale
+    let cx = x
+    let cy = y
+    for step in 0..50 {
+        let sum: f64 = 0.0
+        let sx: f64 = 0.0
+        let sy: f64 = 0.0
+        for j in 0..im.height {
+            for i in 0..im.width {
+                let u = i.to_f64() - cx
+                let v = j.to_f64() - cy
+                let r2 = (u * u + v * v) / (sigma * sigma)
+                if r2 > 16.0 { continue }
+                let light = std.f64.exp(-0.5 * r2) * (im.pixels[j * im.width + i].to_f64() - sky)
+                sum += light
+                sx += light * u
+                sy += light * v
+            }
+        }
+        if !(sum > 0.0) { return .None }
+        // Half the light's true shift is hidden by the window, hence the 2.
+        let mx = 2.0 * sx / sum
+        let my = 2.0 * sy / sum
+        cx += mx
+        cy += my
+        if std.f64.hypot(cx - x, cy - y) > edge { return .None }
+        if std.f64.hypot(mx, my) < 1.0e-4 { return .Some(((x - cx) * scale, (cy - y) * scale)) }
+    }
+    .None
+}
+
+/// Middle value of the pixels farther than `inner` pixels from a place.
+priv fn Image.background(im: Image, x: f64, y: f64, inner: f64) -> f64 {
+    let far: Vec<f64> = []
+    for j in 0..im.height {
+        for i in 0..im.width {
+            if std.f64.hypot(i.to_f64() - x, j.to_f64() - y) > inner { far.push(im.pixels[j * im.width + i].to_f64()) }
+        }
+    }
+    std.slice.sort(mut far)
+    if far.is_empty() { 0.0 } else { far[far.len() / 2] }
+}
+
+/// One of the 18,240 AllWISE Atlas images, by name and centre.
+pub struct Tile {
+    pub name: str
+    ra: f64
+    dec: f64
+}
+
+/// Reads IRSA's list of tiles: name, right ascension and declination of the centre, comma-separated.
+pub fn read_tiles(csv: str) -> Vec<Tile> fails { Bad } {
+    let out: Vec<Tile> = []
+    let line: u64 = 0
+    for l in std.text.split_views(csv, "\n") {
+        line += 1
+        if line == 1 || l.trim().is_empty() { continue }
+        let cells = std.text.split(l.to_owned(), ",")
+        let ra = std.num.parse_f64(if cells.len() == 3 { cells[1].trim() } else { "" }) ?? std.f64.NAN
+        let dec = std.num.parse_f64(if cells.len() == 3 { cells[2].trim() } else { "" }) ?? std.f64.NAN
+        if !ra.is_finite() || !dec.is_finite() { fail Bad.Row { line, why: "not a tile name and its centre" } }
+        out.push(Tile { name: cells[0].trim(), ra, dec })
+    }
+    out
+}
+
+/// The tile whose centre is closest to a place. Tiles overlap, so the place is inside it.
+pub fn nearest_tile(tiles: [Tile], ra: f64, dec: f64) -> str {
+    let most: f64 = -2.0
+    let best: u64 = 0
+    for i in 0..tiles.len() {
+        let t = tiles[i]
+        let c = std.f64.sin(dec * DEGREE) * std.f64.sin(t.dec * DEGREE) + std.f64.cos(dec * DEGREE) * std.f64.cos(t.dec * DEGREE) * std.f64.cos((ra - t.ra) * DEGREE)
+        if c > most { most = c; best = i }
+    }
+    if tiles.is_empty() { "" } else { tiles[best].name.clone() }
+}

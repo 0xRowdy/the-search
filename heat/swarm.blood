@@ -1,0 +1,89 @@
+namespace heat
+
+/// The ten bands of Hephaistos II (Suazo et al. 2024, arXiv:2405.02927), in the order every array of
+/// magnitudes here uses. All magnitudes are Vega.
+pub const BANDS: [str; 10] = ["G", "BP", "RP", "J", "H", "Ks", "W1", "W2", "W3", "W4"]
+const KS: u64 = 5
+const W1: u64 = 6
+const W2: u64 = 7
+const W3: u64 = 8
+const W4: u64 = 9
+
+// CODATA 2018 and IAU 2015 values, SI.
+const PLANCK: f64 = 6.62607015e-34
+const LIGHT: f64 = 2.99792458e8
+const BOLTZMANN: f64 = 1.380649e-23
+const STEFAN: f64 = 5.670374419e-8
+const SUN_LUMINOSITY: f64 = 3.828e26
+const PARSEC: f64 = 3.0856775814913673e16
+
+/// Magnitudes a star loses when a swarm hides the share `cover` of it (Hephaistos II, Eq. 3).
+pub fn dimming(cover: f64) -> f64 requires cover >= 0.0 && cover < 1.0 {
+    -2.5 * std.f64.log10(1.0 - cover)
+}
+
+/// Surface brightness of a blackbody, W m^-2 sr^-1 m^-1, at `um` micrometres.
+priv fn blackbody(kelvin: f64, um: f64) -> f64 {
+    let x = um * 1.0e-6
+    2.0 * PLANCK * LIGHT * LIGHT / std.f64.pow(x, 5.0) / std.f64.expm1(PLANCK * LIGHT / (x * BOLTZMANN * kelvin))
+}
+
+/// Brightness of a blackbody of one solar luminosity at 10 pc, as a multiple of a magnitude 0 star.
+/// `zero` gives the light of a magnitude 0 source at a wavelength, W m^-2 m^-1.
+priv fn relative_flux(c: Curve, kelvin: f64, zero: f64 -> f64) -> f64 {
+    let area = 10.0 * PARSEC * 10.0 * PARSEC
+    let scale = SUN_LUMINOSITY / (4.0 * STEFAN * std.f64.pow(kelvin, 4.0) * area)
+    let swarm: f64 = 0.0
+    let star: f64 = 0.0
+    for i in 0..40 {
+        let um = c.lo + (c.hi - c.lo) * (i.to_f64() + 0.5) / 40.0
+        swarm += c.response[i] * scale * blackbody(kelvin, um)
+        star += c.response[i] * zero(um)
+    }
+    swarm / star
+}
+
+/// 2MASS: `zero` is the light of a magnitude 0 star, in W m^-2 per micrometre (Cohen et al. 2003,
+/// Table 2; the paper prints W cm^-2).
+priv fn near_infrared(c: Curve, kelvin: f64, zero: f64) -> f64 {
+    relative_flux(c, kelvin) { _ => zero * 1.0e6 }
+}
+
+/// WISE: magnitude 0 is a source with F_nu falling as nu^-2 that has `jansky` at `iso` micrometres
+/// (Wright et al. 2010, AJ 140, 1868; WISE Explanatory Supplement IV.4.h, Table 1).
+priv fn wise(c: Curve, kelvin: f64, jansky: f64, iso: f64) -> f64 {
+    relative_flux(c, kelvin) { um =>
+        let x = um * 1.0e-6
+        jansky * 1.0e-26 * (um / iso) * (um / iso) * LIGHT / (x * x)
+    }
+}
+
+/// How bright a swarm that sends out one solar luminosity is in each band at 10 pc, as a multiple of a
+/// magnitude 0 star. Zero in G, BP and RP: even at 700 K and 90% cover it adds under 0.001 mag there.
+pub fn swarm_flux(kelvin: f64) -> [f64; 10] requires kelvin > 0.0 {
+    [
+        0.0, 0.0, 0.0,
+        near_infrared(J, kelvin, 3.129e-9),
+        near_infrared(H, kelvin, 1.133e-9),
+        near_infrared(KS_CURVE, kelvin, 4.283e-10),
+        wise(W1_CURVE, kelvin, 306.682, 3.3526),
+        wise(W2_CURVE, kelvin, 170.663, 4.6028),
+        wise(W3_CURVE, kelvin, 29.045, 11.5608),
+        wise(W4_CURVE, kelvin, 8.284, 22.0883),
+    ]
+}
+
+/// Absolute magnitudes of a star of luminosity `lum` (Suns) once a swarm at `kelvin` hides the share
+/// `cover` of it and sends the light out again as heat (Hephaistos II, Eqs. 1 to 3).
+pub fn with_swarm(star: [f64; 10], lum: f64, cover: f64, kelvin: f64) -> [f64; 10]
+    requires cover >= 0.0 && cover < 1.0 && kelvin > 0.0
+{
+    let glow = swarm_flux(kelvin)
+    let out = star
+    for b in 0..10 { out[b] = to_mag((1.0 - cover) * to_flux(star[b]) + cover * lum * glow[b]) }
+    out
+}
+
+priv fn to_flux(mag: f64) -> f64 { std.f64.pow(10.0, -0.4 * mag) }
+
+priv fn to_mag(flux: f64) -> f64 { -2.5 * std.f64.log10(flux) }
