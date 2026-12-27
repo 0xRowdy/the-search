@@ -110,6 +110,7 @@ struct RomanSummary {
     unlevelled: u64
     /// How many of those used are from before the telescope's final focus.
     unfocused: u64
+    exposures: Vec<RomanExposure>
     first_mjd_utc: f64
     last_mjd_utc: f64
     measurements: u64
@@ -129,6 +130,18 @@ struct RomanSummary {
     read: Vec<evidence.Source>
 }
 
+/// What the catalogue of one exposure holds. The rows without a usable fit of a point source are in no light curve.
+@derive(Copy, std.Json)
+struct RomanExposure {
+    mjd_utc: f64
+    measured: u64
+    no_fitted_position: u64
+    /// With a fitted position.
+    fitted_flux_not_above_zero: u64
+    /// With a fitted position, and no usable flux, error or flags.
+    no_usable_error: u64
+}
+
 @derive(Copy, std.Json)
 struct RomanBin { ab_mag: u64, light_curves: u64, scatter: f64 }
 
@@ -146,6 +159,9 @@ struct RomanCurve {
     psf_flagged: f64
     warning_flagged: f64
     points: Vec<RomanPoint>
+    /// Exposures without a measurement of it. It was not listed, for example because it was too faint or beyond
+    /// the edge, or its row was left out, or it was measured too far from here and counts as another source.
+    missing_mjd_utc: Vec<f64>
 }
 
 @derive(Copy, std.Json)
@@ -161,7 +177,7 @@ struct RomanPoint {
 }
 
 /// Printed with every result, as text and as JSON.
-const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. Some changes come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole. In programme 1018 (filter F146, two runs 12 days apart) that leaves false steps of up to about 1%. It can be more: in programme 1043, over about a month, one well measured star in ten differs by more than 2% through F146, 3% through F087 and 4% to 7% through F062."
+const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. A star that gives no light in an exposure is not listed there, or its row has no usable measurement, so it shows here at most as a missing point. Some changes come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole. In programme 1018 (filter F146, two runs 12 days apart) that leaves false steps of up to about 1%. It can be more: in programme 1043, over about a month, one well measured star in ten differs by more than 2% through F146, 3% through F087 and 4% to 7% through F062."
 
 /// The text STScI asks for (roman-docs.stsci.edu, "Roman Acknowledgements and Citation Guidelines").
 priv fn roman_citation(programme: u64) -> str {
@@ -331,13 +347,17 @@ priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64,
     }
     let unfocused: u64 = 0
     for x in f.frames { if x.at < ROMAN_FOCUSED { unfocused += 1 } }
+    let exposures = [RomanExposure {
+        mjd_utc: x.at, measured: x.seen
+        no_fitted_position: x.left_out.nowhere, fitted_flux_not_above_zero: x.left_out.dark, no_usable_error: x.left_out.unsure
+    } for x in f.frames]
     let unlevelled: u64 = 0
     for x in levels { if x is .None { unlevelled += 1 } }
     let shown = std.num.min(ROMAN_SHOWN, ranked.len())
     RomanSummary {
         note: ROMAN_NOTE
         programme, detector, filter: f.filter.clone(), origin: .Real
-        listed, recommended, used, skipped: run.skipped.clone(), unlevelled, unfocused
+        listed, recommended, used, skipped: run.skipped.clone(), unlevelled, unfocused, exposures
         first_mjd_utc: first, last_mjd_utc: last
         measurements, sources: f.curves.len(), light_curves: ranked.len(), min_points, crowded
         position_scatter_mas: if wander.is_empty() { .None } else { .Some(roman.median(wander)) }
@@ -352,7 +372,9 @@ priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64,
 priv fn roman_curve(f: roman.Field, levels: Vec<Option<f64>>, s: roman.Steadiness) -> RomanCurve {
     let c = f.curves[s.curve]
     let flagged: Vec<u64> = [0, 0, 0]
+    let there = Vec.filled(f.frames.len(), false)
     for p in c.points {
+        there[p.frame.to_u64()] = true
         let flags = [p.image_flags, p.psf_flags, p.warning_flags]
         for k in 0..3 { if flags[k] != 0 { flagged[k] += 1 } }
     }
@@ -368,6 +390,7 @@ priv fn roman_curve(f: roman.Field, levels: Vec<Option<f64>>, s: roman.Steadines
                 image_flags: p.image_flags.to_i64(), psf_flags: p.psf_flags.to_i64(), warning_flags: p.warning_flags.to_i64()
             }
         }
+        missing_mjd_utc: [f.frames[i].at for i in 0..there.len() if !there[i]]
     }
 }
 
@@ -383,6 +406,12 @@ priv fn roman_text(s: RomanSummary) -> str {
     if s.unlevelled > 0 { out.push("${s.unlevelled} of those used share too few stars with the others: they point elsewhere, saw little or have wrong positions\n") }
     if s.unfocused > 0 { out.push("${s.unfocused} of those used are from before the telescope's final focus on October 12, 2026: stars in them can be blurred and come out too faint\n") }
     out.push("${s.measurements} measurements of ${s.sources} sources\n")
+    let (place, light, error): (u64, u64, u64) = (0, 0, 0)
+    for x in s.exposures { place += x.no_fitted_position; light += x.fitted_flux_not_above_zero; error += x.no_usable_error }
+    if place + light + error > 0 {
+        let rows = if place + light + error == 1 { "1 more row has no usable fit and is" } else { "${place + light + error} more rows have no usable fit and are" }
+        out.push("$rows left out: $place without a fitted position, $light with a fitted flux of zero or below, $error without a usable flux or error\n")
+    }
     out.push("${s.light_curves} light curves with at least ${s.min_points} points and a steady position\n")
     if s.position_scatter_mas is .Some(x) { out.push("positions of stars of magnitude 18 to 20 repeat to ${num(x, 1)} mas per axis\n") }
     out.push("\nAB mag  light curves  typical scatter\n")

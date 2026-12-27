@@ -176,8 +176,22 @@ test "the control is compared with stars where little dust glows, by where their
         // Of the heat that is beside the star, the control only knows what is within one W3 beam: 6.5 arcseconds.
         (detection("heat beside the star", .Explained), close), (detection("heat beside the star", .Explained), Option.Some((6.6f64, 1.0f64))),
         (detection("heat beside the star", .Explained), Option.None),
+        // An archive that does not answer says nothing about where the heat is.
+        (detection("nebula", .NotRun("no answer")), close), (detection("heat beside the star", .NotRun("no answer")), Option.None),
+        (detection("published follow-up", .NotRun("no answer")), close),
     ]
-    assert by_place(looks) == (3, 1)
+    // Behind bright dust nothing else matters.
+    let dusty = detection("heat beside the star", .NotRun("no answer"))
+    dusty.checks.push(detection("nebula", .Explained).checks[0].clone())
+    looks.push((dusty, close))
+    assert by_place(looks) == Places { hidden: 4, beside: 1, unknown: 2 }
+}
+
+test "there are never fewer stars than were detected" {
+    // 8 of 2 million random sources, among 1,811,709,771. Within 10 pc there is none of the random ones.
+    let (many, few) = (how_many(8, 7), how_many(0, 95))
+    assert many.0 == 7_247.0 && many.1 == "About 7247 stars, estimated from 2000000 random Gaia sources"
+    assert few.0 == 95.0 && few.1.starts_with("At least 95 stars, the ones that WISE detected")
 }
 
 test "a recorded answer names the release it was fetched from" {
@@ -325,9 +339,11 @@ test "the control for chance alignments scales what it tried to the stars search
         sky.push(("locstr=30.0", NEBULA.clone()))
         let sources: Vec<evidence.Source> = []
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(sky) } {
-            let .Some(control) = chance_control(stars, tools, usual, 1.0e9, (100_000, 4), mut sources)? else { assert false }
+            let .Some(control) = chance_control(stars, tools, usual, 1.0e9, Places { hidden: 100_000, beside: 4, unknown: 0 }, mut sources)? else { assert false }
             assert control.what.contains("20 real sources from 10 places, put beside 15 real stars") && control.what.contains("glows, 50% of the sky")
-            assert control.what.contains("Ours has 100000, before") && control.what.contains("Ours has 4, and")
+            assert control.what.contains("Ours has 100000, before") && control.what.contains("Ours has 4, and") && !control.what.contains("could not be placed")
+            let blind = chance_control(stars, tools, usual, 1.0e9, Places { hidden: 100_000, beside: 4, unknown: 7 }, mut [])?
+            assert blind is .Some(c) && c.what.contains("% of searches. 7 more could not be placed, so either number may be too low. The control")
             // Two sources in a circle of 1800 arcseconds are 2.6080e-5 within 6.5 of a star. Half of 1e9 stars is 5e8.
             let hidden = between(control.what, "at random. ", " of 300000") * 5.0e8 * 2.6080e-5 / 300_000.0
             let beside = between(control.what, "As a test, ", " more pairs") * 5.0e8 * 2.6080e-5 / 300_000.0
@@ -342,8 +358,8 @@ test "the control for chance alignments scales what it tried to the stars search
             assert between(control.what, "be a swarm. Chance alone gives that many or more in ", "%") == 100.0
             assert sources.len() == 12
         }
-        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(and([("nph-dust", NEBULA.clone())], gaia("$PLACES\n", "never"))) } { assert chance_control(stars, tools, usual, 1.0e9, (3, 4), mut sources)? is .None }
-        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(gaia("$PLACES\n", "never")) } { assert chance_control(stars, tools, usual, 1.0e9, (3, 4), mut sources)? is .None }
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(and([("nph-dust", NEBULA.clone())], gaia("$PLACES\n", "never"))) } { assert chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7 }, mut sources)? is .None }
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(gaia("$PLACES\n", "never")) } { assert chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7 }, mut sources)? is .None }
     }
 }
 

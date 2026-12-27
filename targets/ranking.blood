@@ -125,16 +125,16 @@ pub fn planet(r: PlanetRow) -> Planet {
     let eccentricity = roundness(r)
     let star_k = measured(r.st_teff, r.st_tefferr1, r.st_tefferr2, .None)
     let zone = if r.cb_flag == 1 { Zone.Unknown } else { find_zone(light, star_k) }
-    let distance: Option<f64> = if r.sy_dist is .Some(d) && d > 0.0 { .Some(d) } else { .None }
+    let distance = measured(r.sy_dist, r.sy_disterr1, r.sy_disterr2, .None)
     let p = Planet {
         name: printable(r.pl_name), star: printable(r.hostname), group: .Unknown, reason: "", notes: [],
-        distance_pc: distance, transits, size, mass, mass_is_minimum: minimum && mass.is_some(), light, light_from, eccentricity, swing: .None, zone, star_k,
+        distance_pc: distance.map { move d => d.best }, transits, size, mass, mass_is_minimum: minimum && mass.is_some(), light, light_from, eccentricity, swing: .None, zone, star_k,
         tsm: .None, esm: .None, separation_mas: .None, contrast: .None,
     }
     if light is .Some(l) && eccentricity is .Some(e) && e.best > 0.0 { p.swing = .Some(swing_of(l.best, e.best)) }
     let star_radius = measured(r.st_rad, r.st_raderr1, r.st_raderr2, .None)
-    if transits { add_spectroscopy(mut p, star_radius, r.sy_jmag, r.sy_kmag) }
-    if orbit is .Some(o) && p.distance_pc is .Some(d) { p.separation_mas = kept(separation_mas(o, d)) }
+    if transits { add_spectroscopy(mut p, star_radius, r) }
+    if orbit is .Some(o) && distance is .Some(d) { p.separation_mas = kept(separation_mas(o, d)) }
     if orbit is .Some(o) && size is .Some(s) { p.contrast = kept(contrast(s, o, std.f64.HALF_PI)) }
     let (group, reason) = place(p)
     p.group = group
@@ -178,7 +178,7 @@ priv fn starlight(r: PlanetRow, orbit: Option<Amount>) -> (Option<Amount>, str) 
             if by_archive(r.pl_insol_reflink) { return (ours, "worked out from its star's light and its orbit, because nobody published it") }
             if p.lo > o.hi || o.lo > p.hi {
                 let trusted = if p.how is .NoError { o.best } else { p.best }
-                let both = Amount { best: trusted, lo: std.f64.min(p.lo, o.lo), hi: std.f64.max(p.hi, o.hi), how: .Conflict }
+                let both = Amount { best: trusted, lo: std.f64.min(p.lo, o.lo), hi: std.f64.max(p.hi, o.hi), how: .Conflict, open: p.may_be_wider() || o.may_be_wider() }
                 return (.Some(both), if p.how is .NoError {
                     "worked out from its star's light and its orbit, because the published ${number(p.best)} has no error. They do not match, so the range covers both"
                 } else { "published, but its star's light and its orbit give ${number(o.best)}, so the range covers both" })
@@ -248,13 +248,15 @@ priv fn may_be_under(size: Amount, limit: f64) -> bool {
     (if size.how is .Estimated { size.lo } else { size.best }) < limit
 }
 
-priv fn add_spectroscopy(mut p: Planet, star_radius: Option<Amount>, j_mag: Option<f64>, k_mag: Option<f64>) {
+priv fn add_spectroscopy(mut p: Planet, star_radius: Option<Amount>, r: PlanetRow) {
     let .Some(size) = p.size else { return }
     let .Some(light) = p.light else { return }
     let .Some(radius) = star_radius else { return }
     if size.how is .Estimated { return }
-    if p.mass is .Some(mass) && j_mag is .Some(j) { if tsm(size, mass, light, radius, j) is .Some(x) { p.tsm = kept(x) } }
-    if p.star_k is .Some(t) && k_mag is .Some(k) {
+    let j_dimming = r.sy_jmag.and_then { move m => dimming(m, r.sy_jmagerr1, r.sy_jmagerr2) }
+    let k_dimming = r.sy_kmag.and_then { move m => dimming(m, r.sy_kmagerr1, r.sy_kmagerr2) }
+    if p.mass is .Some(mass) && j_dimming is .Some(j) { if tsm(size, mass, light, radius, j) is .Some(x) { p.tsm = kept(x) } }
+    if p.star_k is .Some(t) && k_dimming is .Some(k) {
         let ratio = product(EARTH_RADIUS / SUN_RADIUS, [(size, 1.0), (radius, -1.0)])
         p.esm = kept(esm(ratio, warmth(light), t, k))
     }
@@ -390,6 +392,7 @@ priv fn doubts(p: Planet, r: PlanetRow) -> Vec<str> {
         if l.how is .Conflict { notes.push("published starlight does not match its star and orbit; the range covers both") }
         if l.how is .NoError { notes.push("starlight given without an error, so its range is too narrow") }
     }
+    if p.star_k is .Some(t) && t.how is .NoError { notes.push("temperature of its star given without an error") }
     for n in near_misses(p) { notes.push(n.clone()) }
     if zone_doubt(p) is .Some(n) { notes.push(n) }
     if orbit_doubt(p) is .Some(n) { notes.push(n) }
@@ -453,7 +456,8 @@ pub fn star(r: StarRow) -> Option<Star> {
     .Some(Star {
         name: printable(r.hostname), hip: printable(r.hip_name), tier: printable(r.target_group),
         distance_pc: r.sy_dist, has_known_planets: r.sy_planets_flag == "Y",
-        earth_separation_mas: separation_mas(orbit, r.sy_dist),
+        // The largest error of these distances is 2.5%, for Kappa Tucanae A, so it is left out.
+        earth_separation_mas: separation_mas(orbit, exact(r.sy_dist)),
         earth_contrast: contrast(exact(1.0), orbit, std.f64.HALF_PI),
     })
 }
