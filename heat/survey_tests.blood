@@ -7,16 +7,18 @@ const D_ID: i64 = 2660349163149053824
 
 test "the survey's table is read, each object once and points told from galaxies" {
     provide { std.sys.Host } {
-        let .Seen { ra, dec, others } = read_survey(survey_file(), D_ID)? else { assert false }
+        let .Seen { ra, dec, saturated, others } = read_survey(survey_file(), D_ID)? else { assert false }
         assert near(ra, 10.0, 1.0e-9) && near(dec, 20.0, 1.0e-9)
         // All primary rows but the star and the one marked DUP.
-        assert others.len() == 8
+        assert others.len() == 11 && !saturated
         // 1.0 arcsecond east is 1 / 3600 / cos(20 degrees) in right ascension.
         assert near(others[1].ra, 10.000295604, 1.0e-9) && near(others[1].dec, 20.000416667, 1.0e-9)
         assert others[1].extended && near(others[1].mag_z, 20.0, 1.0e-5)
         assert !others[2].extended && near(others[2].mag_z, 19.0, 1.0e-5)
         // Less than no light is no light.
-        assert others[3].extended && others[3].mag_z == std.f64.INFINITY
+        assert others[3].extended && others[3].mag_z == std.f64.INFINITY && !others[3].dark
+        // The same, but 4.5 errors below zero: 0.1 * sqrt(2000).
+        assert others[10].mag_z == std.f64.INFINITY && others[10].dark && !others[1].dark
     }
 }
 
@@ -28,6 +30,8 @@ test "a place the survey did not see, or saw badly, is told from an empty one" {
         // Stars 3, 4 and 5 are marked BRIGHT, GALAXY and CLUSTER. The z-band pictures of star 6 have no weight.
         for id in [3i64, 4, 5] { assert read_survey(file, id)? is .PointsOnly }
         assert read_survey(file, 6)? is .NotCovered
+        // Stars 7 and 8 are marked SATUR_Z and ALLMASK_Z.
+        for id in [7i64, 8] { assert read_survey(file, id)? is .Seen { saturated: true, .. } }
         // One more than the star's id, which a float cannot tell from it, is another star.
         let .Seen { ra, .. } = read_survey(file, D_ID + 1)? else { assert false }
         assert ra > 10.002
@@ -55,8 +59,8 @@ priv fn reworded(file: [u8], was: str, new: str) -> Vec<u8> {
 test "a damaged or different table is refused" {
     provide { std.sys.Host } {
         let file = survey_file()
-        // astropy: the rows start at byte 5760, 11 of them with 271 bytes each. The rest is padding.
-        let data = 5760 + 11 * 271
+        // astropy: the rows start at byte 5760, 14 of them with 271 bytes each. The rest is padding.
+        let data = 5760 + 14 * 271
         for end in [0u64, 79, 80, 2880, 2960, 5760, data - 1] { assert survey_error(file[0..end], D_ID) != "read" }
         assert survey_error(file[0..data], D_ID) == "read"
         assert survey_error(std.bytes.of_str("<html>Server Error (500)</html>"), D_ID) == "a header has no end"
@@ -70,13 +74,22 @@ test "a damaged or different table is refused" {
 
 const OPTICAL: str = "galaxy in sharper pictures"
 
-/// What the check says about a star at (10, 20) if the survey lists one object, arcseconds east and north of it.
-priv fn beside(s: Star, east: f64, north: f64, extended: bool, mag_z: f64) -> str {
+/// Something the survey lists, arcseconds east and north of (10, 20). The number is the cosine of 20 degrees.
+priv fn object(east: f64, north: f64, extended: bool, mag_z: f64) -> Listed {
+    Listed { ra: 10.0 + east / 3600.0 / 0.93969262, dec: 20.0 + north / 3600.0, extended, mag_z, dark: false }
+}
+
+/// The surroundings of a star at (10, 20) if the survey lists these.
+priv fn with_listed(others: Vec<Listed>, saturated: bool) -> Surroundings {
     let around = nothing_known()
     around.haze = .Some(1.0)
-    // The cosine of 20 degrees.
-    around.survey = .Some(.Seen { ra: 10.0, dec: 20.0, others: [Listed { ra: 10.0 + east / 3600.0 / 0.93969262, dec: 20.0 + north / 3600.0, extended, mag_z }] })
-    outcome_of(OPTICAL, s, around)
+    around.survey = .Some(.Seen { ra: 10.0, dec: 20.0, saturated, others: others.clone() })
+    around
+}
+
+/// What the check says about a star at (10, 20) if the survey lists one object.
+priv fn beside(s: Star, east: f64, north: f64, extended: bool, mag_z: f64) -> str {
+    outcome_of(OPTICAL, s, with_listed([object(east, north, extended, mag_z)], false))
 }
 
 test "a bright galaxy within 3 arcseconds explains the heat, a point, a faint one or a far one does not" {
@@ -96,6 +109,8 @@ test "a bright galaxy within 3 arcseconds explains the heat, a point, a faint on
 // 500 mas a year from 2010 to 2016 is 3 arcseconds: the star was that much farther west and south.
 test "the galaxy is compared with where the star was when WISE looked" {
     let s = in_the_middle()
+    // The W1 pictures are not the ones that show the heat.
+    s.epoch1 = 2016.0
     s.epoch3 = 2010.0
     s.pm_ra = 500.0
     assert beside(s, -4.0, 0.0, true, 18.0) == "explained" && beside(s, 2.0, 0.0, true, 18.0) == "survived"
@@ -106,7 +121,7 @@ test "the galaxy is compared with where the star was when WISE looked" {
 
 test "a galaxy on the other side of 0 degrees is as close as it is" {
     let around = nothing_known()
-    around.survey = .Some(.Seen { ra: 359.9999, dec: 0.0, others: [Listed { ra: 0.0003, dec: 0.0, extended: true, mag_z: 18.0 }] })
+    around.survey = .Some(.Seen { ra: 359.9999, dec: 0.0, saturated: false, others: [Listed { ra: 0.0003, dec: 0.0, extended: true, mag_z: 18.0, dark: false }] })
     assert outcome_of(OPTICAL, in_the_middle(), around) == "explained"
 }
 
@@ -118,13 +133,28 @@ test "a galaxy counts even if something else sits on the star, and no answer is 
     assert outcome_of(OPTICAL, s, around) == "not run"
     around.survey = .Some(.PointsOnly)
     assert outcome_of(OPTICAL, s, around) == "not run"
-    let on = Listed { ra: 10.0, dec: 20.0001, extended: true, mag_z: 18.0 }
-    let by = Listed { ra: 10.0, dec: 20.0005, extended: true, mag_z: 18.0 }
-    around.survey = .Some(.Seen { ra: 10.0, dec: 20.0, others: [on, by] })
-    assert outcome_of(OPTICAL, s, around) == "explained"
-    around.survey = .Some(.Seen { ra: 10.0, dec: 20.0, others: [] })
-    assert outcome_of(OPTICAL, s, around) == "survived"
+    assert outcome_of(OPTICAL, s, with_listed([object(0.0, 0.4, true, 18.0), object(0.0, 1.8, true, 18.0)], false)) == "explained"
+    assert outcome_of(OPTICAL, s, with_listed([], false)) == "survived"
     around.survey = .None
     around.haze = .Some(9.0)
     assert why_not(OPTICAL, s, around) == TOO_HAZY
+}
+
+priv fn dark(north: f64, extended: bool) -> Listed { Listed { dark: true, ..object(0.0, north, extended, std.f64.INFINITY) } }
+
+test "a brightness the pictures cannot give is not known, within 3 arcseconds" {
+    let s = in_the_middle()
+    assert outcome_of(OPTICAL, s, with_listed([dark(1.6, true)], false)) == "not run"
+    assert outcome_of(OPTICAL, s, with_listed([dark(0.6, true)], false)) == "not run"
+    assert outcome_of(OPTICAL, s, with_listed([dark(3.2, true)], false)) == "survived"
+    assert outcome_of(OPTICAL, s, with_listed([dark(1.6, false)], false)) == "survived"
+    assert outcome_of(OPTICAL, s, with_listed([dark(1.6, true), object(2.0, 0.0, true, 19.0)], false)) == "explained"
+}
+
+test "the check names the brightest thing it finds, and a star that is saturated" {
+    let s = in_the_middle()
+    let two = with_listed([object(1.5, 0.0, true, 20.3), object(-1.2, 0.0, true, 18.5), object(2.5, 0.0, true, 19.0)], false)
+    assert detail_of(OPTICAL, s, two).contains("magnitude 18.5 in z 1.2 arcseconds")
+    assert !detail_of(OPTICAL, s, two).contains("saturated") && !detail_of(OPTICAL, s, with_listed([], false)).contains("saturated")
+    assert detail_of(OPTICAL, s, with_listed([], true)).contains("The star is saturated") && detail_of(OPTICAL, s, with_listed([object(1.5, 0.0, true, 20.3)], true)).contains("The star is saturated")
 }

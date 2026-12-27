@@ -24,6 +24,9 @@ ROWS = [
     (4, True, 4096, "PSF", 5.0, 6.0, 12.0, 1.0),
     (5, True, 8192, "PSF", 5.0, 7.0, 12.0, 1.0),
     (6, True, 0, "PSF", 5.0, 8.0, 16.0, 0.0),
+    (7, True, 16, "PSF", 6.0, 8.0, 14.0, 1.0),
+    (8, True, 128, "PSF", 7.0, 8.0, 13.0, 1.0),
+    (0, True, 0, "REX", -4.0, 0.0, None, 2000.0),
 ]
 ref_id, primary, mask, kind, east, north, z, weight = zip(*ROWS)
 n = len(ROWS)

@@ -3,31 +3,56 @@
     uv run --no-project --with numpy==2.3.1 python -I heat/testdata/chance.py
 
 A star of W1, W3 and W4 11.70, 11.45 and 11.35 gets a source of `stray` magnitudes at a random place within 6.5
-arcseconds. A share exp(-r^2 / 4 sigma^2) of it falls under the star's point-spread function. Printed is how
-often the W1 light stays within 0.5 arcseconds of the star, and that in W3 and W4 within three errors. Whether a
-swarm model fits the pair is left out, so the chosen cases are ones where one does.
+arcseconds. One point fitted to the two sits where it takes up the most light: where the sum of
+flux * exp(-distance^2 / 4 sigma^2) has its first peak, going from the star to the source. Printed is how often no
+shift shows in W3 and W4, and how often one shows while W3 stays within 6.5 arcseconds, among all pairs. Pairs whose
+W1 peak, with the star's own distance from Gaia's place added in a random direction, is more than 5.361 errors from
+it are left out: the square root of -2 ln(1 - 0.9999994267). So are pairs with S/N below 3.5 in W3 or W4 (Hephaistos
+II, section 4.1). Whether a swarm model fits the pair is not looked at, so the chosen cases are ones where one does.
 """
 import numpy as np
 
 STAR = np.array([11.70, 11.45, 11.35])
 SIGMA = np.array([6.1, 6.5, 12.0]) / 2.3548
+MATCHED = np.sqrt(-2 * np.log(1 - 0.9999994267))
+R = np.linspace(0.001, 6.5, 400)
 
 
-def share(stray, snr, n=4_000_000):
-    stray = np.array(stray)
+def peak(ratio, sigma):
+    """Arcseconds from the star to the first peak, for each distance in R."""
+    out = []
+    for r in R:
+        c = np.linspace(0, r, 20_001)
+        light = np.exp(-(c**2) / (4 * sigma**2)) + ratio * np.exp(-((r - c) ** 2) / (4 * sigma**2))
+        falls = np.flatnonzero(np.diff(light) < 0)
+        out.append(c[falls[0]] if len(falls) else r)
+    return np.array(out)
+
+
+def share(stray, snr, apart, error, n=2_000_000):
     rng = np.random.default_rng(1)
-    r = 6.5 * np.sqrt(rng.random(n))[:, None]
-    ratio = 10 ** (0.4 * (STAR - stray))
-    falls = ratio * np.exp(-((r / SIGMA) ** 2) / 4)
-    centre = r * falls / (1 + falls)
-    error = np.hypot(0.45, 1.6 * SIGMA[1:] / (snr * (1 + falls) / ratio)[:, 1:])
-    noise = error * rng.standard_normal((2, n, 2))
-    seen = np.hypot(centre[:, 1:] + noise[0], noise[1]) > 3 * error
-    return np.mean((centre[:, 0] <= 0.5) & ~seen.any(axis=1))
+    r = 6.5 * np.sqrt(rng.random(n))
+    ratio = 10 ** (0.4 * (STAR - np.array(stray)))
+    w1, w3, w4 = [np.interp(r, R, peak(q, s)) for q, s in zip(ratio, SIGMA)]
+    turn = 2 * np.pi * rng.random(n)
+    near = np.hypot(w1 + apart * np.cos(turn), apart * np.sin(turn)) <= MATCHED * error
+    seen, first = np.zeros(n, bool), None
+    for centre, q, s in ((w3, ratio[1], SIGMA[1]), (w4, ratio[2], SIGMA[2])):
+        signal = snr * (1 / q + np.exp(-(r**2) / (4 * s**2)))
+        near &= signal >= 3.5
+        e = np.hypot(0.45, 1.6 * s / signal)
+        off = np.hypot(centre + e * rng.standard_normal(n), e * rng.standard_normal(n))
+        first = off if first is None else first
+        seen |= off > 3 * e
+    return np.mean(near & ~seen), np.mean(near & seen & (first < 6.5))
 
 
-for name, stray, snr in [
-    ("sharp", [20.0, 7.33, 4.83], 1e6),
-    ("S/N 6, bright in W1", [12.7, 7.33, 4.83], 6),
+for name, *case in [
+    ("sharp", [20.0, 7.33, 4.83], 1e6, 0.0, 0.05),
+    ("S/N 6", [20.0, 7.33, 4.83], 6, 0.0, 0.05),
+    ("S/N 6, bright in W1", [13.9, 7.33, 4.83], 6, 0.0, 0.05),
+    ("the same, 0.2 off already", [13.9, 7.33, 4.83], 6, 0.2, 0.05),
 ]:
-    print(f"{name}: {share(stray, snr):.4f}")
+    print(f"{name}: {share(*case)[0]:.4f} hidden, {share(*case)[1]:.4f} beside")
+print(f"equal light 5 arcseconds apart, in W3: {np.interp(5.0, R, peak(1.0, SIGMA[1])):.3f}")
+print(f"a fifth of the light 3 arcseconds away, in W1: {np.interp(3.0, R, peak(0.2, SIGMA[0])):.3f}")
