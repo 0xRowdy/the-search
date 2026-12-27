@@ -1,8 +1,9 @@
 namespace radio
 
-// How HDF5 1.8 and later store groups, object headers, attributes and chunk indexes. Section numbers are those
-// of the HDF5 File Format Specification, version 3.0 (address in hdf5.blood). Which program writes what is in
-// docs/research/01-technosignature-landscape.md, section 8. Kinds none of them write are `Unsupported`.
+// From the first byte of an HDF5 file to the messages about /data: superblocks and object headers of the oldest
+// format and of HDF5 1.8, and the links and attributes of 1.8. The oldest kind of group is in hdf5.blood. Section
+// numbers are those of the HDF5 File Format Specification, version 3.0 (address in hdf5.blood). Which program
+// writes what is in docs/research/01-technosignature-landscape.md, section 8. The rest is `Unsupported`.
 
 /// The "undefined address", for something that was never stored.
 const NOWHERE: u64 = 0xffff_ffff_ffff_ffff
@@ -10,7 +11,7 @@ const NOWHERE: u64 = 0xffff_ffff_ffff_ffff
 const MAX_HEADER: u64 = 1 << 20
 
 /// Bob Jenkins' lookup3, `hashlittle` starting from 0 (https://burtleburtle.net/bob/c/lookup3.c): the checksum
-/// of every structure below. Each step changes one of three words by the two others, then the three swap names.
+/// of every structure of HDF5 1.8. Each step changes one of three words by the two others, then the three swap names.
 priv fn checksum(d: [u8]) -> u32 {
     let a: u32 = std.u32.wrapping_add(0xdead_beef, (d.len() & 0xffff_ffff).to_u32())
     let b = a
@@ -45,34 +46,33 @@ priv fn checksum(d: [u8]) -> u32 {
 }
 
 /// `part`, for a structure whose last 4 bytes are a checksum. That is checked and left out.
-priv fn intact(file: [u8], at: u64, len: u64) -> [u8] fails { Bad } {
+priv fn checksummed(file: [u8], at: u64, len: u64) -> [u8] fails { Bad } {
     let d = part(file, at, len)?
     if len < 8 { fail Bad.Header("a structure of $len bytes at byte $at") }
     if le(d, len - 4, 4)? != checksum(d[0..len - 4]).to_u64() { fail Bad.Header("wrong checksum at byte $at") }
     d[0..len - 4]
 }
 
-/// `intact`, for a structure that starts with a signature.
+/// Both `signed` and `checksummed`.
 priv fn sealed(file: [u8], at: u64, len: u64, signature: str) -> [u8] fails { Bad } {
     let _ = signed(file, at, 4, signature)?
-    intact(file, at, len)?
+    checksummed(file, at, len)?
 }
 
 /// The address of the root group's object header (section II.A).
 priv fn root_group(file: [u8]) -> u64 fails { Bad } {
     if !std.bytes.eq(part(file, 0, 8)?, b"\x89HDF\r\n\x1a\n") { fail Bad.Header("no HDF5 signature") }
     let version = le(file, 8, 1)?
-    let modern = version == 2 || version == 3
+    if version == 3 { fail Bad.Unsupported("superblock version 3, of files written with libver=\"latest\"") }
+    let modern = version == 2
     if version != 0 && !modern { fail Bad.Unsupported("superblock version $version") }
-    let top = if modern { intact(file, 0, 48)? } else { part(file, 0, 96)? }
+    let top = if modern { checksummed(file, 0, 48)? } else { part(file, 0, 96)? }
     let (sizes, base, root) = if modern { (9u64, 12u64, 36u64) } else { (13u64, 24u64, 64u64) }
     if top[sizes] != 8 || top[sizes + 1] != 8 {
         fail Bad.Unsupported("${top[sizes]}-byte offsets, ${top[sizes + 1]}-byte lengths")
     }
     if le(top, base, 8)? != 0 { fail Bad.Unsupported("a file inside another file") }
     if le(top, base + 16, 8)? > file.len() { fail Bad.Truncated }
-    // Bit 0: open for writing. Bit 2: open for writing while others read. HDF5 refuses these files too.
-    if version == 3 && top[11] & 5 != 0 { fail Bad.Header("its writer never closed it") }
     le(top, root, 8)?
 }
 
@@ -214,43 +214,4 @@ priv fn heap_object(heap: [HeapBlock], at: u64, len: u64) -> [u8] fails { Bad } 
         if at >= b.at && at - b.at < b.bytes.len() { return part(b.bytes, at - b.at, len)? }
     }
     fail Bad.Header("no heap block holds offset $at")
-}
-
-/// The chunks listed by the fixed array at `at` (section VII.C), in order. `plain` is the length of an
-/// uncompressed chunk.
-priv fn fixed_array(file: [u8], at: u64, count: u64, plain: u64, packed: bool) -> Vec<Chunk> fails { Bad } {
-    let head = sealed(file, at, 28, "FAHD")?
-    let entry = head[6].to_u64()
-    let sane = if packed { head[5] == 1 && entry > 12 && entry <= 20 } else { head[5] == 0 && entry == 8 }
-    if head[4] != 0 || !sane || head[7] > 32 { fail Bad.Header("bad index of chunks") }
-    if le(head, 8, 8)? != count { fail Bad.Unsupported("room for ${le(head, 8, 8)?} chunks where the shape needs $count") }
-    let block_at = le(head, 16, 8)?
-    let chunks: Vec<Chunk> = []
-    let page = 1 << head[7].to_u64()
-    // Up to one page of entries is in the block itself. More are in pages behind it, each with a checksum.
-    let paged = count > page
-    let pages = if paged { (count - 1) / page + 1 } else { 0 }
-    let len = 14 + (if paged { (pages + 7) / 8 } else { count * entry }) + 4
-    let block = sealed(file, block_at, len, "FADB")?
-    if block[4] != 0 || block[5] != head[5] || le(block, 6, 8)? != at { fail Bad.Header("bad index of chunks") }
-    if !paged { add_chunks(mut chunks, block[14..block.len()], entry, plain)? }
-    for i in 0..pages {
-        // The first page is the highest bit.
-        if block[14 + i / 8] >> (7 - i % 8).to_u8() & 1 == 0 { fail Bad.Header("chunks from ${i * page} on were never written") }
-        let page_at = block_at + len + i * (page * entry + 4)
-        let page_len = std.num.min(page, count - i * page) * entry + 4
-        add_chunks(mut chunks, intact(file, page_at, page_len)?, entry, plain)?
-    }
-    chunks
-}
-
-/// An entry is an address and, if chunks are compressed, a length and the filters that were skipped.
-priv fn add_chunks(mut chunks: Vec<Chunk>, entries: [u8], entry: u64, plain: u64) fails { Bad } {
-    for i in 0..entries.len() / entry {
-        let e = part(entries, i * entry, entry)?
-        let at = le(e, 0, 8)?
-        if at == NOWHERE { fail Bad.Header("chunk ${chunks.len()} was never written") }
-        if entry > 8 && le(e, entry - 4, 4)? != 0 { fail Bad.Unsupported("a chunk with filter mask ${le(e, entry - 4, 4)?}") }
-        chunks.push(Chunk { at, len: if entry > 8 { le(e, 8, entry - 12)? } else { plain } })
-    }
 }

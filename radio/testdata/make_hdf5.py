@@ -1,4 +1,4 @@
-"""Writes the SYNTHETIC HDF5 filterbank files that radio/hdf5_tests.blood and radio/hdf5_modern_tests.blood read.
+"""Writes the SYNTHETIC HDF5 filterbank files that radio/hdf5_tests.blood and radio/hdf5_objects_tests.blood read.
 No telescope made them.
 
     uv run --with h5py==3.16.0 --with hdf5plugin==7.1.0 --with numpy==2.3.1 \
@@ -73,7 +73,7 @@ def report_all(path):
 
 NEEDED = ("fch1", "foff", "src_dej", "src_raj", "tsamp", "tstart")
 
-# The next five hold the newer structures, one kind of file each. docs/research/01-technosignature-landscape.md,
+# The next three hold structures of HDF5 1.8, one kind of file each. docs/research/01-technosignature-landscape.md,
 # section 8, says which programs write them.
 
 # As the public file with injected signals: written like the first file above, and then given one more group whose
@@ -111,26 +111,18 @@ with h5py.File(path, "w", libver=("v108", "latest")) as f:
         d.dims[i].label = name
 report_all(path)
 
-# As h5py's libver="latest" writes them: a fixed array lists the compressed chunks. HDF5 1.10 to 1.14 and HDF5 2 write
-# the lengths of the chunks differently.
-for name, libver, source in (("v110", ("v110", "v110"), "SYNTHETIC-E"), ("latest", "latest", "SYNTHETIC-G")):
-    path = f"{out}/synthetic_{name}.h5"
-    with h5py.File(path, "w", libver=libver) as f:
-        d = f.create_dataset("data", data=data, chunks=(1, 1, chunk), **hdf5plugin.Bitshuffle(nelems=0, cname="lz4"))
-        for k in NEEDED:
-            d.attrs[k] = HEADER[k]
-        # Nine attributes, so that they are in a heap.
-        d.attrs["nchans"], d.attrs["nifs"], d.attrs["source_name"] = width, 1, np.bytes_(source)
-    report_all(path)
-
-# The same with more than the 1,024 chunks that one page of a fixed array lists, uncompressed, and with the order in
-# which links and attributes were created. A real file has thousands of chunks.
-rows, width = 2, 515
+# The same format with the fields that a header may leave out and the file above does: the order in which links and
+# attributes were created, and how many attributes go in the header, where these nine are. fch0 has two values, and
+# tsamp is a list of one.
+rows, width = 2, 300
 data = rng.chisquare(4, (rows, 1, width)).astype("<f4")
-path = f"{out}/synthetic_paged.h5"
-with h5py.File(path, "w", libver="latest", track_order=True) as f:
-    d = f.create_dataset("data", data=data, chunks=(1, 1, 1), track_order=True)
+path = f"{out}/synthetic_order.h5"
+with h5py.File(path, "w", libver=("v108", "latest"), track_order=True) as f:
+    own = h5py.h5p.create(h5py.h5p.DATASET_CREATE)
+    own.set_attr_phase_change(10, 2)
+    d = f.create_dataset("data", data=data, chunks=(1, 1, 256), track_order=True, dcpl=own)
+    d.attrs["fch0"] = [8000.0, 9000.0]
     for k in NEEDED:
-        d.attrs[k] = HEADER[k]
-    d.attrs["nchans"], d.attrs["source_name"] = width, "SYNTHETIC-F"
+        d.attrs[k] = [HEADER[k]] if k == "tsamp" else HEADER[k]
+    d.attrs["nchans"], d.attrs["source_name"] = width, np.bytes_("SYNTHETIC-E")
 report_all(path)

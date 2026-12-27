@@ -429,7 +429,9 @@ file size, because `nsamples` is often missing. Treat every length as hostile: c
 
   The file with injected signals has a group `/setigen`, which lists the injections, besides `/data` and `/mask`. Its name is marked as UTF-8. A
   symbol table cannot say that, so HDF5 turned the root group into one with link messages; `radio/testdata/make_hdf5.py` does the same.
-  Our reader opens all of these but the extensible array.
+  Our reader handles the structures in the first three rows and refuses files of the last by name, whatever their index of chunks. A GitHub code
+  search for `libver` and `H5Pset_libver_bounds` on 2026-12-27, in UCBerkeleySETI and the accounts that hold setigen, seticore and BLADE, found no
+  program that writes filterbanks in that format.
 - One filter: id **32008** (bitshuffle), optional flag, parameters `(0, 3, 4, 0, 2)` = version 0.3, element size 4, default block size, 2 = LZ4.
 - Ignore `/mask` and `DIMENSION_LABELS`. In the 2015 file the mask width does not match `/data` and the labels are in the wrong order.
 
