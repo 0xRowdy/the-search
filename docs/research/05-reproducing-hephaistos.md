@@ -81,12 +81,14 @@ from it now and less than 3″ from where it was when WISE looked.
   118 ± 46 nanomaggies in W3, and the star 150 ± 48.
 - Two of the 12 are borderline. `3162645863294782592` has a galaxy of z 19.7 at 4.2″ and a point of 19.5 at 3.8″, both
   under WISE's W3 beam. Its W3 light is 2.2 ± 1.2″ off, and the review saw it to be on the galaxy's side. But the
-  surveys give most of it to the star: 155 ± 52 nanomaggies against 51 ± 43. `1473407875425581312` has a faint neighbour at 3.4″ that may carry its W3 light, at 3.6 errors.
+  surveys give most of it to the star: 155 ± 52 nanomaggies against 51 ± 43. `1473407875425581312` has a faint
+  neighbour at 3.4″ that may carry its W3 light, at 3.6 errors.
 - **6 of the 16 are too bright for the surveys' z pictures**, F among them, and the report says so for each. Close to
   such a star the surveys may miss something, or list light of the star as an object. The review found more objects
   within 1.5″ of such stars than of others. In our 442, 1 to 3″ away, it is 4 of 170 against 6 of 272.
 - The check misses galaxies. It does not find the one JWST saw behind E, nor anything at the radio sources beside
-  B and G. It finds the one behind D, but that is luck: see [below](#candidate-d-the-surveys-put-the-galaxy-farther-out-than-jwst).
+  B and G. It finds the one behind D only because the surveys put it farther out than JWST does, see
+  [below](#candidate-d-the-surveys-put-the-galaxy-farther-out-than-jwst).
 - The W3 light of the 16 is off centre by chi-square 46 for 32 degrees of freedom. If all were at the centre, that
   much would come up in 5.2% of cases. For the 20 it was 60 for 40, or 2.1%. So some of the 16 may well share their
   beam with another source.
@@ -110,11 +112,13 @@ range. The second row is a test of the control. None of those 60 can be a swarm,
 A gap of this size is therefore what the control leaves, whatever the stars are. The third it does not explain is no
 sign of swarms, and the control cannot show that there are none.
 
-What it leaves out:
+What it does not get right:
 
-- Sources that AllWISE does not list by themselves, such as faint ones beside brighter ones.
-- Pairs that AllWISE lists as two sources, or as one extended one.
-- Heat more than 6.5″ from the star. That is most of what the picture check finds: 192 of 252 stars.
+- It has no sources that AllWISE does not list by themselves, such as faint ones beside brighter ones. So it counts
+  too few pairs.
+- It has no heat more than 6.5″ from the star. That is most of what the picture check finds: 192 of 252 stars.
+- It takes every pair for one point. AllWISE lists some pairs as two sources and marks others as extended, and the
+  search drops those. So it also counts some pairs too many.
 
 How it is done:
 
