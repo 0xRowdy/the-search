@@ -14,6 +14,7 @@ const USAGE: str = """
     options
 
       --json             print the full result as JSON
+      --from URL         the web folder the radio files were downloaded from, to name it in the report
       --simulated        say that the scans are simulated, so that nothing found in them counts
     """
 
@@ -56,13 +57,20 @@ priv fn run(all: Vec<str>) -> u8
     let json = all.contains("--json")
     let origin: evidence.Origin = if all.contains("--simulated") { .Simulated } else { .Real }
     let args = [a.clone() for a in all if a != "--json" && a != "--simulated"]
+    let folder: Option<str> = .None
+    for i in 0..args.len() {
+        if args[i] != "--from" || i + 1 >= args.len() { continue }
+        folder = .Some(args[i + 1].clone())
+        args = [args[k].clone() for k in 0..args.len() if k != i && k != i + 1]
+        break
+    }
     if args.len() == 1 && args[0] == "version" {
         std.sys.Stdio.write_out("$VERSION\n")?
         return 0
     }
     if args.len() == 1 && args[0] == "verify" { return verify()? }
     if args.len() >= 1 && args[0] == "targets" { return show_targets(args.slice(1, args.len()), json)? }
-    if args.len() >= 2 && args[0] == "radio" { return show(radio_files(args.slice(1, args.len()), origin)?, json)? }
+    if args.len() >= 2 && args[0] == "radio" { return show(radio_files(args.slice(1, args.len()), folder, origin)?, json)? }
     if args.len() == 2 && args[0] == "fetch" {
         let got = archive.fetch_live(CACHE, args[1], MAX_BYTES, false)?
         std.sys.Stdio.write_out("${got.path} ${got.source.bytes} bytes\n")?
@@ -86,16 +94,25 @@ priv fn show(r: evidence.Report, json: bool) -> u8 needs { std.sys.Stdio } fails
     0
 }
 
-priv fn radio_files(paths: Vec<str>, origin: evidence.Origin) -> evidence.Report
+priv fn radio_files(paths: Vec<str>, folder: Option<str>, origin: evidence.Origin) -> evidence.Report
     needs { std.sys.Fs, std.tasks.Tasks }
     fails { std.sys.IoError, radio.Bad }
 {
     let sources: Vec<evidence.Source> = []
     for p in paths {
         let (sha256, bytes) = archive.digest_file(p)?
-        sources.push(evidence.Source { url: "file:$p", sha256, bytes })
+        sources.push(evidence.Source { url: address(p, folder), sha256, bytes })
     }
     mapped(paths, [], sources, origin)?
+}
+
+/// Where a report says a file is: in the web folder it came from, or else only its name. The full path would tell
+/// readers about this computer, and nothing about the data.
+priv fn address(path: str, folder: Option<str>) -> str {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1]
+    let .Some(f) = folder else { return "file:$name" }
+    if f.ends_with("/") { "$f$name" } else { "$f/$name" }
 }
 
 /// Maps the files into memory one inside the other, so that scans larger than memory can be searched

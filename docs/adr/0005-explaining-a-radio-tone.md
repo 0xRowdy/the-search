@@ -44,8 +44,9 @@ Consequences:
 
 Limits, all measured on simulated tones by an independent reviewer or by us:
 
-- A tone of S/N 40 that crosses a line of S/N 60 is joined with it if their drifts differ by 20 channels a scan or
-  less, and is then explained away with it.
+- A tone of S/N 40 that crosses a line of S/N 60 in one scan is joined with it, and so lost, in all 45 cases if
+  their drifts differ by 10 or 20 channels a scan and in 24 of 45 if by 40. With a line of S/N 1000 and 40
+  channels it is lost in all 45; with 100 channels, in none.
 - A copy in the scans of other places is missed in 14 of 120 cases if it has S/N 4 in each of three scans, and in
   55 of 120 if it has 3. In 3 of 120 cases with no copy, noise is taken for one.
 - Copies are compared by where their sides are. A broad copy with ragged sides may be missed.
