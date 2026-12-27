@@ -4,6 +4,11 @@ namespace archive
 /// a dead host when `status` is empty.
 layer FakeCurl(move body: str, move status: str): std.sys.Process needs { std.sys.Fs } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        // As curl does when a URL's protocol is not on the `--proto` list.
+        let line = std.text.join(cmd.args, " ")
+        if line.contains(" http:") && !line.contains("--proto =https,http ") {
+            return std.sys.Output { status: .Code(1), stdout: "", stderr: "curl: (1) Protocol \"http\" disabled" }
+        }
         if status.is_empty() {
             return std.sys.Output { status: .Code(6), stdout: "", stderr: "curl: (6) Could not resolve host\n" }
         }
@@ -164,8 +169,19 @@ test "two downloads of one URL never share an unfinished file" {
     }
 }
 
-test "curl is told to keep to HTTPS, the size limit, and our settings only" {
-    let args = curl_args(URL, "out", 100)
+test "plain HTTP is for pinned files only" {
+    provide { std.sys.MemFs, FakeCurl("abc", "200") } {
+        assert fetch_pinned("c", "http://example.org/x", ABC, 100)?.source.bytes == 3
+        let msg = try { let _ = fetch_live("c", "http://example.org/x", 100, false)?; "" } catch {
+            Error.Transfer { detail, .. } => detail.clone()
+            _ => ?
+        }
+        assert msg == "curl: (1) Protocol \"http\" disabled"
+    }
+}
+
+test "curl is told to keep to the protocol, the size limit, and our settings only" {
+    let args = curl_args(URL, "out", 100, "=https")
     assert args[0] == "--disable"
     let line = std.text.join(args, " ")
     for part in [

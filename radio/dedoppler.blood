@@ -13,17 +13,24 @@ pub struct Grid {
 /// `block * (rows - 1) + d` channels by the last row. A larger `block` reaches steeper lines. A line
 /// that leaves the grid sums only the part inside it.
 pub fn dedoppler(grid: Grid, block: u64) -> Grid requires grid.rows > 0 && (grid.rows & (grid.rows - 1)) == 0 && grid.power.len() == grid.rows * grid.width {
+    let sums: Vec<f32> = Vec.filled(grid.power.len(), 0.0)
+    let spare: Vec<f32> = Vec.filled(grid.power.len(), 0.0)
+    tree(grid, block, mut sums, mut spare)
+    Grid { rows: grid.rows, width: grid.width, power: move sums }
+}
+
+/// `dedoppler` into buffers the caller reuses. The answer is left in `sums`; `spare` is scratch.
+priv fn tree(grid: Grid, block: u64, mut sums: Vec<f32>, mut spare: Vec<f32>) {
     let n = grid.rows
     let w = grid.width
-    let from: Vec<f32> = Vec.filled(n * w, 0.0)
     for t in 0..n {
         let skip = std.num.min(block * t, w)
         let _ = std.slice.copy_from(
-            mut from.items.slice_mut(t * w, t * w + (w - skip)),
+            mut sums.items.slice_mut(t * w, t * w + (w - skip)),
             grid.power.view_of()[t * w + skip..(t + 1) * w],
         )
+        std.slice.fill(mut sums.items.slice_mut(t * w + (w - skip), (t + 1) * w), 0.0)
     }
-    let to: Vec<f32> = Vec.filled(n * w, 0.0)
     let half: u64 = 1
     while half < n {
         let base: u64 = 0
@@ -32,18 +39,17 @@ pub fn dedoppler(grid: Grid, block: u64) -> Grid requires grid.rows > 0 && (grid
                 let early = (base + d / 2) * w
                 let late = (base + half + d / 2) * w
                 add_shifted(
-                    mut to.items.slice_mut((base + d) * w, (base + d + 1) * w),
-                    from.view_of()[early..early + w],
-                    from.view_of()[late..late + w],
+                    mut spare.items.slice_mut((base + d) * w, (base + d + 1) * w),
+                    sums.view_of()[early..early + w],
+                    sums.view_of()[late..late + w],
                     (d + 1) / 2,
                 )
             }
             base += half * 2
         }
-        std.mem.swap(mut from, mut to)
+        std.mem.swap(mut sums, mut spare)
         half *= 2
     }
-    Grid { rows: n, width: w, power: move from }
 }
 
 /// `out[f] = early[f] + late[f + shift]`, where a channel past the end adds nothing.

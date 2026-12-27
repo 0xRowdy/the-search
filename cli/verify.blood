@@ -1,0 +1,51 @@
+namespace cli
+
+/// A published result this program must reproduce from the original data.
+struct Known {
+    name: str
+    ok: bool
+    detail: str
+}
+
+/// The files known answers are computed from.
+const VOYAGER_2015: str = "http://blpd0.ssl.berkeley.edu/Voyager_data/Voyager1.single_coarse.fine_res.fil"
+const VOYAGER_2015_SHA: str = "49af50577e136d6e1184e1709fda54d1f48562290df34aa5ed5df34e96e2baf7"
+
+/// Voyager 1 as turboSETI finds it at S/N 10 and 4 Hz/s: carrier and two sidebands. Channel and drift
+/// step must match exactly, S/N to 1e-4 (docs/research/01, "Known answer 1").
+priv fn voyager_2015() -> Known
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, radio.Bad }
+{
+    let got = archive.fetch_pinned(CACHE, VOYAGER_2015, VOYAGER_2015_SHA, 100_000_000)?
+    let file = std.sys.Fs.read(got.path)?
+    let h = radio.read_header(file)?
+    let s = radio.Spectra { rows: h.nsamples, width: h.nchans, coarse: 1_048_576, bytes: file.view_of()[h.data_at..] }
+    let noise = radio.legacy_noise(radio.total_power(s), s.coarse)
+    let hits = radio.search(s, noise, radio.Limits { max_steps: 375, min_snr: 10.0, apart: 784 })
+    let want: Vec<(u64, i64, f64)> = [(739933, 39, 30.612337), (747929, 37, 245.709641), (756037, 39, 31.220861)]
+    let ok = hits.len() == want.len()
+    let detail = ""
+    for i in 0..hits.len() {
+        let g = hits[i]
+        detail.push("\n    channel ${g.chan}, ${g.steps} steps, S/N ${g.snr}")
+        if i < want.len() {
+            let (chan, steps, snr) = want[i]
+            if g.chan != chan || g.steps != steps || (g.snr / snr - 1.0).abs() > 1.0e-4 { ok = false }
+        }
+    }
+    Known { name: "Voyager 1 (Green Bank, 2015)", ok, detail }
+}
+
+/// Reproduces every known answer. Exit status 1 if any published result is not reproduced.
+priv fn verify() -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, radio.Bad }
+{
+    let failed: u8 = 0
+    for k in [voyager_2015()?] {
+        std.sys.Stdio.write_out("${if k.ok { "ok  " } else { "FAIL" }} ${k.name}${k.detail}\n")?
+        if !k.ok { failed = 1 }
+    }
+    failed
+}

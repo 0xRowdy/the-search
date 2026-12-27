@@ -1,0 +1,55 @@
+namespace radio
+
+/// Flat power 100 with a little repeatable structure, and tones added on top.
+priv fn scene(width: u64, tones: [(u64, i64, f32)]) -> std.bytes.Bytes {
+    let v: Vec<f32> = Vec.filled(16 * width, 100.0)
+    for i in 0..v.len() { v[i] = 100.0 + ((i * 7919) % 101).to_f32() / 50.0 }
+    for (chan, steps, power) in tones {
+        for t in 0..16i64 {
+            let c = chan.to_i64() + std.f64.round(steps.to_f64() * t.to_f64() / 15.0).to_i64()
+            let at = t.to_u64() * width + c.to_u64()
+            v[at] = v[at] + power
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    for x in v { b.push_u32_le(x.to_bits()) }
+    b
+}
+
+priv fn find(file: std.bytes.Bytes, width: u64, coarse: u64) -> Vec<Hit> needs { std.tasks.Tasks } {
+    let s = Spectra { rows: 16, width, coarse, bytes: file }
+    let noise = legacy_noise(total_power(s), width)
+    search(s, noise, Limits { max_steps: 40, min_snr: 20.0, apart: 100 })
+}
+
+test "rising and falling tones are found where they start, across tile edges" {
+    provide { std.tasks.PoolTasks } {
+        // TILE is 4096: the first tone starts in one tile and ends in the next.
+        let hits = find(scene(10_000, [(4090, 21, 50.0), (6000, -33, 50.0)]), 10_000, 20_000)
+        assert hits.len() == 2
+        assert hits[0].chan == 4090 && hits[0].steps == 21
+        assert hits[1].chan == 6000 && hits[1].steps == -33
+    }
+}
+
+test "a tone that drifts off the end of the band is still found" {
+    provide { std.tasks.PoolTasks } {
+        let hits = find(scene(8192, [(8150, 41, 0.0), (20, -19, 80.0)]), 8192, 20_000)
+        assert hits.len() == 1 && hits[0].chan == 20 && hits[0].steps == -19
+    }
+}
+
+test "the DC spike in the middle of a coarse channel is not a hit" {
+    provide { std.tasks.PoolTasks } {
+        let file = scene(8192, [(4096, 0, 5000.0)])
+        assert find(file, 8192, 8192).is_empty()
+        assert !find(file, 8192, 20_000).is_empty()
+    }
+}
+
+test "of two tones closer than the limit only the brighter is kept" {
+    provide { std.tasks.PoolTasks } {
+        let hits = find(scene(8192, [(3000, 10, 50.0), (3060, 10, 80.0)]), 8192, 20_000)
+        assert hits.len() == 1 && hits[0].chan == 3060
+    }
+}
