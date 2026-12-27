@@ -77,6 +77,15 @@ test "a damaged cached copy is noticed and fetched again" {
     }
 }
 
+test "a file kept in the repository is refused once it changes" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("kept", "abc")?
+        assert open_pinned("kept", URL, ABC)? == Fetched { path: "kept", source: evidence.Source { url: URL, sha256: ABC, bytes: 3 } }
+        std.sys.write_text("kept", "xyz")?
+        assert try { let _ = open_pinned("kept", URL, ABC)?; false } catch { Error.Digest { got, .. } => got == XYZ, _ => ? }
+    }
+}
+
 test "the whole file is hashed, past the first piece" {
     provide { std.sys.MemFs } {
         // 1,048,576 times "a", then "b". Digest from `shasum -a 256`.
@@ -191,4 +200,51 @@ test "curl is told to keep to the protocol, the size limit, and our settings onl
         assert line.contains(part)
     }
     assert line.ends_with("--output out --globoff -- $URL")
+}
+
+/// Stands in for the NASA archive: one page that names a folder, and one file in it holding "abc".
+layer FakeNasa(move page: str): std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let url = cmd.args[cmd.args.len() - 1]
+        let body = if url == NASA_PAGE { page.clone() }
+            else if url == "$NASA/workspace/TMP_a1_9/atmospheres/tab1/data/1/x.tbl" { "abc" }
+            else { return std.sys.Output { status: .Code(22), stdout: "404", stderr: "curl: (22) 404 $url" } }
+        for i in 0..cmd.args.len() {
+            if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], body)? }
+        }
+        std.sys.Output { status: .Code(0), stdout: "200", stderr: "" }
+    }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+priv fn nasa_trouble(path: str, sha: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    try { let _ = fetch_nasa_spectra("c", [(path.clone(), sha.clone())], 100)?; "" } catch {
+        Error.Digest { want, got, .. } => "want $want got $got"
+        Error.Transfer { detail, .. } => detail.clone()
+        _ => ?
+    }
+}
+
+test "a NASA spectrum is read from the folder its page names, and cites the page that lasts" {
+    provide { std.sys.MemFs, FakeNasa("<a href='/workspace/TMP_a1_9/x'>") } {
+        let got = fetch_nasa_spectra("c", [("1/x.tbl", ABC)], 100)?
+        assert std.sys.Fs.read_text(got[0].path)? == "abc"
+        assert got[0].source == evidence.Source { url: "$NASA_PAGE#1/x.tbl", sha256: ABC, bytes: 3 }
+        // Then neither the page nor the folder is needed.
+        provide { FakeCurl("", "") } { assert fetch_nasa_spectra("c", [("1/x.tbl", ABC)], 100)? == got }
+        assert nasa_trouble("1/x.tbl", XYZ)? == "want $XYZ got $ABC"
+        assert nasa_trouble("2/y.tbl", XYZ)?.starts_with("curl: (22) 404")
+    }
+}
+
+test "a NASA page that names no folder is an error" {
+    for page in ["", "sorry", "/workspace/TMP_", "/workspace/TMP_../../etc"] {
+        provide { std.sys.MemFs, FakeNasa(page.clone()) } {
+            assert nasa_trouble("1/x.tbl", ABC)? == "the page names no folder"
+        }
+    }
 }

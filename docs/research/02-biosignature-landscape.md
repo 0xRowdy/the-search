@@ -406,6 +406,8 @@ contrast is the weighted mean inside the band minus the weighted mean of the ref
 
 - The two K2-18 b MIRI rows match the values Welbanks et al. published, including the 2848 ppm mean
   depth for JexoPipe. That checks our reader against an independent source.
+- The four L 98-59 c versions are two transits, each reduced by two pipelines (Eureka! for 1 and 2, ExoTiC-JEDI for 3
+  and 4). So they are two independent looks, not four.
 - Across TRAPPIST-1 b to e, L 98-59 b to d and LHS 1140 b (41 band tests), none exceeds 2.2 sigma.
   They are not independent: several share data.
 - On G395H, the CH4 band is on detector NRS1 and its reference window on NRS2, so a detector offset

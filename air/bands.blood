@@ -1,0 +1,48 @@
+namespace air
+
+/// Where a gas absorbs, and nearby wavelengths where it does not, µm.
+@derive(Eq, Show)
+pub struct Band {
+    pub gas: str
+    pub from: f64
+    pub to: f64
+    pub beside: Vec<(f64, f64)>
+}
+
+/// The bands tested. A bump in one is not proof of its gas: water also absorbs in the CH4 band, and the CO2 band
+/// reaches into the SO2 one. Windows: docs/research/02, section 4.4.
+pub fn bands() -> Vec<Band> {
+    [
+        Band { gas: "CO2", from: 4.2, to: 4.5, beside: [(3.75, 3.95), (4.8, 5.2)] }
+        Band { gas: "CH4", from: 3.15, to: 3.45, beside: [(3.75, 3.95)] }
+        Band { gas: "SO2", from: 3.98, to: 4.1, beside: [(3.75, 3.95)] }
+    ]
+}
+
+/// How much more starlight the planet blocks inside a band than beside it, ppm.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Contrast {
+    pub ppm: f64
+    pub err: f64
+}
+
+/// `None` when the spectrum does not reach the band or the wavelengths beside it.
+pub fn contrast(bins: [Bin], band: Band) -> Option<Contrast> {
+    let inside = mean_of(bins) { w => in_band(band, w) }
+    let beside = mean_of(bins) { w => beside_band(band, w) }
+    let .Some(a) = inside else { return .None }
+    let .Some(b) = beside else { return .None }
+    .Some(Contrast { ppm: a.0 - b.0, err: std.f64.hypot(a.1, b.1) })
+}
+
+priv fn in_band(b: Band, wave: f64) -> bool { wave >= b.from && wave <= b.to }
+
+priv fn beside_band(b: Band, wave: f64) -> bool {
+    for (from, to) in b.beside {
+        if wave >= from && wave <= to { return true }
+    }
+    false
+}
+
+/// ln of the chance that noise alone makes a bump this high.
+pub fn Contrast.ln_p(c: Contrast) -> f64 { evidence.ln_normal_sf(c.ppm / c.err) }

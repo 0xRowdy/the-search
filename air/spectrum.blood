@@ -1,0 +1,201 @@
+namespace air
+
+/// Why a spectrum file cannot be used.
+@derive(Eq, Show)
+pub enum Bad {
+    Format { detail: str }
+}
+
+/// One wavelength bin of a transmission spectrum.
+@derive(Copy, Eq, Show)
+pub struct Bin {
+    /// Centre and full width, µm.
+    pub wave: f64
+    pub width: f64
+    /// Share of the starlight the planet blocks, and its 1-sigma error, in parts per million.
+    pub depth: f64
+    pub err: f64
+}
+
+const PIPE: u8 = 0x7c
+const COMMA: u8 = 0x2c
+
+/// Largest file worth reading as a spectrum. The biggest known one is 1.9 MB.
+pub const MAX_FILE: u64 = 20_000_000
+
+/// Reads a spectrum from the NASA Exoplanet Archive (IPAC table) or from one of the Zenodo CSV files
+/// named in `air/data/README.md`. A layout this reader does not know is refused, because a guessed unit would be
+/// a wrong result. Bins come back in wavelength order.
+pub fn read_spectrum(file: [u8]) -> Vec<Bin> fails { Bad } {
+    if file.is_empty() || file.len() > MAX_FILE { fail Bad.Format("${file.len()} bytes") }
+    let bins = if file[0] == 0x5c || file[0] == PIPE { read_ipac(file)? } else { read_csv(file)? }
+    if bins.len() < 2 { fail Bad.Format("only ${bins.len()} usable points") }
+    bins.sort_by { (a: Bin, b: Bin) -> Ordering => if a.wave < b.wave { .Less } else if a.wave > b.wave { .Greater } else { .Equal } }
+    fill_widths(mut bins)
+    bins
+}
+
+/// Some files give no bin widths. Then a bin reaches halfway to its neighbours.
+priv fn fill_widths(mut bins: Vec<Bin>) {
+    let last = bins.len() - 1
+    let waves = Vec.from_fn(bins.len()) { i => bins[i].wave }
+    for i in 0..bins.len() {
+        if bins[i].width > 0.0 { continue }
+        let lo = if i == 0 { 0 } else { i - 1 }
+        let hi = std.num.min(i + 1, last)
+        bins[i].width = (waves[hi] - waves[lo]) / (hi - lo).to_f64()
+    }
+}
+
+priv fn number(cell: [u8], line: u64) -> f64 fails { Bad } {
+    let x = std.num.parse_f64_bytes(std.bytes.trim_ascii(cell)) ?? std.f64.NAN
+    if !x.is_finite() { fail Bad.Format("line $line: not a number") }
+    x
+}
+
+/// A point that could be real: positive wavelength and error.
+priv fn checked(b: Bin, line: u64) -> Bin fails { Bad } {
+    if !(b.wave > 0.0 && b.wave < 1000.0 && b.err > 0.0 && b.width >= 0.0) { fail Bad.Format("line $line: impossible point") }
+    b
+}
+
+/// Splits into lines without copying. A line keeps no end-of-line bytes.
+priv fn lines(file: [u8]) -> Vec<[u8]> from { file } {
+    let out: Vec<[u8]> = []
+    let at: u64 = 0
+    while at < file.len() {
+        let end = std.bytes.find_byte(file, at, file.len(), 0x0a)
+        out.push(std.bytes.trim_ascii_end(file[at..end]))
+        at = end + 1
+    }
+    out
+}
+
+/// The NASA table: `|name|name|` header lines whose bars mark the columns, then fixed-width rows.
+/// Depths are in percent.
+priv fn read_ipac(file: [u8]) -> Vec<Bin> fails { Bad } {
+    let rows = lines(file)
+    let head = rows.view_of()
+    let i: u64 = 0
+    while i < head.len() && (head[i].is_empty() || head[i][0] != PIPE) { i += 1 }
+    if i + 3 >= head.len() { fail Bad.Format("no table header") }
+    let names = head[i]
+    let units = head[i + 2]
+    let wave = column(names, units, "CENTRALWAVELNG", "microns")?
+    let width = column(names, units, "BANDWIDTH", "microns")?
+    let depth = column(names, units, "PL_TRANDEP", "%")?
+    let up = column(names, units, "PL_TRANDEPERR1", "")?
+    let down = column(names, units, "PL_TRANDEPERR2", "")?
+    let limit = column(names, units, "PL_TRANDEPLIM", "")?
+    let bins: Vec<Bin> = []
+    for n in i + 1..rows.len() {
+        let row = rows[n]
+        if row.is_empty() || row[0] == PIPE { continue }
+        if row.len() < limit.1 { fail Bad.Format("line ${n + 1}: too short") }
+        // A missing depth or error is no measurement, and a limit is not one either.
+        if is_null(row, depth) || is_null(row, up) || is_null(row, down) || number(cell(row, limit), n + 1)? != 0.0 { continue }
+        let b = Bin {
+            wave: number(cell(row, wave), n + 1)?,
+            width: if is_null(row, width) { 0.0 } else { number(cell(row, width), n + 1)? },
+            depth: number(cell(row, depth), n + 1)? * 1.0e4,
+            err: (number(cell(row, up), n + 1)?.abs() + number(cell(row, down), n + 1)?.abs()) / 2.0 * 1.0e4,
+        }
+        bins.push(checked(b, n + 1)?)
+    }
+    bins
+}
+
+priv fn cell(row: [u8], at: (u64, u64)) -> [u8] from { row } { std.bytes.trim_ascii(row[at.0..at.1]) }
+
+priv fn is_null(row: [u8], at: (u64, u64)) -> bool { std.bytes.eq(cell(row, at), "null") }
+
+/// Where a named column starts and ends. Its unit must be the one expected.
+priv fn column(names: [u8], units: [u8], name: str, unit: str) -> (u64, u64) fails { Bad } {
+    let from: u64 = 0
+    while from + 1 < names.len() {
+        let to = std.bytes.find_byte(names, from + 1, names.len(), PIPE)
+        if std.bytes.eq(std.bytes.trim_ascii(names[from + 1..to]), name) {
+            if units.len() < to || !std.bytes.eq(std.bytes.trim_ascii(units[from + 1..to]), unit) {
+                fail Bad.Format("$name is not in ${if unit.is_empty() { "the depth's unit" } else { unit.clone() }}")
+            }
+            return (from, to)
+        }
+        from = to
+    }
+    fail Bad.Format("no $name column")
+}
+
+/// Which CSV column holds what, and how to turn it into the units of `Bin`.
+priv struct Layout {
+    header: str
+    wave: u64
+    depth: u64
+    /// Lower and upper error. The same column twice when they are equal.
+    errs: (u64, u64)
+    /// Depth to ppm.
+    scale: f64
+    /// The file holds planet radius / star radius, the square root of the depth.
+    ratio: bool = false
+    /// Half the bin's width, or both its edges.
+    half: Option<u64> = .None
+    edges: Option<(u64, u64)> = .None
+}
+
+/// Every CSV layout we have read the paper for (`air/data/README.md`).
+priv fn layouts() -> Vec<Layout> {
+    [
+        // Carter & May 2024, Zenodo 10161743.
+        Layout {
+            header: ",wave,wave_low,wave_hig,rp/rs,rp/rs_err_low,rp/rs_err_hih",
+            wave: 1, depth: 4, errs: (5, 6), scale: 1.0e6, ratio: true, edges: .Some((2, 3)),
+        }
+        // Luque et al. 2025, Zenodo 15685551. Its `bin_width` is half the spacing of the bins.
+        Layout { header: "wavelength,bin_width,dppm,dppm_err_neg,dppm_err_pos", wave: 0, depth: 2, errs: (3, 4), scale: 1.0, half: .Some(1) }
+        Layout { header: "wavelength,bin_width,dppm,dppm_err", wave: 0, depth: 2, errs: (3, 3), scale: 1.0, half: .Some(1) }
+        Layout { header: "wavelength,bin_width,dppm,dppm_err,order", wave: 0, depth: 2, errs: (3, 3), scale: 1.0, half: .Some(1) }
+        // Scarsdale et al. 2024, Zenodo 13363863.
+        Layout { header: "#central_wavelength(um),rp^2/rs^2,rp^2/rs^2 err", wave: 0, depth: 1, errs: (2, 2), scale: 1.0e6 }
+    ]
+}
+
+priv fn read_csv(file: [u8]) -> Vec<Bin> fails { Bad } {
+    let rows = lines(file)
+    let known = layouts()
+    let at = std.slice.find_index(known) { l => std.bytes.eq(rows[0], l.header) }
+    let .Some(k) = at else { fail Bad.Format("unknown columns") }
+    let l = known[k]
+    let bins: Vec<Bin> = []
+    for n in 1..rows.len() {
+        if rows[n].is_empty() { continue }
+        let c = cells(rows[n], n + 1)?
+        let err = (at_cell(c, l.errs.0, n + 1)?.abs() + at_cell(c, l.errs.1, n + 1)?.abs()) / 2.0
+        let value = at_cell(c, l.depth, n + 1)?
+        let width = if l.half is .Some(h) { 2.0 * at_cell(c, h, n + 1)? }
+            else if l.edges is .Some(e) { at_cell(c, e.1, n + 1)? - at_cell(c, e.0, n + 1)? }
+            else { 0.0 }
+        let b = Bin {
+            wave: at_cell(c, l.wave, n + 1)?,
+            width,
+            depth: if l.ratio { value * value * l.scale } else { value * l.scale },
+            err: if l.ratio { 2.0 * value.abs() * err * l.scale } else { err * l.scale },
+        }
+        bins.push(checked(b, n + 1)?)
+    }
+    bins
+}
+
+priv fn cells(row: [u8], line: u64) -> Vec<f64> fails { Bad } {
+    let out: Vec<f64> = []
+    let from: u64 = 0
+    while from <= row.len() {
+        let to = std.bytes.find_byte(row, from, row.len(), COMMA)
+        out.push(number(row[from..to], line)?)
+        from = to + 1
+    }
+    out
+}
+
+priv fn at_cell(c: Vec<f64>, i: u64, line: u64) -> f64 fails { Bad } {
+    if i >= c.len() { fail Bad.Format("line $line: too few columns") }
+    c[i]
+}

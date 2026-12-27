@@ -1,0 +1,140 @@
+namespace air
+
+priv fn planet(name: str, hydrogen_rich: bool) -> Planet {
+    Planet { target: evidence.Target { name: name.clone(), ra: 0.0, dec: 0.0 }, hydrogen_rich }
+}
+
+priv fn version(name: str, transits: str, bins: Vec<Bin>) -> Version {
+    let source = evidence.Source { url: "https://zenodo.org/x", sha256: "0".repeat(64), bytes: 1 }
+    Version { name: name.clone(), transits: transits.clone(), bins: bins.clone(), detectors: .One, sources: [source] }
+}
+
+priv fn one(name: str, versions: Vec<Version>) -> evidence.Report {
+    screen([Subject { planet: planet(name, true), versions: versions.clone() }]).0
+}
+
+priv fn outcome(d: evidence.Detection, name: str) -> evidence.Outcome {
+    for c in d.checks { if c.name == name { return c.outcome.clone() } }
+    .NotRun("no check called $name")
+}
+
+/// A flat spectrum from 2.9 to 5.2 µm with equal errors and a bump in the CO2 band.
+priv fn made_up(bump: f64, err: f64) -> Vec<Bin> {
+    let flat = Vec.from_fn(116) { i => Bin { wave: 2.9 + 0.02 * i.to_f64(), width: 0.02, depth: 1000.0, err } }
+    with_bump(flat, bands()[0], bump)
+}
+
+test "WASP-39 b: the CO2 bump is found and is no sign of life" {
+    provide { std.sys.SystemFs } {
+        let r = one("WASP-39 b", [version("PRISM", "2022", stored("wasp-39b-prism.csv")?)])
+        assert r.detections[0].id == "air/WASP-39-b/2022/CO2-band"
+        // 1134.62 / 46.2557 = 24.53 sigma, one-sided (section 4.4 and scipy's norm.logsf).
+        assert_near(r.detections[0].ln_p_local ?? 0.0, -304.96693, 1.0e-3)
+        assert r.detections[0].trials == 3.0
+        assert outcome(r.detections[0], "CO2 without life") is .Explained
+        assert r.status(r.detections[0]) == .Rejected
+        // Water makes most of the bump in the CH4 band, so nothing may rule on it yet.
+        assert r.detections[1].id == "air/WASP-39-b/2022/CH4-band"
+        assert outcome(r.detections[1], "Another gas") is .NotRun(_)
+        assert r.status(r.detections[1]) == .Unvetted
+    }
+}
+
+test "L 98-59 c: nothing is found in either visit, and we know what we would have missed" {
+    provide { std.sys.SystemFs } {
+        let r = one("L 98-59 c", [
+            version("Eureka 1", "visit 1", stored("l-98-59c-visit1.csv")?),
+            version("Eureka 2", "visit 2", stored("l-98-59c-visit2.csv")?),
+        ])
+        assert r.detections.is_empty() && r.targets == 1 && r.controls[0].passed == 0
+        // The error on the CO2 contrast is 16 ppm (section 4.4) and 6 tests put the line at 2.9 sigma, or 47 ppm.
+        // So 60 ppm is found with a chance of 80% and 120 ppm always.
+        let rate = Vec.from_fn(r.recovered.len()) { i => r.recovered[i].rate }
+        assert rate[0].hits == 0 && rate[0].n == 14
+        assert rate[1].hits >= 7 && rate[1].hits < 14 && rate[2].hits == 14 && rate[3].hits == 14
+        // False alarms on simulated noise: 1% of searches of 6 tests is 0.17% of tests, or 0.7 in 400.
+        assert rate.len() == 5 && rate[4].n == 400 && rate[4].hits <= 4
+    }
+}
+
+test "a bump that another reduction of the same transits does not show is explained" {
+    let r = one("p", [
+        version("a", "t", made_up(200.0, 30.0)), version("b", "t", made_up(0.0, 30.0)),
+        version("c", "other", made_up(200.0, 30.0)),
+    ])
+    assert r.detections.len() == 2 && r.detections[0].trials == 6.0
+    assert outcome(r.detections[0], "Another reduction") is .Explained
+    assert outcome(r.detections[0], "Another transit") is .Survived
+    assert outcome(r.detections[1], "Another reduction") is .NotRun(_)
+}
+
+test "every band test of every planet counts as a trial" {
+    let a = Subject { planet: planet("a", false), versions: [version("a", "t", made_up(200.0, 30.0))] }
+    let b = Subject { planet: planet("b", false), versions: [version("b", "t", made_up(0.0, 30.0))] }
+    let (r, measured) = screen([a, b])
+    assert r.targets == 2 && measured.len() == 2 && r.detections.len() == 1 && r.detections[0].trials == 6.0
+}
+
+test "a dip as deep as a bump is a false alarm, not a detection" {
+    let r = one("p", [version("a", "t", made_up(-200.0, 30.0))])
+    assert r.detections.is_empty() && r.controls[0].passed == 1
+}
+
+test "a version too noisy to have seen the bump does not explain it" {
+    let r = one("p", [version("a", "t", made_up(200.0, 30.0)), version("b", "t", made_up(0.0, 900.0))])
+    assert outcome(r.detections[0], "Another reduction") is .NotRun(_)
+}
+
+test "a bump that is one odd point is explained" {
+    let bins = made_up(0.0, 30.0)
+    // The point at 4.3 µm.
+    bins[70].depth += 900.0
+    let r = one("p", [version("a", "t", bins)])
+    assert r.detections.len() == 1 && outcome(r.detections[0], "One odd point") is .Explained
+    let whole = one("p", [version("a", "t", made_up(200.0, 30.0))])
+    assert outcome(whole.detections[0], "One odd point") is .Survived
+}
+
+test "a detector edge between band and surroundings leaves the bump untested" {
+    let known: Vec<(Detectors, bool)> = [(.MeetAt(4.6), false), (.MeetAt(3.7), true), (.One, false), (.Unknown, false)]
+    for (detectors, tested) in known {
+        let v = Version { detectors, ..version("a", "t", made_up(200.0, 30.0)) }
+        assert outcome(one("p", [v]).detections[0], "Detector offset") is .Survived == tested
+    }
+}
+
+test "NIRSpec's detectors part the CH4 band from its surroundings, but not the CO2 band" {
+    provide { std.sys.SystemFs } {
+        let bins = stored("k2-18b-nrs1.csv")?
+        bins.append_move(stored("k2-18b-nrs2.csv")?)
+        let v = Version { detectors: G395H, ..version("a", "t", bins) }
+        assert offset(v, bands()[0]).outcome is .Survived
+        assert offset(v, bands()[1]).outcome is .NotRun(_)
+    }
+}
+
+test "real scatter is not used as noise once a bump was found in it" {
+    provide { std.sys.SystemFs } {
+        let r = one("WASP-39 b", [version("PRISM", "2022", stored("wasp-39b-prism.csv")?)])
+        for x in r.recovered { assert x.signal.ends_with("simulated noise") }
+    }
+}
+
+test "noise alone passes the threshold about once in a hundred searches" {
+    let rng = std.rand.seeded(1)
+    let found: u64 = 0
+    for _ in 0..4000 {
+        let bins = made_up(0.0, 30.0).map { b => b }
+        for i in 0..bins.len() { bins[i].depth += 30.0 * rng.normal() }
+        for band in bands() { if contrast(bins, band) is .Some(c) && is_bump(c, 3) { found += 1 } }
+    }
+    // NOISE_P is 1%. Three tests share a reference window, so a little under 40, give or take 6.
+    assert found >= 20 && found <= 60
+}
+
+test "p_text stays readable where the probability underflows" {
+    assert p_text(std.f64.ln(0.601)) == "0.601"
+    assert p_text(std.f64.ln(2.5e-4)) == "2.5e-4"
+    // e^-2123.119732 = 10^-922.0592 = 8.7e-923.
+    assert p_text(-2123.119732) == "8.7e-923"
+}
