@@ -9,9 +9,10 @@ give the Doppler shift of most Iridium satellites to a few hundred hertz, and th
 Five tones are left there. They do not look like tones that a satellite sends. They look like thin slices of bursts
 that are 35 kHz wide, one burst here and another there, which a straight line happens to cross. But the check
 explains **none of the five**. In each of them, in at least one scan, something is left that no satellite in our
-lists accounts for. In the control, the same scans with the roles of target and elsewhere swapped, it explains 4 of
-9 tones. Outside Iridium's band the check cannot run. One tone is left there, and it is also there when the
-telescope points elsewhere.
+lists accounts for. Which tones the search leaves is partly luck. With its noise measured in slightly other blocks
+it is 11 or 3, mostly others, and the check explains none of those either. In the control, the same scans with the
+roles of target and elsewhere swapped, it explains 4 of 9 tones. Outside Iridium's band the check cannot run. One
+tone is left there, and it is also there when the telescope points elsewhere.
 
 **Until December 2026 this note said 5 of 14 tones, and 9 of 24 in the control. That was wrong twice over:**
 
@@ -242,11 +243,12 @@ with the satellites 30 seconds off, nothing is explained there either.
 
 ## What it said about the tones that are left
 
-The program ran on a cut of the six files: coarse channels 99 to 103, 1617.05 to 1631.92 MHz. It finds the same five
-tones there as the full search did, with the same S/N, and as many in the control. Channel 99 has none, but it has
-to be there. The search measures noise in blocks of 1024 channels, which it counts from a little above each coarse
-channel, and in a cut nothing is above the first one. Without channel 99 the blocks of the next one lie elsewhere,
-and the three tones at 1626.4 MHz are explained: they seem to be there when the telescope points elsewhere.
+The program ran on a cut of the six files, 1617.05 to 1631.92 MHz. It finds the same five tones there as the full
+search did, with the same S/N, and as many in the control. None of the five lies above 1626.5 MHz, but the cut has
+to reach higher. The search reads the band in windows of 1,048,576 channels. It measures noise in blocks of 1024,
+and counts these from a little above each window. In a cut nothing is above the first window, so its blocks lie
+elsewhere. If the cut ends at 1628.95 MHz, the three tones at 1626.4 MHz are explained: they seem to be there when
+the telescope points elsewhere.
 
 | Tone, MHz | Hz/s | Result | Why |
 |---|---|---|---|
@@ -262,6 +264,10 @@ which agrees with the program on all 14 tones of the target and the control, and
 program names.
 
 - **1619.361118 misses two limits by little.** We saw that and moved neither.
+- **Which tones are left is partly luck.** The [review of the repaired
+  search](https://github.com/0xRowdy/the-search/pull/68) let the blocks for the noise begin 256 and 512 channels
+  earlier, and most tones were others. We asked this check about those too. It leaves all 11 and all 3 open. One of
+  them, at 1622.911 MHz, fails at step 4.
 - **The 5 tones are 4 signals.** Lines closer than 1.5 kHz count as one signal here, as in [decision
   0005](../adr/0005-explaining-a-radio-tone.md), and two are 210 Hz apart.
 - "Not run" says nothing in favour of a tone. In each of the 5, in at least two of the three scans, most of the
@@ -272,11 +278,16 @@ program names.
   come from the star. In the full search the program's own check of this did not run, because bursts cross the
   track. On a cut of this one coarse channel it does run, and explains the tone.
 
-**The control says no more.** With the roles swapped, the search looks for tones that are heard only when the
-telescope points elsewhere. It counts 10 in the whole band and 9 in this cut. Nothing else explains these 9, and
-satellites explain 4 of them, or 3 of 7 separate signals. For the target it is none of 5 tones and 4 signals. That
-is no clear difference: if the 3 lay among the 11 signals by chance, none would be in the target's 4 in 21 of 100
-cases.
+**The control.** With the roles swapped, the search looks for tones that are heard only when the telescope points
+elsewhere. It counts 10 in the whole band and 9 in this cut. Nothing else explains these 9, and satellites explain 4
+of them, or 3 of 7 separate signals. With the noise blocks 256 and 512 channels earlier it is 2 of 9 tones and 5 of
+13.
+
+**Satellites may account for less on the target than on the control.** Over the three sets of blocks they explain
+none of 14 signals on the target and 7 of 19 in the control. If the signals were independent, chance would do that
+in 1 of 100 cases. It need not have to do with the star. The scans are from different minutes, with other satellites
+up. If any three of the six scans are called the target, 18 other ways leave a tone, and in 7 of those satellites
+explain none either.
 
 One of the 5 control tones that are left, at 1621.697 MHz, lies in a row of bursts in the scan at 00:59 UTC. They
 are 41.67 kHz apart, drift by -114 Hz/s and fit no Iridium satellite of either list, dead ones included. It could be
@@ -359,6 +370,7 @@ open without step 4 too.
 | The tones | `tools/check/gj447_cut.py` makes the cuts, and `the-search radio` on the six of them, in order, prints the tones. It fetches the lists itself |
 | The control | the same with `!=` for `==` between the two names in `aimed` (`cli/main.blood`). The 20 ways: with three scans named there |
 | The first 14 and 24 tones | the check of today in the search of commit 945e2fc, which still raised samples |
+| The noise in other blocks | the same with 256 or 512 added to `margin` in `search_window` (`radio/survey.blood`) |
 | How much the limits matter | the same with one number changed in `radio/overhead.blood`: a constant at the top, `min_snr` in `nothing_left`, or the `0.0` given to `passes`: -10 puts the satellites where they were 10 s before. The noise as it was: `clear` is √(`h.tsamp` × `width` × `n`) in `spot` |
 | Tones wrongly explained, and those that come and go | `tools/check/add_tones.py` |
 | How narrow a line a burst makes | `tools/check/bursts.py` |
