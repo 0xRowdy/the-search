@@ -102,7 +102,7 @@ pub fn contrast(size: Amount, orbit: Amount, phase: f64) -> Amount {
 }
 
 /// Mass from size when nobody weighed the planet: Chen & Kipping 2017 as given by Kempton et al.
-/// 2018, Eq. 2. The range adds the scatter of real planets, as in `size_of`.
+/// 2018, Eq. 2. The range adds the scatter of real planets, as in `LAWS`.
 pub fn estimate_mass(size: Amount) -> Amount requires size.best < 14.26 {
     let (k, power, scatter): (f64, f64, f64) = if size.best < 1.23 { (0.9718, 3.58, 0.0403) } else { (1.436, 1.70, 0.146) }
     let spread = std.f64.pow(10.0, 2.0 * power * scatter)
@@ -113,7 +113,7 @@ pub fn estimate_mass(size: Amount) -> Amount requires size.best < 14.26 {
 /// Size from mass when the planet does not cross its star. `minimum` means only m sin i is known:
 /// the orbit's tilt is anyone's guess, and 95% of random tilts have sin i above 0.312. The best value
 /// then stands for the middle tilt, 60 degrees. The range is the widest that any law gives which may hold for such a
-/// mass, so a mass that is known less well never gives a narrower one.
+/// mass, so a mass that is known less well never gives a narrower one. But no planet is smaller than one of pure iron.
 pub fn estimate_size(mass: Amount, minimum: bool) -> Amount {
     let (middle, most): (f64, f64) = if minimum { (1.0 / 0.8660, 1.0 / 0.3122) } else { (1.0, 1.0) }
     let (lightest, heaviest) = (mass.lo, mass.hi * most)
@@ -121,12 +121,25 @@ pub fn estimate_size(mass: Amount, minimum: bool) -> Amount {
     let hi: f64 = 0.0
     for l in LAWS {
         if heaviest < l.from || lightest > l.to { continue }
-        lo = std.f64.min(lo, l.size(std.f64.max(lightest, l.from)) * std.f64.pow(10.0, -2.0 * l.scatter))
-        hi = std.f64.max(hi, l.size(std.f64.min(heaviest, l.to)) * std.f64.pow(10.0, 2.0 * l.scatter))
+        // Giants shrink a little as they grow heavier, so either end of the masses may give the smallest.
+        let (one, other) = (l.size(std.f64.max(lightest, l.from)), l.size(std.f64.min(heaviest, l.to)))
+        lo = std.f64.min(lo, std.f64.min(one, other) * std.f64.pow(10.0, -2.0 * l.scatter))
+        hi = std.f64.max(hi, std.f64.max(one, other) * std.f64.pow(10.0, 2.0 * l.scatter))
     }
     let best = mass.best * middle
     let law = LAWS[if best < 2.04 { 0 } else if best < 131.6 { 1 } else { 2 }]
-    Amount { best: law.size(best), lo, hi, how: .Estimated, open: mass.may_be_wider() }
+    Amount { best: law.size(best), lo: std.f64.max(lo, of_iron(lightest)), hi, how: .Estimated, open: mass.may_be_wider() }
+}
+
+/// Size of a planet of pure iron, in Earth units, for 0.01, 0.032, 0.1 and so on up to 316 Earth masses. Fortney et al. 2007
+/// (arXiv:astro-ph/0612671v4), Table 1. Their formula for it, Eq. 8, lies up to 4% above their table.
+const IRON: [f64; 10] = [0.19, 0.27, 0.39, 0.55, 0.77, 1.04, 1.36, 1.72, 2.09, 2.42]
+
+/// Between the masses of `IRON`, and as large as at its ends beyond them.
+priv fn of_iron(mass: f64) -> f64 {
+    let at = 2.0 * std.f64.log10(std.f64.min(std.f64.max(mass, 0.01), 316.0)) + 4.0
+    let i = std.num.min(at.to_u64(), 8)
+    IRON[i] + (at - i.to_f64()) * (IRON[i + 1] - IRON[i])
 }
 
 /// Size as a power of mass, both in Earth units, for one kind of planet.
@@ -145,11 +158,11 @@ priv struct Law {
 /// at 2.04 (+0.66, -0.59) Earth masses and 0.414 (+0.057, -0.065) Jupiter masses, and between those errors either may
 /// hold. The table prints the scatter as a percentage, but it is that of log10 of the size (Eqs. 2 and 3, and
 /// `piece_linear` in the authors' program `forecaster`): 0.146 is a factor of 1.4, and one planet in 20 is off by more
-/// than 1.96. The size of the last kind hardly changes with mass (power -0.044), so that at 131.6 Earths stands for all.
+/// than 1.96. The factor of the last kind is the one that meets Neptune's law at 131.6 Earths.
 const LAWS: [Law; 3] = [
     Law { from: 0.0, to: 2.70, factor: 1.008, power: 0.279, scatter: 0.0403 },
     Law { from: 1.45, to: 149.7, factor: 0.808, power: 0.589, scatter: 0.146 },
-    Law { from: 110.9, to: std.f64.INFINITY, factor: 14.31, power: 0.0, scatter: 0.0737 },
+    Law { from: 110.9, to: std.f64.INFINITY, factor: 17.74, power: -0.044, scatter: 0.0737 },
 ]
 
 priv fn Law.size(l: Law, mass: f64) -> f64 { l.factor * std.f64.pow(mass, l.power) }
