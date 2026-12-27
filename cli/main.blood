@@ -147,12 +147,24 @@ priv fn radio_files(paths: Vec<str>, folder: Option<str>, origin: evidence.Origi
     needs { std.sys.Fs, std.tasks.Tasks }
     fails { std.sys.IoError, radio.Bad }
 {
-    let sources: Vec<evidence.Source> = []
-    for p in paths {
-        let (sha256, bytes) = archive.digest_file(p)?
-        sources.push(evidence.Source { url: address(p, folder), sha256, bytes })
-    }
+    let sources = sources_of(paths, folder)?
     mapped(paths, [], sources, origin)?
+}
+
+/// Where each file came from, and its digest.
+priv fn sources_of(paths: Vec<str>, folder: Option<str>) -> Vec<evidence.Source>
+    needs { std.sys.Fs, std.tasks.Tasks }
+    fails { std.sys.IoError }
+{
+    // A wrong name is said before anything is read: one file may be 15 GB. That is also why they are read side by side.
+    for p in paths { std.sys.Fs.close_quiet(std.sys.Fs.open(p, std.sys.OpenHow.Read)?) }
+    let digests = std.tasks.for_n_bounded(paths.len(), paths.len()) { i => try archive.digest_file(paths[i]) }
+    let sources: Vec<evidence.Source> = []
+    for i in 0..paths.len() {
+        let (sha256, bytes) = match digests[i] { .Ok(d) => d.clone(), .Err(e) => { fail e.clone() } }
+        sources.push(evidence.Source { url: address(paths[i], folder), sha256, bytes })
+    }
+    sources
 }
 
 /// Where a report says a file is: in the web folder it came from, or else only its name. The full path would tell
