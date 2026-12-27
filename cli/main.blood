@@ -4,8 +4,11 @@ const USAGE: str = """
     usage: the-search COMMAND
 
       verify       reproduce every known answer; exit 1 if any differs
+      verify PART  only targets, radio, roman, heat, heat-offsets or heat-radio
       targets      list the planets and stars to look at first, and why
       targets NAME explain where one planet is placed
+      heat [PC]    search the stars within PC parsecs, 300 if not given, for hidden light that
+                   comes back as heat; the first full run downloads 100 MB in about an hour
       roman PROGRAMME
                    join a Roman programme's catalogues into light curves
       fetch URL    download a file into data/ and print its path and SHA-256
@@ -13,7 +16,8 @@ const USAGE: str = """
 
     options
 
-      --json       print targets, or what roman found, as JSON
+      --json       print targets, heat or what roman found, as JSON
+      --live       with verify: ask the archives again instead of using recorded answers
     """
 
 /// Must match the tag of a release.
@@ -22,15 +26,20 @@ const CACHE: str = "data"
 const MAX_BYTES: u64 = 4_000_000_000
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } { guarded() }
+    provide { std.sys.Host, std.tasks.PoolTasks } { guarded(std.os.args()) }
 }
 
-priv fn guarded() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
-    try { run(std.os.args())? } catch {
+/// Runs a command, and says what went wrong if it cannot be done.
+priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    try { run(args)? } catch {
         archive.Error.Transfer { url, detail } => complain("cannot fetch $url: $detail")
         archive.Error.Digest { url, want, got } => complain("$url has SHA-256 $got, expected $want")
         archive.Error.Changed { url, want, got } => complain("$url changed while it was read: $got, not $want")
         std.sys.IoError { path, kind } => complain("$path: $kind")
+        heat.Bad.Column { name } => complain("the archive's answer has no column $name")
+        heat.Bad.Row { line, why } => complain("line $line of the archive's answer: $why")
+        heat.Bad.RoundedIds => complain("the star ids were rounded by a floating-point number")
+        heat.Bad.Image { why } => complain("cannot use a picture: $why")
         radio.Bad.Truncated => complain("the file ends too early")
         radio.Bad.Header { detail } => complain("not a filterbank file: $detail")
         radio.Bad.Unsupported { detail } => complain("cannot search this file: $detail")
@@ -47,17 +56,23 @@ priv fn complain(what: str) -> u8 needs { std.sys.Stdio } {
 }
 
 priv fn run(all: Vec<str>) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
-    fails { archive.Error, std.sys.IoError, radio.Bad, std.json.Bad, targets.Empty, roman.Bad, RomanFailure }
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, heat.Bad, radio.Bad, std.json.Bad, targets.Empty, roman.Bad, RomanFailure }
 {
     let json = all.contains("--json")
-    let args = [a.clone() for a in all if a != "--json"]
+    let live = all.contains("--live")
+    let args = [a.clone() for a in all if a != "--json" && a != "--live"]
     if args.len() == 1 && args[0] == "version" {
         std.sys.Stdio.write_out("$VERSION\n")?
         return 0
     }
-    if args.len() == 1 && args[0] == "verify" { return verify()? }
+    if args.len() == 1 && args[0] == "verify" { return verify(live) }
+    if args.len() == 2 && args[0] == "verify" && known_answers(args[1], live)? is .Some(known) { return show_known(known)? }
     if args.len() >= 1 && args[0] == "targets" { return show_targets(args.slice(1, args.len()), json)? }
+    if (args.len() == 1 || args.len() == 2) && args[0] == "heat" {
+        let pc = if args.len() == 2 { std.num.parse_f64(args[1]) ?? 0.0 } else { heat.MAX_PC }
+        if pc > 0.0 && pc <= heat.MAX_PC { return show_heat(heat_search(pc)?, json)? }
+    }
     if !args.is_empty() && args[0] == "roman" { return roman_command(args.slice(1, args.len()), json)? }
     if args.len() == 2 && args[0] == "fetch" {
         let got = archive.fetch_live(CACHE, args[1], MAX_BYTES, false)?

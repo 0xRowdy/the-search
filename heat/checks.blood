@@ -1,0 +1,387 @@
+namespace heat
+
+/// A catalogued source close to a star.
+@derive(Eq, Show)
+pub struct Near {
+    /// VizieR's name for the catalogue.
+    pub catalogue: str
+    pub arcsec: f64
+}
+
+/// What VizieR lists around a star, and in which catalogues it really looked.
+@derive(Eq, Show)
+pub struct Nearby {
+    pub sources: Vec<Near>
+    pub searched: Vec<str>
+}
+
+pub fn nothing_searched() -> Nearby { Nearby { sources: [], searched: [] } }
+
+/// The catalogues nobody has searched yet.
+pub fn Nearby.missing(n: Nearby) -> Vec<str> { [c.clone() for c in near_catalogues() if !n.searched.contains(c)] }
+
+/// Takes the catalogues this one lacks from another answer about the same star. Whether there were any.
+pub fn Nearby.fill(mut n: Nearby, other: Nearby) -> bool {
+    let lacking = n.missing()
+    let any = false
+    for c in other.searched {
+        if !lacking.contains(c) { continue }
+        any = true
+        n.searched.push(c.clone())
+        for s in other.sources { if s.catalogue == c { n.sources.push(s.clone()) } }
+    }
+    any
+}
+
+/// What other telescopes show at a star's place. `None` means nobody answered, or, where the dust glows
+/// too brightly, that nobody was asked.
+pub struct Surroundings {
+    /// Pieces of the W3 and W4 Atlas images.
+    pub w3: Option<Image>
+    pub w4: Option<Image>
+    /// Catalogued sources within `NEAR_ARCSEC`.
+    pub near: Nearby
+    /// Glow of cold dust at 100 micrometres, MJy/sr.
+    pub haze: Option<f64>
+}
+
+/// Whether the sky is so dusty that this explains any excess, and looking further is a waste of requests.
+pub fn too_hazy(haze: Option<f64>) -> bool { match haze { .Some(h) => h > MAX_HAZE, .None => false } }
+
+const TOO_HAZY: str = "not looked up: the dust glow already explains this one"
+
+/// Why a check that needs these catalogues could not run, if VizieR did not search them all.
+priv fn not_searched(around: Surroundings, wanted: Vec<str>) -> Option<evidence.Outcome> {
+    if too_hazy(around.haze) { return .Some(.NotRun { why: TOO_HAZY }) }
+    let lacking = [title(c) for c in wanted if !around.near.searched.contains(c)]
+    if lacking.is_empty() { .None } else { .Some(.NotRun { why: "VizieR did not search ${std.text.join(lacking, ", ")}" }) }
+}
+
+/// How far from the star a radio source still counts as the same place. The three found by Ren et al. 2024
+/// (arXiv:2405.14921) lie up to 5 arcseconds away, and NVSS places faint sources to about 7.
+pub const NEAR_ARCSEC: f64 = 10.0
+
+const NVSS: str = "VIII/65/nvss"
+const VLASS: str = "J/ApJS/255/30/comp"
+const RACS: str = "J/other/PASA/38.58/galcut"
+const RACS_PLANE: str = "J/other/PASA/38.58/galreg"
+const GAIA: str = "I/355/gaiadr3"
+/// Arcseconds within which a Gaia source is the star we asked about. Gaia DR3 takes two sources closer than
+/// 0.18 for one (its archive's description of `gaia_source.duplicated_source`).
+const ITSELF: f64 = 0.1
+const DISKS: str = "J/ApJS/225/15/table3"
+const DISKS_RESERVED: str = "J/ApJS/225/15/table4"
+/// Asked last: see `read_near`.
+const EXTREME: str = "J/AJ/153/165/table4"
+
+/// The catalogues `checks` needs from VizieR: three radio surveys (Condon et al. 1998; Gordon et al. 2021;
+/// Hale et al. 2021), Gaia DR3, the stars known to have dust around them (Cotten & Song 2016), and the small
+/// stars published for their extreme infrared light (Theissen & West 2017).
+pub fn near_catalogues() -> Vec<str> {
+    [NVSS.clone(), VLASS.clone(), RACS.clone(), RACS_PLANE.clone(), GAIA.clone(), DISKS.clone(), DISKS_RESERVED.clone(), EXTREME.clone()]
+}
+
+priv fn title(catalogue: str) -> str {
+    let names: [(str, str); 8] = [
+        (NVSS, "NVSS"), (VLASS, "VLASS"), (RACS, "RACS"), (RACS_PLANE, "RACS near the Milky Way's plane"), (GAIA, "Gaia DR3"),
+        (DISKS, "Cotten & Song 2016"), (DISKS_RESERVED, "Cotten & Song 2016, reserved stars"),
+        (EXTREME, "Theissen & West 2017"),
+    ]
+    for (c, name) in names { if c == catalogue { return "$name ($c)" } }
+    catalogue.clone()
+}
+
+/// Reads VizieR's tab-separated answer about `near_catalogues` around a star, asked with the distance `_r` in
+/// arcseconds as the first column.
+///
+/// A copy of VizieR in trouble leaves catalogues out, or lists them without their rows, and says nothing: on
+/// 2026-12-27 the one at CfA did so in 203 of 394 answers. We only ask about stars Gaia knows, so an answer
+/// that does not list the star itself is refused. In any other, a catalogue counts as searched if the answer
+/// has a section for it, with rows or without, and goes on after it: one that breaks off may lack rows. VizieR
+/// keeps the order asked and marks no end, so only the last catalogue asked needs nothing after it. That one
+/// can never make a check `Survived`.
+pub fn read_near(text: str) -> Nearby fails { Bad } {
+    if !text.contains("#INFO\tCatalogsExamined=") { fail Bad.Row { line: 0, why: "not an answer from VizieR" } }
+    let sources: Vec<Near> = []
+    let finished: Vec<str> = []
+    let catalogue = ""
+    let rows = false
+    let line: u64 = 0
+    for l in std.text.split_views(text, "\n") {
+        line += 1
+        if l.starts_with("#Name: ") { finished.push(move catalogue); catalogue = l[7..l.len()].trim(); rows = false; continue }
+        if l.starts_with("---") { rows = true; continue }
+        if l.starts_with("#") || l.trim().is_empty() { rows = false; continue }
+        if !rows { continue }
+        let r = std.num.parse_f64(l[0..l.find("\t") ?? l.len()].trim()) ?? std.f64.NAN
+        if !r.is_finite() { fail Bad.Row { line, why: "no distance in the first column" } }
+        sources.push(Near { catalogue: catalogue.clone(), arcsec: r })
+    }
+    if !(std.slice.any(sources) { n => n.catalogue == GAIA && n.arcsec <= ITSELF }) { fail Bad.Row { line, why: "the star itself is missing" } }
+    let searched = [c.clone() for c in near_catalogues() if finished.contains(c) || (c == EXTREME && c == catalogue)]
+    Nearby { sources: move sources, searched: move searched }
+}
+
+/// Reads the brightness at 100 micrometres from IRSA's dust service (Schlegel et al. 1998), MJy/sr.
+pub fn read_haze(xml: str) -> f64 fails { Bad } {
+    let at = xml.find("100 Micron Emission") ?? xml.len()
+    let from = xml.find_from("<refPixelValue>", at) ?? fail Bad.Row { line: 0, why: "no 100 micron value" }
+    let to = xml.find_from("(MJy/sr)", from) ?? fail Bad.Row { line: 0, why: "no 100 micron value" }
+    let x = std.num.parse_f64(xml[from + 15..to].trim()) ?? std.f64.NAN
+    // Archives write -9999 for "no value".
+    if !x.is_finite() || x < 0.0 { fail Bad.Row { line: 0, why: "no 100 micron value" } }
+    x
+}
+
+/// Brightest magnitudes WISE measures properly in W1 to W4 (Hephaistos II, Appendix A).
+const SATURATED: [f64; 4] = [8.1, 6.7, 3.8, -0.4]
+
+/// Galaxies per steradian bright and red enough in W3 and W4 to look like a swarm (Hephaistos II, as quoted
+/// in Hephaistos IV, arXiv:2607.09460, section 5.1).
+const GALAXIES_PER_SR: f64 = 15_000.0
+
+/// How many of `stars` stars have such a galaxy within `arcsec` by chance: very roughly. Hephaistos IV says
+/// this "does not represent a reasonable estimate of the actual contamination rate". It counts galaxies that
+/// the other cuts would remove, and only those with W3-W4 between 2.84 and 3.25.
+pub fn chance_galaxies(arcsec: f64, stars: f64) -> f64 requires arcsec >= 0.0 && stars >= 0.0 {
+    let r = arcsec / 3600.0 * DEGREE
+    GALAXIES_PER_SR * std.f64.PI * r * r * stars
+}
+
+/// Error of a measured offset along one axis, arcseconds: W3 for `band` 2, W4 for 3. Position error of a
+/// point source is its width over its signal-to-noise. The 1.6 and the 0.45 are ours: they make the scatter
+/// of 180 ordinary stars come out right. Of the 124 among them with S/N 3.5 in W3 and W4, the check would
+/// explain away 2 wrongly.
+priv fn offset_error(band: u64, snr: f64) -> f64 { std.f64.hypot(0.45, 1.6 * FWHM[band] / 2.3548 / snr) }
+
+/// A shift this many errors long is real.
+const SHIFTED: f64 = 3.0
+
+/// Sky brightness at 100 micrometres above which WISE takes knots of dust for stars. Kennedy & Wyatt 2012
+/// found 5 MJy/sr on the IRIS map. IRSA's map leaves out the glow of the Solar System and of far galaxies: at
+/// 36 random places where IRIS shows 4 to 6 it shows 0.81 less (middle value), so we take that off.
+///
+/// Our first limit was 4.4, set after we saw that candidate C has 4.13. That C passes is no evidence that the
+/// limit is right.
+const MAX_HAZE: f64 = 4.2
+
+/// H-alpha emission of an M dwarf that is still taking in gas, nm: 10 Angstrom (White & Basri 2003).
+const ACCRETING: f64 = -1.0
+
+/// Stars somebody has already followed up: Gaia id, whether the paper explains the heat, what it says.
+const FOLLOWED_UP: [(i64, bool, str); 8] = [
+    (4843191593270342656, true, "candidate B of Hephaistos II: the heat comes from a radio source beside the star (arXiv:2607.03619)"),
+    (4649396037451459712, true, "candidate C of Hephaistos II: the heat comes from an infrared source 3.5 arcseconds away (arXiv:2607.03619)"),
+    (2660349163149053824, true, "candidate D of Hephaistos II: JWST sees a dusty galaxy within about 1 arcsecond (arXiv:2607.09460)"),
+    (3190232820489766656, true, "candidate E of Hephaistos II: JWST sees a dusty galaxy within about 1 arcsecond (arXiv:2607.09460)"),
+    (2644370304260053376, true, "candidate G of Hephaistos II: the radio source beside it is an active galaxy (arXiv:2501.05152)"),
+    (3496509309189181184, false, "candidate A of Hephaistos II: a radio source beside it is suggestive but not conclusive (arXiv:2607.03619)"),
+    (2956570141274256512, false, "candidate F of Hephaistos II: no sign of another source in archive images (arXiv:2607.03619)"),
+    (3854090071297359616, false, "candidate I of Hephaistos III: no clear sign of another source in archive images (arXiv:2607.03619)"),
+]
+
+priv fn check(name: str, outcome: evidence.Outcome, detail: str) -> evidence.Check {
+    evidence.Check { name: name.clone(), outcome: outcome.clone(), detail: detail.clone() }
+}
+
+priv fn show(x: f64, places: u64) -> str { std.text.fmt_f64_fixed(x, places) }
+
+/// Tries every ordinary explanation. `searched` is how many stars had the chance to show up.
+pub fn checks(c: Excess, around: Surroundings, usual: Usual, searched: f64) -> Vec<evidence.Check> {
+    let s = c.star
+    [
+        galaxy(s, searched), shift(s, around), second_star(around), radio(s, around), haze(around), published(s, around), disk(around), young(s),
+        if usual.variability(s) is .Some(v) {
+            check("variable star", if v > MAX_VARIABILITY { .Explained } else { .Survived },
+                "varies ${show(v, 2)} times as much as usual for its brightness; the limit is $MAX_VARIABILITY")
+        } else {
+            check("variable star", .NotRun { why: "too few stars of its brightness to compare with" }, "")
+        },
+        check("extended source", if s.ext_flag != 0 { .Explained } else { .Survived }, "WISE extended-source flag ${s.ext_flag}"),
+        check("wrong distance or unseen companion", if s.ruwe > MAX_RUWE { .Explained } else { .Survived },
+            "RUWE ${show(s.ruwe, 2)}; the limit is $MAX_RUWE"),
+        check("giant or white dwarf", if evolved(c) { .Explained } else { .Survived },
+            "absolute G ${show(s.mag[0] - dimming(c.fit.cover), 2)} without the swarm, colour BP-RP ${show(s.mag[1] - s.mag[2], 2)}"),
+        saturated(s),
+    ]
+}
+
+/// Whether the star behind the swarm would be a giant or a white dwarf (Hephaistos II, Eqs. A1 and A2). The
+/// swarm's shade is taken off first: a red dwarf that is 90% hidden is as faint as a white dwarf.
+priv fn evolved(c: Excess) -> bool {
+    let g = c.star.mag[0] - dimming(c.fit.cover)
+    let colour = c.star.mag[1] - c.star.mag[2]
+    (g < 4.0 && g < 7.0 * colour - 3.0) || g > 3.0 * colour + 5.0
+}
+
+priv fn galaxy(s: Star, searched: f64) -> evidence.Check {
+    let blind = SHIFTED * offset_error(2, s.snr3)
+    let n = chance_galaxies(blind, searched)
+    let detail = "WISE cannot tell the star from a galaxy within ${show(blind, 1)} arcseconds; by chance, and very roughly, ${show(n, 1)} of the ${show(searched, 0)} stars searched have a dusty one that close"
+    check("background galaxy", .NotRun { why: "needs a sharper infrared picture, such as JWST's" }, detail)
+}
+
+/// How far the W3 light sits from the star, and the error of that, arcseconds.
+pub fn heat_offset(s: Star, around: Surroundings) -> Option<(f64, f64)> {
+    let .Some(im) = around.w3 else { return .None }
+    let (ra, dec) = place_in(s, s.epoch3)
+    let .At(east, north) = im.offset(ra, dec, FWHM[2]) else { return .None }
+    .Some((std.f64.hypot(east, north), offset_error(2, s.snr3)))
+}
+
+/// The closest radio source, if a survey lists one within `NEAR_ARCSEC`.
+pub fn radio_source(around: Surroundings) -> Option<Near> {
+    let closest: Option<Near> = .None
+    for n in around.near.sources {
+        if n.catalogue != NVSS && n.catalogue != VLASS && n.catalogue != RACS && n.catalogue != RACS_PLANE { continue }
+        if closest is .Some(c) && c.arcsec <= n.arcsec { continue }
+        closest = .Some(n.clone())
+    }
+    closest
+}
+
+/// Whether the heat of a group of stars is displaced as a whole, from each star's shift and its error: chi-square
+/// of the shifts, its degrees of freedom, and how often chance gives as much. Shifts too small to tell one by
+/// one can show together.
+pub fn displaced(shifts: [(f64, f64)]) -> (f64, u64, f64) {
+    let chi2: f64 = 0.0
+    for (r, error) in shifts { chi2 += (r / error) * (r / error) }
+    // Two directions a star, so the degrees of freedom are even and the tail is a short sum.
+    let term: f64 = std.f64.exp(-0.5 * chi2)
+    let chance: f64 = 0.0
+    for k in 0..shifts.len() {
+        chance += term
+        term *= 0.5 * chi2 / (k + 1).to_f64()
+    }
+    (chi2, 2 * shifts.len(), chance)
+}
+
+priv fn shift(s: Star, around: Surroundings) -> evidence.Check {
+    let name = "heat beside the star"
+    let said = ""
+    let moved = false
+    if around.w3 is .None || around.w4 is .None {
+        return check(name, .NotRun { why: if too_hazy(around.haze) { TOO_HAZY } else { "IRSA did not answer" } }, "")
+    }
+    let missing = ""
+    let (ra, dec) = place_in(s, s.epoch3)
+    for band in 2..4 {
+        let label = BANDS[W1 + band]
+        let snr = if band == 2 { s.snr3 } else { s.snr4 }
+        let .Some(im) = (if band == 2 { around.w3 } else { around.w4 }) else { continue }
+        match im.offset(ra, dec, FWHM[band]) {
+            .At(east, north) => {
+                let error = offset_error(band, snr)
+                let r = std.f64.hypot(east, north)
+                said.push("$label is ${show(r, 2)} arcseconds off, error ${show(error, 2)}. ")
+                if r > SHIFTED * error { moved = true }
+            }
+            .NoCentre => missing.push(" The $label light has no centre near the star.")
+            .OffPicture => missing.push(" The star is too near the edge of the $label picture.")
+        }
+    }
+    if moved { return check(name, .Explained, said) }
+    if !missing.is_empty() { return check(name, .NotRun { why: missing.trim() }, said) }
+    check(name, .Survived, "${said}A shift under ${show(SHIFTED * offset_error(2, s.snr3), 1)} arcseconds would not show")
+}
+
+/// Hephaistos II threw out most of its last 368 stars by eye because another source lay in the same WISE
+/// beam. Gaia lists such sources. None of its seven candidates has one this close.
+priv fn second_star(around: Surroundings) -> evidence.Check {
+    let name = "second source in the beam"
+    for n in around.near.sources {
+        if n.catalogue == GAIA && n.arcsec > ITSELF && n.arcsec < FWHM[2] {
+            return check(name, .Explained, "Gaia sees another source ${show(n.arcsec, 1)} arcseconds away, and WISE adds up the light of both")
+        }
+    }
+    if not_searched(around, [GAIA]) is .Some(o) { return check(name, o, "") }
+    check(name, .Survived, "Gaia sees nothing else within ${show(FWHM[2], 1)} arcseconds")
+}
+
+priv fn radio(s: Star, around: Surroundings) -> evidence.Check {
+    let name = "radio source"
+    if radio_source(around) is .Some(n) {
+        return check(name, .Explained, "${n.catalogue} has a source ${show(n.arcsec, 1)} arcseconds away; ordinary stars are silent at that level, dusty active galaxies are not")
+    }
+    // NVSS and VLASS reach down to -40 degrees, RACS from -80 to +30.
+    let north = s.dec > -40.0
+    let south = s.dec > -80.0 && s.dec < 30.0
+    if !north && !south { return check(name, .NotRun { why: "no radio survey used here covers this place" }, "") }
+    let wanted: Vec<str> = []
+    if north { wanted.push(NVSS.clone()); wanted.push(VLASS.clone()) }
+    if south { wanted.push(RACS.clone()); wanted.push(RACS_PLANE.clone()) }
+    if not_searched(around, wanted) is .Some(o) { return check(name, o, "") }
+    let surveys = if north && south { "NVSS, VLASS and RACS" } else { if north { "NVSS and VLASS" } else { "RACS" } }
+    check(name, .Survived, "nothing within ${show(NEAR_ARCSEC, 0)} arcseconds in $surveys, which see sources above 1 to 3 mJy")
+}
+
+priv fn haze(around: Surroundings) -> evidence.Check {
+    let name = "nebula"
+    let .Some(h) = around.haze else { return check(name, .NotRun { why: "IRSA's dust map did not answer" }, "") }
+    check(name, if h > MAX_HAZE { .Explained } else { .Survived }, "the sky glows at ${show(h, 2)} MJy/sr at 100 micrometres; the limit is $MAX_HAZE")
+}
+
+priv fn published(s: Star, around: Surroundings) -> evidence.Check {
+    let name = "published follow-up"
+    for (id, explained, paper) in FOLLOWED_UP {
+        if id != s.id { continue }
+        return if explained { check(name, .Explained, paper) } else { check(name, .NotRun { why: "the paper leaves it open: $paper" }, "") }
+    }
+    if (std.slice.any(around.near.sources) { n => n.catalogue == EXTREME }) {
+        return check(name, .NotRun { why: "already published, and the paper leaves it open: listed by Theissen & West 2017 (arXiv:1702.08465, table 4) among stars with extreme infrared light, for which they suggest dust from colliding planets" }, "")
+    }
+    if not_searched(around, [EXTREME]) is .Some(o) { return check(name, o, "") }
+    check(name, .NotRun { why: "this program knows of no follow-up of this star; search the literature" }, "")
+}
+
+priv fn disk(around: Surroundings) -> evidence.Check {
+    let name = "dust disk"
+    for n in around.near.sources {
+        if n.catalogue == DISKS || n.catalogue == DISKS_RESERVED {
+            return check(name, .Explained, "listed as a star with warm dust by Cotten & Song 2016 (${n.catalogue})")
+        }
+    }
+    if not_searched(around, [DISKS, DISKS_RESERVED]) is .Some(o) { return check(name, o, "") }
+    check(name, .NotRun { why: "needs a mid-infrared spectrum: dust shows broad features of rock near 10 micrometres" },
+        "in these ten bands a warm dust disk looks just like a swarm")
+}
+
+priv fn young(s: Star) -> evidence.Check {
+    let name = "young star"
+    let .Some((width, error)) = s.halpha else { return check(name, .NotRun { why: "Gaia gives no H-alpha measurement" }, "") }
+    let detail = "H-alpha pseudo-equivalent width ${show(width, 3)} +- ${show(error, 3)} nm; negative is emission"
+    if emits(s) { return check(name, .Explained, detail) }
+    if width - 3.0 * error < ACCRETING { return check(name, .NotRun { why: "Gaia's H-alpha error is too large to rule out a star taking in gas" }, detail) }
+    check(name, .Survived, detail)
+}
+
+priv fn saturated(s: Star) -> evidence.Check {
+    let name = "too bright for WISE"
+    for b in 0..4 {
+        if s.mag[W1 + b] + modulus(s) < SATURATED[b] {
+            return check(name, .NotRun { why: "${BANDS[W1 + b]} is saturated, so its brightness cannot be trusted" }, "")
+        }
+    }
+    check(name, .Survived, "fainter than WISE's saturation limit in all four bands")
+}
+
+/// What to say about a star with an excess. `fine` is its fit on the fine grid, if that grid holds one.
+pub fn report_on(c: Excess, fine: Option<Fit>, templates: [Star], around: Surroundings, usual: Usual, searched: f64, sources: Vec<evidence.Source>) -> evidence.Detection {
+    let s = c.star
+    let (plain, _) = bare(s, templates)
+    let f = fine ?? c.fit
+    let grid = if fine is .Some(_) { "" } else { ", on the coarse grid" }
+    evidence.Detection {
+        id: "heat-${s.id}",
+        channel: .Heat,
+        origin: .Real,
+        target: evidence.Target { name: "Gaia DR3 ${s.id}", ra: s.ra, dec: s.dec },
+        summary: "${show(plain[W3] - s.mag[W3], 1)} mag too bright at 12 micrometres and ${show(plain[W4] - s.mag[W4], 1)} at 22, S/N ${show(s.snr3, 1)} and ${show(s.snr4, 1)}. Fits something at ${show(f.mean_kelvin, 0)} +- ${show(f.sd_kelvin, 0)} K that takes up ${show(100.0 * f.mean_cover, 1)} +- ${show(100.0 * f.sd_cover, 1)}% of the light of a star ${show(s.pc, 0)} pc away; closest model ${show(f.rmse, 3)} mag off$grid.",
+        // Nobody knows how often chance does this: see the control and the galaxy check instead.
+        ln_p_local: .None,
+        trials: searched,
+        checks: checks(c, around, usual, searched),
+        refute: "An infrared picture sharper than 0.5 arcseconds, such as JWST's, that shows the heat beside the star; or a mid-infrared spectrum with the features of dust or of a galaxy.",
+        sources: sources.clone(),
+    }
+}

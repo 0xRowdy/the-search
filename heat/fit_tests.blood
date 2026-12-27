@@ -1,0 +1,53 @@
+namespace heat
+
+priv fn star_of(mag: [f64; 10], lum: Option<f64>) -> Star {
+    Star {
+        id: 1, ra: 0.0, dec: 0.0, pm_ra: 0.0, pm_dec: 0.0, pc: 100.0, mag, snr3: 20.0, snr4: 10.0, clean: true,
+        ext_flag: 0, epoch1: 2010.5, epoch3: 2010.5, ruwe: 1.0, star_prob: 1.0, flicker: 0.01, halpha: .None, lum,
+    }
+}
+
+/// Two made-up templates, one like the Sun and one like a red dwarf.
+priv fn two_templates() -> Vec<Star> {
+    [
+        star_of([4.67, 4.99, 4.18, 3.67, 3.32, 3.27, 3.26, 3.28, 3.26, 3.27], .Some(1.0)),
+        star_of([10.2, 11.4, 9.1, 7.7, 7.1, 6.85, 6.7, 6.55, 6.45, 6.35], .Some(0.02)),
+    ]
+}
+
+test "the grids have the published sizes" {
+    let coarse = coarse_grid()
+    let fine = fine_grid()
+    assert coarse.kelvins.len() * coarse.covers.len() * TEMPLATE_IDS.len() == 220_745
+    assert fine.kelvins.len() * fine.covers.len() * TEMPLATE_IDS.len() == 6_216_900
+    assert near(coarse.kelvins[1], 112.5, 1.0e-9) && near(coarse.covers[16], 0.9, 1.0e-9)
+}
+
+// Expected values from heat/testdata/reference_fit.py, which does the same with numpy and the full filter
+// curves instead of 40 steps.
+test "the fit agrees with the numpy reference" {
+    provide { std.tasks.PoolTasks } {
+        let coarse = build(two_templates(), coarse_grid())
+        let fine = build(two_templates(), fine_grid())
+        let warm = [4.95f64, 5.2, 4.45, 3.9, 3.6, 3.5, 3.45, 3.1, -1.55, -3.4]
+        let dwarf = [10.6f64, 11.9, 9.5, 8.2, 7.5, 7.3, 7.15, 7.0, 3.6, 0.2]
+        let a = coarse.fit(warm).get()?
+        assert a.template == 0 && a.models == 20 && near(a.kelvin, 275.0, 0.01) && near(a.cover, 0.15, 1.0e-9)
+        assert near(a.rmse, 0.06923, 2.0e-4) && near(a.mean_kelvin, 268.125, 0.01) && near(a.sd_cover, 0.02487, 1.0e-4)
+        let b = coarse.fit(dwarf).get()?
+        assert b.template == 1 && b.models == 10 && near(b.kelvin, 125.0, 0.01) && near(b.cover, 0.3, 1.0e-9)
+        let c = fine.fit(dwarf).get()?
+        assert near(c.rmse, 0.10762, 2.0e-4) && near(c.mean_kelvin, 130.76, 0.2) && near(c.sd_kelvin, 11.34, 0.1)
+        assert near(c.mean_cover, 0.28969, 0.001) && near(c.sd_cover, 0.05509, 0.001)
+        assert near(c.models.to_f64(), 839.0, 8.0)
+        // Only slightly too bright in W3 and W4: less than the coarse grid's smallest swarm.
+        let faint = [10.35f64, 11.5, 9.2, 7.8, 7.2, 6.95, 6.8, 6.6, 5.1, 2.9]
+        assert coarse.fit(faint) is .None && fine.fit(faint) is .Some(_)
+    }
+}
+
+test "a template without a luminosity is left out" {
+    provide { std.tasks.PoolTasks } {
+        assert build([star_of([5.0f64; 10], .None)], coarse_grid()).stars == 0
+    }
+}
