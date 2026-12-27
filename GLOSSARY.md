@@ -39,6 +39,9 @@ have been written down.
 **Copy**: a tone at another frequency that moves as a track does. One that is also there in the OFF scans
 explains the track as interference. The papers on blc1 call it a lookalike.
 
+**Other drift**: a control for copies. The track is made to move less or more than the tone does. If the band follows such a
+track as well, a copy says nothing.
+
 **Burst**: what a transmitter sends in one go, a few thousandths of a second long and many channels wide. A straight line
 through several of them can look like a **track**.
 
