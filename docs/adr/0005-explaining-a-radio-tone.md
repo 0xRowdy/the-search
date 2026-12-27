@@ -110,7 +110,8 @@ that drift by 5 to 14 channels a scan.
   120 at 12, and in none of 240 at 13 and 15. With 3 of 16 spectra lost in every scan it does so in 7 of 60 at 13.
   The report gives the threshold. Those are scans of 16 spectra. In long ones a line is spread over more channels, and a
   copy is missed more often. With six scans of 107 spectra: in 66 of 118 cases at 12, 19 of 118 at 13 and 1 of 118 at 15. With 87
-  spectra elsewhere, the fewest that will do: 79, 35 and 2 of 120.
+  spectra elsewhere, the fewest that will do: 79, 35 and 2 of 120. A copy that is off during one turn away is missed more often
+  still: in 8 of 40 cases at 14 and none of 40 at 18.
 - **In a band with many drifting lines, unrelated ones can explain away a real tone.** They only have to drift alike and be there in
   every scan. The number that fits at wrong places does not warn of it, because an unrelated line that fits the track of the tone
   fits none of the shifted ones: the report gave 0.0 in every case below. An independent reviewer simulated real tones of S/N 40 in six scans of 107
