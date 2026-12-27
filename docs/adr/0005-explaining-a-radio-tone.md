@@ -19,8 +19,8 @@ the track is no other signal. It is a copy too short to show how it drifts.
 **Not heard is not silent.** If dropped data or other signals take a quarter of the track, the check is
 `NotRun`. A stretch of band that lost a quarter of its spectra counts as dropped. If it lost fewer, the others are
 used, as if the lost ones had never been taken: they get the level of the noise, which adds nothing to any sum, and
-the noise is measured on what is left. The report says how much was lost, because what was only there then was
-missed.
+the noise is measured on what is left. The report says how much was left out, because what was only there then was
+missed. Data counts as lost where 8 or more samples side by side are equal.
 
 **Copies elsewhere in the band.** Electronics put copies of a tone at other frequencies, and that is what
 unmasked blc1 ([Sheikh et al. 2021](https://arxiv.org/abs/2111.06350)). We look for signals that move as the
@@ -54,7 +54,6 @@ Consequences:
 - Injected tones leak into neighbouring channels and beat against the noise, as real ones do. In
   Voyager 1's cadence a slow one needs an S/N of about 15 in each of the three scans to be found nine times
   in ten. `tools/check/recovery.py` simulates the same thing wave by wave, as an independent check.
-
 - A tone has to be there in **every** scan of the target. One that comes and goes is not followed, and the report
   only says how many signals were heard and how many were followed. blc1 is missing from two of that day's seven
   scans, so it is followed through the first four but not through the whole day.
@@ -65,7 +64,9 @@ Consequences:
   four are left, blc1 among them, and all four stay `Unvetted`. With cuts from the bands of its lookalikes blc1 is
   explained ([06](../research/06-blc1.md)).
 
-Limits, all measured on simulated tones by independent reviewers or by us. S/N is that of one scan:
+Limits, all measured on simulated tones by independent reviewers or by us. S/N is that of one scan, if all the power
+fell in one channel. The report gives what the search measures, which is less: 16.5 on average for tones of S/N 25
+that drift by 5 to 14 channels a scan.
 
 - A tone of S/N 40 that crosses a line of S/N 60 in one scan is joined with it, and so lost, in all 45 cases if
   their drifts differ by 10 or 20 channels a scan and in 24 of 45 if by 40. With a line of S/N 1000 and 40
@@ -75,10 +76,14 @@ Limits, all measured on simulated tones by independent reviewers or by us. S/N i
   that moves 300 channels a scan is spread out: a copy of S/N 12 is missed in 26 of 110 cases, of S/N 8 in 46 of 60.
 - Copies elsewhere in the band are only looked for among signals the search itself found in each scan. A tone of
   S/N 25 with a copy in all six scans still reaches `FollowUp` in 102 of 120 cases if the copy has S/N 10, in 4 of
-  120 at 12, and in none of 240 at 13 and more. The report gives the threshold.
+  120 at 12, and in none of 240 at 13 and 15. With 3 of 16 spectra lost in every scan it does so in 7 of 60 at 13.
+  The report gives the threshold.
 - Broad and short copies are harder to see. `FollowUp` with a copy in all six scans: 20 of 50 for a bell-shaped one,
-  100 channels wide, with S/N 12 in each line; 5 of 50 for a flat one, 88 wide, with S/N 9, and none with 30; 8 of
-  125 for one of S/N 25 that lasts for 2 of 16 spectra.
+  100 channels wide, with S/N 12 in each line; 5 of 50 for a flat one, 88 wide, with S/N 9, and none with 30, but 5
+  of 50 for a bell-shaped one 200 wide with 30; 8 of 125 for one of S/N 25 that lasts for 2 of 16 spectra.
+- Lost data that leaves no 8 equal samples side by side is not noticed: a narrower hole, or a spectrum that lost part of
+  its power. If 8 of 16 spectra in the scans of other places have half their power from 100 channels below the track
+  on, a copy of S/N 12 is missed and the tone reaches `FollowUp` in 11 of 28 cases.
 - A line in the scans of other places that runs 10 to 20 channels beside the track is not mentioned. If it has S/N
   40 and changes sides at random, 191 of 375 tones reach `FollowUp`.
 - One damaged sample can hide tones up to 100,000 channels away, and the report does not say so, if it is so large

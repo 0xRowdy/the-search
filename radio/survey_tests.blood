@@ -278,7 +278,7 @@ test "a scan of another place that lost a quarter of its spectra was not listene
             assert (outcome(r.detections[0], "off-source") is .NotRun(_)) == !heard
             assert r.searched.contains("100.0% of the band had no usable data") == !heard
             // 3 of 16 spectra in half of the scans.
-            assert r.searched.contains(" 9.4% of the samples in the rest were lost.") == heard
+            assert r.searched.contains(" 9.4% of the samples in the rest were left out,") == heard
         }
     }
 }
@@ -299,9 +299,25 @@ test "spectra lost in a part of the band are noticed at its edge too" {
             assert (outcome(r.detections[0], "off-source") is .Survived) == heard
             assert (outcome(r.detections[0], "off-source") is .NotRun(_)) == !heard
             // 17 blocks of 1024 channels are touched, of 64. 3 of 16 spectra in half of the scans: 2.5%.
-            assert r.searched.contains(" 2.5% of the samples in the rest were lost.") == heard
+            assert r.searched.contains(" 2.5% of the samples in the rest were left out,") == heard
             assert r.searched.contains(" 26.6% of the band had no usable data") == !heard
         }
+    }
+}
+
+test "a hole only as wide as the track is not a quiet place" {
+    provide { std.tasks.PoolTasks } {
+        // Scans of other places have no data where the tone would be, in 24 channels of 30,000, and all of it around.
+        let tone: Vec<(f64, f64, f64)> = [(30_000.0, 9.0, 60.0)]
+        let files: Vec<std.bytes.Bytes> = []
+        for i in 0..6 {
+            let after = 320.0 * i.to_f64()
+            let from = (30_000.0 + 9.0 * after / 273.804165).to_u64() - 7
+            files.push(if i % 2 == 0 { recording(1420.0, after, tone, 1 + i) } else { holed(recording(1420.0, after, tone, 1 + i), 16, from, from + 24)? })
+        }
+        let r = surveyed(files, .Real)?
+        assert r.detections.len() == 1
+        assert outcome(r.detections[0], "off-source") is .NotRun(_)
     }
 }
 
@@ -356,10 +372,10 @@ test "a tone is found at the right strength though a few spectra are lost" {
         let r = surveyed([cut_short(recording(1420.0, 0.0, tone, 1), 2)?], .Real)?
         assert r.detections.len() == 1
         let snr = std.num.parse_f64(r.detections[0].summary.split(", S/N ")[1])?
-        // 14 samples of the tone in place of 16, against the noise of a whole scan: 60 * 14 / 16 = 52.5. As above, up
-        // to a fifth of that is missed, and noise adds or takes about one.
-        assert snr > 0.8 * 52.5 - 3.0 && snr < 52.5 + 3.0
-        assert r.searched.contains(" 12.5% of the samples in the rest were lost.")
+        // 14 samples of the tone in place of 16, against the noise of 14 spectra: 60 * sqrt(14 / 16) = 56.1. As above,
+        // up to a fifth of that is missed, and noise adds or takes about one.
+        assert snr > 0.8 * 56.1 - 3.0 && snr < 56.1 + 3.0
+        assert r.searched.contains(" 12.5% of the samples in the rest were left out,")
     }
 }
 
@@ -454,7 +470,7 @@ test "a tone is followed through scans of different lengths, with its true place
         let r = surveyed_to(files, .Real, Limits { max_steps: 100, ..EASY })?
         // 100 steps of 3.814697 Hz in the 63 * 16.8 s that 50 spectra are padded to. One spectrum of 3 * 50 + 3 * 9 is lost.
         assert r.searched.starts_with("Narrow tones drifting up to 0.4 Hz/s")
-        assert r.searched.contains(" 0.6% of the samples in the rest were lost.")
+        assert r.searched.contains(" 0.6% of the samples in the rest were left out,")
         assert r.detections.len() == 2
         assert outcome(r.detections[1], "off-source") is .Explained
         let d = r.detections[0]
