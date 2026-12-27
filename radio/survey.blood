@@ -5,6 +5,8 @@ const WINDOW: u64 = 1_048_576
 /// Noise is measured in blocks of this many channels: about 3 kHz, narrow enough to follow the
 /// receiver's bandpass and wide enough to give the spread to 4%.
 const BLOCK_CHANNELS: u64 = 1024
+/// Windows in which completeness is measured, about: enough to cover the band's quiet and busy parts.
+const SAMPLED: u64 = 8
 
 /// Searches one scan, or a cadence of ON and OFF scans, for narrow drifting tones, and tries to explain
 /// each one away. `scans` are whole files in time order; `on` says which of them pointed at the target.
@@ -34,6 +36,8 @@ pub fn survey(scans: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
     let dead: u64 = 0
     let swapped: u64 = 0
     let recovered: Vec<evidence.Recovery> = []
+    // Completeness is measured in every `apart`-th window, spread over the band.
+    let apart = std.num.max((h.nchans + window - 1) / window / SAMPLED, 1)
     let from: u64 = 0
     while from < h.nchans {
         let to = std.num.min(from + window, h.nchans)
@@ -61,8 +65,9 @@ pub fn survey(scans: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
                 if alone && within(k.on[0], from - lo, to - lo) { swapped += 1 }
             }
         }
-        // One window is enough to measure completeness: the middle one, clear of the band edges.
-        if from <= h.nchans / 2 && h.nchans / 2 < to { recovered = completeness(looks, seen, axis, limits, 1) }
+        if (from / window) % apart == apart / 2 {
+            recovered = pooled(recovered, completeness(looks, seen, axis, limits, 1 + from / window))
+        }
         from = to
     }
     let controls: Vec<evidence.Control> = []
@@ -82,6 +87,15 @@ pub fn survey(scans: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
         recovered,
         terms: ["Breakthrough Listen states no data licence: link to the data, do not copy it."],
         sources: sources.clone(),
+    }
+}
+
+/// Adds up the same measurements made in two parts of the band.
+priv fn pooled(a: Vec<evidence.Recovery>, b: Vec<evidence.Recovery>) -> Vec<evidence.Recovery> {
+    if a.is_empty() { return b.clone() }
+    Vec.from_fn(a.len()) { i =>
+        let rate = evidence.Rate.of(a[i].rate.hits + b[i].rate.hits, a[i].rate.n + b[i].rate.n)
+        evidence.Recovery { signal: a[i].signal.clone(), rate }
     }
 }
 

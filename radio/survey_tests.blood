@@ -8,6 +8,11 @@ const SHA: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd
 /// A `.fil` scan of `SMALL` channels upward from `mhz`, starting `after` seconds into the cadence, with
 /// tones (channel, channels per scan, S/N) that keep drifting from the first scan on.
 priv fn recording(mhz: f64, after: f64, tones: [(f64, f64, f64)], seed: u64) -> std.bytes.Bytes {
+    wider(mhz, 2.7939677e-6, after, tones, seed)
+}
+
+/// `recording` with channels `foff` MHz wide.
+priv fn wider(mhz: f64, foff: f64, after: f64, tones: [(f64, f64, f64)], seed: u64) -> std.bytes.Bytes {
     let v: Vec<f32> = []
     let rng = std.rand.seeded(seed)
     for _ in 0..16 * SMALL { v.push((1000.0 + 30.0 * rng.normal()).to_f32()) }
@@ -25,7 +30,7 @@ priv fn recording(mhz: f64, after: f64, tones: [(f64, f64, f64)], seed: u64) -> 
     put_f64(mut b, "tstart", 59000.0 + after / 86400.0)
     put_f64(mut b, "tsamp", 18.253611)
     put_f64(mut b, "fch1", mhz)
-    put_f64(mut b, "foff", 2.7939677e-6)
+    put_f64(mut b, "foff", foff)
     put_int(mut b, "nchans", SMALL.to_u32())
     put_int(mut b, "nbits", 32)
     put_str(mut b, "HEADER_END")
@@ -85,6 +90,25 @@ test "interference that is there in every scan is explained, and copies of it ex
         assert outcome(r.detections[1], "off-source") is .Survived
         assert outcome(r.detections[1], "lookalikes") is .Explained
         for d in r.detections { assert r.status(d) == .Rejected }
+    }
+}
+
+test "a band of several coarse channels is searched whole, and tones that cross their edges are found once" {
+    provide { std.tasks.PoolTasks } {
+        // Four coarse channels of 16384. The tones start just below an edge, on it, and in the last one.
+        let foff = 187.5 / 64.0 / 16384.0
+        let tones: Vec<(f64, f64, f64)> = [(16_380.0, 9.0, 60.0), (32_768.0, 9.0, 60.0), (60_000.0, -9.0, 60.0)]
+        let files = [wider(1410.0, foff, 320.0 * i.to_f64(), if i % 2 == 0 { tones.view_of() } else { tones.view_of()[0..0] }, 20 + i) for i in 0..4]
+        let r = surveyed(files, .Real)?
+        assert r.detections.len() == 3
+        for i in 0..3 {
+            let mhz = 1410.0 + foff * tones[i].0
+            assert r.detections[i].summary.starts_with("A tone at ${fixed(mhz, 6)} MHz")
+        }
+        assert r.controls[0].passed == 0
+        // Completeness comes from all four: far more tones than one coarse channel has room for.
+        assert r.recovered[0].rate.n >= 4
+        assert r.searched.contains("6 signals above")
     }
 }
 

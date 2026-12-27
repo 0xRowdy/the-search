@@ -14,8 +14,9 @@ priv struct Tone {
 ///
 /// Tones are **simulated** and added to a copy of the real ON scans: steady, with a constant drift, their
 /// power spread evenly over the channels they cross. They do not interfere with the noise as a real
-/// tone would, which this leaves out. Each sits in a quiet stretch of band at a random place and drift.
-/// `seen` holds the real signals in each scan.
+/// tone would, which this leaves out. Places and drifts are random and blind to what is there, so a tone
+/// lost under interference or in dropped data counts as missed. `seen` holds the real signals in each
+/// scan.
 pub fn completeness(looks: Vec<Look>, seen: Vec<Vec<Signal>>, axis: Axis, limits: Limits, seed: u64) -> Vec<evidence.Recovery>
     needs { std.tasks.Tasks }
     requires looks.len() > 0 && seen.len() == looks.len() && limits.max_steps > 0
@@ -25,9 +26,10 @@ pub fn completeness(looks: Vec<Look>, seen: Vec<Vec<Signal>>, axis: Axis, limits
     let slow = last.to_f64() * axis.width / span(axis, rows)
     let fast = limits.max_steps.to_f64() * axis.width / span(axis, rows)
     let rng = std.rand.seeded(seed)
+    let real = follow(looks, seen, axis, limits)
     let out: Vec<evidence.Recovery> = []
     for level in LEVELS {
-        let (a, b) = recovered(looks, seen, axis, limits, level, mut rng)
+        let (a, b) = recovered(looks, real, axis, limits, level, mut rng)
         out.push(evidence.Recovery { signal: "steady tone, S/N ${fixed(level, 0)} per scan, drift up to ${fixed(slow, 2)} Hz/s", rate: a })
         out.push(evidence.Recovery { signal: "steady tone, S/N ${fixed(level, 0)} per scan, drift ${fixed(slow, 2)} to ${fixed(fast, 1)} Hz/s", rate: b })
     }
@@ -37,7 +39,7 @@ pub fn completeness(looks: Vec<Look>, seen: Vec<Vec<Signal>>, axis: Axis, limits
 /// Injects one tone per stretch of band at one strength. Returns the rates for tones that move at most
 /// one channel per spectrum, and for faster ones.
 priv fn recovered(
-    looks: Vec<Look>, seen: Vec<Vec<Signal>>, axis: Axis, limits: Limits, level: f64, mut rng: std.rand.Rng,
+    looks: Vec<Look>, real: Vec<Track>, axis: Axis, limits: Limits, level: f64, mut rng: std.rand.Rng,
 ) -> (evidence.Rate, evidence.Rate) needs { std.tasks.Tasks } {
     let s = looks[0].s
     let last = padded_rows(s.rows) - 1
@@ -56,14 +58,14 @@ priv fn recovered(
             chan: k * slot + sweep + rng.below(2 * limits.max_steps),
             steps: if down { -steps.to_i64() } else { steps.to_i64() },
         }
-        if crowded(tone, looks, seen, t) { continue }
         tones.push(tone)
         for i in 0..looks.len() {
             let l = looks[i]
             if !l.on { continue }
             let start = place(tone, l, t)
-            let each = level * l.noise.sigma[start.to_u64() / l.noise.span] / s.rows.to_f64()
-            add_tone(mut power[i], l.s, start, tone.steps.to_f64() / last.to_f64(), each)
+            let sigma = l.noise.sigma[start.to_u64() / l.noise.span]
+            if sigma.is_infinite() { continue }
+            add_tone(mut power[i], l.s, start, tone.steps.to_f64() / last.to_f64(), level * sigma / s.rows.to_f64())
         }
     }
     let with = Vec.from_fn(looks.len()) { i => Look { s: Spectra { power: power[i], ..looks[i].s }, ..looks[i].clone() } }
@@ -73,40 +75,26 @@ priv fn recovered(
     for tone in tones {
         let kind: u64 = if tone.steps.abs().to_u64() <= last { 0 } else { 1 }
         n[kind] = n[kind] + 1
-        // Found means the right place and drift, within the width of the line, and nothing in OFF.
-        let ok = tracks.any { k =>
-            let h = k.on[0].line
-            near(h.chan.to_i64(), tone.chan.to_i64(), h.wide + 1) && near(h.steps, tone.steps, h.wide + 1)
-                && k.off.all { q => q.noise }
-        }
-        if ok { found[kind] = found[kind] + 1 }
+        // A real signal in the same place is not the tone.
+        if is_among(tracks, tone) && !is_among(real, tone) { found[kind] = found[kind] + 1 }
     }
     (evidence.Rate.of(found[0], n[0]), evidence.Rate.of(found[1], n[1]))
+}
+
+/// Whether one of the tracks has the tone's place and drift, within the width of its line, and is quiet
+/// elsewhere.
+priv fn is_among(tracks: Vec<Track>, tone: Tone) -> bool {
+    tracks.any { k =>
+        let h = k.on[0].line
+        near(h.chan.to_i64(), tone.chan.to_i64(), h.wide + 1) && near(h.steps, tone.steps, h.wide + 1)
+            && k.off.all { q => q.noise }
+    }
 }
 
 priv fn near(a: i64, b: i64, within: u64) -> bool { (a - b).abs().to_u64() <= within }
 
 /// The channel a tone has reached when a scan starts.
 priv fn place(tone: Tone, l: Look, t: f64) -> f64 { tone.chan.to_f64() + tone.steps.to_f64() * l.start / t }
-
-/// Whether anything real, or dropped data, is close to the tone in any scan. Interference there would be
-/// mistaken for the tone.
-priv fn crowded(tone: Tone, looks: Vec<Look>, seen: Vec<Vec<Signal>>, t: f64) -> bool {
-    for i in 0..looks.len() {
-        let l = looks[i]
-        let a = place(tone, l, t)
-        let b = a + tone.steps.to_f64()
-        let lo = std.f64.min(a, b) - 200.0
-        let hi = std.f64.max(a, b) + 200.0
-        if lo < 0.0 || hi >= l.s.width.to_f64() { return true }
-        let hit = seen[i].any { g => g.to.to_f64() >= lo && g.from.to_f64() <= hi }
-        if hit { return true }
-        for block in lo.to_u64() / l.noise.span..hi.to_u64() / l.noise.span + 1 {
-            if l.noise.sigma[block].is_infinite() { return true }
-        }
-    }
-    false
-}
 
 /// Adds `each` to every spectrum, along the channels the tone passes while that spectrum is taken.
 priv fn add_tone(mut into: Vec<f32>, s: Spectra, start: f64, per_row: f64, each: f64) {

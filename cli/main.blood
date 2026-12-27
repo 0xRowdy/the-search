@@ -75,22 +75,32 @@ priv fn radio_files(paths: Vec<str>) -> evidence.Report
     needs { std.sys.Fs, std.tasks.Tasks }
     fails { std.sys.IoError, radio.Bad }
 {
-    let bytes: Vec<Vec<u8>> = []
     let sources: Vec<evidence.Source> = []
     for p in paths {
-        bytes.push(std.sys.Fs.read(p)?)
-        let (sha256, n) = archive.digest_file(p)?
-        sources.push(evidence.Source { url: "file:$p", sha256, bytes: n })
+        let (sha256, bytes) = archive.digest_file(p)?
+        sources.push(evidence.Source { url: "file:$p", sha256, bytes })
     }
-    cadence(bytes, sources)?
+    mapped(paths, [], sources)?
+}
+
+/// Maps the files into memory one inside the other, so that scans larger than memory can be searched
+/// and each is closed again whatever happens.
+priv fn mapped(paths: Vec<str>, open: Vec<[u8]>, sources: Vec<evidence.Source>) -> evidence.Report
+    needs { std.sys.Fs, std.tasks.Tasks }
+    fails { std.sys.IoError, radio.Bad }
+{
+    if open.len() == paths.len() { return cadence(open, sources)? }
+    let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(paths[open.len()]))?
+    defer { let _ = try std.ReadMap.close(move map) }
+    let more = Vec.from_fn(open.len() + 1) { i => if i < open.len() { open[i] } else { map.view_of() } }
+    mapped(paths, more, sources)?
 }
 
 /// Searches scans that point at the target and elsewhere in turn, starting with the target.
-priv fn cadence(bytes: Vec<Vec<u8>>, sources: Vec<evidence.Source>) -> evidence.Report
+priv fn cadence(scans: Vec<[u8]>, sources: Vec<evidence.Source>) -> evidence.Report
     needs { std.tasks.Tasks }
     fails { radio.Bad }
 {
-    let views: Vec<[u8]> = [b.view_of() for b in bytes]
-    let on = [i % 2 == 0 for i in 0..bytes.len()]
-    radio.survey(views, on, sources, .Real, SEARCH)?
+    let on = [i % 2 == 0 for i in 0..scans.len()]
+    radio.survey(scans, on, sources, .Real, SEARCH)?
 }
