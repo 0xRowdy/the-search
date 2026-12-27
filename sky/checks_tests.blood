@@ -446,17 +446,32 @@ test "off centre: a loss that is not known is not printed as nothing" {
     assert outcome == not_run("its usual brightness is not above zero") && detail.ends_with("% of the light")
     // Forced photometry goes below zero where there is hardly any light.
     for i in 0..s.points.len() { if i < 2 * 200 || i >= 2 * 210 { s.points[i].flux = -0.5 } }
-    assert off_centre(side(s, .G, ten_nights())).0 == not_run("its usual brightness is not above zero")
+    let dark = side(s, .G, ten_nights())
+    assert off_centre(dark).0 == not_run("its usual brightness is not above zero")
+    // The neighbour check gives the same reason, and the other one only if nights are what is missing.
+    let two = dark.during.slice(0, MIN_NIGHTS - 1)
+    assert camera(s, dark, ten_nights(), []) == (not_run("its usual brightness is not above zero"), "10 night(s) of its own")
+    assert camera(s, Side { usual: .Some(1.0), during: two.clone(), ..dark.clone() }, ten_nights(), []).0 == not_run("too few nights of the star itself during the change")
+    // Enough nights on one side of the change will do.
+    assert camera(s, Side { before: [], ..dark.clone() }, ten_nights(), []).0 == not_run("its usual brightness is not above zero")
+    assert camera(s, Side { before: two, after: [], ..dark }, ten_nights(), []).0 == not_run("too few nights of the star itself outside the change")
 }
 
-/// `s` as a survey sends it that has a reference image. At `left` of its light there on the nights of the
-/// change, it was measured off centre.
-priv fn compared(s: Star, usual: f64, left: f64) -> Star {
+/// `s` as a survey sends it that has a reference image. On the nights of the change that shows `left` of its
+/// usual light, and the star was measured `arcsec` from its place at other times.
+priv fn compared_at(s: Star, usual: f64, left: f64, arcsec: f64) -> Star {
     let out = s.clone()
     let steady = made_up(400, [])
-    for i in 0..out.points.len() { out.points[i].reference = .Some(usual * steady.points[i].flux * if i >= 2 * 200 && i < 2 * 210 { left } else { 1.0 }) }
+    for i in 0..out.points.len() {
+        let during = i >= 2 * 200 && i < 2 * 210
+        out.points[i].reference = .Some(usual * steady.points[i].flux * if during { left } else { 1.0 })
+        out.points[i].place = .Some((10.0, 20.0 + if during { arcsec / 3600.0 } else { 0.0 }))
+    }
     out
 }
+
+/// Half an arcsec beside the star can cost up to 53% of its light.
+priv fn compared(s: Star, usual: f64, left: f64) -> Star { compared_at(s, usual, left, 0.5) }
 
 test "difference image: a loss that it does not show is a fault of the measurement" {
     let name = "no change on the difference image"
@@ -490,6 +505,7 @@ test "difference image: a loss that it does not show is a fault of the measureme
     let negative = compared(dimmed(0.6), 1.0, 0.6)
     for i in 2 * 200..2 * 206 { negative.points[i].reference = .Some(-negative.points[i].flux) }
     assert outcome(checks(negative, e, []), name) is .Explained
+    assert outcome(checks(one_sided(negative, false), e, []), name) is .Explained
     // Both bands have to show it.
     for band in [Band.R, Band.G] {
         let (s, off) = (compared(dimmed(0.6), 1.0, 1.0), compared(dimmed(0.6), 1.0, 0.6))
@@ -513,10 +529,166 @@ test "difference image: a fade is a change since the reference image" {
     let e = fade_of(s)?
     let name = "no change on the difference image"
     assert outcome(checks(s, e, []), name) is .NotRun(_)
-    for i in 0..s.points.len() { s.points[i].reference = s.reference(s.points[i].band) }
+    for i in 0..s.points.len() {
+        s.points[i].place = .Some((10.0, 20.0))
+        s.points[i].reference = s.reference(s.points[i].band)
+    }
     assert outcome(checks(s, e, []), name) is .Survived
     for i in 0..s.points.len() { s.points[i].reference = .Some(s.points[i].flux) }
+    // All of the data has the new image if it was measured at the star's place, and the old one if beside it.
+    assert outcome(checks(s, e, []), name) is .NotRun(_)
+    for i in 0..s.points.len() { s.points[i].place = .Some((10.0, 20.0 + 0.5 / 3600.0)) }
     assert outcome(checks(s, e, []), name) is .Explained
+}
+
+/// The last 50 of 200 nights with 40% less light, measured at the star's place. From night `new` on the
+/// survey has another reference image, which shows the star at `left` of its light.
+priv fn faded(new: u64, left: f64) -> Star {
+    let s = made_up(200, [])
+    s.references = made_up_reference()
+    for i in 0..s.points.len() {
+        s.points[i].place = .Some((10.0, 20.0))
+        s.points[i].reference = .Some((s.reference(s.points[i].band) ?? 0.0) * if i >= 2 * new { left } else { 1.0 })
+        if i >= 2 * 150 { s.points[i].flux *= 0.6 }
+    }
+    s
+}
+
+// Issue 29: Rubin replaces its reference images with every data release (RTN-011, section 4.1).
+test "difference image: a new reference image that shows the faint star hides a fade" {
+    let name = "no change on the difference image"
+    let e = fade_of(faded(200, 1.0))?
+    assert outcome(checks(faded(200, 1.0), e, []), name) is .Survived
+    for new in [150u64, 175, 197] {
+        let all = checks(faded(new, 0.6), e, [])
+        assert outcome(all, name) is .NotRun(_)
+        assert !all.any({ c => c.outcome is .Explained })
+    }
+    // Two nights of fifty say little, and 48 show the change.
+    assert outcome(checks(faded(198, 0.6), e, []), name) is .Survived
+    // Nothing says how bright the reference image is at the star's place.
+    let unknown = faded(200, 1.0)
+    unknown.references = []
+    assert outcome(checks(unknown, e, []), name) is .NotRun(_)
+}
+
+priv fn on_difference(s: Star) -> evidence.Outcome { outcome(checks(s, ten_nights(), []), "no change on the difference image") }
+
+/// `s` without a reference image before, or after, the ten nights.
+priv fn one_sided(s: Star, before: bool) -> Star {
+    let out = s.clone()
+    for i in 0..out.points.len() { if if before { i < 2 * 200 } else { i >= 2 * 210 } { out.points[i].reference = .None } }
+    out
+}
+
+test "difference image: a new reference image and a place beside the star are told apart by the distance" {
+    // The star lost 40%, so 20% count, and what the distance can cost comes on top: 11% at 0.2 arcsec.
+    for (left, arcsec, replaced) in [(0.6f64, 0.0f64, true), (0.79, 0.0, true), (0.81, 0.0, false), (1.0 / 0.6, 0.0, true), (1.22, 0.0, false), (0.6, 0.2, true), (0.72, 0.2, false), (0.6, 0.5, false), (0.2, 0.5, true)] {
+        for before in [true, false] {
+            assert (on_difference(one_sided(compared_at(dimmed(0.6), 1.0, left, arcsec), before)) is .NotRun(_)) == replaced
+        }
+    }
+    // Near RA 80 half an arcsec in Dec is still half an arcsec, and half an arcsec in RA would be a sixth of that.
+    let turned = one_sided(compared(dimmed(0.6), 1.0, 0.6), false)
+    for i in 0..turned.points.len() { if turned.points[i].place is .Some(at) { turned.points[i].place = .Some((80.0, at.1)) } }
+    assert on_difference(turned) is .Explained
+    // Rubin has since moved the star's place, seen for LSST 170028512378355813. The other nights still say
+    // where it was.
+    let moved = one_sided(compared(dimmed(0.6), 1.0, 0.6), false)
+    moved.dec += 0.28 / 3600.0
+    assert on_difference(moved) is .Explained
+    // The other nights do not say where they were measured.
+    let unknown = compared(dimmed(0.6), 1.0, 0.6)
+    for i in 0..unknown.points.len() { if i < 2 * 200 || i >= 2 * 210 { unknown.points[i].place = .None } }
+    assert on_difference(unknown) is .NotRun(_)
+    // Two of the ten nights are not enough, three are, and so is one of two.
+    for (new, nights, replaced) in [(2u64, 10u64, false), (3, 10, true), (1, 2, true), (1, 3, false)] {
+        let s = one_sided(compared_at(dimmed(0.6), 1.0, 1.0, 0.0), false)
+        for i in 2 * 200..2 * 210 {
+            if i < 2 * (200 + new) { s.points[i].reference = .Some(0.6 * (s.points[i].reference ?? 0.0)) }
+            if i >= 2 * (200 + nights) { s.points[i].reference = .None }
+        }
+        assert (on_difference(s) is .NotRun(_)) == replaced
+    }
+}
+
+/// `s` with `left` of the light in the reference image on the nights after the ten.
+priv fn later(s: Star, left: f64) -> Star {
+    let out = s.clone()
+    for i in 2 * 210..out.points.len() { out.points[i].reference = .Some(left * (out.points[i].reference ?? 0.0)) }
+    out
+}
+
+// The review of 11f478d: a fault can take light from both images at the place of the star.
+test "difference image: the same light before and after a dip is the same reference image" {
+    let fault = compared_at(dimmed(0.6), 1.0, 0.6, 0.0)
+    assert on_difference(fault) is .Explained
+    // Wherever the star was measured during the dip, 79% of the light after it is another image, and 85% is not.
+    for (left, same) in [(0.6f64, false), (0.79, false), (0.81, true), (0.85, true), (1.22, true), (1.0 / 0.6, false)] {
+        for arcsec in [0.0f64, 0.5] {
+            let s = later(compared_at(dimmed(0.6), 1.0, 0.6, arcsec), left)
+            assert (on_difference(s) is .Explained) == same && (on_difference(s) is .NotRun(_)) != same
+        }
+    }
+    // One odd night at the start does not make the old image look like the new one.
+    for (light, arcsec) in [(0.6f64, 0.0f64), (1.0, 0.5)] {
+        let s = later(fault, 0.6)
+        for i in 0..2 {
+            s.points[i].reference = .Some(light * (s.points[i].reference ?? 0.0))
+            s.points[i].place = .Some((10.0, 20.0 + arcsec / 3600.0))
+        }
+        assert on_difference(s) is .NotRun(_)
+    }
+    // It takes three nights on either side to say so.
+    for (nights, same) in [(3u64, true), (2u64, false)] {
+        for before in [true, false] {
+            let s = fault.clone()
+            for i in 0..s.points.len() {
+                let far = if before { i < 2 * (200 - nights) } else { i >= 2 * (210 + nights) }
+                if far { s.points[i].reference = .None }
+            }
+            assert (on_difference(s) is .Explained) == same && (on_difference(s) is .NotRun(_)) != same
+        }
+    }
+}
+
+test "difference image: the light before and after a dip is compared by the middle nights, their places and the loss" {
+    // Until the dip ends the star is measured half an arcsec off, where both images lose 40%. That is no new image.
+    let early = compared_at(dimmed(0.6), 1.0, 0.6, 0.5)
+    for i in 0..2 * 210 {
+        early.points[i].flux *= 0.6
+        early.points[i].reference = .Some(0.6 * (early.points[i].reference ?? 0.0))
+        early.points[i].place = .Some((10.0, 20.0 + 0.5 / 3600.0))
+    }
+    assert on_difference(early) is .Explained
+    // The star lost 20%, so an image with 85% of the light is another one, and one with 95% is not.
+    for (left, same) in [(0.85f64, false), (0.95, true)] {
+        assert (on_difference(later(compared_at(dimmed(0.8), 1.0, 0.8, 0.0), left)) is .Explained) == same
+    }
+    // One odd night next to the dip or at the end does not make the new image look like the old one.
+    for (night, light, arcsec) in [(210u64, 1.0f64 / 0.6, 0.0f64), (399, 1.0 / 0.6, 0.0), (399, 1.0, 0.5), (199, 0.6, 0.0)] {
+        let s = later(compared_at(dimmed(0.6), 1.0, 0.6, 0.0), 0.6)
+        for i in 2 * night..2 * night + 2 {
+            s.points[i].reference = .Some(light * (s.points[i].reference ?? 0.0))
+            s.points[i].place = .Some((10.0, 20.0 + arcsec / 3600.0))
+        }
+        assert on_difference(s) is .NotRun(_)
+    }
+}
+
+test "difference image: a vanished star is compared with other nights, not with the reference image at its place" {
+    let gone = compared_at(dimmed(0.0), 1.0, 1.0, 0.0)
+    gone.points = [p for p in gone.points if p.mjd < 58628.0]
+    assert gone.references.is_empty()
+    assert outcome(checks(gone, Event { kind: .Vanished, ..ten_nights() }, []), "no change on the difference image") is .Survived
+}
+
+test "difference image: it says why it was not run" {
+    let little = one_sided(compared_at(dimmed(0.97), 1.0, 0.6, 0.0), false)
+    assert on_difference(little) == .NotRun { why: "the star itself lost too little to compare" }
+    let noisy = one_sided(compared_at(dimmed(0.6), 1.0, 0.6, 0.0), false)
+    for i in 0..noisy.points.len() { noisy.points[i].err = 0.2 * made_up(400, []).points[i % 2].flux }
+    assert on_difference(noisy) == .NotRun { why: "the survey may have used another reference image during the change" }
 }
 
 // Seen in Rubin's Euclid Deep Field South: stars "dimmed" by half when measured 0.5 arcsec away.
