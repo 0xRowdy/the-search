@@ -4,8 +4,14 @@ const USAGE: str = """
     usage: the-search COMMAND
 
       verify       reproduce every known answer; exit 1 if any differs
-      sky [--json] search recent Rubin alerts for stars that dim, fade or vanish
+      sky          search recent Rubin alerts for stars that dim, fade or vanish
+      targets      list the planets and stars to look at first, and why
+      targets NAME explain where one planet is placed
       fetch URL    download a file into data/ and print its path and SHA-256
+
+    options
+
+      --json       print sky or targets as JSON
     """
 
 const CACHE: str = "data"
@@ -24,6 +30,8 @@ priv fn guarded() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.
         radio.Bad.Header { detail } => complain("not a filterbank file: $detail")
         radio.Bad.Unsupported { detail } => complain("cannot search this file: $detail")
         sky.Bad { why } => complain("cannot read the light curves: $why")
+        std.json.Bad { .. } => complain("the archive sent something other than the table asked for")
+        targets.Empty { table } => complain("the archive sent an empty $table table")
     }
 }
 
@@ -32,13 +40,15 @@ priv fn complain(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn run(args: Vec<str>) -> u8
+priv fn run(all: Vec<str>) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
-    fails { archive.Error, std.sys.IoError, radio.Bad, sky.Bad }
+    fails { archive.Error, std.sys.IoError, radio.Bad, sky.Bad, std.json.Bad, targets.Empty }
 {
+    let json = all.contains("--json")
+    let args = [a.clone() for a in all if a != "--json"]
     if args.len() == 1 && args[0] == "verify" { return verify()? }
-    if args.len() == 1 && args[0] == "sky" { return sky_now(false)? }
-    if args.len() == 2 && args[0] == "sky" && args[1] == "--json" { return sky_now(true)? }
+    if args.len() == 1 && args[0] == "sky" { return sky_now(json)? }
+    if args.len() >= 1 && args[0] == "targets" { return show_targets(args.slice(1, args.len()), json)? }
     if args.len() == 2 && args[0] == "fetch" {
         let got = archive.fetch_live(CACHE, args[1], MAX_BYTES, false)?
         std.sys.Stdio.write_out("${got.path} ${got.source.bytes} bytes\n")?

@@ -14,6 +14,9 @@ wrong. Written in [Blood](https://blood-lang.org).
 | Sky | stars that dim or vanish in odd ways | ZTF dippers | works on ZTF and live Rubin alerts |
 | Air | gases in the air of other planets | CO2 on WASP-39 b | planned |
 
+`the-search targets` says where to look first: known planets and nearby stars, grouped by which telescope
+could study them. It ranks how well we could look, not how likely life is.
+
 See [AGENTS.md](AGENTS.md) to work on it and [docs/research](docs/research) for what exists already.
 
 ## License
