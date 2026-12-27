@@ -61,6 +61,8 @@ Two other places come in a row, and each band is a file of its own ([Sheikh et a
   and underscores do not count: `HIP 123` and `hip_123` are one star. The report lists the names it took for other places.
   It does not compare coordinates.
 - A tone is followed inside its band. Copies are looked for in every band given, and the report names the bands.
+- For scans of 16 spectra, all equally long, this changes nothing about how a tone is followed or copies are matched. For
+  other lengths it does: with 18 spectra an independent reviewer saw `lookalikes` go from `NotRun` to `Explained` for 5 tones in 2 cadences.
 
 Consequences:
 

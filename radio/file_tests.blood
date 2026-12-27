@@ -23,6 +23,37 @@ test "bytes in neither format are refused" {
     }
 }
 
+test "HDF5 data is found after other bytes, wherever the format allows them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // `n` bytes before the data, as h5py's option `userblock_size` leaves them: they are empty, and the
+        // superblock says at 24 where the data starts and at 40 where the file ends. h5unjam takes such bytes off and
+        // leaves both numbers as they are.
+        let plain = std.sys.Fs.read(PLAIN)?
+        let all = File.open(plain)?.read(0, 700)?
+        for (n, opens) in [(512u64, true), (1024, true), (4096, true), (65536, true), (700, false), (1536, false)] {
+            let marked = patched(patched(plain, 24, eight(n)), 40, eight(plain.len() + n))
+            for first in [0u8, 0x89] {
+                let later = Vec.filled(n, 0u8)
+                later[0] = first
+                later.append_copy(marked)
+                assert (try File.open(later)).is_ok() == opens
+                if opens { assert File.open(later)?.read(0, 700)?.power == all.power }
+            }
+            assert File.open(marked)?.read(0, 700)?.power == all.power
+            // The last byte is missing.
+            assert (try File.open(marked[0..marked.len() - 1])) is .Err(Bad.Truncated)
+        }
+        assert (try File.open(patched(plain, 24, eight(plain.len() + 1)))) is .Err(Bad.Truncated)
+    }
+}
+
+/// `n` as HDF5 stores an address.
+priv fn eight(n: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(n)
+    b.view_of().to_vec()
+}
+
 test "coarse channels are 187.5 / 64 MHz wide at Green Bank" {
     let h = read_header(file_of(32, 1))?
     h.foff = -2.7939677238464355e-06
