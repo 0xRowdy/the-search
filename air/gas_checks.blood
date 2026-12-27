@@ -86,7 +86,7 @@ priv fn judge(looks: Vec<Look>, found: Vec<(u64, u64)>, lib: Library, tests: u64
             channel: .Air,
             origin: .Real,
             target: look.subject.planet.target.clone(),
-            summary: "The spectrum of $name fits better with $gas in the model: ln B $b, for up to ${fixed(height, 0)} ppm. If both were equally likely before, noise alone has a chance of ${p_text(-ln_add(0.0, look.ln_b[g]))}.",
+            summary: "The spectrum of $name fits better with $gas in the model: ln B $b, for up to ${fixed(height, 0)} ppm. With a real gas expected in 1 of the $tests tests, the best model without $gas keeps a chance of ${p_text(-ln_add(0.0, look.ln_b[g] - std.f64.ln(tests.to_f64())))}.",
             // A Bayes factor is not a false-alarm chance, so there is none to give.
             ln_p_local: .None,
             trials: tests.to_f64(),
@@ -113,25 +113,31 @@ priv fn gas_checks(gas: str, ln_b_flat: f64, seen: Vec<(str, str, f64)>, rivals:
             out.push(check(name, .NotRun("there is no other published ${if name == "Another transit" { "transit" } else { "reduction" }} to compare"), ""))
             continue
         }
-        let text = std.text.join(mine.map { t => "${t.1}: ln B ${fixed(t.2, 1)}" }, "; ")
+        let text = std.text.join(mine.map { t => "${t.1}: ln B ${fixed(t.2, 1)}${said_of(name, t.2, line)}" }, "; ")
         let gone = mine.filter { t => t.2 < ENOUGH }
         let outcome: evidence.Outcome = match name {
             // A spectrum that shows the gas less clearly may only be noisier. One that fits better without it disagrees.
             "Another reduction" => if gone.is_empty() { .Survived }
-                else if mine.any({ t => t.2 < 0.0 }) { .Explained }
+                else if mine.any({ t => t.2 < -TIE }) { .Explained }
                 else { .NotRun("too weak to tell: $text") }
             "Another transit" => if mine.len() - gone.len() >= 2 { .Survived } else { .NotRun("fewer than two show it alone: $text") }
             "Star" => if !gone.is_empty() { .Explained }
-                else if gas == "H2O" || gas == "CO" { .NotRun("cool spots on the star hold $gas too, and the spots in this model hold no gas") }
-                else { .Survived }
+                else { .NotRun("patches on this model's star glow like black bodies, and real ones have bands that can pass for a gas. $text") }
             _ => if gone.is_empty() { .Survived } else { .Explained }
         }
         let ran = !(outcome is .NotRun(_))
         out.push(check(name, outcome, if ran { "$text." } else { "" }))
     }
-    out.push(check("Detector offset", .Survived, "Every fit lets each detector sit higher or lower by any amount."))
+    out.push(check("Detector offset", .NotRun("every fit lets each detector sit higher or lower by any amount, so there is none without that to compare"), ""))
     out.push(another_gas(gas, rivals, line))
     out
+}
+
+/// What to add to an ln B that is less than it seems. One transit alone is never expected to pass the line.
+priv fn said_of(name: str, ln_b: f64, line: f64) -> str {
+    if ln_b < -TIE { ", so it fits better without the gas" }
+    else if ln_b >= ENOUGH && ln_b < line && name != "Another transit" { ", too little to count as found (${fixed(line, 1)})" }
+    else { "" }
 }
 
 /// Whether something else could be mistaken for the gas. The names of all that could are given, whichever the outcome.
@@ -153,14 +159,17 @@ priv fn twists_of(looks: Vec<Look>, l: u64, g: u64, without: Evidence, lib: Libr
     let out: Vec<Twist> = [
         Twist { check: "Cloud or haze", how: "with haze", haze: true, ..same.clone() },
         Twist { check: "Star", how: "with spots on the star", spots: true, ..same.clone() },
-        Twist { check: "Binning", how: "in points twice as wide", data: look.data.map { part => merged(part, 0.02) }, ..same.clone() },
+        Twist { check: "Binning", how: "in points twice as wide", data: look.data.map { part => in_pairs(part) }, ..same.clone() },
         Twist { check: "One odd point", how: "without the point at ${fixed(look.data[odd.0][odd.1].wave, 3)} µm", data: drop_point(look.data, odd), ..same.clone() },
     ]
-    for k in 0..looks.len() {
-        if k == l || looks[k].subject.planet.target.name != look.subject.planet.target.name { continue }
-        let names: Vec<str> = []
-        for v in looks[k].versions { if !look.versions.contains(v) { names.push(look.subject.versions[v].name.clone()) } }
-        out.push(Twist { check: "Another reduction", how: "with ${std.text.join(names, " and ")}", data: looks[k].data.clone(), ..same.clone() })
+    let others = Vec.from_fn(looks.len()) { k => k }.filter { k => k != l && looks[k].subject.planet.target.name == look.subject.planet.target.name }
+    // A spectrum that was reduced only once would carry the gas through every comparison, so it stays out of this one.
+    let once = look.versions.filter { v => others.all({ k => looks[k].versions.contains(v) }) }
+    for k in others {
+        let kept = looks[k].versions.filter { v => !once.contains(v) }
+        let how = "with ${names_of(look, kept.filter { v => !look.versions.contains(v) })}"
+        if !once.is_empty() { how.push(" and without ${names_of(look, once)}, reduced only once") }
+        out.push(Twist { check: "Another reduction", how, data: segments(kept.map { v => look.subject.versions[v].clone() }), ..same.clone() })
     }
     let sure = look.versions.filter { v => look.subject.versions[v].caution.is_empty() }
     if sure.len() < look.versions.len() && !sure.is_empty() {
@@ -171,6 +180,20 @@ priv fn twists_of(looks: Vec<Look>, l: u64, g: u64, without: Evidence, lib: Libr
             let one = look.subject.versions[v]
             out.push(Twist { check: "Another transit", how: "${one.name} alone", data: segments([one.clone()]), ..same.clone() })
         }
+    }
+    out
+}
+
+priv fn names_of(l: Look, versions: Vec<u64>) -> str { std.text.join(versions.map { v => l.subject.versions[v].name.clone() }, " and ") }
+
+/// Every two neighbours as one point.
+priv fn in_pairs(part: Vec<Bin>) -> Vec<Bin> {
+    let out: Vec<Bin> = []
+    let i: u64 = 0
+    while i < part.len() {
+        // A share of 1 is wider than any gap, so this makes one point.
+        out.push(merged(part[i..std.num.min(i + 2, part.len())].to_vec(), 1.0)[0])
+        i += 2
     }
     out
 }
@@ -220,6 +243,11 @@ priv fn height_of(look: Look, g: u64, lib: Library) -> f64 {
     let sight = sight_of(look.data)
     let .Some(a) = seen_by(sight, look.body, air, gases, lib.pairs) else { return 0.0 }
     let .Some(b) = seen_by(sight, look.body, bare, gases, lib.pairs) else { return 0.0 }
+    span_of(a, b)
+}
+
+/// How much more `a` is above `b` at one point than at another.
+priv fn span_of(a: Vec<Vec<f64>>, b: Vec<Vec<f64>>) -> f64 {
     let low = std.f64.INFINITY
     let high = -std.f64.INFINITY
     for p in 0..a.len() {

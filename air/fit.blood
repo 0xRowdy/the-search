@@ -59,13 +59,16 @@ priv fn merged(bins: Vec<Bin>, share: f64) -> Vec<Bin> {
 }
 
 /// The evidence for one family.
-pub fn weigh(lib: Library, body: Body, data: Vec<Vec<Bin>>, f: Family) -> Evidence {
+pub fn weigh(lib: Library, body: Body, data: Vec<Vec<Bin>>, f: Family) -> Evidence { weigh_steps(lib, body, data, f).0 }
+
+/// The same with the guesses on the way: see `nested_steps`.
+priv fn weigh_steps(lib: Library, body: Body, data: Vec<Vec<Bin>>, f: Family) -> (Evidence, Vec<(Vec<f64>, f64)>) {
     let view = sight_of(data)
     let gases = f.gases.map { i => lib.gases[i].clone() }
     let errors = data.map { part => errors_of(part) }
     let depths = data.map { part => part.map { b => b.depth } }
     let dims = 2 + f.gases.len() + if f.haze { 2 } else { 0 } + if f.spots { 4 } else { 0 }
-    nested(dims, LIVE, 1) { u =>
+    nested_steps(dims, LIVE, 1) { u =>
         let .Some(model) = predicted(view, data, body, f, u, gases, lib.pairs) else { return -1.0e30 }
         let sum: f64 = 0.0
         for p in 0..data.len() { sum += ln_likelihood(errors[p], depths[p], model[p]) }
@@ -78,7 +81,7 @@ pub fn weigh(lib: Library, body: Body, data: Vec<Vec<Bin>>, f: Family) -> Eviden
 priv fn predicted(view: Sight, data: Vec<Vec<Bin>>, body: Body, f: Family, u: [f64], gases: Vec<Gas>, pairs: (Pair, Pair)) -> Option<Vec<Vec<f64>>> {
     let .Some(model) = seen_by(view, body, guess(body, f, u), gases, pairs) else { return .None }
     if f.spots {
-        let star = spots(u[u.len() - 4..u.len()])
+        let .Some(star) = spots(u[u.len() - 4..u.len()]) else { return .None }
         for p in 0..data.len() {
             for i in 0..data[p].len() { model[p][i] *= contamination(star, body.star_temp, data[p][i].wave) }
         }
@@ -206,8 +209,11 @@ pub struct Spots {
     pub bright_temp: f64
 }
 
-priv fn spots(u: [f64]) -> Spots {
-    Spots { dark: 0.5 * u[0], dark_temp: 0.6 + 0.4 * u[1], bright: 0.5 * u[2], bright_temp: 1.0 + 0.2 * u[3] }
+/// `None` if the patches cover more than the whole star. Bright ones may cover over half: TRAPPIST-1's may cover 54%
+/// (Rackham et al. 2018, abstract).
+priv fn spots(u: [f64]) -> Option<Spots> {
+    if u[0] + u[2] > 1.0 { return .None }
+    .Some(Spots { dark: u[0], dark_temp: 0.5 + 0.5 * u[1], bright: u[2], bright_temp: 1.0 + 0.5 * u[3] })
 }
 
 /// How much deeper a transit looks when the star has spots the planet does not cross: Rackham et al. 2018

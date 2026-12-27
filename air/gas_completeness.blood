@@ -1,10 +1,12 @@
 namespace air
 
-/// Weighs every gas on spectra turned upside down, where nothing was found the right way up. Gas makes a planet look larger
-/// and never smaller, so whatever is found there is a false alarm.
-priv fn upside_down(looks: Vec<Look>, lib: Library, line: f64, weigh: Vec<Job> -> Vec<Evidence>) -> evidence.Control {
+/// Weighs every gas on spectra turned upside down, for each planet on which none was found. Gas makes a planet look larger
+/// and never smaller, so whatever is found there is a false alarm. Empty if there is no such planet.
+priv fn upside_down(looks: Vec<Look>, lib: Library, line: f64, weigh: Vec<Job> -> Vec<Evidence>) -> Vec<evidence.Control> {
+    let all = main_looks(looks)
+    let spectra = all.filter { l => found_in(l, line).is_empty() }
+    if spectra.is_empty() { return [] }
     let jobs: Vec<Job> = []
-    let spectra = main_looks(looks).filter { l => l.used.is_empty() }
     for l in spectra {
         let data = l.data.map { part =>
             let (mean, _) = mean_of(part) { _ => true } ?? (0.0, 1.0)
@@ -18,7 +20,10 @@ priv fn upside_down(looks: Vec<Look>, lib: Library, line: f64, weigh: Vec<Job> -
     let passed: u64 = 0
     let each = lib.gases.len() + 1
     for i in 0..got.len() { if got[i].ln_z - got[i - i % each].ln_z >= line { passed += 1 } }
-    evidence.Control { what: "gases found in ${spectra.len()} spectra turned upside down, where no gas can be, weighing ${lib.gases.len()} each", passed }
+    let what = "gases found, of ${lib.gases.len()} tried on each of ${spectra.len()} spectra turned upside down, where no gas can be"
+    let out = all.filter { l => !found_in(l, line).is_empty() }
+    if !out.is_empty() { what.push(". Left out, because gas was found there: ${std.text.join(out.map { l => l.subject.planet.target.name.clone() }, ", ")}") }
+    [evidence.Control { what, passed }]
 }
 
 /// One look for each planet, the one with the most points.
@@ -31,93 +36,133 @@ priv fn main_looks(looks: Vec<Look>) -> Vec<Look> {
     out
 }
 
-/// Heights of the CO2 or CH4 added, ppm, from its weakest to its strongest wavelength. Zero counts false alarms.
+priv fn found_in(l: Look, line: f64) -> Vec<u64> { l.used.filter { g => l.ln_b[g] >= line } }
+
+/// Gases that are added to see whether they are found.
+const MEASURED: [str; 4] = ["CO2", "CH4", "DMS", "DMDS"]
+/// How much more the gas adds at one point than at another, ppm. Zero counts false alarms.
 const ADDED: [f64; 4] = [0.0, 60.0, 120.0, 240.0]
-/// Noise spectra for each planet, and guesses averaged for each gas.
+/// Noise spectra for each planet.
 const NOISES: u64 = 100
-const GUESSES: u64 = 2000
 
-/// Adds gas to each planet's own noise and counts how often it is found.
+/// Mixes gas into each planet's air, adds the planet's own noise, and counts how often the gas is found.
 priv fn found_again(looks: Vec<Look>, lib: Library, line: f64) -> Vec<evidence.Recovery> needs { std.tasks.Tasks } {
-    let spectra = main_looks(looks)
-    let jobs: Vec<(u64, u64)> = []
-    for l in 0..spectra.len() { for g in 0..lib.gases.len() { jobs.push((l, g)) } }
-    let got = std.tasks.par_map_dynamic(jobs, 1) { j => trial_run(spectra[j.0], j.1, lib, line) }
-    let out: Vec<evidence.Recovery> = []
-    for l in 0..spectra.len() {
-        let name = spectra[l].subject.planet.target.name
-        let fooled: u64 = 0
-        for n in 0..NOISES {
-            let any = false
-            for g in 0..lib.gases.len() { any = any || got[l * lib.gases.len() + g][0][n] }
-            if any { fooled += 1 }
-        }
-        out.push(evidence.Recovery { signal: "Any gas on $name, nothing added", rate: evidence.Rate.of(fooled, NOISES) })
+    // Only a gas that was found is taken to be there. Whatever else is in the spectrum counts as noise.
+    let planets = std.tasks.par_map_dynamic(main_looks(looks), 1) { l =>
+        let used = found_in(l, line)
+        Look { whole: weigh(lib, l.body, l.data, job(l, used.clone()).family), used, ..l.clone() }
+    }
+    let jobs: Vec<(u64, u64, f64)> = []
+    for p in 0..planets.len() {
         for g in 0..lib.gases.len() {
-            let rows = got[l * lib.gases.len() + g]
-            for h in 1..rows.len() {
-                out.push(evidence.Recovery {
-                    signal: "${lib.gases[g].name} on $name, ${fixed(ADDED[h], 0)} ppm",
-                    rate: evidence.Rate.of(rows[h].filter { hit => hit }.len(), NOISES),
-                })
-            }
+            for height in ADDED { if height == 0.0 || MEASURED.any({ name => name == lib.gases[g].name }) { jobs.push((p, g, height)) } }
+        }
+    }
+    let got = std.tasks.par_map_dynamic(jobs, 1) { j => trial_run(planets[j.0], j.1, j.2, lib, line) }
+    let out: Vec<evidence.Recovery> = []
+    for p in 0..planets.len() {
+        let name = planets[p].subject.planet.target.name
+        let bare: Vec<Vec<bool>> = []
+        for i in 0..jobs.len() { if jobs[i].0 == p && jobs[i].2 == 0.0 && !got[i].is_empty() { bare.push(got[i].clone()) } }
+        out.push(evidence.Recovery { signal: "Any gas on $name, nothing added", rate: evidence.Rate.of(any_found(bare), NOISES) })
+        for i in 0..jobs.len() {
+            let (at, g, height) = jobs[i]
+            if at != p || height == 0.0 || got[i].is_empty() { continue }
+            out.push(evidence.Recovery {
+                signal: "${lib.gases[g].name} on $name, ${fixed(height, 0)} ppm",
+                rate: evidence.Rate.of(got[i].filter { hit => hit }.len(), NOISES),
+            })
         }
     }
     out
 }
 
-/// Whether one gas is found, for each height and each noise. The evidence is the average over random guesses, the same for all
-/// noises. That gives the number nested sampling gives as long as the signal is weak, and is far quicker for many spectra.
-priv fn trial_run(l: Look, g: u64, lib: Library, line: f64) -> Vec<Vec<bool>> {
-    let noises = noises_of(l, lib)
-    let errors = l.data.map { part => errors_of(part) }
-    let bare = random_depths(l, [], lib)
-    let with = random_depths(l, [g], lib)
-    let shape = band_of(l, g, lib)
-    let heights = if lib.gases[g].name == "CO2" || lib.gases[g].name == "CH4" { ADDED.len() } else { 1 }
-    Vec.from_fn(heights) { h => noises.map { noise =>
-        let data = Vec.from_fn(noise.len()) { p => Vec.from_fn(noise[p].len()) { i => noise[p][i] + ADDED[h] * shape[p][i] } }
-        mean_evidence(errors, data, with) - mean_evidence(errors, data, bare) >= line
-    } }
+/// For how many noises at least one gas was found. `hits` has a row for each gas.
+priv fn any_found(hits: Vec<Vec<bool>>) -> u64 {
+    let n: u64 = 0
+    for i in 0..hits[0].len() { if hits.any({ row => row[i] }) { n += 1 } }
+    n
 }
 
-/// What random guesses at the air look like at each point.
-priv fn random_depths(l: Look, gases: Vec<u64>, lib: Library) -> Vec<Vec<Vec<f64>>> {
-    let rng = std.rand.seeded(2)
+/// Whether a gas that adds `height` ppm is found, for each noise. Empty if this air cannot show that much. A fit for each
+/// noise would take days. So the spectrum without noise is fitted once, and the guesses on the way are scored anew for each.
+priv fn trial_run(l: Look, g: u64, height: f64, lib: Library, line: f64) -> Vec<bool> {
+    let others = minus(l.used, g)
+    let .Some(clean) = mixed_in(l, g, height, lib) else { return [] }
+    let bare = guesses_for(l, others, clean, lib)
+    let with = guesses_for(l, plus(others, g), clean, lib)
+    let errors = l.data.map { part => errors_of(part) }
+    noises_of(l, lib).map { noise =>
+        let data = Vec.from_fn(noise.len()) { p => Vec.from_fn(noise[p].len()) { i => clean[p][i] + noise[p][i] } }
+        summed(errors, data, with) - summed(errors, data, bare) >= line
+    }
+}
+
+/// The best model of the air with as much of one gas mixed in as adds `height` ppm more at one point than at another. The
+/// temperature, the cloud and the other gases stay as they are, but a cloud too high for the gas to show that much comes down
+/// until it can. `None` if it never can.
+priv fn mixed_in(l: Look, g: u64, height: f64, lib: Library) -> Option<Vec<Vec<f64>>> {
     let sight = sight_of(l.data)
-    let family = Family { gases: gases.clone(), haze: false, spots: false }
+    let best = guess(l.body, job(l, l.used.clone()).family, l.whole.best)
+    let shares: Vec<f64> = []
+    let gases: Vec<Gas> = []
+    for i in 0..l.used.len() { if l.used[i] != g { shares.push(best.shares[i]); gases.push(lib.gases[l.used[i]].clone()) } }
+    gases.push(lib.gases[g].clone())
+    shares.push(0.0)
+    let air = Air { shares, ..best }
+    if height == 0.0 { return seen_by(sight, l.body, air, gases, lib.pairs) }
+    loop {
+        let .Some(bare) = seen_by(sight, l.body, air, gases, lib.pairs) else { return .None }
+        // ln share, from one part in 10¹⁰ to all of it.
+        let low: f64 = -23.0
+        let high = low
+        while high < 0.0 && span_of(mixed(sight, l.body, air, high, gases, lib) ?? bare, bare) < height { low = high; high += 0.25 }
+        if high < 0.0 {
+            for _ in 0..8 {
+                let middle = (low + high) / 2.0
+                if span_of(mixed(sight, l.body, air, middle, gases, lib) ?? bare, bare) < height { low = middle } else { high = middle }
+            }
+            return mixed(sight, l.body, air, high, gases, lib)
+        }
+        if air.cloud >= 10.0 { return .None }
+        air.cloud = std.f64.min(2.0 * air.cloud, 10.0)
+    }
+}
+
+/// What air with this share, a natural logarithm, of the last gas looks like.
+priv fn mixed(sight: Sight, body: Body, air: Air, ln_share: f64, gases: Vec<Gas>, lib: Library) -> Option<Vec<Vec<f64>>> {
+    let shares = air.shares.clone()
+    shares[shares.len() - 1] = std.f64.exp(ln_share)
+    seen_by(sight, body, Air { shares, ..air }, gases, lib.pairs)
+}
+
+/// The guesses a fit of `clean` tries: the natural log of the share of all guesses each stands for, and what it looks like.
+priv fn guesses_for(l: Look, gases: Vec<u64>, clean: Vec<Vec<f64>>, lib: Library) -> Vec<(f64, Vec<Vec<f64>>)> {
+    let data = Vec.from_fn(clean.len()) { p => Vec.from_fn(clean[p].len()) { i => Bin { depth: clean[p][i], ..l.data[p][i] } } }
+    let family = job(l, gases.clone()).family
     let chosen = gases.map { i => lib.gases[i].clone() }
-    let out: Vec<Vec<Vec<f64>>> = []
-    for _ in 0..GUESSES {
-        let u = Vec.from_fn(2 + gases.len()) { _ => rng.unit() }
-        // An impossible guess explains nothing, and that counts against its family too.
-        out.push(seen_by(sight, l.body, guess(l.body, family, u), chosen, lib.pairs) ?? [])
+    let sight = sight_of(data)
+    let out: Vec<(f64, Vec<Vec<f64>>)> = []
+    for (u, ln_share) in weigh_steps(lib, l.body, data, family).1 {
+        // An impossible guess explains nothing.
+        if seen_by(sight, l.body, guess(l.body, family, u), chosen, lib.pairs) is .Some(d) { out.push((ln_share, d)) }
     }
     out
 }
 
-priv fn mean_evidence(errors: Vec<Errors>, data: Vec<Vec<f64>>, models: Vec<Vec<Vec<f64>>>) -> f64 {
-    let total = -std.f64.INFINITY
-    for m in models {
-        if m.is_empty() { continue }
+/// The evidence for data like those the guesses were made for.
+priv fn summed(errors: Vec<Errors>, data: Vec<Vec<f64>>, guesses: Vec<(f64, Vec<Vec<f64>>)>) -> f64 {
+    let ln_z = -std.f64.INFINITY
+    for (ln_share, model) in guesses {
         let ln_l: f64 = 0.0
-        for p in 0..data.len() { ln_l += ln_likelihood(errors[p], data[p], m[p]) }
-        total = ln_add(total, ln_l)
+        for p in 0..data.len() { ln_l += ln_likelihood(errors[p], data[p], model[p]) }
+        ln_z = ln_add(ln_z, ln_share + ln_l)
     }
-    total - std.f64.ln(models.len().to_f64())
+    ln_z
 }
 
-/// The gas's own spectrum on this planet with 1% of it in clear hydrogen, from 0 at its weakest point to 1 at its strongest.
-priv fn band_of(l: Look, g: u64, lib: Library) -> Vec<Vec<f64>> {
-    let air = Air { temp: l.body.temp, cloud: 1.0, shares: [0.01], haze: .None }
-    let .Some(d) = seen_by(sight_of(l.data), l.body, air, [lib.gases[g].clone()], lib.pairs) else { return l.data.map { part => part.map { _ => 0.0 } } }
-    let low = std.f64.INFINITY
-    let high = -std.f64.INFINITY
-    for part in d { for x in part { low = std.f64.min(low, x); high = std.f64.max(high, x) } }
-    d.map { part => part.map { x => (x - low) / (high - low) } }
-}
-
-/// Noise spectra made from what the best model does not explain, so that the planet's own bands do not pass for noise.
+/// Noise spectra made from what the found gases leave over, so that their bands do not pass for noise. A band that nobody
+/// found stays in it.
 priv fn noises_of(l: Look, lib: Library) -> Vec<Vec<Vec<f64>>> {
     let model = best_depths(l, l.used, l.whole, lib)
     let rest = Vec.from_fn(l.data.len()) { p => Vec.from_fn(l.data[p].len()) { i => Bin { depth: l.data[p][i].depth - model[p][i], ..l.data[p][i] } } }
@@ -125,16 +170,14 @@ priv fn noises_of(l: Look, lib: Library) -> Vec<Vec<Vec<f64>>> {
     Vec.from_fn(NOISES) { _ => rest.map { part => own_noise(part, mut rng) } }
 }
 
-/// Noise like the segment's own at every wavelength: how far each point is from its neighbours' average, in blocks of five
-/// that are each multiplied by a random number of mean 0 and variance 1 (wild bootstrap: Liu 1988, doi:10.1214/aos/1176351062).
+/// Noise as large as the segment's own at every wavelength: how far each point is from the segment's average, in blocks of
+/// five that are each multiplied by a random number of mean 0 and variance 1 (wild bootstrap: Liu 1988,
+/// doi:10.1214/aos/1176351062).
 priv fn own_noise(part: Vec<Bin>, mut rng: std.rand.Rng) -> Vec<f64> {
+    let (mean, _) = mean_of(part) { _ => true } ?? (0.0, 1.0)
     let times: f64 = 0.0
     Vec.from_fn(part.len()) { i =>
         if i % 5 == 0 { times = rng.normal() }
-        let low = if i < 2 { 0 } else { i - 2 }
-        let around: Vec<Bin> = []
-        for k in low..std.num.min(i + 3, part.len()) { if k != i { around.push(part[k]) } }
-        let (mean, err) = mean_of(around) { _ => true } ?? (0.0, 1.0)
-        times * (part[i].depth - mean) * part[i].err / std.f64.hypot(part[i].err, err)
+        times * (part[i].depth - mean)
     }
 }

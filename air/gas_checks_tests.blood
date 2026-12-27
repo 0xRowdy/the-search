@@ -10,18 +10,19 @@ priv fn told(checks: Vec<evidence.Check>, name: str) -> str {
 }
 
 test "each check of a gas says what its fits mean" {
-    // (check, ln B of each fit, what it must say). The lines are ln 99 = 4.6 and, for another reduction, 0.
+    // (check, ln B of each fit, what it must say). The lines are ln 99 = 4.6 and, for another reduction, -1.
     let table: Vec<(str, Vec<f64>, str)> = [
         ("Cloud or haze", [12.0], "survived"),
         ("Cloud or haze", [4.0], "explained"),
         ("Binning", [4.7], "survived"),
         ("Binning", [4.5], "explained"),
         ("One odd point", [3.0], "explained"),
-        ("Star", [9.0], "survived"),
         ("Star", [1.0], "explained"),
         ("Another reduction", [9.0, 6.0], "survived"),
         ("Another reduction", [9.0, 2.0], "not run: too weak to tell: way: ln B 9.0; way: ln B 2.0"),
-        ("Another reduction", [9.0, -0.5], "explained"),
+        // The sampler is good to about 0.3, so just under 0 is no contradiction.
+        ("Another reduction", [9.0, -0.5], "not run: too weak to tell: way: ln B 9.0; way: ln B -0.5"),
+        ("Another reduction", [9.0, -1.5], "explained"),
         ("Another reduction", [], "not run: there is no other published reduction to compare"),
         ("Another transit", [9.0, 6.0, 1.0], "survived"),
         ("Another transit", [9.0, 1.0], "not run: fewer than two show it alone: way: ln B 9.0; way: ln B 1.0"),
@@ -34,10 +35,51 @@ test "each check of a gas says what its fits mean" {
         let checks = gas_checks("CO2", 20.0, fits.map { b => (name.clone(), "way", b) }, [], 9.0)
         assert told(checks, name) == want
     }
-    // Cool spots hold water and CO themselves.
-    for gas in ["H2O", "CO"] { assert told(gas_checks(gas, 20.0, [("Star", "way", 9.0)], [], 9.0), "Star").starts_with("not run: cool spots") }
+    // Bright patches of real star spectra gave H2CO at 14.9 on a planet without air, so no gas survives a model without them.
+    for gas in ["H2O", "CO", "H2CO", "CO2", "CH4", "SO2"] {
+        assert told(gas_checks(gas, 20.0, [("Star", "way", 99.0)], [], 9.0), "Star").starts_with("not run: patches on this model's star glow like black bodies")
+        // Offsets are in every fit, so nothing was tried.
+        assert told(gas_checks(gas, 20.0, [], [], 9.0), "Detector offset").starts_with("not run: every fit lets each detector")
+    }
     assert told(gas_checks("CO2", 4.0, [], [], 9.0), "Flat line") == "explained"
     assert told(gas_checks("CO2", 5.0, [], [], 9.0), "Flat line") == "survived"
+}
+
+test "a check says when the gas would not have been found, or a spectrum disagrees" {
+    let table: Vec<(str, Vec<f64>, str)> = [
+        ("One odd point", [8.96], "way: ln B 9.0, too little to count as found (9.0)."),
+        ("Binning", [9.1], "way: ln B 9.1."),
+        ("Another transit", [9.0, 6.0, -20.0], "way: ln B 9.0; way: ln B 6.0; way: ln B -20.0, so it fits better without the gas."),
+    ]
+    for (name, fits, want) in table {
+        let checks = gas_checks("CO2", 20.0, fits.map { b => (name.clone(), "way", b) }, [], 9.0)
+        assert checks.filter { c => c.name == name }[0].detail == want
+        assert told(checks, name) == "survived"
+    }
+}
+
+test "points twice as wide, also where they are wide already" {
+    // Five points 3% wide. numpy: the first two weigh 1/100 and 1/400, so 1020 and 1/sqrt(0.0125).
+    let edges: Vec<f64> = [5.0, 5.15, 5.30, 5.45, 5.60, 5.75]
+    let part = Vec.from_fn(5) { i => Bin { wave: (edges[i] + edges[i + 1]) / 2.0, width: 0.15, depth: 1000.0 + 100.0 * i.to_f64(), err: if i == 1 { 20.0 } else { 10.0 } } }
+    let wide = in_pairs(part)
+    assert wide.len() == 3
+    assert_near(wide[2].depth, 1400.0, 1.0e-9)
+    assert_near(wide[0].width, 0.30, 1.0e-9)
+    assert_near(wide[0].depth, 1020.0, 1.0e-9)
+    assert_near(wide[0].err, 8.94427, 1.0e-5)
+}
+
+test "a spectrum that was reduced only once takes no part in comparing reductions" {
+    let lib = toy()?
+    let v = seen_with(200.0, 0.0, 1)
+    // One telescope mode reduced twice, another once.
+    let looks = looking([version("red 1", "1", v), version("blue", "2", v[0..11].to_vec()), version("red 2", "1", v[0..10].to_vec())], lib)
+    looks[0].used = [0]
+    looks[0].whole = telling([job(looks[0], [0])], lib, [])[0].clone()
+    let twists = twists_of(looks, 0, 0, looks[0].whole, lib).filter { t => t.check == "Another reduction" }
+    assert twists.map { t => t.how.clone() } == ["with red 2 and without blue, reduced only once"]
+    assert twists[0].data.map { p => p.len() } == [10]
 }
 
 test "a gas that another could stand in for is not told apart" {
@@ -98,17 +140,19 @@ test "every fit of a found gas is told under its own name" {
     let d = judge(looks, [(0u64, 0u64)], lib, 24, 9.0) { jobs => telling(jobs, lib, [("TWIN", 95.0), ("B", 20.0), ("B+TWIN", 99.5), ("TWIN+NONE", 95.9)]) }
     assert d.len() == 1
     assert d[0].id == "air/X-b/A" && d[0].trials == 24.0 && d[0].ln_p_local is .None
-    assert d[0].summary.contains("ln B 50.0 ± 0.0")
+    // 24 / (24 + e^50) = 4.6e-21.
+    assert d[0].summary.contains("ln B 50.0 ± 0.0") && d[0].summary.ends_with("With a real gas expected in 1 of the 24 tests, the best model without A keeps a chance of 4.6e-21.")
     let lines = d[0].checks.map { c => "${c.name}: ${c.detail}" }
-    // 28 points in all; 12 and 11 alone; 10 in place of 12; 23 without the doubted 5; 4, 4 and 2 when merged, since two of these are a hair short of 2% wide.
+    // 28 points in all; 12 and 11 alone; 10 in place of 12; 23 without the doubted 5; 6, 6 and 3 in pairs. "c" has no other
+    // reduction, so 10 and 11 in the other reduction of "a".
     for want in [
         "Doubted spectrum: without it: ln B 97.7.",
-        "Another reduction: with a2: ln B 97.4.",
+        "Another reduction: with a2 and without b and c, reduced only once: ln B 99.0.",
         "Another transit: a alone: ln B 98.8; b alone: ln B 98.9.",
         "Cloud or haze: with haze: ln B 87.2.",
-        "Star: with spots on the star: ln B 77.2.",
-        "Binning: in points twice as wide: ln B 99.0.",
+        "Binning: in points twice as wide: ln B 98.5.",
     ] { if !lines.contains(want) { std.test.fail_msg("no `$want` in $lines") } }
+    assert told(d[0].checks, "Star").ends_with("with spots on the star: ln B 77.2")
     // One point fewer than 28. The band of A is at bins 100 to 103, 4.25 to 4.42 µm.
     let odd = lines.filter { l => l.starts_with("One odd point") }
     assert odd[0].starts_with("One odd point: without the point at 4.") && odd[0].ends_with("µm: ln B 97.3.")
