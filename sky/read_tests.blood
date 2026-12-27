@@ -1,0 +1,107 @@
+namespace sky
+
+priv fn b(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+
+// Shaped like an answer from db.ztf.snad.space, data release 24, with the numbers shortened.
+const SNAD_TWO_STARS: str = """
+    {"1": {"meta": {"coord": {"ra": 10.0, "dec": 60.0}, "filter": "zr"}, "lc": [{"mjd": 58204.1, "mag": 13.9, "magerr": 0.01}, {"mjd": 58206.2, "mag": 13.1, "magerr": 0.01}]},
+     "2": {"meta": {"coord": {"ra": 10.0001, "dec": 60.0002}, "filter": "zg"}, "lc": [{"mjd": 58204.2, "mag": 16.4, "magerr": 0.02}]},
+     "3": {"meta": {"coord": {"ra": 10.0, "dec": 60.01}, "filter": "zi"}, "lc": []}}
+    """
+
+test "snad: objects of one star are joined, neighbours are not" {
+    let stars = read_snad(b(SNAD_TWO_STARS))?
+    assert stars.len() == 2
+    assert stars[0].points.len() == 3 && stars[1].points.is_empty()
+    let p = stars[0].points[0]
+    assert p.band == .R && p.mjd == 58204.1
+    // AB magnitude 13.9 is 10^((23.9 - 13.9) / 2.5) = 10000 microjansky, and 0.01 mag is 0.921% of it.
+    assert close(p.flux, 10000.0, 1.0e-6)
+    assert close(p.err, 92.1034, 1.0e-3)
+    // Brighter than 13.2 is saturated.
+    assert !p.saturated && stars[0].points[1].saturated
+    assert !stars[0].forced
+}
+
+test "readers: rubbish is an error, not a crash or an empty sky" {
+    for bad in ["", "[", "{\"1\": {}}", "null", "\"error\"", "{\"1\": {\"meta\": 3}}", SNAD_TWO_STARS[0..200]] {
+        assert (try read_snad(b(bad))) is .Err(_)
+    }
+    for bad in ["", "[", "{}", "[{}]", "[{\"r:diaObjectId\": \"x\"}]", "[1]", ALERT[0..150]] {
+        assert (try read_fink(b(bad), b("[]"))) is .Err(_)
+        assert (try read_fink(b("[]"), b(bad))) is .Err(_)
+        assert (try read_fink_cone(b(bad))) is .Err(_)
+        assert (try read_alerce(b(bad), 7)) is .Err(_)
+        assert (try read_alerce_list(b(bad))) is .Err(_)
+    }
+}
+
+// Shaped like answers from api.lsst.fink-portal.org. The id is above 2^53 = 9007199254740992 and odd,
+// so a float cannot hold it.
+const ALERT: str = """
+    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6, "r:scienceFlux": 900.0, "r:scienceFluxErr": 10.0, "r:templateFlux": 1000.0, "r:isDipole": true, "r:glint_trail": true, "r:pixelFlags_saturated": false, "r:extendedness": 0.1, "r:ssObjectId": 0, "f:xm_simbad_otype": "Fail"},
+     {"r:diaObjectId": 313761042408669249, "r:visit": 2026122600307, "r:midpointMjdTai": 61401.20, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6, "r:scienceFlux": null, "r:scienceFluxErr": null, "r:templateFlux": 1010.0}]
+    """
+const FORCED: str = """
+    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:scienceFlux": 901.0, "r:scienceFluxErr": 10.0},
+     {"r:diaObjectId": 313761042408669249, "r:visit": 2026122000001, "r:midpointMjdTai": 61395.10, "r:band": "g", "r:scienceFlux": -3.0, "r:scienceFluxErr": 10.0}]
+    """
+
+test "fink: alerts and forced photometry are joined, once per visit" {
+    let stars = read_fink(b(ALERT), b(FORCED))?
+    assert stars.len() == 1
+    let s = stars[0].clone()
+    assert s.id == "LSST 313761042408669249"
+    assert s.forced
+    // The alert wins over the forced row of the same visit, because it has the flags.
+    assert s.points.len() == 2
+    assert s.points[0].flux == 900.0 && s.points[0].streak && s.points[0].dipole
+    // A missing star is a measurement too.
+    assert s.points[1].flux == -3.0 && s.points[1].band == .G && s.points[1].place.is_none()
+    assert s.references == [Reference { band: .I, flux: 1005.0 }]
+}
+
+test "fink: a failed lookup is not the same as not listed" {
+    let failed = read_fink(b(ALERT), b("[]"))?[0].catalogue.clone()
+    assert failed.variable.is_none() && failed.young.is_none() && failed.galaxy.is_none()
+    let empty = read_fink(b(ALERT.replace("Fail", "nan")), b("[]"))?[0].catalogue.clone()
+    assert empty.variable == .Some("") && empty.young == .Some("") && empty.galaxy == .Some("")
+}
+
+test "fink: each SIMBAD type answers its own question" {
+    for (otype, variable, young, galaxy) in [("RR*", true, false, false), ("QSO", false, false, true), ("TT*", false, true, false), ("*", false, false, false)] {
+        let c = read_fink(b(ALERT.replace("Fail", otype)), b("[]"))?[0].catalogue.clone()
+        assert (c.variable ?? "").is_empty() != variable
+        assert (c.young ?? "").is_empty() != young
+        assert (c.galaxy ?? "").is_empty() != galaxy
+    }
+}
+
+test "fink: a galaxy shows on the images even when no catalogue answers" {
+    let c = read_fink(b(ALERT.replace("\"r:extendedness\": 0.1", "\"r:extendedness\": 0.9")), b("[]"))?[0].catalogue.clone()
+    assert !(c.galaxy ?? "").is_empty() && c.variable.is_none()
+}
+
+test "fink: a solar system object is marked" {
+    assert !read_fink(b(ALERT), b("[]"))?[0].catalogue.moving
+    assert read_fink(b(ALERT.replace("\"r:ssObjectId\": 0", "\"r:ssObjectId\": 5")), b("[]"))?[0].catalogue.moving
+}
+
+test "fink: the list of objects keeps every digit of an id" {
+    let f = read_fink_cone(b("[{\"r:diaObjectId\": 313761042408669249, \"r:nDiaSources\": 12, \"r:midpointMjdTai\": 61401.5, \"r:extendedness\": null}]"))?
+    assert f == [Found { id: 313761042408669249, detections: 12, last: 61401.5, extendedness: 0.0 }]
+}
+
+// Shaped like answers from api-lsst.alerce.online, where bands are numbers: 1 g, 2 r, 3 i, 4 z, 5 y, 6 u.
+test "alerce: light curve and list" {
+    let json = """
+        {"detections": [{"visit": 9, "mjd": 61217.4, "band": 1, "ra": 11.0, "dec": -43.3, "scienceFlux": 2428.0, "scienceFluxErr": 88.0, "templateFlux": 1765.0, "isDipole": false}],
+         "non_detections": [], "forced_photometry": [{"visit": 10, "mjd": 61230.4, "band": 6, "ra": 11.0, "dec": -43.3, "scienceFlux": 4.0, "scienceFluxErr": 155.0}]}
+        """
+    let s = read_alerce(b(json), 313721466436714579)?[0].clone()
+    assert s.id == "LSST 313721466436714579"
+    assert s.points.len() == 2 && s.points[0].band == .G && s.points[1].band == .U
+    assert s.catalogue.variable.is_none() && s.catalogue.galaxy.is_none()
+    let f = read_alerce_list(b("{\"items\": [{\"oid\": 170028485667979415, \"n_det\": 553, \"lastmjd\": 61401.2}]}"))?
+    assert f[0].id == 170028485667979415 && f[0].detections == 553
+}

@@ -1,0 +1,98 @@
+namespace sky
+
+/// `n` steady stars with random noise of 1%, the first with a dip of 42%.
+priv fn simulated(n: u64, nights: u64) -> Vec<Star> {
+    let noise = std.rand.seeded(11)
+    let out: Vec<Star> = []
+    for i in 0..n {
+        let s = made_up(nights, if i == 0 { [(60.0, 0.6, 10.0)] } else { [] })
+        s.id = "simulated $i"
+        s.dec += 0.003 * i.to_f64()
+        for j in 0..s.points.len() { s.points[j].flux += noise.normal() * s.points[j].err }
+        out.push(s)
+    }
+    out
+}
+
+priv fn rate_of(r: evidence.Report, signal: str) -> f64 {
+    for c in r.recovered { if c.signal == signal { return c.rate.hits.to_f64() / c.rate.n.to_f64() } }
+    -1.0
+}
+
+test "report: finds the one dip, stays quiet otherwise, and measures what it misses" {
+    let r = provide { std.tasks.PoolTasks } { report(simulated(8, 120), Limits.published(), About { searched: "Simulated stars.", terms: [], sources: [] }) }
+    assert r.targets == 8
+    assert r.detections.len() == 1
+    let d = r.detections[0].clone()
+    assert d.id == "simulated 0 dip"
+    // A dip can start on any of 120 nights of any of 8 stars.
+    assert d.trials == 960.0
+    assert !d.refute.is_empty()
+    // The dip upside down is a brightening of the same size, and the search only sees dimming.
+    assert r.controls.len() == 1 && r.controls[0].passed == 0
+    // Tzanidakis et al. 2025: about 100% beyond 50 days and 40% deep. A dip of 10% for 3 days hides.
+    assert rate_of(r, "even dip, 40% deep, 50 days wide") >= 0.9
+    assert rate_of(r, "even dip, 10% deep, 3 days wide") <= 0.3
+    // Only forced photometry can show an absence, and these stars have none.
+    assert rate_of(r, "star gone for the last 60 days") == -1.0
+}
+
+test "report: no stars at all" {
+    let r = provide { std.tasks.PoolTasks } { report([], Limits.published(), About { searched: "", terms: [], sources: [] }) }
+    assert r.targets == 0 && r.detections.is_empty() && r.recovered.is_empty()
+}
+
+test "flipped: a dip becomes an equal brightening, and twice is the original" {
+    let s = simulated(1, 120)[0].clone()
+    s.references = [Reference { band: .R, flux: 5.0 }]
+    let f = s.flipped()
+    assert look(f, Limits.published()).is_empty()
+    let (a, b) = (s.nights(.R), f.nights(.R))
+    // Centre minus faintest equals brightest minus centre, in magnitudes.
+    assert close(a.mag[60] - a.centre, b.centre - b.mag[60], 0.002)
+    let back = f.flipped()
+    assert close(back.references[0].flux, 5.0, 1.0e-9)
+    for p in back.points { assert s.points.any({ q => q.mjd == p.mjd && q.band == p.band && close(q.flux, p.flux, 1.0e-6 * p.flux) && close(q.err, p.err, 1.0e-6 * p.err) }) }
+}
+
+/// The share of its usual light that a star has left in r at `mjd`.
+priv fn left_at(s: Star, usual: f64, mjd: f64) -> f64 fails { std.NotFound } {
+    for p in s.points { if p.band == .R && p.mjd == mjd { return p.flux / usual } }
+    fail std.NotFound {}
+}
+
+test "inject: takes away the stated share of light, at the stated width and shape" {
+    let s = made_up(400, [])
+    let usual = median([p.flux for p in s.points if p.band == .R])
+    let noise = std.rand.seeded(1)
+    let even = inject(s, Signal { kind: .Dip, depth: 0.5, days: 60.0 }, 58600.0, mut noise)
+    // Half depth, 25%, is 30 days from the middle on both sides; far away nothing changes.
+    for (mjd, left) in [(58600.0f64, 0.5f64), (58570.0, 0.75), (58630.0, 0.75), (58900.0, 1.0)] {
+        assert close(left_at(even, usual, mjd)?, left, 0.05)
+    }
+    // Lopsided: half depth is 6 days before and 54 days after.
+    let lopsided = inject(s, Signal { kind: .Dip, depth: 0.5, days: 60.0, before: 0.1 }, 58600.0, mut noise)
+    for (mjd, left) in [(58600.0f64, 0.5f64), (58594.0, 0.75), (58654.0, 0.75), (58570.0, 1.0)] {
+        assert close(left_at(lopsided, usual, mjd)?, left, 0.05)
+    }
+}
+
+test "inject: a list of detections loses the nights that fall below its limit" {
+    let gone = Signal { kind: .Vanished, depth: 1.0, days: 60.0 }
+    let s = made_up(100, [])
+    let noise = std.rand.seeded(1)
+    // The last 60 days hold 21 nights in each band.
+    assert inject(s, gone, 0.0, mut noise).points.len() == 200 - 41
+    s.forced = true
+    let kept = inject(s, gone, 0.0, mut noise)
+    assert kept.points.len() == 200
+    assert vanished(kept, .R) is .Yes(_)
+}
+
+test "completeness: a made-up dip that a check explains away does not count as found" {
+    let s = made_up(400, [])
+    let signal = Signal { kind: .Dip, depth: 0.4, days: 50.0 }
+    assert comes_back(s, signal, [], Limits.published(), 400.0, 1)
+    s.catalogue.variable = .Some("type RR* in SIMBAD")
+    assert !comes_back(s, signal, [], Limits.published(), 400.0, 1)
+}

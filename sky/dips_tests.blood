@@ -1,0 +1,112 @@
+namespace sky
+
+/// `n` nights three days apart in r and g at magnitude 15, with a small regular wobble in place of
+/// noise and bell-shaped dips of (night, magnitudes, sigma in days). The same star is built in the
+/// Python that gave the expected numbers.
+priv fn made_up(n: u64, dips: Vec<(f64, f64, f64)>) -> Star {
+    let s = Star { id: "test", ra: 10.0, dec: 20.0, points: [] }
+    for i in 0..n {
+        let t = 58000.0 + 3.0 * i.to_f64()
+        let faint: f64 = 0.0
+        for (night, amp, sigma) in dips {
+            let u = (t - 58000.0 - 3.0 * night) / sigma
+            faint += amp * std.f64.exp(-0.5 * u * u)
+        }
+        let r = 15.0 + 0.01 * std.f64.sin(1.7 * i.to_f64()) + 0.008 * std.f64.cos(2.9 * i.to_f64()) + faint
+        let g = 15.8 + 0.01 * std.f64.cos(1.3 * i.to_f64()) + faint
+        s.points.push(point(t, .R, r))
+        s.points.push(point(t + 0.1, .G, g))
+    }
+    s
+}
+
+/// A measurement of magnitude `mag` with an error of 0.01 mag.
+priv fn point(mjd: f64, band: Band, mag: f64) -> Point {
+    let flux = std.f64.pow(10.0, -0.4 * (mag - 23.9))
+    Point { mjd, band, flux, err: 0.01 * flux / 1.0857362047581296 }
+}
+
+priv fn run(s: Star) -> Search fails { std.NotFound } { search(s, Limits.published()).get()? }
+
+// Expected: the authors' own code (AndyTza/LINCC-dippers-demo, 625682b), astropy 8.0.3 and scipy
+// 1.18.1 on the same star.
+test "search: one dip, same centre, spread, skewness and score as the authors' code" {
+    let f = run(made_up(150, [(75.0, 0.6, 10.0)]))?
+    // Our zero point is 0 instead of 23.9.
+    assert close(f.nights.centre + 23.9, 15.001039077356767, 1.0e-9)
+    assert close(f.nights.spread, 0.01037961641499389, 1.0e-9)
+    assert close(f.skew, 3.716439595170989, 1.0e-9)
+    assert f.dips.len() == 1
+    let d = f.dips[0]
+    assert d.mjd == 58225.0
+    assert close(d.dev, 41.812739128566264, 1.0e-6)
+    assert close(std.f64.log10(f.score), 6.557444616933479, 0.01)
+    // 0.6 mag is 1 - 10^(-0.24) = 42% of the light; a sigma of 10 days is a width of 23.5.
+    assert close(d.depth, 0.42, 0.02)
+    assert close(d.fwhm, 23.5, 0.3)
+    assert f.passes()
+}
+
+// Their code divides by N ln(N + 1); the paper's Eq. 2 says ln(N + 1)^N. This is their sum over
+// the two dips, 1057805.69, put into Eq. 2.
+test "search: two dips, scored by Eq. 2 of the paper" {
+    let f = run(made_up(240, [(60.0, 0.6, 10.0), (180.0, 0.4, 6.0)]))?
+    assert f.dips.len() == 2
+    assert f.dips[0].mjd == 58180.0 && f.dips[1].mjd == 58540.0
+    assert close(std.f64.log10(f.score), 6.284591441838062, 0.02)
+    assert f.strongest().get()?.mjd == 58180.0
+}
+
+test "search: a steady star has no dips and does not pass" {
+    let f = run(made_up(150, []))?
+    assert f.dips.is_empty() && f.score == 0.0 && !f.passes()
+}
+
+test "search: a brightening is not a dip" { assert run(made_up(150, [(75.0, -0.6, 10.0)]))?.dips.is_empty() }
+
+test "search: one bad night in both bands is not a dip" { assert run(made_up(150, [(75.0, 0.6, 0.3)]))?.dips.is_empty() }
+
+test "search: one bad night fails even when the other band has two" {
+    let s = made_up(150, [])
+    for i in 0..s.points.len() {
+        let p = s.points[i]
+        // Nights one day apart, so that a fit can tell one night from a dip.
+        s.points[i].mjd = 58000.0 + (p.mjd - 58000.0) / 3.0
+        if i / 2 == 75 || (i / 2 == 76 && p.band == .G) { s.points[i].flux *= 0.6 }
+    }
+    assert run(s)?.dips.is_empty()
+}
+
+test "search: a dip in one band only is not a dip" {
+    let dimmed = made_up(150, [(75.0, 0.6, 10.0)])
+    let steady = made_up(150, [])
+    let s = steady.clone()
+    s.points = [p for p in dimmed.points if p.band == .R]
+    for p in steady.points { if p.band == .G { s.points.push(p) } }
+    assert run(s)?.dips.is_empty()
+}
+
+test "search: a star with one band, few nights or no data at all is not searched" {
+    let s = made_up(150, [])
+    s.points = [p for p in s.points if p.band == .R]
+    assert search(s, Limits.published()).is_none()
+    assert search(made_up(49, []), Limits.published()).is_none()
+    assert search(made_up(0, []), Limits.published()).is_none()
+    assert search(made_up(0, []), Limits.rubin()).is_none()
+}
+
+test "search: useless measurements are left out" {
+    let s = made_up(150, [])
+    let bad = std.f64.NAN
+    for (flux, err) in [(bad, 1.0f64), (1.0f64, bad), (1.0f64, 0.0f64), (-5.0f64, 1.0f64), (0.0f64, 1.0f64)] {
+        s.points.push(Point { mjd: 58100.0, band: .R, flux, err })
+    }
+    assert s.nights(.R).mjd.len() == 150
+}
+
+test "limits: the two bands with most nights, unless they are set" {
+    let s = made_up(60, [])
+    s.points.push(point(60000.0, .G, 15.8))
+    assert Limits.rubin().pick(s) == (Band.G, Band.R)
+    assert Limits.published().pick(s) == (Band.R, Band.G)
+}

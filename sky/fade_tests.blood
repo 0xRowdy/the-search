@@ -1,0 +1,86 @@
+namespace sky
+
+/// `made_up` with magnitudes added to both bands from night `at` on.
+priv fn stepped(n: u64, at: u64, mag: f64) -> Star {
+    let s = made_up(n, [])
+    for i in 0..s.points.len() {
+        if i / 2 >= at {
+            s.points[i].flux *= std.f64.pow(10.0, -0.4 * mag)
+            s.points[i].err *= std.f64.pow(10.0, -0.4 * mag)
+        }
+    }
+    s
+}
+
+test "fade: a lasting drop is found with its start and depth" {
+    let f = fade(stepped(400, 370, 0.5), .R, .G).get()?
+    assert f.from == 58000.0 + 3.0 * 370.0
+    // 0.5 mag is 1 - 10^(-0.2) = 36.9% of the light.
+    assert close(f.depth, 0.369, 0.01)
+    assert f.nights == (30, 30)
+}
+
+test "fade: one bright night does not hide when it began" {
+    let s = stepped(400, 370, 0.5)
+    for i in 0..s.points.len() { if i / 2 == 385 { s.points[i].flux = made_up(400, []).points[i].flux } }
+    assert fade(s, .R, .G).get()?.from == 58000.0 + 3.0 * 370.0
+}
+
+test "fade: nothing for a steady star, a star that recovers, or a brightening" {
+    assert fade(made_up(400, []), .R, .G).is_none()
+    assert fade(made_up(400, [(370.0, 0.5, 20.0)]), .R, .G).is_none()
+    assert fade(stepped(400, 370, -0.5), .R, .G).is_none()
+}
+
+test "fade: both bands must fade" {
+    let s = stepped(400, 370, 0.5)
+    let steady = made_up(400, [])
+    s.points = [p for p in s.points if p.band == .R]
+    for p in steady.points { if p.band == .G { s.points.push(p) } }
+    assert fade(s, .R, .G).is_none()
+}
+
+test "fade: a reference image stands in for a past the data do not cover" {
+    let s = made_up(30, [])
+    assert fade(s, .R, .G).is_none()
+    // Half a magnitude brighter than the star is now.
+    s.references = [
+        Reference { band: .R, flux: std.f64.pow(10.0, -0.4 * (14.5 - 23.9)) }, Reference { band: .G, flux: std.f64.pow(10.0, -0.4 * (15.3 - 23.9)) },
+    ]
+    assert close(fade(s, .R, .G).get()?.depth, 0.369, 0.01)
+}
+
+test "fade: four nights are too few" { assert fade(stepped(400, 396, 0.5), .R, .G).is_none() }
+
+/// Forced photometry in r, one night apart: brightness and error of each night.
+priv fn forced(nights: Vec<(f64, f64)>) -> Star {
+    let s = Star { id: "test", ra: 10.0, dec: 20.0, points: [], forced: true }
+    for i in 0..nights.len() {
+        s.points.push(Point { mjd: 61000.0 + i.to_f64(), band: .R, flux: nights[i].0, err: nights[i].1 })
+    }
+    s
+}
+
+test "vanished: seen, then measured and missing" {
+    let Vanished.Yes(g) = vanished(forced([(100.0, 2.0), (98.0, 2.0), (101.0, 2.0), (1.0, 2.0), (-2.0, 2.0)]), .R) else { assert false; return }
+    assert g.last_seen == 61002.0 && g.missing == 61003.0
+    assert g.nights_seen == 3 && g.nights_missing == 2
+    // (1 + 3 x 2) / 100
+    assert close(g.at_most, 0.07, 1.0e-12)
+    // Table of the normal distribution, asymptotic: both nights are more than 49 errors low.
+    assert g.ln_p < -2000.0
+}
+
+test "vanished: not after one sighting, one absence, a shallow night or a return" {
+    assert vanished(forced([(100.0, 2.0), (1.0, 2.0), (1.0, 2.0)]), .R) == .No
+    assert vanished(forced([(100.0, 2.0), (100.0, 2.0), (1.0, 2.0)]), .R) == .No
+    assert vanished(forced([(100.0, 2.0), (100.0, 2.0), (1.0, 2.0), (1.0, 30.0)]), .R) == .No
+    assert vanished(forced([(100.0, 2.0), (100.0, 2.0), (1.0, 2.0), (1.0, 2.0), (90.0, 2.0)]), .R) == .No
+    assert vanished(forced([]), .R) == .No
+}
+
+test "vanished: a list of detections cannot show an absence" {
+    let s = forced([(100.0, 2.0), (98.0, 2.0), (1.0, 2.0), (1.0, 2.0)])
+    s.forced = false
+    assert vanished(s, .R) == .CannotTell
+}

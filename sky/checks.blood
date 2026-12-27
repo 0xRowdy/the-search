@@ -1,0 +1,293 @@
+namespace sky
+
+/// Stars this close share a detector and mostly its faults.
+const NEAR_ARCSEC: f64 = 600.0
+/// How many of the nearest ones to compare with, and the fewest that say anything.
+const NEIGHBOURS: u64 = 30
+const MIN_NEIGHBOURS: u64 = 5
+
+/// Tries every ordinary explanation we know on one event. `field` holds the other stars searched.
+pub fn checks(s: Star, e: Event, field: [Star]) -> Vec<evidence.Check> {
+    let inside = [p for p in s.points if (p.band == e.first || p.band == e.second) && p.mjd >= e.from && p.mjd <= e.to]
+    [
+        camera(s, e, field),
+        satellite(e, inside),
+        subtraction(inside),
+        few_points(e),
+        gap(s, e),
+        check("seeing or crowding", not_run("the seeing of each exposure is not in this data"),
+            "${near(s, field, 5.0).len()} other star(s) in the data within 5 arcsec"),
+        in_catalogue("known variable star", s.catalogue.variable),
+        eclipses(s, e),
+        dust(s, e),
+        in_catalogue("known young star", s.catalogue.young),
+        moving(s, e),
+        saturation(inside),
+        off_centre(s, e),
+        in_catalogue("known galaxy or active nucleus", s.catalogue.galaxy),
+    ]
+}
+
+priv fn check(name: str, outcome: evidence.Outcome, detail: str) -> evidence.Check { evidence.Check { name: name.clone(), outcome: outcome.clone(), detail: detail.clone() } }
+
+priv fn not_run(why: str) -> evidence.Outcome { .NotRun { why: why.clone() } }
+
+/// The stars within `arcsec` of `s`, nearest first.
+priv fn near(s: Star, field: [Star], arcsec: f64) -> Vec<u64> {
+    let found: Vec<(f64, u64)> = []
+    for i in 0..field.len() {
+        let d = arcsec_between(s.ra, s.dec, field[i].ra, field[i].dec)
+        if d <= arcsec && field[i].id != s.id { found.push((d, i)) }
+    }
+    found.sort_by { a, b => a.0.cmp(b.0) }
+    [f.1 for f in found]
+}
+
+/// The share of light a star lost between two dates: its median there against its reference image,
+/// or against its other nights.
+priv fn lost(s: Star, band: Band, from: f64, to: f64, by_reference: bool) -> Option<f64> {
+    let during = [p.flux for p in s.points if p.band == band && p.mjd >= from && p.mjd <= to]
+    if during.len() < 2 { return .None }
+    let usual = if by_reference {
+        [r.flux for r in s.references if r.band == band]
+    } else {
+        [p.flux for p in s.points if p.band == band && (p.mjd < from || p.mjd > to)]
+    }
+    if usual.is_empty() || (!by_reference && usual.len() < 5) || median(usual) <= 0.0 { return .None }
+    .Some(1.0 - median(during) / median(usual))
+}
+
+priv fn camera(s: Star, e: Event, field: [Star]) -> evidence.Check {
+    let name = "camera or calibration fault"
+    let by_reference = e.kind is .Fade && s.references.any { r => r.band == e.first }
+    let own = lost(s, e.first, e.from, e.to, by_reference) ?? e.depth
+    let asked: u64 = 0
+    let shared: u64 = 0
+    for i in near(s, field, NEAR_ARCSEC) {
+        if asked == NEIGHBOURS { break }
+        let .Some(theirs) = lost(field[i], e.first, e.from, e.to, by_reference) else { continue }
+        asked += 1
+        if theirs >= 0.5 * own { shared += 1 }
+    }
+    let detail = "$shared of $asked neighbours lost at least half as much light on those nights"
+    if asked < MIN_NEIGHBOURS { return check(name, not_run("fewer than $MIN_NEIGHBOURS neighbours were measured on those nights"), detail) }
+    check(name, if 3 * shared >= asked { .Explained } else { .Survived }, detail)
+}
+
+priv fn satellite(e: Event, inside: Vec<Point>) -> evidence.Check {
+    let name = "satellite glint or streak"
+    let flagged = inside.count { p => p.streak }
+    if 2 * flagged >= inside.len() && flagged > 0 {
+        return check(name, .Explained, "$flagged of ${inside.len()} measurements are flagged as crossed by a satellite")
+    }
+    if e.nights < 3 { return check(name, not_run("fewer than three nights"), "") }
+    check(name, .Survived, "a satellite crosses in seconds; this was seen on ${e.nights} nights")
+}
+
+priv fn subtraction(inside: Vec<Point>) -> evidence.Check {
+    let flagged = inside.count { p => p.dipole }
+    let bad = 2 * flagged >= inside.len() && flagged > 0
+    check("bad subtraction", if bad { .Explained } else { .Survived },
+        "brightness was measured on the images themselves, not on a difference; $flagged of ${inside.len()} measurements are flagged as misaligned")
+}
+
+priv fn few_points(e: Event) -> evidence.Check {
+    let name = "too few points"
+    if e.nights < 3 { return check(name, not_run("${e.nights} night(s) cannot show a shape"), "") }
+    check(name, .Survived, "${e.nights} nights in both bands together")
+}
+
+/// Longest wait without data that still shows when a change began and ended.
+const GAP_DAYS: f64 = 60.0
+
+priv fn gap(s: Star, e: Event) -> evidence.Check {
+    let name = "gap in the data"
+    let days = [p.mjd for p in s.points if p.band == e.first || p.band == e.second]
+    days.sort_by { a, b => a.cmp(b) }
+    let longest: f64 = 0.0
+    let before = false
+    let after = false
+    for i in 0..days.len() {
+        if days[i] < e.from { before = true }
+        if days[i] > e.to { after = true }
+        if i > 0 && days[i] >= e.from && days[i - 1] <= e.to { longest = std.f64.max(longest, days[i] - days[i - 1]) }
+    }
+    let detail = "longest wait between measurements from just before to just after: ${places(longest, 0)} days"
+    if e.kind is .Dip && !(before && after) { return check(name, not_run("the data begin or end inside the dip"), detail) }
+    if longest > GAP_DAYS { return check(name, not_run("the change hides partly in a gap"), detail) }
+    check(name, .Survived, detail)
+}
+
+priv fn in_catalogue(name: str, answer: Option<str>) -> evidence.Check {
+    let .Some(found) = answer else { return check(name, not_run("no catalogue could be asked"), "") }
+    if found.is_empty() { return check(name, .Survived, "not listed; catalogues miss many faint ones") }
+    check(name, .Explained, found)
+}
+
+/// Rubin measures brightness at a set place, in pixels of 0.2 arcsec. One pixel off centre loses light
+/// from a star, and more from a galaxy.
+const PIXEL_ARCSEC: f64 = 0.2
+
+priv fn off_centre(s: Star, e: Event) -> evidence.Check {
+    let name = "high proper motion or off-centre measurement"
+    let during = [p.place for p in s.points if p.place.is_some() && p.mjd >= e.from && p.mjd <= e.to]
+    let other = [p.place for p in s.points if p.place.is_some() && (p.mjd < e.from || p.mjd > e.to)]
+    if during.is_empty() || other.is_empty() { return check(name, not_run("no measured positions both during the change and at other times"), "") }
+    let (ra1, dec1) = middle(during)
+    let (ra2, dec2) = middle(other)
+    let moved = arcsec_between(ra1, dec1, ra2, dec2)
+    check(name, if moved > PIXEL_ARCSEC { .Explained } else { .Survived },
+        "its place during the change is ${places(moved, 2)} arcsec from its place at other times")
+}
+
+priv fn middle(at: Vec<Option<(f64, f64)>>) -> (f64, f64) {
+    let ra: Vec<f64> = []
+    let dec: Vec<f64> = []
+    for p in at { if p is .Some(q) { ra.push(q.0); dec.push(q.1) } }
+    (median(ra), median(dec))
+}
+
+priv fn moving(s: Star, e: Event) -> evidence.Check {
+    let name = "moving object"
+    if s.catalogue.moving { return check(name, .Explained, "the survey linked it to a known asteroid or comet") }
+    let before = count_nights([p.mjd for p in s.points if p.mjd < e.from])
+    if before < 3 { return check(name, not_run("measured on fewer than three nights before the change"), "") }
+    check(name, .Survived, "at the same place on $before nights before the change")
+}
+
+priv fn saturation(inside: Vec<Point>) -> evidence.Check {
+    let flagged = inside.count { p => p.saturated }
+    check("saturation", if 10 * flagged >= inside.len() && flagged > 0 { .Explained } else { .Survived },
+        "$flagged of ${inside.len()} measurements are too bright for the camera")
+}
+
+/// Magnitudes of dimming per magnitude of reddening for u g r i z y: Schlafly & Finkbeiner 2011
+/// (arXiv:1012.4804), Table 6, LSST filters, R_V = 3.1. ZTF's filters are close.
+const REDDENING: [f64; 6] = [4.145, 3.237, 2.273, 1.684, 1.323, 1.088]
+
+priv fn place(b: Band) -> u64 { match b { .U => 0, .G => 1, .R => 2, .I => 3, .Z => 4, .Y => 5 } }
+
+priv fn dust(s: Star, e: Event) -> evidence.Check {
+    let name = "dust"
+    let (blue, red) = if place(e.first) < place(e.second) { (e.first, e.second) } else { (e.second, e.first) }
+    let .Some((ratio, err)) = colour(s, e, blue, red) else {
+        return check(name, not_run("fewer than three nights with both colours"), "")
+    }
+    let interstellar = REDDENING[place(blue)] / REDDENING[place(red)]
+    let detail = "${blue.name()} dimmed ${places(ratio, 2)} +- ${places(err, 2)} times as much as ${red.name()}, in magnitudes; dust between the stars gives ${places(interstellar, 2)}, a solid body 1"
+    if ratio - 2.0 * err > 1.0 { return check(name, .Explained, detail) }
+    if ratio + 2.0 * err < interstellar { return check(name, .Survived, "$detail. Large grains also give 1") }
+    check(name, not_run("the colour is not known well enough"), detail)
+}
+
+/// How many times more the blue band dimmed than the red one, on nights with both, and its error:
+/// that of the nights, and `FLOOR_MAG` for the usual brightness of each band, which no number of
+/// nights averages away.
+priv fn colour(s: Star, e: Event, blue: Band, red: Band) -> Option<(f64, f64)> {
+    let b = s.nights(blue)
+    let r = s.nights(red)
+    let base_b = base(s, e, blue, b.centre)
+    let base_r = base(s, e, red, r.centre)
+    let (sum_b, sum_r, var_b, var_r): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+    let pairs: u64 = 0
+    let j: u64 = 0
+    for i in 0..r.mjd.len() {
+        if r.mjd[i] < e.from || r.mjd[i] > e.to { continue }
+        while j + 1 < b.mjd.len() && (b.mjd[j + 1] - r.mjd[i]).abs() <= (b.mjd[j] - r.mjd[i]).abs() { j += 1 }
+        if b.mjd.is_empty() || (b.mjd[j] - r.mjd[i]).abs() > 1.0 { continue }
+        pairs += 1
+        sum_b += b.mag[j] - base_b
+        sum_r += r.mag[i] - base_r
+        var_b += b.err[j] * b.err[j] + b.spread * b.spread
+        var_r += r.err[i] * r.err[i] + r.spread * r.spread
+    }
+    if pairs < 3 || sum_r <= 0.0 { return .None }
+    let ratio = sum_b / sum_r
+    let floor = pairs.to_f64() * FLOOR_MAG
+    .Some((ratio, std.f64.sqrt(var_b + floor * floor + ratio * ratio * (var_r + floor * floor)) / sum_r))
+}
+
+priv fn base(s: Star, e: Event, band: Band, centre: f64) -> f64 {
+    if e.kind is .Fade {
+        for r in s.references { if r.band == band && r.flux > 0.0 { return magnitude(r.flux) } }
+    }
+    centre
+}
+
+/// Trial periods run from this many days to a third of the data.
+const SHORTEST_PERIOD: f64 = 0.2
+/// Phase is cut into this many parts. An eclipse has to fit in two neighbouring ones.
+const PHASES: u64 = 20
+/// A period must be this unlikely to appear by chance, after all the periods tried.
+const PERIOD_P: f64 = 1.0e-4
+
+priv fn eclipses(s: Star, e: Event) -> evidence.Check {
+    let name = "eclipsing binary"
+    let n = s.nights(e.first)
+    let times = faint_times(n)
+    let few = "it went faint ${times.len()} separate time(s), too few to show or rule out a period"
+    if times.len() < 3 { return check(name, not_run(few), "") }
+    let span = n.mjd[n.mjd.len() - 1] - n.mjd[0]
+    // Each faint time falls in the right two parts of phase one time in ten, whatever the period.
+    // The nights of one long dip are not independent, so a time counts once however long it is.
+    let share = 2.0 / PHASES.to_f64()
+    let tried = std.f64.ln(span / SHORTEST_PERIOD * PHASES.to_f64() / share)
+    let needed = std.f64.ln(PERIOD_P) - tried
+    if (times.len().to_f64() - 1.0) * std.f64.ln(share) > needed {
+        return check(name, not_run(few), "")
+    }
+    // Fine enough that no time moves by more than a third of a part between trials.
+    let step = 1.0 / (3.0 * PHASES.to_f64() * span)
+    let f = 3.0 / span
+    while f < 1.0 / SHORTEST_PERIOD {
+        let (at, held) = fullest([t * f for t in times])
+        if ln_choose(times.len(), held) + (held.to_f64() - 1.0) * std.f64.ln(share) < needed {
+            // Every survey looks at much the same hour each night, so many periods near a day bring
+            // all nights together, bright ones too. An eclipse is faint most of the time.
+            let (all, dim): (u64, u64) = (0, 0)
+            for i in 0..n.mjd.len() {
+                if !in_parts(n.mjd[i] * f, at) { continue }
+                all += 1
+                if n.dev[i] >= PEAK { dim += 1 }
+            }
+            if 2 * dim >= all {
+                return check(name, .Explained, "$held of the ${times.len()} times it went faint repeat every ${places(1.0 / f, 4)} days, or a multiple or alias of that")
+            }
+        }
+        f += step
+    }
+    check(name, .Survived, "no period from $SHORTEST_PERIOD to ${places(span / 3.0, 0)} days brings together the ${times.len()} times it went faint")
+}
+
+/// The first night of each separate time it went faint, with five ordinary nights in between.
+priv fn faint_times(n: Nights) -> Vec<f64> {
+    let times: Vec<f64> = []
+    let ordinary: u64 = 5
+    for i in 0..n.dev.len() {
+        if n.dev[i] >= PEAK {
+            if ordinary >= 5 { times.push(n.mjd[i]) }
+            ordinary = 0
+        } else if n.dev[i] < 1.0 { ordinary += 1 }
+    }
+    times
+}
+
+priv fn part(cycles: f64) -> u64 { std.num.min(((cycles - std.f64.floor(cycles)) * PHASES.to_f64()).to_u64(), PHASES - 1) }
+
+priv fn in_parts(cycles: f64, at: u64) -> bool { part(cycles) == at || part(cycles) == (at + 1) % PHASES }
+
+/// The two neighbouring parts of phase that hold most of the nights, and how many.
+priv fn fullest(cycles: Vec<f64>) -> (u64, u64) {
+    let counts = Vec.from_fn(PHASES) { _ => 0u64 }
+    for c in cycles { counts[part(c)] += 1 }
+    let at: u64 = 0
+    let held: u64 = 0
+    for i in 0..PHASES {
+        let both = counts[i] + counts[(i + 1) % PHASES]
+        if both > held {
+            held = both
+            at = i
+        }
+    }
+    (at, held)
+}

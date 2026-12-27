@@ -1,0 +1,127 @@
+namespace sky
+
+/// Which colour of light. ZTF and Rubin filters of one name are close, not identical.
+@derive(Copy, Eq, Show)
+pub enum Band { U, G, R, I, Z, Y }
+
+/// Every band, bluest first.
+pub const BANDS: [Band; 6] = [Band.U, Band.G, Band.R, Band.I, Band.Z, Band.Y]
+
+/// One brightness measurement of a star itself, not of its change.
+@derive(Copy, Eq, Show)
+pub struct Point {
+    /// Modified Julian Date in days, in the time scale of the survey: UTC for ZTF, TAI for Rubin.
+    pub mjd: f64
+    pub band: Band
+    /// In any linear unit, the same for the whole star. Zero or negative is a valid measurement of
+    /// a star that is not there.
+    pub flux: f64
+    pub err: f64
+    /// The survey marked this exposure as crossed by a satellite.
+    pub streak: bool = false
+    /// The survey marked it as a badly aligned subtraction.
+    pub dipole: bool = false
+    pub saturated: bool = false
+    /// RA and Dec where this exposure shows the star, if the survey says.
+    pub place: Option<(f64, f64)> = .None
+}
+
+/// How bright a star was in a survey's reference image, taken before the measurements.
+@derive(Copy, Eq, Show)
+pub struct Reference {
+    pub band: Band
+    pub flux: f64
+}
+
+/// What catalogues say about the star at this position. `.None` means nobody could be asked, `.Some("")`
+/// that it was looked up and is not listed.
+@derive(Eq, Show)
+pub struct Catalogue {
+    pub variable: Option<str> = .None
+    pub young: Option<str> = .None
+    pub galaxy: Option<str> = .None
+    /// The survey linked it to a known asteroid or comet.
+    pub moving: bool = false
+}
+
+/// One star and everything measured of it.
+@derive(Eq, Show)
+pub struct Star {
+    pub id: str
+    pub ra: f64
+    pub dec: f64
+    pub points: Vec<Point>
+    pub references: Vec<Reference> = []
+    /// Whether it was measured on every image of its place, seen or not. A list of detections, such as
+    /// a ZTF data release, is not, and cannot show an absence.
+    pub forced: bool = false
+    pub catalogue: Catalogue = Catalogue {}
+}
+
+/// The time of the last measurement.
+pub fn Star.last(s: Star) -> f64 {
+    let last: f64 = 0.0
+    for p in s.points { last = std.f64.max(last, p.mjd) }
+    last
+}
+
+/// One band of one star with at most one measurement a night, faint is up, in units of its own scatter.
+pub struct Nights {
+    pub mjd: Vec<f64>
+    pub mag: Vec<f64>
+    pub err: Vec<f64>
+    /// Tzanidakis et al. 2025, Eq. 1: (mag - centre) / sqrt(err^2 + spread^2). Positive is fainter.
+    pub dev: Vec<f64>
+    pub centre: f64
+    pub spread: f64
+}
+
+/// Magnitudes per unit of relative flux: 2.5 / ln 10.
+const MAG_PER_LN: f64 = 1.0857362047581296
+
+/// Two exposures closer than this are one night, as in the code of Tzanidakis et al.
+const NIGHT_DAYS: f64 = 0.9
+
+/// Measurements below this many errors have no useful magnitude.
+const USABLE: f64 = 3.0
+
+/// A star this many errors bright is clearly there. Survey limits are quoted at the same 5.
+const DETECTED: f64 = 5.0
+
+/// The first usable measurement of each night in one band.
+pub fn Star.nights(s: Star, band: Band) -> Nights {
+    let good = [p for p in s.points if p.band == band && p.err > 0.0 && p.flux >= USABLE * p.err && p.flux.is_finite()]
+    good.sort_by { a, b => a.mjd.cmp(b.mjd) }
+    let mjd: Vec<f64> = []
+    let mag: Vec<f64> = []
+    let err: Vec<f64> = []
+    for i in 0..good.len() {
+        let p = good[i]
+        if i > 0 && p.mjd - good[i - 1].mjd < NIGHT_DAYS { continue }
+        mjd.push(p.mjd)
+        mag.push(magnitude(p.flux))
+        err.push(MAG_PER_LN * p.err / p.flux)
+    }
+    let centre = biweight_centre(mag)
+    let spread = biweight_spread(mag)
+    let dev = Vec.from_fn(mag.len()) { i => (mag[i] - centre) / std.f64.sqrt(err[i] * err[i] + spread * spread) }
+    Nights { mjd: move mjd, mag: move mag, err: move err, dev: move dev, centre, spread }
+}
+
+/// Magnitude with an arbitrary zero point: only differences are used.
+pub fn magnitude(flux: f64) -> f64 { -2.5 * std.f64.log10(flux) }
+
+/// The share of light lost when a star gets `mag` magnitudes fainter.
+pub fn depth_of(mag: f64) -> f64 { 1.0 - std.f64.pow(10.0, -0.4 * mag) }
+
+/// Angle between two places in arcseconds. Good to 1e-6 of itself below a degree.
+pub fn arcsec_between(ra1: f64, dec1: f64, ra2: f64, dec2: f64) -> f64 {
+    let rad = std.f64.PI / 180.0
+    let sd = std.f64.sin((dec2 - dec1) * rad / 2.0)
+    let sr = std.f64.sin((ra2 - ra1) * rad / 2.0)
+    let h = sd * sd + std.f64.cos(dec1 * rad) * std.f64.cos(dec2 * rad) * sr * sr
+    2.0 * std.f64.asin(std.f64.sqrt(std.f64.min(h, 1.0))) / rad * 3600.0
+}
+
+/// Lowercase for ordinary letters: g, r, i.
+pub fn Band.name(b: Band) -> str { match b { .U => "u", .G => "g", .R => "r", .I => "i", .Z => "z", .Y => "y" } }

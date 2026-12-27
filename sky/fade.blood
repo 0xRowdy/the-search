@@ -1,0 +1,146 @@
+namespace sky
+
+/// A star that got fainter and stayed so to the end of the data.
+@derive(Copy, Eq, Show)
+pub struct Fade {
+    /// First night of the stretch compared, and the last night of the data.
+    pub from: f64
+    pub to: f64
+    /// Share of light lost, the smaller of the two bands.
+    pub depth: f64
+    /// Median drop over how much the star usually wanders, the smaller of the two bands.
+    pub sure: f64
+    pub nights: (u64, u64)
+}
+
+/// The fade search is ours, because the published dip search misses lasting fades: they raise the
+/// scatter it divides by. These numbers are choices. `MIN_SURE` began at 5 and was lowered to the dip
+/// search's 3 when injections showed that 5 missed most fades of 40% on Rubin's few nights.
+const MIN_RECENT: u64 = 5
+const MIN_SURE: f64 = 3.0
+const MIN_DEPTH: f64 = 0.05
+/// Without a reference image, the star is compared with stretches of this length before the last one.
+const STRETCH_DAYS: f64 = 200.0
+
+/// Calibration can be off by this much without the error bars saying so: ZTF's is good to 2% (Masci
+/// et al. 2019, arXiv:1902.01872, abstract).
+const FLOOR_MAG: f64 = 0.02
+
+/// One band's part of the comparison.
+@derive(Copy)
+priv struct Drop { mag: f64, sure: f64, nights: u64, from: f64, to: f64 }
+
+/// Whether the star ends the data clearly fainter than before, in both bands.
+///
+/// "Before" is the survey's reference image if it gave one, or else all but the last 200 days.
+pub fn fade(s: Star, first: Band, second: Band) -> Option<Fade> {
+    let .Some(a) = drop_of(s, first) else { return .None }
+    let .Some(b) = drop_of(s, second) else { return .None }
+    let sure = std.f64.min(a.sure, b.sure)
+    let depth = depth_of(std.f64.min(a.mag, b.mag))
+    if sure < MIN_SURE || depth < MIN_DEPTH { return .None }
+    .Some(Fade {
+        from: std.f64.min(a.from, b.from),
+        to: std.f64.max(a.to, b.to),
+        depth,
+        sure,
+        nights: (a.nights, b.nights),
+    })
+}
+
+priv fn drop_of(s: Star, band: Band) -> Option<Drop> {
+    let n = s.nights(band)
+    let len = n.mag.len()
+    if len < MIN_RECENT { return .None }
+    let last = n.mjd[len - 1]
+    let before: f64 = 0.0
+    let wander: f64 = FLOOR_MAG
+    let known = s.references.find_index { r => r.band == band && r.flux > 0.0 }
+    if known is .Some(i) { before = magnitude(s.references[i].flux) } else {
+        let stretches: Vec<f64> = []
+        let end = last - STRETCH_DAYS
+        while end > n.mjd[0] {
+            let part = [n.mag[j] for j in 0..len if n.mjd[j] < end && n.mjd[j] >= end - STRETCH_DAYS]
+            if part.len() >= MIN_RECENT { stretches.push(median(part)) }
+            end -= STRETCH_DAYS
+        }
+        if stretches.len() < 3 { return .None }
+        before = median(stretches)
+        // How much it moved between those stretches is how much it moves anyway.
+        for m in stretches { wander = std.f64.max(wander, (m - before).abs()) }
+    }
+    // The fade began after the last time two nights in a row were nearer to "before" than to now.
+    let now = median(n.mag.view_of()[len - MIN_RECENT..len])
+    let halfway = (before + now) / 2.0
+    let start = len
+    let i = len
+    while i > 0 && start - i < 2 {
+        i -= 1
+        if n.mag[i] > halfway { start = i }
+    }
+    let faint = n.mag.view_of()[start..len]
+    if now <= before || faint.len() < MIN_RECENT { return .None }
+    let mag = median(faint) - before
+    wander = std.f64.max(wander, biweight_spread(faint))
+    .Some(Drop { mag, sure: mag / wander, nights: faint.len(), from: n.mjd[start], to: last })
+}
+
+/// A star that was there and then was not.
+@derive(Copy, Eq, Show)
+pub struct Gone {
+    pub band: Band
+    /// The last night it was detected and the first night it was missing.
+    pub last_seen: f64
+    pub missing: f64
+    pub nights_seen: u64
+    pub nights_missing: u64
+    /// The most light it could still have had, as a share of what it was: 3 errors, worst night.
+    pub at_most: f64
+    /// ln of the chance that measurement noise alone hides the star on every one of those nights.
+    pub ln_p: f64
+}
+
+/// What the vanished test concluded.
+@derive(Copy, Eq, Show)
+pub enum Vanished {
+    /// Still there at the end, or never clearly there.
+    No
+    /// The data hold no measurements of an absent star, so absence cannot be shown.
+    CannotTell
+    Yes { gone: Gone }
+}
+
+/// Present on at least two nights, then measured and missing on every later night, at least two,
+/// each deep enough to have shown it at half its usual brightness. Needs forced photometry: a list of
+/// detections alone cannot show an absence.
+pub fn vanished(s: Star, band: Band) -> Vanished {
+    if !s.forced { return .CannotTell }
+    let points = [p for p in s.points if p.band == band && p.err > 0.0 && p.flux.is_finite()]
+    points.sort_by { a, b => a.mjd.cmp(b.mjd) }
+    let seen = [p.flux for p in points if p.flux >= DETECTED * p.err]
+    if seen.is_empty() { return .No }
+    let usual = median(seen)
+    let last_seen: f64 = 0.0
+    for p in points { if p.flux >= DETECTED * p.err { last_seen = p.mjd } }
+    let before = [p.mjd for p in points if p.mjd <= last_seen && p.flux >= DETECTED * p.err]
+    let after = [p for p in points if p.mjd > last_seen]
+    let at_most: f64 = 0.0
+    let ln_p: f64 = 0.0
+    for p in after {
+        if p.flux >= 3.0 * p.err || DETECTED * p.err > 0.5 * usual { return .No }
+        at_most = std.f64.max(at_most, (std.f64.max(p.flux, 0.0) + 3.0 * p.err) / usual)
+        ln_p += evidence.ln_normal_sf((usual - p.flux) / p.err)
+    }
+    let nights_seen = count_nights(before)
+    let nights_missing = count_nights([p.mjd for p in after])
+    if nights_seen < 2 || nights_missing < 2 { return .No }
+    .Yes(Gone { band, last_seen, missing: after[0].mjd, nights_seen, nights_missing, at_most, ln_p })
+}
+
+priv fn count_nights(sorted: Vec<f64>) -> u64 {
+    let n: u64 = 0
+    for i in 0..sorted.len() {
+        if i == 0 || sorted[i] - sorted[i - 1] >= NIGHT_DAYS { n += 1 }
+    }
+    n
+}
