@@ -3,6 +3,7 @@ namespace radio
 // Structures and field offsets follow the HDF5 File Format Specification, version 3.0
 // (https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t3.html). Only the few that
 // Breakthrough Listen's files use are read: docs/research/01-technosignature-landscape.md, section 8.
+// What HDF5 1.8 and later added is in hdf5_modern.blood.
 
 /// An HDF5 filterbank ("FBH5") file whose header and chunk index have been checked.
 pub struct Hdf5 {
@@ -42,6 +43,7 @@ priv fn part(d: [u8], at: u64, len: u64) -> [u8] fails { Bad } {
 
 /// The little-endian integer in the `size` bytes at `at`.
 priv fn le(d: [u8], at: u64, size: u64) -> u64 fails { Bad } {
+    if size > 8 { fail Bad.Header("an integer of $size bytes") }
     let v: u64 = 0
     let shift: u64 = 0
     for b in part(d, at, size)? {
@@ -65,32 +67,8 @@ priv fn text(d: [u8]) -> str fails { Bad } {
     std.text.from_utf8_lossy(s)
 }
 
-priv fn pad8(n: u64) -> u64 { (n + 7) / 8 * 8 }
-
-/// Messages in the object header at `at`. A continuation block counts as a message, and the header
-/// says how many messages there are, so blocks that point at each other still end.
-priv fn messages(file: [u8], at: u64) -> Vec<Message> fails { Bad } {
-    let head = part(file, at, 16)?
-    if head[0] != 1 { fail Bad.Unsupported("object header version ${head[0]}") }
-    let count = le(head, 2, 2)?
-    let found: Vec<Message> = []
-    let blocks: Vec<[u8]> = [part(file, at + 16, le(head, 8, 4)?)?]
-    let next: u64 = 0
-    while next < blocks.len() {
-        let block = blocks[next]
-        let p: u64 = 0
-        while p + 8 <= block.len() && found.len() < count {
-            let kind = le(block, p, 2)?
-            let size = le(block, p + 2, 2)?
-            let body = part(block, p + 8, size)?
-            if kind == 0x10 { blocks.push(part(file, le(body, 0, 8)?, le(body, 8, 8)?)?) }
-            found.push(Message { kind, body })
-            p += 8 + size
-        }
-        next += 1
-    }
-    found
-}
+/// `n` rounded up to a multiple of `to`.
+priv fn padded(n: u64, to: u64) -> u64 { (n + to - 1) / to * to }
 
 priv fn message(all: [Message], kind: u64, name: str) -> [u8] fails { Bad } {
     for m in all { if m.kind == kind { return m.body } }
@@ -123,6 +101,7 @@ priv fn leaves(file: [u8], root: u64, kind: u8, key: u64, most: u64) -> Vec<u64>
 /// The address of the object header of `/data`.
 priv fn find_data(file: [u8], root: u64) -> u64 fails { Bad } {
     let all = messages(file, root)?
+    if linked_data(all)? is .Some(at) { return at }
     let table = message(all, 0x11, "symbol table")?
     let heap = signed(file, le(table, 8, 8)?, 32, "HEAP")?
     let names = part(file, le(heap, 24, 8)?, le(heap, 8, 8)?)?
@@ -142,11 +121,16 @@ priv fn find_data(file: [u8], root: u64) -> u64 fails { Bad } {
 priv fn attribute(all: [Message], name: str) -> Attribute fails { Bad } {
     for m in all {
         if m.kind != 0x0C { continue }
-        if le(m.body, 0, 1)? != 1 { fail Bad.Unsupported("attribute version ${m.body[0]}") }
-        let kind_at = 8 + pad8(le(m.body, 2, 2)?)
-        let space_at = kind_at + pad8(le(m.body, 4, 2)?)
-        let value_at = space_at + pad8(le(m.body, 6, 2)?)
-        if text(part(m.body, 8, le(m.body, 2, 2)?)?)? != name { continue }
+        let version = le(m.body, 0, 1)?
+        if version != 1 && version != 3 { fail Bad.Unsupported("attribute version $version") }
+        // Version 3 has a character set before the name, and no padding (section IV.A.2.m).
+        let name_at: u64 = if version == 3 { 9 } else { 8 }
+        let pad: u64 = if version == 3 { 1 } else { 8 }
+        if text(part(m.body, name_at, le(m.body, 2, 2)?)?)? != name { continue }
+        if version == 3 && m.body[1] != 0 { fail Bad.Unsupported("$name has a shared type") }
+        let kind_at = name_at + padded(le(m.body, 2, 2)?, pad)
+        let space_at = kind_at + padded(le(m.body, 4, 2)?, pad)
+        let value_at = space_at + padded(le(m.body, 6, 2)?, pad)
         return Attribute {
             kind: part(m.body, kind_at, le(m.body, 4, 2)?)?,
             value: part(m.body, value_at, m.body.len() - std.num.min(value_at, m.body.len()))?,
@@ -188,7 +172,7 @@ priv fn text_attribute(file: [u8], all: [Message], name: str) -> str fails { Bad
         let size = le(heap, p + 8, 8)?
         let body = part(heap, p + 16, size)?
         if id == want { return text(part(body, 0, le(a.value, 0, 4)?)?)? }
-        p += 16 + pad8(size)
+        p += 16 + padded(size, 8)
     }
     fail Bad.Header("$name is not in its heap")
 }
@@ -197,16 +181,19 @@ priv fn text_attribute(file: [u8], all: [Message], name: str) -> str fails { Bad
 priv fn is_packed(all: [Message]) -> bool fails { Bad } {
     for m in all {
         if m.kind != 0x0B { continue }
-        if le(m.body, 0, 1)? != 1 { fail Bad.Unsupported("filter message version ${m.body[0]}") }
+        let version = le(m.body, 0, 1)?
+        if version != 1 && version != 2 { fail Bad.Unsupported("filter message version $version") }
         let count = le(m.body, 1, 1)?
         if count == 0 { return false }
-        let id = le(m.body, 8, 2)?
+        // Version 2 leaves out 6 reserved bytes and the padding of the name (section IV.A.2.l).
+        let p: u64 = if version == 1 { 8 } else { 2 }
+        let id = le(m.body, p, 2)?
         if count != 1 || id != BITSHUFFLE { fail Bad.Unsupported("$count filters, the first with id $id") }
         // Parameters: major and minor version, element size, block size (0: default), compressor.
-        let at = 16 + pad8(le(m.body, 10, 2)?)
+        let at = p + 8 + padded(le(m.body, p + 2, 2)?, if version == 1 { 8 } else { 1 })
         let size = le(m.body, at + 8, 4)?
         let block = le(m.body, at + 12, 4)?
-        let how = if le(m.body, 14, 2)? > 4 { le(m.body, at + 16, 4)? } else { 0 }
+        let how = if le(m.body, p + 6, 2)? > 4 { le(m.body, at + 16, 4)? } else { 0 }
         if size != 4 || block != 0 || how != 2 {
             fail Bad.Unsupported("bitshuffle of $size-byte elements, block size $block, compressor $how")
         }
@@ -218,38 +205,28 @@ priv fn is_packed(all: [Message]) -> bool fails { Bad } {
 /// Reads the header and the chunk index of a whole file held in `file`, and decodes nothing.
 /// Anything Breakthrough Listen's files do not use is `Unsupported`.
 pub fn Hdf5.open(file: [u8]) -> Hdf5 fails { Bad } {
-    if !std.bytes.eq(part(file, 0, 8)?, b"\x89HDF\r\n\x1a\n") { fail Bad.Header("no HDF5 signature") }
-    let top = part(file, 0, 96)?
-    if top[8] != 0 { fail Bad.Unsupported("superblock version ${top[8]}") }
-    if top[13] != 8 || top[14] != 8 { fail Bad.Unsupported("${top[13]}-byte offsets, ${top[14]}-byte lengths") }
-    if le(top, 24, 8)? != 0 { fail Bad.Unsupported("a file inside another file") }
-    if le(top, 40, 8)? > file.len() { fail Bad.Truncated }
-    let all = messages(file, find_data(file, le(top, 64, 8)?)?)?
+    let all = all_attributes(file, messages(file, find_data(file, root_group(file)?)?)?)?
 
     let space = message(all, 0x01, "dataspace")?
-    if le(space, 0, 1)? != 1 { fail Bad.Unsupported("dataspace version ${space[0]}") }
+    let version = le(space, 0, 1)?
+    if version != 1 && version != 2 { fail Bad.Unsupported("dataspace version $version") }
     if le(space, 1, 1)? != 3 { fail Bad.Unsupported("${space[1]} dimensions") }
-    let rows = le(space, 8, 8)?
-    let ifs = le(space, 16, 8)?
-    let nchans = le(space, 24, 8)?
+    // Version 2 leaves out 4 reserved bytes (section IV.A.2.b).
+    let sizes: u64 = if version == 1 { 8 } else { 4 }
+    let rows = le(space, sizes, 8)?
+    let ifs = le(space, sizes + 8, 8)?
+    let nchans = le(space, sizes + 16, 8)?
     if ifs != 1 { fail Bad.Unsupported("$ifs IFs") }
 
     let sample = message(all, 0x03, "datatype")?
     // Class 1 (floating point), version 1, little-endian IEEE 754, 4 bytes.
-    if !std.bytes.eq(sample, b"\x11\x20\x1f\0\x04\0\0\0\0\0\x20\0\x17\x08\0\x17\x7f\0\0\0\0\0\0\0") {
+    if !std.bytes.eq(part(sample, 0, 20)?, b"\x11\x20\x1f\0\x04\0\0\0\0\0\x20\0\x17\x08\0\x17\x7f\0\0\0") {
         fail Bad.Unsupported("samples of class ${le(sample, 0, 1)? % 16}, ${le(sample, 4, 4)?} bytes")
     }
 
-    let layout = message(all, 0x08, "layout")?
-    if le(layout, 0, 1)? != 3 { fail Bad.Unsupported("layout version ${layout[0]}") }
-    // 0 is compact and 1 contiguous.
-    if le(layout, 1, 1)? != 2 { fail Bad.Unsupported("layout class ${layout[1]}, not chunked") }
-    let chunk_rows = le(layout, 11, 4)?
-    let chunk_width = le(layout, 19, 4)?
-    if layout[2] != 4 || chunk_width == 0 { fail Bad.Header("bad chunk shape") }
-    if chunk_rows != 1 { fail Bad.Unsupported("chunks of $chunk_rows time steps") }
+    let cut = layout(all)?
     let packed = is_packed(all)?
-    if packed && chunk_width % BLOCK != 0 { fail Bad.Unsupported("a compressed chunk of $chunk_width channels") }
+    if packed && cut.width % BLOCK != 0 { fail Bad.Unsupported("a compressed chunk of ${cut.width} channels") }
 
     // No file can hold more samples than this, which also keeps the products below from overflowing.
     let most = file.len() * MAX_RATIO / 4
@@ -270,36 +247,55 @@ pub fn Hdf5.open(file: [u8]) -> Hdf5 fails { Bad } {
     check_axes(h)?
     let said = int_attribute(all, "nchans")?
     if said != nchans { fail Bad.Header("nchans is $said but /data has $nchans channels") }
-    let chunks = index(file, le(layout, 3, 8)?, rows, nchans, chunk_width, packed)?
-    Hdf5 { header: move h, file, chunks: move chunks, chunk_width, packed }
+    let chunks = index(file, cut, rows, nchans, packed)?
+    Hdf5 { header: move h, file, chunks: move chunks, chunk_width: cut.width, packed }
+}
+
+/// How /data is cut into chunks of one time step, and where they are listed.
+@derive(Copy) priv struct Layout { width: u64, index: u64, fixed_array: bool }
+
+/// Section IV.A.2.i. HDF5 1.10 added version 4, with other kinds of index than the version 1 B-tree. Version 5,
+/// of HDF5 2.0, differs only in the entries of those (version 4.0 of the specification, section IV.A.3.i).
+priv fn layout(all: [Message]) -> Layout fails { Bad } {
+    let d = message(all, 0x08, "layout")?
+    let version = le(d, 0, 1)?
+    if version < 3 || version > 5 { fail Bad.Unsupported("layout version $version") }
+    // 0 is compact and 1 contiguous.
+    if le(d, 1, 1)? != 2 { fail Bad.Unsupported("layout class ${d[1]}, not chunked") }
+    // The sizes of a chunk in time steps, IFs, channels and bytes per sample.
+    let (rank_at, p, size) = if version == 3 { (2u64, 11u64, 4u64) } else { (3u64, 5u64, le(d, 4, 1)?) }
+    let rows = le(d, p, size)?
+    let width = le(d, p + 2 * size, size)?
+    // HDF5 makes no chunk of 4 GiB or more.
+    let sane = le(d, rank_at, 1)? == 4 && le(d, p + size, size)? == 1 && le(d, p + 3 * size, size)? == 4
+    if !sane || width == 0 || width >= 1 << 30 { fail Bad.Header("bad chunk shape") }
+    if rows != 1 { fail Bad.Unsupported("chunks of $rows time steps") }
+    if version == 3 { return Layout { width, index: le(d, 3, 8)?, fixed_array: false } }
+    let kind = le(d, p + 4 * size, 1)?
+    if kind != 3 {
+        let names = ["no", "a single chunk", "an implicit", "a fixed array", "an extensible array", "a version 2 B-tree"]
+        fail Bad.Unsupported("${if kind < 6 { names[kind] } else { "an unknown" }} index of chunks")
+    }
+    if d[2] != 0 { fail Bad.Unsupported("chunk flags ${d[2]}") }
+    Layout { width, index: le(d, p + 4 * size + 2, 8)?, fixed_array: true }
 }
 
 /// Finds every chunk. A missing chunk is an error, never a run of made-up zeros.
-priv fn index(file: [u8], tree: u64, rows: u64, nchans: u64, width: u64, packed: bool) -> Vec<Chunk> fails { Bad } {
-    let per_row = (nchans - 1) / width + 1
+priv fn index(file: [u8], cut: Layout, rows: u64, nchans: u64, packed: bool) -> Vec<Chunk> fails { Bad } {
+    let per_row = (nchans - 1) / cut.width + 1
     let count = rows * per_row
-    // Each chunk needs an index entry of 48 bytes.
-    if count > file.len() / 48 { fail Bad.Header("$count chunks in a file of ${file.len()} bytes") }
-    let chunks: Vec<Chunk> = Vec.filled(count, Chunk { at: 0, len: 0 })
-    let entries = leaves(file, tree, 1, 40, count)?
-    if entries.len() != count { fail Bad.Header("${entries.len()} chunks where the shape needs $count") }
-    for e in entries {
-        let len = le(file, e, 4)?
-        let mask = le(file, e + 4, 4)?
-        let row = le(file, e + 8, 8)?
-        let chan = le(file, e + 24, 8)?
-        let at = le(file, e + 40, 8)?
-        if mask != 0 { fail Bad.Unsupported("a chunk with filter mask $mask") }
-        if row >= rows || chan >= nchans || chan % width != 0 || le(file, e + 16, 8)? != 0 {
-            fail Bad.Header("a chunk at time step $row, channel $chan")
+    // Each chunk needs an index entry of 8 bytes or more.
+    if count > file.len() / 8 { fail Bad.Header("$count chunks in a file of ${file.len()} bytes") }
+    let chunks = if cut.fixed_array {
+        fixed_array(file, cut.index, count, cut.width * 4, packed)?
+    } else {
+        chunk_tree(file, cut, rows, nchans)?
+    }
+    for c in chunks {
+        let _ = part(file, c.at, c.len)?
+        if (if packed { cut.width * 4 > c.len * MAX_RATIO } else { cut.width * 4 != c.len }) {
+            fail Bad.Header("a chunk of ${cut.width} channels in ${c.len} bytes")
         }
-        let _ = part(file, at, len)?
-        if (if packed { width * 4 > len * MAX_RATIO } else { width * 4 != len }) {
-            fail Bad.Header("a chunk of $width channels in $len bytes")
-        }
-        let slot = row * per_row + chan / width
-        if chunks[slot].len != 0 { fail Bad.Header("two chunks at time step $row, channel $chan") }
-        chunks[slot] = Chunk { at, len }
     }
     // Shared bytes would repeat samples, and let a small file name one chunk a million times.
     let placed = chunks.clone()
@@ -308,6 +304,28 @@ priv fn index(file: [u8], tree: u64, rows: u64, nchans: u64, width: u64, packed:
         if placed[i - 1].at + placed[i - 1].len > placed[i].at {
             fail Bad.Header("chunks overlap at byte ${placed[i].at}")
         }
+    }
+    chunks
+}
+
+/// The chunks listed by a version 1 B-tree, by time step and then by channel.
+priv fn chunk_tree(file: [u8], cut: Layout, rows: u64, nchans: u64) -> Vec<Chunk> fails { Bad } {
+    let per_row = (nchans - 1) / cut.width + 1
+    let count = rows * per_row
+    let chunks: Vec<Chunk> = Vec.filled(count, Chunk { at: 0, len: 0 })
+    let entries = leaves(file, cut.index, 1, 40, count)?
+    if entries.len() != count { fail Bad.Header("${entries.len()} chunks where the shape needs $count") }
+    for e in entries {
+        let mask = le(file, e + 4, 4)?
+        let row = le(file, e + 8, 8)?
+        let chan = le(file, e + 24, 8)?
+        if mask != 0 { fail Bad.Unsupported("a chunk with filter mask $mask") }
+        if row >= rows || chan >= nchans || chan % cut.width != 0 || le(file, e + 16, 8)? != 0 {
+            fail Bad.Header("a chunk at time step $row, channel $chan")
+        }
+        let slot = row * per_row + chan / cut.width
+        if chunks[slot].len != 0 { fail Bad.Header("two chunks at time step $row, channel $chan") }
+        chunks[slot] = Chunk { at: le(file, e + 40, 8)?, len: le(file, e, 4)? }
     }
     chunks
 }
