@@ -1,0 +1,225 @@
+namespace air
+
+/// How well a whole family of guesses explains the data: the likelihood averaged over all of them.
+@derive(Eq, Show, std.Json)
+pub struct Evidence {
+    pub ln_z: f64
+    /// One standard deviation of `ln_z`, from the sampler's own randomness.
+    pub err: f64
+    /// The best guess met on the way, as positions in the unit cube, and its log likelihood.
+    pub best: Vec<f64>
+    pub best_ln_l: f64
+    /// How many guesses were tried.
+    pub tried: u64
+}
+
+/// How much longer the ellipsoid's axes are than needed to hold the live points. Without this it cuts off corners and
+/// `ln_z` is wrong.
+const STRETCH: f64 = 1.25
+
+/// Steps of a walk for each unknown. Fewer leave the new guess too close to the one it started from, and `ln_z` comes out
+/// too high.
+const STEPS: u64 = 10
+
+/// Nested sampling (Skilling 2006, doi:10.1214/06-BA127) of a unit cube. `live` guesses climb the likelihood
+/// together: each step drops the worst one and replaces it with a better one. That is drawn evenly from an ellipsoid around
+/// the others (Mukherjee et al. 2006, arXiv:astro-ph/0508461) until most draws are wasted, and from then on by a random walk
+/// from one of the others (Skilling, section 6).
+pub fn nested(dims: u64, live: u64, seed: u64, ln_l: ([f64]) -> f64) -> Evidence
+    requires dims > 0 && live > dims + 1
+{
+    nested_steps(dims, live, seed, ln_l).0
+}
+
+/// One guess on the way up.
+priv struct Step {
+    at: Vec<f64>
+    /// Natural log of the share of the cube it stands for.
+    ln_share: f64
+    ln_l: f64
+}
+
+/// The same with every guess on the way up. They serve to weigh other data for which the good guesses lie in the same region.
+priv fn nested_steps(dims: u64, live: u64, seed: u64, ln_l: ([f64]) -> f64) -> (Evidence, Vec<Step>)
+    requires dims > 0 && live > dims + 1
+{
+    let rng = std.rand.seeded(seed)
+    let points: Vec<Vec<f64>> = []
+    let score: Vec<f64> = []
+    for _ in 0..live {
+        let p = Vec.from_fn(dims) { _ => rng.unit() }
+        score.push(ln_l(p))
+        points.push(p)
+    }
+    let tried = live
+    let n = live.to_f64()
+    let steps: Vec<Step> = []
+    let ln_z = -std.f64.INFINITY
+    let bound = bounding(points)
+    let step: u64 = 0
+    // Guesses the last few steps took, and the size of a walk's steps beside the ellipsoid.
+    let taken: u64 = 0
+    let walking = false
+    let stride: f64 = 0.5
+    loop {
+        let low: u64 = 0
+        let high: u64 = 0
+        for i in 1..live {
+            if score[i] < score[low] { low = i }
+            if score[i] > score[high] { high = i }
+        }
+        let ln_left = -step.to_f64() / n
+        // What is left could add less than 1%, even if all of it were as good as the best point.
+        if score[high] + ln_left < ln_z - 4.6 || score[high] == score[low] { break }
+        let ln_share = ln_left + std.f64.ln(1.0 - std.f64.exp(-1.0 / n))
+        steps.push(Step { at: points[low].clone(), ln_share, ln_l: score[low] })
+        ln_z = ln_add(ln_z, score[low] + ln_share)
+        let floor = score[low]
+        if walking {
+            loop {
+                // Another live guess, so at least as good as the floor.
+                let from = (low + 1 + rng.below(live - 1)) % live
+                let p = points[from].clone()
+                let s = score[from]
+                let moved: u64 = 0
+                for _ in 0..STEPS * dims {
+                    let q = bound.near(p, stride, mut rng)
+                    // Refused, not mirrored at the wall: a mirrored slanted step is not as likely as its way back.
+                    if !inside_cube(q) { continue }
+                    let t = ln_l(q)
+                    tried += 1
+                    if t > floor { p = q; s = t; moved += 1 }
+                }
+                // Half the steps should succeed.
+                stride *= if 2 * moved > STEPS * dims { 1.1 } else { 1.0 / 1.1 }
+                if moved > 0 { points[low] = p; score[low] = s; break }
+            }
+        } else {
+            loop {
+                let p = bound.draw(mut rng)
+                if !inside_cube(p) { continue }
+                let s = ln_l(p)
+                taken += 1
+                if s > floor {
+                    points[low] = p
+                    score[low] = s
+                    break
+                }
+            }
+        }
+        step += 1
+        let few = live / 5 + 1
+        if step % few == 0 {
+            bound = bounding(points)
+            tried += taken
+            walking = walking || taken > few * STEPS * dims
+            taken = 0
+        }
+    }
+    let ln_share = -step.to_f64() / n - std.f64.ln(n)
+    let best: u64 = 0
+    for i in 0..live {
+        steps.push(Step { at: points[i].clone(), ln_share, ln_l: score[i] })
+        ln_z = ln_add(ln_z, score[i] + ln_share)
+        if score[i] > score[best] { best = i }
+    }
+    // The information: how much smaller the good region is than the cube.
+    let info: f64 = 0.0
+    for s in steps {
+        let ln_w = s.ln_l + s.ln_share - ln_z
+        if ln_w > -700.0 { info += std.f64.exp(ln_w) * (s.ln_l - ln_z) }
+    }
+    (Evidence { ln_z, err: std.f64.sqrt(std.f64.max(info, 0.0) / n), best: points[best].clone(), best_ln_l: score[best], tried: tried + taken }, steps)
+}
+
+/// ln(e^a + e^b)
+priv fn ln_add(a: f64, b: f64) -> f64 {
+    let top = std.f64.max(a, b)
+    if top == -std.f64.INFINITY { return top }
+    top + std.f64.log1p(std.f64.exp(std.f64.min(a, b) - top))
+}
+
+priv fn inside_cube(p: Vec<f64>) -> bool {
+    for x in p { if x < 0.0 || x >= 1.0 { return false } }
+    true
+}
+
+/// An ellipsoid: `mean` plus the lower triangle `root` times a point of the unit ball. `None` for the whole cube.
+priv struct Bound {
+    mean: Vec<f64>
+    root: Option<Vec<Vec<f64>>>
+}
+
+/// The ellipsoid shaped like the spread of the points, large enough to hold them all.
+priv fn bounding(points: Vec<Vec<f64>>) -> Bound {
+    let d = points[0].len()
+    let n = points.len().to_f64()
+    let mean = Vec.from_fn(d) { i => sum_of(points) { p => p[i] } / n }
+    let root: Vec<Vec<f64>> = []
+    for i in 0..d {
+        let row: Vec<f64> = []
+        for j in 0..i + 1 {
+            let c = sum_of(points) { p => (p[i] - mean[i]) * (p[j] - mean[j]) } / n
+            for k in 0..j { c -= row[k] * if i == j { row[k] } else { root[j][k] } }
+            if i != j { row.push(c / root[j][j]); continue }
+            if !(c > 0.0) { return Bound { mean, root: .None } }
+            row.push(std.f64.sqrt(c))
+        }
+        root.push(row)
+    }
+    let far: f64 = 0.0
+    for p in points {
+        let z: Vec<f64> = []
+        let r2: f64 = 0.0
+        for i in 0..d {
+            let v = p[i] - mean[i]
+            for k in 0..i { v -= root[i][k] * z[k] }
+            z.push(v / root[i][i])
+            r2 += z[i] * z[i]
+        }
+        far = std.f64.max(far, r2)
+    }
+    let scale = std.f64.sqrt(far) * STRETCH
+    // Volume of the unit ball, two dimensions at a time.
+    let volume: f64 = if d % 2 == 0 { 1.0 } else { 2.0 }
+    let k = if d % 2 == 0 { 2 } else { 3 }
+    while k <= d {
+        volume *= 2.0 * std.f64.PI / k.to_f64()
+        k += 2
+    }
+    for i in 0..d {
+        for j in 0..i + 1 { root[i][j] *= scale }
+        volume *= root[i][i]
+    }
+    // An ellipsoid larger than the cube is no help.
+    if volume >= 1.0 { return Bound { mean, root: .None } }
+    Bound { mean, root: .Some(root) }
+}
+
+priv fn sum_of(points: Vec<Vec<f64>>, f: (Vec<f64>) -> f64) -> f64 {
+    let s: f64 = 0.0
+    for p in points { s += f(p) }
+    s
+}
+
+/// A point drawn evenly from inside the bound.
+priv fn Bound.draw(b: Bound, mut rng: std.rand.Rng) -> Vec<f64> {
+    if b.root is .None { return b.mean.map { _ => rng.unit() } }
+    b.near(b.mean, 1.0, mut rng)
+}
+
+/// A point drawn evenly from inside a copy of the ellipsoid around `at`, `size` times as large. A ball stands in for the
+/// whole cube.
+priv fn Bound.near(b: Bound, at: [f64], size: f64, mut rng: std.rand.Rng) -> Vec<f64> {
+    let d = at.len()
+    let z = Vec.from_fn(d) { _ => rng.normal() }
+    let len: f64 = 0.0
+    for x in z { len += x * x }
+    let r = size * std.f64.pow(rng.unit(), 1.0 / d.to_f64()) / std.f64.sqrt(len)
+    let .Some(root) = b.root else { return Vec.from_fn(d) { i => at[i] + z[i] * r } }
+    Vec.from_fn(d) { i =>
+        let v = at[i]
+        for j in 0..i + 1 { v += root[i][j] * z[j] * r }
+        v
+    }
+}

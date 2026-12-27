@@ -1,0 +1,187 @@
+namespace air
+
+// CODATA 2018, and nominal values of IAU 2015 resolution B3. The solar radius is the one of docs/research/02, section 6.1.
+const BOLTZMANN: f64 = 1.380649e-23
+const DALTON: f64 = 1.66053906660e-27
+const GRAVITY: f64 = 6.67430e-11
+
+/// Helium atoms per hydrogen molecule in the gas the planet was made from: Asplund et al. 2009 (arXiv:0909.0948), 0.085 per
+/// hydrogen atom.
+const HELIUM: f64 = 0.17
+
+/// The pressure at the published radius, bar. Nobody can measure it: a free offset for each detector takes up any
+/// error (docs/research/02, section 6.3).
+const REFERENCE: f64 = 0.01
+/// Where the air is taken to end, bar.
+const TOP: f64 = 1.0e-8
+/// Against TauREx, 12 layers scatter by up to 3 ppm more than 24, and 16 by up to 2.
+const LAYERS: u64 = 16
+/// Optical depth that is not worth following.
+const UNSEEN: f64 = 1.0e-5
+
+/// Fine dust that dims short waves more than long ones: docs/research/02, section 6.4.
+@derive(Copy, Eq, Show)
+pub struct Haze {
+    /// Natural log of how many times stronger than hydrogen at 0.35 µm.
+    pub ln_strength: f64
+    pub slope: f64
+}
+
+/// One guess at the air of a planet: the same temperature and mixture at every height, hydrogen and helium filling up what the
+/// gases leave, and nothing visible below the cloud.
+@derive(Eq, Show)
+pub struct Air {
+    pub temp: f64
+    /// Pressure at the cloud top, bar.
+    pub cloud: f64
+    /// Share of the molecules for each gas.
+    pub shares: Vec<f64>
+    pub haze: Option<Haze>
+}
+
+/// Share of starlight blocked in each of the opacity bins `from..to`, ppm. `None` if the air is too light and hot for the
+/// planet to hold, or the shares add up to more than everything.
+pub fn transit(body: Body, air: Air, gases: Vec<Gas>, pairs: (Pair, Pair), from: u64, to: u64) -> Option<Vec<f64>>
+    requires from < to && to <= BINS && air.shares.len() == gases.len()
+{
+    let fill: f64 = 1.0
+    let mass: f64 = 0.0
+    for i in 0..gases.len() {
+        fill -= air.shares[i]
+        mass += air.shares[i] * gases[i].mass
+    }
+    if fill < 0.0 { return .None }
+    let hydrogen = fill / (1.0 + HELIUM)
+    mass += hydrogen * (2.016 + HELIUM * 4.0026)
+    let bar = Vec.from_fn(LAYERS + 1) { i =>
+        TOP * std.f64.exp(std.f64.ln(air.cloud / TOP) * i.to_f64() / LAYERS.to_f64())
+    }
+    let bend = BOLTZMANN * air.temp / (mass * DALTON * GRAVITY * body.mass)
+    let radii: Vec<f64> = []
+    for p in bar {
+        let inverse = 1.0 / body.radius + bend * std.f64.ln(p / REFERENCE)
+        if inverse < 0.2 / body.radius { return .None }
+        radii.push(1.0 / inverse)
+    }
+    // Molecules per m³ in each layer, from the weight the layer carries.
+    let dense = Vec.from_fn(LAYERS) { j =>
+        let g = GRAVITY * body.mass / (radii[j] * radii[j + 1])
+        1.0e5 * (bar[j + 1] - bar[j]) / (g * (radii[j] - radii[j + 1]) * mass * DALTON)
+    }
+    let path = paths(radii)
+    let once = columns(path, dense)
+    let twice = columns(path, dense.map { n => n * n })
+    // `clear[i * (to - from) + b]`: share of light in bin `b` that passes at height `radii[i + 1]`.
+    let wide = to - from
+    let clear = Vec.from_fn(LAYERS * wide) { _ => 1.0f64 }
+    for k in 0..gases.len() {
+        dim(mut clear, gases[k], air.shares[k], air.temp, bar, path, dense, from, to)
+    }
+    let (t, x) = between(PAIR_TEMPERATURES, air.temp)
+    for b in 0..wide {
+        let i = from + b
+        let wave = std.f64.sqrt(bin_edge(i) * bin_edge(i + 1))
+        // Lecavelier des Etangs et al. 2008 (arXiv:0805.0595), m².
+        let one = 2.3e-31 * std.f64.pow(wave / 0.43, -4.0)
+        if air.haze is .Some(h) { one += 5.31e-31 * std.f64.exp(h.ln_strength + h.slope * std.f64.ln(wave / 0.35)) }
+        let two = pairs.0.at(t, x, i) + HELIUM * pairs.1.at(t, x, i)
+        for l in 0..LAYERS {
+            clear[l * wide + b] *= std.f64.exp(-hydrogen * (once[l] * one + hydrogen * twice[l] * two))
+        }
+    }
+    let star = body.star_radius * body.star_radius
+    .Some(Vec.from_fn(wide) { b => 1.0e6 * shadow(radii, Vec.from_fn(LAYERS) { l => clear[l * wide + b] }) / star })
+}
+
+/// How far a ray that just touches `radii[i + 1]` travels inside each layer `j` at or above it, m. Row `i` has `i + 1` entries.
+priv fn paths(radii: Vec<f64>) -> Vec<Vec<f64>> {
+    Vec.from_fn(radii.len() - 1) { i =>
+        let low = radii[i + 1]
+        Vec.from_fn(i + 1) { j => 2.0 * (half_chord(radii[j], low) - half_chord(radii[j + 1], low)) }
+    }
+}
+
+priv fn half_chord(r: f64, low: f64) -> f64 { std.f64.sqrt((r - low) * (r + low)) }
+
+priv fn columns(path: Vec<Vec<f64>>, dense: Vec<f64>) -> Vec<f64> {
+    path.map { row =>
+        let sum: f64 = 0.0
+        for j in 0..row.len() { sum += row[j] * dense[j] }
+        sum
+    }
+}
+
+/// The area, divided by pi, of a disc whose rim lets part of the light through. `radii` fall from the top of the air to the
+/// cloud, `clear[i]` is what passes at `radii[i + 1]`, and at the top everything does.
+priv fn shadow(radii: Vec<f64>, clear: Vec<f64>) -> f64 {
+    let low = radii[radii.len() - 1]
+    let area = low * low
+    let above: f64 = 0.0
+    for i in 0..clear.len() {
+        let here = (1.0 - clear[i]) * radii[i + 1]
+        area += (above + here) * (radii[i] - radii[i + 1])
+        above = here
+    }
+    area
+}
+
+/// Multiplies `clear` by what one gas lets through. Gases are taken to be uncorrelated within a bin, so what they let
+/// through multiplies (docs/research/02, section 6.2).
+priv fn dim(mut clear: Vec<f64>, gas: Gas, share: f64, temp: f64, bar: Vec<f64>, path: Vec<Vec<f64>>, dense: Vec<f64>, from: u64, to: u64) {
+    let (t, x) = between(TEMPERATURES, temp)
+    // f32 holds neither cm² per molecule nor molecules per m², so 1e25 moves from one to the other, and 1e-4 makes m².
+    let unit = std.simd.f32x8.splat((21.0 * std.f64.ln(10.0)).to_f32())
+    let load = Vec.from_fn(LAYERS * LAYERS) { at =>
+        let i = at / LAYERS
+        let j = at % LAYERS
+        if j <= i { (path[i][j] * dense[j] * share * 1.0e-25).to_f32() } else { 0.0 }
+    }
+    let shares = std.simd.f32x8.from_array(SHARES)
+    let near = std.simd.f32x8.splat((1.0 - x).to_f32())
+    let far = std.simd.f32x8.splat(x.to_f32())
+    // For each layer: the pressure node below it, and how far on in ln p.
+    let place = Vec.from_fn(LAYERS) { j =>
+        let y = std.f64.clamp(std.f64.log10(bar[j] * bar[j + 1]) / 2.0 + 5.0, 0.0, 5.999999)
+        (y.to_u64(), std.simd.f32x8.splat((y - std.f64.floor(y)).to_f32()))
+    }
+    let all: f32 = 0.0
+    for x in load[(LAYERS - 1) * LAYERS..LAYERS * LAYERS] { all += x }
+    let least = std.f64.ln(UNSEEN / std.f64.max(all.to_f64(), 1.0e-30)).to_f32()
+    let wide = to - from
+    let sigma = Vec.from_fn(LAYERS) { _ => std.simd.f32x8.splat(0.0) }
+    let node = Vec.from_fn(PRESSURES) { _ => std.simd.f32x8.splat(0.0) }
+    for b in 0..wide {
+        // The last share is the most opaque one.
+        let peak: f32 = -1.0e6
+        for p in 0..PRESSURES {
+            let at = ((p * TEMPERATURES.len() + t) * BINS + from + b) * 8
+            let cool = std.simd.f32x8.load_slice(gas.ln_k, at)
+            let hot = std.simd.f32x8.load_slice(gas.ln_k, at + BINS * 8)
+            node[p] = cool * near + hot * far + unit
+            peak = std.f32.max(peak, std.simd.f32x8.lane(node[p], 7))
+        }
+        // Too little gas to see at this wavelength.
+        if peak < least { continue }
+        for j in 0..LAYERS {
+            let (p, y) = place[j]
+            sigma[j] = exp8(node[p] + (node[p + 1] - node[p]) * y)
+        }
+        // From the cloud up, until the air is too thin.
+        for up in 1..LAYERS + 1 {
+            let i = LAYERS - up
+            let depth = std.simd.f32x8.splat(0.0)
+            for j in 0..i + 1 { depth = std.simd.f32x8.fma(std.simd.f32x8.splat(load[i * LAYERS + j]), sigma[j], depth) }
+            if std.simd.f32x8.lane(depth, 7).to_f64() < UNSEEN { break }
+            clear[i * wide + b] *= std.simd.f32x8.reduce_add(shares * exp8(-depth)).to_f64()
+        }
+    }
+}
+
+/// e^x to 1 part in 10⁴ for x from -20 to 20, and tiny below that.
+priv fn exp8(x: simd<f32, 8>) -> simd<f32, 8> {
+    let y = std.simd.f32x8.max(x, std.simd.f32x8.splat(-80.0)) * std.simd.f32x8.splat(1.0 / 1024.0)
+    let one = std.simd.f32x8.splat(1.0)
+    let v = one + y * (one + y * (std.simd.f32x8.splat(0.5) + y * std.simd.f32x8.splat(1.0 / 6.0)))
+    for _ in 0..10 { v = v * v }
+    v
+}

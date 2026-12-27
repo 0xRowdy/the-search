@@ -1,0 +1,188 @@
+namespace air
+
+/// "name: outcome" for one check.
+priv fn told(checks: Vec<evidence.Check>, name: str) -> str {
+    for c in checks {
+        if c.name != name { continue }
+        return match c.outcome { .Survived => "survived", .Explained => "explained", .NotRun { why } => "not run: $why" }
+    }
+    "missing"
+}
+
+test "each check of a gas says what its fits mean" {
+    // (check, ln B of each fit, what it must say). The lines are ln 99 = 4.6 and, for another reduction, -1.
+    let table: Vec<(str, Vec<f64>, str)> = [
+        ("Cloud or haze", [12.0], "survived"),
+        ("Cloud or haze", [4.0], "explained"),
+        ("Binning", [4.7], "survived"),
+        ("Binning", [4.5], "explained"),
+        ("One odd point", [3.0], "explained"),
+        ("Star", [1.0], "explained"),
+        ("Another reduction", [9.0, 6.0], "survived"),
+        ("Another reduction", [9.0, 2.0], "not run: too weak to tell: way: ln B 9.0; way: ln B 2.0"),
+        // The sampler is good to about 0.3, so just under 0 is no contradiction.
+        ("Another reduction", [9.0, -0.5], "not run: too weak to tell: way: ln B 9.0; way: ln B -0.5"),
+        ("Another reduction", [9.0, -1.5], "explained"),
+        ("Another reduction", [], "not run: there is no other published reduction to compare"),
+        ("Another transit", [9.0, 6.0, 1.0], "survived"),
+        ("Another transit", [9.0, 1.0], "not run: fewer than two show it alone: way: ln B 9.0; way: ln B 1.0"),
+        ("Another transit", [], "not run: there is no other published transit to compare"),
+        ("Doubted spectrum", [9.0], "survived"),
+        ("Doubted spectrum", [4.0], "explained"),
+        ("Doubted spectrum", [], "missing"),
+    ]
+    for (name, fits, want) in table {
+        let checks = gas_checks("CO2", 20.0, fits.map { b => (name.clone(), "way", b) }, [], 9.0)
+        assert told(checks, name) == want
+    }
+    // Bright patches of real star spectra gave H2CO at 14.9 on a planet without air, so no gas survives a model without them.
+    for gas in ["H2O", "CO", "H2CO", "CO2", "CH4", "SO2"] {
+        assert told(gas_checks(gas, 20.0, [("Star", "way", 99.0)], [], 9.0), "Star").starts_with("not run: patches on this model's star glow like black bodies")
+        // Offsets are in every fit, so nothing was tried.
+        assert told(gas_checks(gas, 20.0, [], [], 9.0), "Detector offset").starts_with("not run: every fit lets each detector")
+    }
+    assert told(gas_checks("CO2", 4.0, [], [], 9.0), "Flat line") == "explained"
+    assert told(gas_checks("CO2", 5.0, [], [], 9.0), "Flat line") == "survived"
+}
+
+test "a check says when the gas would not have been found, or a spectrum disagrees" {
+    let table: Vec<(str, Vec<f64>, str)> = [
+        ("One odd point", [8.96], "way: ln B 9.0, too little to count as found (9.0)."),
+        ("Binning", [9.1], "way: ln B 9.1."),
+        ("Another transit", [9.0, 6.0, -20.0], "way: ln B 9.0; way: ln B 6.0; way: ln B -20.0, so it fits better without the gas."),
+    ]
+    for (name, fits, want) in table {
+        let checks = gas_checks("CO2", 20.0, fits.map { b => (name.clone(), "way", b) }, [], 9.0)
+        assert checks.filter { c => c.name == name }[0].detail == want
+        assert told(checks, name) == "survived"
+    }
+}
+
+test "points twice as wide, also where they are wide already" {
+    // Five points 3% wide. numpy: the first two weigh 1/100 and 1/400, so 1020 and 1/sqrt(0.0125).
+    let edges: Vec<f64> = [5.0, 5.15, 5.30, 5.45, 5.60, 5.75]
+    let part = Vec.from_fn(5) { i => Bin { wave: (edges[i] + edges[i + 1]) / 2.0, width: 0.15, depth: 1000.0 + 100.0 * i.to_f64(), err: if i == 1 { 20.0 } else { 10.0 } } }
+    let wide = in_pairs(part)
+    assert wide.len() == 3
+    assert_near(wide[2].depth, 1400.0, 1.0e-9)
+    assert_near(wide[0].width, 0.30, 1.0e-9)
+    assert_near(wide[0].depth, 1020.0, 1.0e-9)
+    assert_near(wide[0].err, 8.94427, 1.0e-5)
+}
+
+test "a spectrum that was reduced only once takes no part in comparing reductions" {
+    let lib = toy()?
+    let v = seen_with(200.0, 0.0, 1)
+    // One telescope mode reduced twice, another once.
+    let looks = looking([version("red 1", "1", v), version("blue", "2", v[0..11].to_vec()), version("red 2", "1", v[0..10].to_vec())], lib)
+    looks[0].used = [0]
+    looks[0].whole = telling([job(looks[0], [0])], lib, [])[0].clone()
+    let twists = twists_of(looks, 0, 0, looks[0].whole, lib).filter { t => t.check == "Another reduction" }
+    assert twists.map { t => t.how.clone() } == ["with red 2 and without blue, reduced only once"]
+    assert twists[0].data.map { p => p.len() } == [10]
+}
+
+test "a spectrum that was reduced twice stays in when the other is swapped" {
+    let lib = toy()?
+    let v = seen_with(200.0, 0.0, 1)
+    let looks = looking([version("red 1", "1", v), version("blue 1", "2", v[0..11].to_vec()), version("red 2", "1", v[0..10].to_vec()), version("blue 2", "2", v[0..9].to_vec())], lib)
+    looks[0].used = [0]
+    looks[0].whole = telling([job(looks[0], [0])], lib, [])[0].clone()
+    let twists = twists_of(looks, 0, 0, looks[0].whole, lib).filter { t => t.check == "Another reduction" }
+    assert twists.map { t => t.how.clone() } == ["with red 2", "with blue 2"]
+    assert twists.map { t => t.data.map { p => p.len() } } == [[10u64, 11], [12, 9]]
+}
+
+test "a gas that another could stand in for is not told apart" {
+    // By the change in ln B: within 1 fits as well, within the line of a find (9) is too close to call.
+    let table: Vec<(str, Vec<(str, f64)>, str)> = [
+        ("CO2", [("CO", -20.0)], "survived"),
+        ("CO2", [("CO", -20.0), ("N2O", -0.9)], "explained"),
+        ("CO2", [("CO", -20.0), ("N2O with CO", 3.0)], "explained"),
+        ("CO2", [("CO", -8.9), ("N2O", -3.0), ("H2O", -9.1)], "not run: too weak to tell it from N2O (-3.0), CO (-8.9), by the change in ln B"),
+        // Published as a possible stand-in, and missing from the library.
+        ("CH3F", [("CO", -20.0)], "not run: CS2 can look the same below 4 µm (arXiv:2504.13039) and is not in the library"),
+        ("CH3Cl", [("CH3F", 0.0)], "explained"),
+    ]
+    for (gas, rivals, want) in table { assert told(gas_checks(gas, 20.0, [], rivals, 9.0), "Another gas") == want }
+    let tied = gas_checks("DMS", 20.0, [], [("CO", 0.5), ("C2H6", -0.2), ("O3", -20.0)], 9.0)
+    assert tied[tied.len() - 1].detail == "These could stand in its place, by the change in ln B: CO (+0.5), C2H6 (-0.2)."
+}
+
+/// Evidence that names the fit it belongs to: 100 for the gas A, 10 less for haze, 20 for spots, a tenth for each point, and
+/// for other gases in the place of A what `stand_ins` says.
+priv fn telling(jobs: Vec<Job>, lib: Library, stand_ins: Vec<(str, f64)>) -> Vec<Evidence> {
+    jobs.map { j =>
+        let gases = j.family.gases.clone()
+        gases.sort()
+        let name = std.text.join(gases.map { g => lib.gases[g].name.clone() }, "+")
+        let ln_z: f64 = 0.0
+        if gases.contains(0) {
+            ln_z = 100.0
+            if j.family.haze { ln_z -= 10.0 }
+            if j.family.spots { ln_z -= 20.0 }
+            for part in j.data { ln_z -= 0.1 * part.len().to_f64() }
+        }
+        for s in stand_ins { if s.0 == name { ln_z = s.1 } }
+        Evidence { ln_z, err: 0.3, best: Vec.from_fn(2 + gases.len()) { _ => 0.5 }, best_ln_l: 0.0, tried: 1 }
+    }
+}
+
+test "the height of a gas is that of its bands, not of all it blocks" {
+    let lib = Library { gases: [plain_gas { b => if b >= 100 && b < 104 { -49.0 } else { -53.0 } }], ..toy()? }
+    let l = looking(some_spectrum(), lib)[0].clone()
+    // 1 part in 100,000 of the gas at the temperature of the planet, and no cloud above 10 bar.
+    let whole = Evidence { ln_z: 0.0, err: 0.1, best: [0.5, 1.0, 0.5], best_ln_l: 0.0, tried: 1 }
+    // numpy, the same air cut into 4000 layers: 2775.80 ppm in the band, 2679.30 beside it, and 2624.98 without the gas.
+    assert_near(height_of(Look { used: [0], whole, ..l }, 0, lib), 96.50, 1.0)
+}
+
+test "every fit of a found gas is told under its own name" {
+    let lib = toy()?
+    let v = seen_with(200.0, 0.0, 1)
+    let doubted = Version { caution: "Its noise is in dispute.", ..version("c", "3", v[0..5].to_vec()) }
+    let looks = looking([version("a", "1", v), version("b", "2", v[0..11].to_vec()), doubted, version("a2", "1", v[0..10].to_vec())], lib)
+    assert looks.len() == 2
+    for i in 0..2 {
+        looks[i].used = [0]
+        looks[i].ln_b = [50.0, 0.0, 0.0, 0.0]
+        looks[i].whole = telling([job(looks[i], [0])], lib, [])[0].clone()
+    }
+    let d = judge(looks, [(0u64, 0u64)], lib, 24, 9.0) { jobs => telling(jobs, lib, [("TWIN", 95.0), ("B", 20.0), ("B+TWIN", 99.5), ("TWIN+NONE", 95.9)]) }
+    assert d.len() == 1
+    assert d[0].id == "air/X-b/A" && d[0].trials == 24.0 && d[0].ln_p_local is .None
+    // 24 / (24 + e^50) = 4.6e-21.
+    assert d[0].summary.contains("ln B 50.0 ± 0.0") && d[0].summary.ends_with("With a real gas expected in 1 of the 24 tests, the best model without A keeps a chance of 4.6e-21.")
+    let lines = d[0].checks.map { c => "${c.name}: ${c.detail}" }
+    // 28 points in all; 12 and 11 alone; 10 in place of 12; 23 without the doubted 5; 6, 6 and 3 in pairs. "c" has no other
+    // reduction, so 10 and 11 in the other reduction of "a".
+    for want in [
+        "Doubted spectrum: without it: ln B 97.7.",
+        "Another reduction: with a2 and without b and c, reduced only once: ln B 99.0.",
+        "Another transit: a alone: ln B 98.8; b alone: ln B 98.9.",
+        "Cloud or haze: with haze: ln B 87.2.",
+        "Binning: in points twice as wide: ln B 98.5.",
+    ] { if !lines.contains(want) { std.test.fail_msg("no `$want` in $lines") } }
+    assert told(d[0].checks, "Star").ends_with("with spots on the star: ln B 77.2")
+    // One point fewer than 28. The band of A is at bins 100 to 103, 4.25 to 4.42 µm.
+    let odd = lines.filter { l => l.starts_with("One odd point") }
+    assert odd[0].starts_with("One odd point: without the point at 4.") && odd[0].ends_with("µm: ln B 97.3.")
+    // TWIN is the best stand-in, at 95 against 97.2, and with B beside it better still. With NONE it is less than 1 better, so that pair is left out.
+    assert told(d[0].checks, "Another gas") == "explained"
+    let last = d[0].checks.filter { c => c.name == "Another gas" }
+    assert last[0].detail == "These could stand in its place, by the change in ln B: TWIN with B (+2.3), TWIN (-2.2)."
+    assert told(d[0].checks, "A without life") == "not run: this program holds no rule for A yet"
+}
+
+test "only what a paper models on such a planet explains a gas away" {
+    let k2 = Planet { target: evidence.Target { name: "K2-18 b", ra: 0.0, dec: 0.0 }, hydrogen: .Some("arXiv:2309.05566"), body: .Some(Body { temp: 284.0, ..cool() }) }
+    // arXiv:2507.12622: starlight makes DMS in a hydrogen-rich model of K2-18 b.
+    assert told(without_life(k2, "DMS", 40.0), "DMS from starlight") == "explained"
+    assert told(without_life(Planet { hydrogen: .None, ..k2.clone() }, "DMS", 40.0), "DMS from starlight").starts_with("not run: no spectrum shows")
+    let hot = Planet { body: .Some(Body { temp: 383.0, ..cool() }), ..k2.clone() }
+    assert told(without_life(hot, "DMS", 40.0), "DMS from starlight").starts_with("not run: at 383 K")
+    // Gases on which life has a claim, and one on which it has none. Every gas gets an answer, and never that it survived.
+    for (gas, name) in [("PH3", "PH3 from heat or volcanoes"), ("N2O", "N2O from salty ground or stellar flares"), ("O3", "O3 from split CO2 or a lost ocean"), ("HCN", "HCN without life")] {
+        assert told(without_life(k2, gas, 40.0), name).starts_with("not run: ")
+    }
+}
