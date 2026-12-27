@@ -61,10 +61,17 @@ priv fn unpack_sexagesimal(x: f64) -> f64 {
     std.f64.copysign(whole + minutes / 60.0 + seconds / 3600.0, x)
 }
 
-/// Refuses a header whose time or frequency axis no radio telescope could have: a sample of a nanosecond to a day,
-/// channels of a microhertz to a gigahertz, frequencies above zero and below 10 THz, and a start within a million
-/// days of 1858, where these dates count from. Written so that a NaN fails.
-priv fn check_axes(h: Header) fails { Bad } {
+/// Refuses a header without a name or a start, or whose time or frequency axis no radio telescope could have: a
+/// sample of a nanosecond to a day, channels of a microhertz to a gigahertz, frequencies above zero and below 10 THz,
+/// and a start within a million days of 1858, where these dates count from. Written so that a NaN fails.
+priv fn check_header(mut h: Header) fails { Bad } {
+    // SIGPROC writes 0, 0 if nobody told it the place.
+    if h.ra_deg == .Some(0.0) && h.dec_deg == .Some(0.0) {
+        h.ra_deg = .None
+        h.dec_deg = .None
+    }
+    if h.source_name.is_empty() { fail Bad.Header("no source_name") }
+    if h.tstart == 0.0 { fail Bad.Header("no tstart") }
     if !(h.tsamp >= 1.0e-9 && h.tsamp <= 86400.0) { fail Bad.Header("tsamp ${h.tsamp}") }
     if !(h.tstart.abs() <= 1.0e6) { fail Bad.Header("tstart ${h.tstart}") }
     if !(h.foff.abs() >= 1.0e-12 && h.foff.abs() <= 1000.0) { fail Bad.Header("foff ${h.foff}") }
@@ -116,7 +123,7 @@ pub fn read_header(file: [u8]) -> Header fails { Bad } {
     if nbits != 32 { fail Bad.Unsupported("$nbits-bit samples") }
     if nifs != 1 { fail Bad.Unsupported("$nifs IFs") }
     if h.nchans == 0 { fail Bad.Header("no nchans") }
-    check_axes(h)?
+    check_header(mut h)?
     h.data_at = r.pos()
     // The file's length decides how many samples there are; the `nsamples` keyword is often wrong.
     let samples = (file.len() - h.data_at) / 4
