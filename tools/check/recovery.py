@@ -1,8 +1,16 @@
 """How often a steady tone of a given strength passes S/N 14 in one scan of 16 spectra. Written from the physics,
-not from inject.blood: each spectrum averages M power spectra of (tone + complex noise), simulated wave by wave."""
+not from inject.blood: each spectrum averages M power spectra of (tone + complex noise), simulated wave by wave. Lines
+are summed exactly, and by the fast tree of Taylor (1974) that searches use, which rounds their paths and loses a little.
+Takes eight minutes."""
 import numpy as np
 rng=np.random.default_rng(1)
 rows,M=16,1111          # mean 1000, spread 30: (1000/30)^2 = 1111 spectra averaged
+def tree(u):
+    # Joins sums over 1, 2, 4 ... spectra. A drift of D over 2h spectra is D//2 in each half, and the second starts (D+1)//2 further.
+    a=[x[None,:] for x in u]
+    while len(a)>1:
+        a=[np.array([x[D//2]+np.roll(y[D//2],-((D+1)//2)) for D in range(2*len(x))]) for x,y in zip(a[::2],a[1::2])]
+    return a[0]
 def one(level,steps,phase):
     n=48; c0=16+phase; q=np.arange(n)
     amp2=level/rows*np.sqrt(M)*np.sqrt(rows)   # tone power per row, in units of the noise mean / sqrt(M): sum over rows has S/N = level
@@ -21,7 +29,9 @@ def one(level,steps,phase):
             if d==0: continue
             i=c+np.round(d*np.arange(rows)/15).astype(int)
             best=max(best,u[np.arange(rows),i].sum())
-    return best
+    lo,hi=max(1,int(np.floor(steps))-3),min(16,int(np.ceil(steps))+4)
+    return best,tree(u)[lo:hi,13:20].max()
 for level in (15,20,30):
-    v=[one(level,rng.uniform(.5,15)*1.0,rng.uniform(0,1)) for _ in range(400)]
-    print(level,"share above 14: %.3f"%np.mean(np.array(v)>14),"median %.2f"%np.median(v),flush=True)
+    for lo,hi in ((.5,3.75),(3.75,15)):         # up to a quarter of a channel per spectrum, and up to one
+        v=np.array([one(level,rng.uniform(lo,hi),rng.uniform(0,1)) for _ in range(1500)])
+        print(level,"%g to %g steps, share above 14: exact %.3f, fast %.3f"%(lo,hi,*(v>14).mean(0)),flush=True)
