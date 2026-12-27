@@ -701,7 +701,7 @@ are added only to test a gas that was found.
 | Share of each gas | 1e-10 to 1, even in the logarithm |
 | Offset of each detector on each visit | any; averaged out exactly |
 | Noise that the error bars miss, for each detector and visit | 1 to 1000 ppm, even in the logarithm; averaged out over 40 steps |
-| Haze, if tried | strength 1e-4 to 1e10, slope -20 to 2, as [MacDonald & Madhusudhan](https://arxiv.org/abs/1701.01113) |
+| Haze, if tried | strength 1e-4 to 1e8, slope -20 to 2, as [MacDonald & Madhusudhan](https://arxiv.org/abs/1701.01113) |
 | Star, if tried | dark and bright shares of 0 to 1 that together cover no more than the star, at 0.5 to 1 and 1 to 1.5 times its temperature. A limit of a half would leave out the 54% of section 6.5 |
 
 The missing-noise term matters. Without it a model that fits poorly makes any gas that helps a little look certain.
