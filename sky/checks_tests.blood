@@ -574,18 +574,16 @@ priv fn one_sided(s: Star, before: bool) -> Star {
 }
 
 test "difference image: a new reference image and a place beside the star are told apart by the distance" {
-    // The image is new from the first of the ten nights on. The star lost 40%, so 20% count, and what the distance
-    // can cost comes on top: 11% at 0.2 arcsec.
-    for (left, arcsec, replaced) in [(0.6f64, 0.0f64, true), (0.79, 0.0, true), (0.81, 0.0, false), (1.0 / 0.6, 0.0, true), (0.6, 0.2, true), (0.72, 0.2, false), (0.6, 0.5, false), (0.2, 0.5, true)] {
-        let s = compared_at(dimmed(0.6), 1.0, left, arcsec)
-        for i in 2 * 210..s.points.len() { s.points[i].reference = .Some(left * (s.points[i].reference ?? 0.0)) }
-        assert (on_difference(s) is .NotRun(_)) == replaced
+    // The star lost 40%, so 20% count, and what the distance can cost comes on top: 11% at 0.2 arcsec.
+    for (left, arcsec, replaced) in [(0.6f64, 0.0f64, true), (0.79, 0.0, true), (0.81, 0.0, false), (1.0 / 0.6, 0.0, true), (1.22, 0.0, false), (0.6, 0.2, true), (0.72, 0.2, false), (0.6, 0.5, false), (0.2, 0.5, true)] {
+        for before in [true, false] {
+            assert (on_difference(one_sided(compared_at(dimmed(0.6), 1.0, left, arcsec), before)) is .NotRun(_)) == replaced
+        }
     }
-    // With nights on one side only it still tells a wrong place from a new image.
-    for before in [true, false] {
-        assert on_difference(one_sided(compared(dimmed(0.6), 1.0, 0.6), before)) is .Explained
-        assert on_difference(one_sided(compared_at(dimmed(0.6), 1.0, 0.6, 0.0), before)) is .NotRun(_)
-    }
+    // Near RA 80 half an arcsec in Dec is still half an arcsec, and half an arcsec in RA would be a sixth of that.
+    let turned = one_sided(compared(dimmed(0.6), 1.0, 0.6), false)
+    for i in 0..turned.points.len() { if turned.points[i].place is .Some(at) { turned.points[i].place = .Some((80.0, at.1)) } }
+    assert on_difference(turned) is .Explained
     // Rubin has since moved the star's place, seen for LSST 170028512378355813. The other nights still say
     // where it was.
     let moved = one_sided(compared(dimmed(0.6), 1.0, 0.6), false)
@@ -606,11 +604,34 @@ test "difference image: a new reference image and a place beside the star are to
     }
 }
 
+/// `s` with `left` of the light in the reference image on the nights after the ten.
+priv fn later(s: Star, left: f64) -> Star {
+    let out = s.clone()
+    for i in 2 * 210..out.points.len() { out.points[i].reference = .Some(left * (out.points[i].reference ?? 0.0)) }
+    out
+}
+
 // The review of 11f478d: a fault can take light from both images at the place of the star.
 test "difference image: the same light before and after a dip is the same reference image" {
     let fault = compared_at(dimmed(0.6), 1.0, 0.6, 0.0)
     assert on_difference(fault) is .Explained
-    // That takes three nights on either side.
+    // Wherever the star was measured during the dip, 79% of the light after it is another image, and 85% is not.
+    for (left, same) in [(0.6f64, false), (0.79, false), (0.81, true), (0.85, true), (1.22, true), (1.0 / 0.6, false)] {
+        for arcsec in [0.0f64, 0.5] {
+            let s = later(compared_at(dimmed(0.6), 1.0, 0.6, arcsec), left)
+            assert (on_difference(s) is .Explained) == same && (on_difference(s) is .NotRun(_)) != same
+        }
+    }
+    // One odd night at the start does not make the old image look like the new one.
+    for (light, arcsec) in [(0.6f64, 0.0f64), (1.0, 0.5)] {
+        let s = later(fault, 0.6)
+        for i in 0..2 {
+            s.points[i].reference = .Some(light * (s.points[i].reference ?? 0.0))
+            s.points[i].place = .Some((10.0, 20.0 + arcsec / 3600.0))
+        }
+        assert on_difference(s) is .NotRun(_)
+    }
+    // It takes three nights on either side to say so.
     for (nights, same) in [(3u64, true), (2u64, false)] {
         for before in [true, false] {
             let s = fault.clone()
@@ -621,6 +642,13 @@ test "difference image: the same light before and after a dip is the same refere
             assert (on_difference(s) is .Explained) == same && (on_difference(s) is .NotRun(_)) != same
         }
     }
+}
+
+test "difference image: a vanished star is compared with other nights, not with the reference image at its place" {
+    let gone = compared_at(dimmed(0.0), 1.0, 1.0, 0.0)
+    gone.points = [p for p in gone.points if p.mjd < 58628.0]
+    assert gone.references.is_empty()
+    assert outcome(checks(gone, Event { kind: .Vanished, ..ten_nights() }, []), "no change on the difference image") is .Survived
 }
 
 test "difference image: it says why it was not run" {

@@ -291,31 +291,48 @@ Rubin plans to use a reference image "exclusively until it can be updated in the
 star and the difference image shows nothing. The check "no change on the difference image" then rejected the fade
 ([issue 29](https://github.com/0xRowdy/the-search/issues/29)).
 
-Now it is not run if the reference image may have been another one. It asks two things:
+Now it is not run if the reference image may have been another one:
 
-1. **Does the reference image show the same light before and after the change?** Then it is the same image, because a new one
-   stays. This needs three nights on either side.
-2. **If not, on how many nights of the change does it show another light than at other times?** Three, or half of them, are
-   too many. Half can move the middle night, which the check goes by. So can three, because the dates of a change often take in
-   nights on which the star was not faint: with half alone, and the image replaced halfway, 13 of 933 made-up fades were
-   called explained again.
+- **With three nights on either side, the light in the reference image before and after the change decides.** A new image
+  stays. So if the light is the same, it is the same image, and if not, it is another one.
+- **Without them, it counts the nights of the change** on which the reference image shows another light than at other times.
+  Three, or half of them, are too many. Half can move the middle night, which the check goes by. So can three, because the
+  dates of a change often take in nights on which the star was not faint: with half alone, and the image replaced halfway, 13
+  of 933 made-up fades were called explained again. A fade has no nights after it, so it is always decided this way.
 
 "Another light" is a difference of at least half of what the star lost plus what the distance between the two places can
-cost.
+cost. Half, because the check says "explained" if the difference image shows less than half of the loss. At one place, a new
+image can only cause that if it differs by more than half of the loss.
 
 What is still lost by this:
 
-- **Some faults that dim both images at the star's own place** are no longer explained. Without three nights on either side,
-  and for a fade, such a fault looks like a new image. We let the star and the reference image lose 5, 10 or 40% for 20 or 60
-  days. 437 such faults passed the cuts, and 132 of them were not rejected. Before this rule it was 4. In the real data it lets
-  nothing off: with the data cut off on 100 earlier days, all 364 changes that pass the cuts are still rejected.
-- **Far beside the star it cannot tell.** There the distance can cost almost all of the light, so the check blames the place,
-  as before. That is so for the 18 changes of the first night, all measured 0.25 to 1.4 arcsec off. They stay `Rejected`.
-- **One or two nights with the new image go unnoticed** if more nights of the change have the old one. With the image replaced
-  after 10, 50 or 90% of the signal, that costs at most 8 of 948 signals.
+- **Some faults that dim both images at the star's own place** are no longer explained. Without three nights on either side
+  such a fault looks like a new image. We let the star and the reference image lose 5, 10 or 40% for 20 or 60 days, each forty
+  times in each of the 237 quiet light curves. These passed the cuts:
+
+  | Nights with a reference image | Faults | Not rejected before | Not rejected now |
+  |---|---|---|---|
+  | Three or more on either side, in one band or both | 2378 | 18 | 30 |
+  | Fewer than three before, in both bands | 1091 | 3 | 438 |
+  | Fewer than three after, in both bands | 1298 | 4 | 987 |
+
+  So at the end of the data, where a nightly search meets a change, three in four such faults are let off.
+- **The real data hardly test the light before and after.** With the data cut off on 100 earlier days, all 364 changes that
+  pass the cuts are still rejected. But only four of them have three nights on either side, all of one star and in one band. Of
+  136 real stretches of 20 or 60 days in which the reference image has at least 4% less light in both bands, 18 are no longer
+  rejected.
+- **Beside the star it cannot tell when it counts nights.** Once the distance can cost half of what the star lost, the check
+  can blame the place, as before: from 0.13 arcsec for a fade of 10%, 0.19 for 20% and 0.27 for 40%.
+- **Two replacements during one dip look like none.** If the second one shows the bright star again, the light before and
+  after is the same, and the dip is called explained. That takes a dip from one data release to the next, about a year, or an
+  image that Rubin takes back.
 - **A few fades are still called explained if the image is replaced near their end:** after 90% of the fade 12 of 1061, all of
   two stars. The search dates these from nights on which one band was not faint yet or was measured beside the star.
   With the few nights of the new image that is just over half.
+- **Some dips are not cleared that could be.** If only the last nights of a dip have the new image, the difference image still
+  shows the dip. With the image replaced after 90% of a dip, 253 of 889 pass this check, and 709 did before.
+
+With the image replaced after 10, 50 or 90% of a signal, this check alone still rejects at most 4 of 948 signals of a kind.
 
 We saw no replacement in the first night's data. We compared the light of the reference image before and after MJD 61300, in
 all six bands, where a star has three nights on either side within 0.2 arcsec of its present place and a difference image. In
@@ -330,7 +347,7 @@ numbers differ a little.
 | Lasting fade of 10% | 8% | 0% | 7% |
 | Lasting fade of 20% | 34% | 0% | 28% |
 | Lasting fade of 40% | 49% | 0% | 39% |
-| Dip, 40% deep, 10 days | 10% | 6% | 9% |
+| Dip, 40% deep, 10 days | 10% | 6% | 10% |
 | Dip, 40% deep, 50 days | 16% | 11% | 16% |
 | Dip, 40% deep, 150 days | 16% | 8% | 14% |
 | Star gone for 60 days | 65% | 49% | 49% |
