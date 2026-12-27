@@ -30,7 +30,7 @@ pub fn completeness(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limi
     let real = follow(looks, seen, axis, limits)
     let out: Vec<evidence.Recovery> = []
     for level in LEVELS {
-        let (a, b) = recovered(looks, real, axis, limits, level, mut rng)
+        let (a, b) = recovered(looks, seen, real, axis, limits, level, mut rng)
         out.push(evidence.Recovery { signal: "${slow_tones(level)} ${fixed(slow, 2)} Hz/s", rate: a })
         out.push(evidence.Recovery { signal: "steady tone, S/N ${fixed(level, 0)} per scan, drift ${fixed(slow, 2)} to ${fixed(fast, 1)} Hz/s", rate: b })
     }
@@ -43,7 +43,7 @@ pub fn slow_tones(level: f64) -> str { "steady tone, S/N ${fixed(level, 0)} per 
 /// Injects one tone per stretch of band at one strength. Returns the rates for tones that move at most
 /// one channel per spectrum, and for faster ones.
 priv fn recovered(
-    looks: Vec<Look>, real: Vec<Track>, axis: Axis, limits: Limits, level: f64, mut rng: std.rand.Rng,
+    looks: Vec<Look>, seen: Vec<Found>, real: Vec<Track>, axis: Axis, limits: Limits, level: f64, mut rng: std.rand.Rng,
 ) -> (evidence.Rate, evidence.Rate) needs { std.tasks.Tasks } {
     let s = looks[0].s
     let last = s.last()
@@ -60,7 +60,8 @@ priv fn recovered(
     let sweep = (limits.max_steps.to_f64() * (looks[looks.len() - 1].start + t) / t).to_u64() + 1
     // At most one tone for each stretch the noise is measured in: like a real one, it raises only its own.
     let slot = std.num.max(2 * sweep + 2 * limits.max_steps, looks[0].noise.span)
-    let power = [std.slice.to_vec(l.s.power) for l in looks]
+    // Nothing is added to the scans of other places, so they are not copied and what is in them is known.
+    let power = [if l.on { std.slice.to_vec(l.s.power) } else { [] } for l in looks]
     let tones: Vec<Tone> = []
     for k in 0..s.width / slot {
         let least = std.num.min(last, limits.max_steps).to_f64()
@@ -83,10 +84,14 @@ priv fn recovered(
     // A tone adds to the noise around it, so that is measured again, as it is for a real one.
     let with = Vec.from_fn(looks.len()) { i =>
         let l = looks[i]
-        let s = Spectra { power: power[i], ..l.s }
+        let s = Spectra { power: if l.on { power[i] } else { l.s.power }, ..l.s }
         Look { s, noise: if l.on { local_noise(total_power(s), l.noise.span).without(l.noise.lost) } else { l.noise.clone() }, ..l.clone() }
     }
-    let tracks = follow(with, listen_to_all(with, limits), axis, limits)
+    let ons = scans_where(with, true)
+    let heard = listen_to_all(Vec.from_fn(ons.len()) { i => with[ons[i]].clone() }, limits)
+    let all = [f.clone() for f in seen]
+    for i in 0..ons.len() { all[ons[i]] = heard[i].clone() }
+    let tracks = follow(with, all, axis, limits)
     let found: [u64; 2] = [0, 0]
     let n: [u64; 2] = [0, 0]
     for tone in tones {

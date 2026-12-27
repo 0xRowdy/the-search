@@ -10,6 +10,7 @@ const USAGE: str = """
       radio FILE...      search radio scans, in time order, for narrow drifting tones. The first points
                          at the target, and so does every other one whose file names the same source.
                          Files with the same start time are bands of one scan, lowest channel first
+      page REPORT...     turn reports saved with --json into one web page, printed as HTML
       air [FILE]         look for gases in the air of other planets, or in one spectrum file
       sky                search recent Rubin alerts for stars that dim, fade or vanish
       heat [PC]          search the stars within PC parsecs, 300 if not given, for hidden light that
@@ -91,6 +92,7 @@ priv fn run(all: Vec<str>) -> u8
     if args.len() == 1 && args[0] == "sky" { return sky_now(json)? }
     if args.len() >= 1 && args[0] == "targets" { return show_targets(args.slice(1, args.len()), json)? }
     if args.len() >= 2 && args[0] == "radio" { return show(radio_files(args.slice(1, args.len()), folder, origin)?, json)? }
+    if args.len() >= 2 && args[0] == "page" { return show_page(args.slice(1, args.len()))? }
     if !args.is_empty() && args[0] == "air" { return air_command(args.slice(1, args.len()), json)? }
     if (args.len() == 1 || args.len() == 2) && args[0] == "heat" {
         let pc = if args.len() == 2 { std.num.parse_f64(args[1]) ?? 0.0 } else { heat.MAX_PC }
@@ -120,16 +122,50 @@ priv fn show(r: evidence.Report, json: bool) -> u8 needs { std.sys.Stdio } fails
     0
 }
 
+/// A saved report, from any channel. Whatever else was saved beside it is left alone: the page works out the
+/// statuses again.
+@derive(std.Json)
+priv struct Saved { report: evidence.Report }
+
+priv fn show_page(paths: Vec<str>) -> u8
+    needs { std.sys.Stdio, std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let reports: Vec<evidence.Report> = []
+    for p in paths {
+        let bytes = std.sys.Fs.read(p)?
+        let saved = try { std.json.decode_bytes<Saved>(bytes)? } catch {
+            std.json.Bad { .. } => return complain("$p does not hold a report as `--json` prints it")
+        }
+        // The same report twice would count twice.
+        if !reports.contains(saved.report) { reports.push(saved.report.clone()) }
+    }
+    std.sys.Stdio.write_out(page.html(reports))?
+    0
+}
+
 priv fn radio_files(paths: Vec<str>, folder: Option<str>, origin: evidence.Origin) -> evidence.Report
     needs { std.sys.Fs, std.tasks.Tasks }
     fails { std.sys.IoError, radio.Bad }
 {
-    let sources: Vec<evidence.Source> = []
-    for p in paths {
-        let (sha256, bytes) = archive.digest_file(p)?
-        sources.push(evidence.Source { url: address(p, folder), sha256, bytes })
-    }
+    let sources = sources_of(paths, folder)?
     mapped(paths, [], sources, origin)?
+}
+
+/// Where each file came from, and its digest.
+priv fn sources_of(paths: Vec<str>, folder: Option<str>) -> Vec<evidence.Source>
+    needs { std.sys.Fs, std.tasks.Tasks }
+    fails { std.sys.IoError }
+{
+    // A wrong name is said before anything is read: one file may be 15 GB. That is also why they are read side by side.
+    for p in paths { std.sys.Fs.close_quiet(std.sys.Fs.open(p, std.sys.OpenHow.Read)?) }
+    let digests = std.tasks.for_n_bounded(paths.len(), paths.len()) { i => try archive.digest_file(paths[i]) }
+    let sources: Vec<evidence.Source> = []
+    for i in 0..paths.len() {
+        let (sha256, bytes) = match digests[i] { .Ok(d) => d.clone(), .Err(e) => { fail e.clone() } }
+        sources.push(evidence.Source { url: address(paths[i], folder), sha256, bytes })
+    }
+    sources
 }
 
 /// Where a report says a file is: in the web folder it came from, or else only its name. The full path would tell
