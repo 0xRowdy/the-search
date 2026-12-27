@@ -153,10 +153,14 @@ test "of two tones closer than the limit only the brighter is kept" {
 priv fn lines_in(tones: [(u64, i64, f64)]) -> Vec<Hit> needs { std.tasks.Tasks } { lines_over(15, tones) }
 
 /// `lines_in` in a scan of a cadence whose steps are counted over `over` spectra. The steps of the tones are still
-/// channels in this scan of 16.
-priv fn lines_over(over: u64, tones: [(u64, i64, f64)]) -> Vec<Hit> needs { std.tasks.Tasks } {
+/// channels in this scan of 16. Each block of 1024 channels is 1000 louder than the one before. In the spectra `burst`, all
+/// channels are 900 louder still, or 30 times the noise of one sample.
+priv fn lines_over(over: u64, tones: [(u64, i64, f64)], burst: Vec<u64> = []) -> Vec<Hit> needs { std.tasks.Tasks } {
     let rng = std.rand.seeded(5)
-    let v: Vec<f32> = Vec.from_fn(16 * 8192) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+    let v: Vec<f32> = Vec.from_fn(16 * 8192) { i =>
+        let floor = 1000.0 * (1 + i % 8192 / 1024).to_f64() + if burst.contains(i / 8192) { 900.0f64 } else { 0.0f64 }
+        (floor + 30.0 * rng.normal()).to_f32()
+    }
     for (chan, steps, level) in tones {
         for t in 0..16i64 {
             let c = (chan.to_i64() + std.f64.round(steps.to_f64() * t.to_f64() / 15.0).to_i64()).to_u64()
@@ -204,6 +208,20 @@ test "a tone behind something bright is found though it starts in the tile befor
         // sixteenth of its S/N or more: 187, against the tone's 40.
         let hits = lines_in([(4140, 1, 3000.0), (4085, -20, 40.0)])
         assert holds(hits, 4085, -20)
+    }
+}
+
+test "a burst makes no tones where bright lines were taken out" {
+    provide { std.tasks.PoolTasks } {
+        // A burst is as loud in every channel, so it is no tone and there are only the eight we add.
+        let tones: Vec<(u64, i64, f64)> = [(500 + 900 * i, if i % 2 == 0 { 30 } else { -30 }, 150.0) for i in 0..8u64]
+        let quiet: Vec<u64> = []
+        for burst in [quiet, [2, 3, 9, 14]] {
+            // A line that leaves the band has fewer samples, and a burst can hide in the difference.
+            let hits = [h for h in lines_over(15, tones, burst) if h.chan.to_i64() + h.steps >= 0 && h.chan.to_i64() + h.steps < 8192]
+            for (chan, steps, _) in tones { assert holds(hits, chan, steps) }
+            assert hits.len() == 8
+        }
     }
 }
 
