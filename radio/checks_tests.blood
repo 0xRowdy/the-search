@@ -38,7 +38,7 @@ priv fn track(steps: f64) -> Track {
 priv fn copied(from_mhz: f64, steps: f64, others: [(f64, f64, [bool; 6])]) -> evidence.Outcome {
     let heard = [[drifting(chan, drift, i) for (chan, drift, there) in others if there[i]] for i in 0..6]
     let h = band(from_mhz)
-    lookalikes(track(steps), heard, std.slice.to_vec(TURNS), starts(), whole(h), h).outcome
+    lookalikes(track(steps), heard, std.slice.to_vec(TURNS), starts(), whole(h), h, 8.0).outcome
 }
 
 const ALL: [bool; 6] = [true, true, true, true, true, true]
@@ -99,7 +99,7 @@ priv fn band_of(low: f64, across: u64, steps: f64, i: u64) -> Signal {
 priv fn beside_block(steps: f64, across: u64, other: f64, there: [bool; 6]) -> evidence.Outcome {
     let heard = [[band_of(12.0e6, across, other, i) for _ in 0..1 if there[i]] for i in 0..6]
     let h = band(1400.0)
-    lookalikes(track(steps), heard, std.slice.to_vec(TURNS), starts(), whole(h), h).outcome
+    lookalikes(track(steps), heard, std.slice.to_vec(TURNS), starts(), whole(h), h, 8.0).outcome
 }
 
 test "a copy may be broader than the tone" {
@@ -134,7 +134,7 @@ test "a copy has to drift within each scan as it moves between them" {
     let heard: Vec<Vec<Signal>> = []
     for i in 0..6 { heard.push([at(12.0e6 + 9.0 * 320.0 * i.to_f64() / 273.804165, 14.0)]) }
     let h = band(1400.0)
-    assert lookalikes(track(9.0), heard, std.slice.to_vec(TURNS), starts(), whole(h), h).outcome is .Survived
+    assert lookalikes(track(9.0), heard, std.slice.to_vec(TURNS), starts(), whole(h), h, 8.0).outcome is .Survived
 }
 
 test "a band so crowded that anything has a copy proves nothing either way" {
@@ -151,15 +151,28 @@ test "a band so crowded that anything has a copy proves nothing either way" {
         heard.push(scan)
     }
     let h = band(1400.0)
-    let check = lookalikes(track(9.0), heard, std.slice.to_vec(TURNS), starts(), whole(h), h)
+    let check = lookalikes(track(9.0), heard, std.slice.to_vec(TURNS), starts(), whole(h), h, 8.0)
     assert check.outcome is .NotRun(_)
+}
+
+test "copies count when chance would give as many less than once in a hundred times" {
+    // Poisson's distribution by hand, with 0.5 expected: three or more 1 - 0.60653 * (1 + 0.5 + 0.125) = 1.4%, four or
+    // more 1.4% - 0.60653 * 0.020833 = 0.18%.
+    assert !more_than_chance(3, 0.5) && more_than_chance(4, 0.5)
+    // With 0.4, three or more: 1 - 0.67032 * (1 + 0.4 + 0.08) = 0.79%.
+    assert more_than_chance(3, 0.4) && !more_than_chance(2, 0.4)
+}
+
+test "a tone has to move five channels before copies can be told from what stands still" {
+    // From the first scan of the target to the last, 1280 s: 1 step a scan is 4.7 channels, 0.9 is 4.2.
+    assert copied(1400.0, 1.0, []) is .Survived && copied(1400.0, 0.9, []) is .NotRun(_)
 }
 
 test "too narrow a band cannot rule copies out" {
     let h = Header { nchans: 30_000_000, ..band(1400.0) }
     let axis = Axis { channels: 30.0e6, ..whole(band(1400.0)) }
     let none: Vec<Vec<Signal>> = [[] for _ in 0..6]
-    assert lookalikes(track(9.0), none, std.slice.to_vec(TURNS), starts(), axis, h).outcome is .NotRun(_)
+    assert lookalikes(track(9.0), none, std.slice.to_vec(TURNS), starts(), axis, h, 8.0).outcome is .NotRun(_)
 }
 
 priv fn elsewhere(p: Vec<Option<f64>>) -> evidence.Outcome {
@@ -175,6 +188,9 @@ test "scans of other places are judged one by one and together" {
     // and Stegun, table 26.8). Three scans that each reach p = exp(-16.812 / 6) = 0.0607 are at that line.
     assert elsewhere([.Some(0.0600), .Some(0.0600), .Some(0.0600)]) is .Explained
     assert elsewhere([.Some(0.0614), .Some(0.0614), .Some(0.0614)]) is .Survived
+    // The loudest of three: once in 250 times each is once in 84 in three, and once in 400 is once in 134.
+    assert elsewhere([.Some(0.9), .Some(0.0040), .Some(0.9)]) is .Survived
+    assert elsewhere([.Some(0.9), .Some(0.0025), .Some(0.9)]) is .Explained
     // The same three values with two scans: 4 degrees of freedom, 13.277.
     assert elsewhere([.Some(0.0358), .Some(0.0358)]) is .Explained
     assert elsewhere([.Some(0.0367), .Some(0.0367)]) is .Survived
