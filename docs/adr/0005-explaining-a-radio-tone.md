@@ -41,9 +41,10 @@ more of them than if the signal stood still, because most interference does. In 
 always fits by chance, so we count how many fit at eight wrong offsets too. If the difference is not clear, or
 the tone moves too little to tell, the check is `NotRun`.
 
-The search has to find a copy in a scan of another place by itself, and in a short scan only a strong one is found. So
-copies are ruled out only if one of those scans, at least, gives a tone 0.9 of the S/N it has in the longest scan
-of the target: 0.81 of the spectra, if the noise is the same. If not, the check is `NotRun` and says how strong a copy would have to be.
+The search has to find a copy by itself in each of three scans, and in a short scan only a strong one is found. A copy may also
+be off during one turn away. So copies are ruled out only if scans in two turns away, at least, each give a tone 0.9 of the S/N
+it has in the longest scan of the target: 0.81 of the spectra, if the noise is the same. If not, the check is `NotRun` and says how
+strong a copy would have to be.
 
 **Bands clear almost nothing.** Only where all transmission is prohibited, as around the hydrogen line, does a
 frequency count in a tone's favour. In a band used by satellites, aircraft or the ground the check is
@@ -68,7 +69,8 @@ Consequences:
 
 - `FollowUp` is hard to reach on purpose: three or more scans of the target, two turns away between them, at least
   100 MHz of band with data in every scan, a protected frequency, and nothing else on the track in any scan.
-- **Where the scans of other places are much shorter than those of the target, `FollowUp` cannot be reached at all.** That is so in
+- **Where all scans of other places but those of one turn are much shorter than the longest of the target, `FollowUp` cannot be
+  reached at all.** That is so in
   the cadence of Proxima Centauri with blc1. A tone there is `Unvetted` at best, because a weaker copy could have been missed.
   Adding up all the short scans along the track of a copy, as is done for the tone itself, would change that. It is not built.
 - The drift of a tone may change only as fast as the turning Earth changes it. A transmitter on a fast orbit
@@ -76,6 +78,9 @@ Consequences:
 - Injected tones leak into neighbouring channels and beat against the noise, as real ones do. In
   Voyager 1's cadence a slow one needs an S/N of about 15 in each of the three scans to be found nine times
   in ten. `tools/check/recovery.py` simulates the same thing wave by wave, as an independent check.
+- A simulated tone counts as found if it is followed through every scan of the target and not heard elsewhere. What the checks
+  would say of it is not counted, and the report says so. In the cadence of blc1 and simulated noise an independent reviewer got back 96%
+  and more at S/N 30, yet none of those tones can reach `FollowUp`, because `lookalikes` cannot run there.
 - Simulated tones are counted in three kinds, by their drift. The slowest move at most a quarter of a channel per spectrum. In
   a crowded band they come back least often, because a short scan cannot tell them from the many lines that stand still: in the band and
   cadence of blc1, 44 of 80 with S/N 30, against 63 of 72 slow ones and 142 of 144 faster ones. blc1 is one of the slowest. A
@@ -106,10 +111,35 @@ that drift by 5 to 14 channels a scan.
   The report gives the threshold. Those are scans of 16 spectra. In long ones a line is spread over more channels, and a
   copy is missed more often. With six scans of 107 spectra: in 66 of 118 cases at 12, 19 of 118 at 13 and 1 of 118 at 15. With 87
   spectra elsewhere, the fewest that will do: 79, 35 and 2 of 120.
-- A real tone is explained away by unrelated lines that happen to drift alike and are there in every scan. The count "by chance"
-  does not hold them, because the tracks it tries at wrong offsets drift as the tone does. With 5 lines in each band of 105 MHz,
-  one in five of them drifting, that took 4, 7 and 15 of 23 tones of S/N 40 with 1, 4 and 8 bands; with all of them drifting, 21 of 22
-  with one band. The report says that such tones are not counted. See [issue 30](https://github.com/0xRowdy/the-search/issues/30).
+- **In a band with many drifting lines, unrelated ones can explain away a real tone.** They only have to drift alike and be there in
+  every scan. The number that fits at wrong places does not warn of it, because an unrelated line that fits the track of the tone
+  fits none of the shifted ones: the report gave 0.0 in every case below. An independent reviewer simulated real tones of S/N 40 in six scans of 107
+  spectra and 105 MHz of band, with unrelated lines in every scan, and counted how many of 60 were `Rejected` by `lookalikes` alone:
+
+  | Unrelated lines in the band | Real tones lost, of 60 |
+  |---|---|
+  | none | 0 |
+  | 5, one in five as slow as blc1 | 16 |
+  | 5, all drifting by 0.02 to 0.3 Hz/s | 14 |
+  | 5, all as slow as blc1 | 47 |
+  | 20, one in five as slow as blc1 | 42 |
+  | 20, all as slow as blc1 | 59 |
+
+  More bands make it worse: with 5 lines in each, one in five drifting, 4, 7 and 15 of 23 were lost with 1, 4 and 8 bands. The report
+  says so where the check is `Explained`. See [issue 30](https://github.com/0xRowdy/the-search/issues/30).
+- A transmitter that is much weaker while the telescope points elsewhere, as one seen through a sidelobe is, can pass for a tone from
+  the target. Simulated by an independent reviewer with six scans of 107 spectra, `FollowUp` in 40 cases each:
+
+  | Strength elsewhere, as a share of that on the target | S/N 20 on the target | S/N 40 |
+  |---|---|---|
+  | 0.3 | 0 | 0 |
+  | 0.2 | 9 | not measured |
+  | 0.1 | 25 | 5 |
+  | 0.05 | 36 | 33 |
+
+- So can a transmitter that goes on and off nearly in step with the pointing. Simulated by the same reviewer with S/N 30: `FollowUp`
+  in 5 of 60 cases if it is on for half of a period within 2% of the time from one scan of the target to the next. With a period of
+  half to two times that, and on for 30, 50 or 70% of it: 3, 1 and 0 of 60.
 - Only straight tones are injected. One that bends as much as the turning Earth can bend it comes back less often: with S/N
   30 in scans of 30 minutes, in 26 of 29 cases at 982 MHz but in 10 of 29 at 4 GHz. With half that bend all 29 came back.
 - Broad and short copies are harder to see. `FollowUp` with a copy in all six scans: 20 of 50 for a bell-shaped one,
