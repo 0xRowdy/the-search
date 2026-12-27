@@ -10,7 +10,7 @@ wrong. Written in [Blood](https://blood-lang.org).
 | Channel | Looks for | Known answer | State |
 |---|---|---|---|
 | Radio | narrow, drifting radio tones | Voyager 1 | being built |
-| Heat | stars with too much infrared light | Project Hephaistos | planned |
+| Heat | stars with too much infrared light | Project Hephaistos | `the-search heat` |
 | Sky | stars that dim or vanish in odd ways | ZTF dippers | planned |
 | Air | gases in the air of other planets | CO2 on WASP-39 b | planned |
 
