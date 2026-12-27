@@ -1,0 +1,685 @@
+# 02: Biosignatures in exoplanet atmospheres with JWST
+
+Checked 2026-12-26 against papers, source repositories and archives. Every URL marked "200" or
+"206" answered a small request that day. **UNVERIFIED** means we looked and could not confirm.
+**Computed by us** means a throwaway Python script (numpy and scipy) made for this document, not
+the project's code. Those numbers are independent of the Blood implementation, so they can be
+test vectors for it.
+
+## What this means for our design
+
+**The state of the field.** No exoplanet atmosphere has an accepted biosignature. The best-known
+claim, DMS on K2-18 b, did not survive re-analysis. No rocky planet has a confirmed atmosphere from
+transmission spectra. What this channel can do well is measure molecular bands, say how sensitive it
+was, and show which claims depend on analysis choices.
+
+1. **Build it in two stages.** Stage A needs no opacities: a flat-line chi-squared test plus band
+   contrasts on published spectra. It already separates WASP-39 b (CO2 band +1135 ± 46 ppm) from
+   nulls (section 4.4). Stage B adds the forward model and nested sampling.
+2. **Known answers, in order of trust:**
+   - *Must find:* CO2 at 4.3 µm in WASP-39 b, NIRSpec PRISM
+     ([26 sigma in the discovery paper](https://arxiv.org/abs/2208.11692)). SO2 at 4.05 µm is the
+     harder second target.
+   - *Must not find:* any molecule in L 98-59 c, which is flat in all four published versions.
+   - *Must refuse:* DMS in K2-18 b. The right answer is "CH4 yes, DMS not identified".
+   - Do not use raw TRAPPIST-1 spectra as flat nulls. TRAPPIST-1 b and c fail a flat-line test
+     (p about 1e-5 and 1e-6). Published analyses blame the star, not the planet.
+3. **Statistics to use:** ln B, `p(null) = 1/(1+B)`, flat-line chi-squared with its p-value, and
+   false-alarm and completeness rates measured by injection.
+4. **Statistics to avoid:** converting a Bayes factor to "sigma". The
+   [usual formula gives an upper limit](https://arxiv.org/abs/2506.05392), and
+   [Thorngren et al.](https://arxiv.org/abs/2510.00169) call the conversion invalid. ln B = 3 is
+   often printed as "3 sigma", but at even prior odds it leaves a 5% chance the null is right.
+5. **A detection must be unique, not just preferred.** Test each gas against a wide library, count
+   the library as Trials, and report every gas that fits as well.
+6. **Run every detection through at least three reductions**, with free offsets between detectors
+   and more than one binning. If the answer changes, the check is `Explained`, not `Survived`.
+7. **Opacities: use R = 1000 k-tables, not R ~ 1000 cross-sections.** Cross-sections averaged
+   to R = 1000 are wrong by up to 2,575 ppm in the CO2 band of a WASP-39 b-like planet (section 5.1). The ExoMolOP k-tables on Zenodo are CC-BY-4.0.
+8. **Expect `Unvetted`, rarely `FollowUp`.** The checks that rule out non-living sources (surface
+   fluxes, stellar UV, surface pressure) cannot run on today's data. They must be `NotRun`. That is
+   the honest result, not a gap to hide.
+9. **Do not compute a probability of life.** That agrees with ADR 0003. Encode the
+   [five standards-of-evidence questions](https://arxiv.org/abs/2210.14293) and the
+   [falsification fields](https://arxiv.org/abs/2612.31440) as checks instead.
+10. **Accept a model floor of 20 to 40 ppm.** That is how far
+    [three established codes disagree](https://arxiv.org/abs/2002.01063) on the same input.
+
+---
+
+## 1. Existing retrieval and forward-model codes
+
+Dates and licences come from the GitHub, GitLab and PyPI APIs on 2026-12-26.
+
+| Code | Language | Licence | Last activity | What it does, and its speed as its authors state it |
+|---|---|---|---|---|
+| [petitRADTRANS](https://gitlab.com/mauricemolli/petitRADTRANS) | Python, Fortran | MIT | 2026-12-22, v3.4.0 | Transmission and emission. k-tables at R = 1000 or line-by-line at R = 1e6. Spectra ["within a few seconds"](https://arxiv.org/abs/1904.11504) |
+| [TauREx 3](https://github.com/taurex-space/taurex3) | Python | BSD-3 | 2026-12-20, v3.4.0 | Modular retrieval framework. [10 times faster forward model, 6 times shorter retrievals](https://arxiv.org/abs/1912.07759) than its predecessor |
+| [POSEIDON](https://github.com/MartianColonist/POSEIDON) | Python | BSD-3 | 2026-12-07 | 1-D, 2-D and 3-D retrievals with PyMultiNest. [1-D forward model 70 ms](https://arxiv.org/abs/2410.18181) |
+| [PLATON](https://github.com/ideasrule/platon) | Python | GPL-3.0 | 2026-11-23, v7.0 | Fast equilibrium and free retrievals. [Forward model well under 1 s](https://arxiv.org/abs/1811.11761). [v6](https://arxiv.org/abs/2410.22398) adds GPU, centred-log-ratio priors and PSIS-LOO |
+| [CHIMERA](https://github.com/mrline/CHIMERA) | Python | none declared | 2020-07-13 | Correlated-k retrievals. Dormant |
+| [PICASO](https://github.com/natashabatalha/picaso) | Python | GPL-3.0 | 2026-12-15, v4.1 | [Transmission, emission, reflected light and climate](https://arxiv.org/abs/2208.07836) |
+| [NEMESIS](https://github.com/nemesiscode/radtrancode) | Fortran | none detected | 2026-12-11 | Correlated-k, from solar-system work |
+| [archNEMESIS](https://github.com/juanaldayparejo/archnemesis-dist) | Python | GPL-3.0 | 2026-12-21, v1.2.0 | [Python re-implementation of NEMESIS](https://arxiv.org/abs/2501.16452) |
+| [NEMESISPY](https://github.com/Jingxuan97/nemesispy) | Python | BSD-3 | 2026-01-14, v1.0.2 | Smaller NEMESIS port |
+| [BeAR](https://github.com/NewStrangeWorlds/BeAR), formerly HELIOS-r2 | C++, CUDA | GPL-3.0 | 2026-11-27 | GPU nested sampling. [About 26.5 ms per model](https://arxiv.org/abs/1910.01070) |
+| [ExoJAX](https://github.com/HajimeKawahara/exojax) | Python, JAX | MIT | 2026-12-25 | [Differentiable, computes opacities from line lists](https://arxiv.org/abs/2410.06900) |
+| [Pyrat Bay 2.0](https://github.com/pcubillos/pyratbay) | Python | GPL-2.0 | 2026-11-30 | [New paper in 2026](https://arxiv.org/abs/2608.07128). MultiNest, stellar contamination, vertically varying abundances |
+| [Exo Skryer](https://github.com/ELeeAstro/Exo_Skryer) | Python, JAX | AGPL-3.0 | 2026-12-14 | [New in 2026](https://arxiv.org/abs/2602.19687). Its example retrievals take 9 hours to 2.3 days |
+| [Aurora](https://arxiv.org/abs/2103.08600) | not stated here | no public repository found (UNVERIFIED) | n/a | Retrieval for both hydrogen-rich and hydrogen-poor atmospheres |
+| SCARLET | not stated here | no public repository found (UNVERIFIED) | n/a | Used in the [Luque](https://arxiv.org/abs/2505.13407), [Hu](https://arxiv.org/abs/2507.12622) and [Benneke](https://arxiv.org/abs/2403.03325) papers |
+
+For cross-checks, prefer petitRADTRANS, ExoJAX (MIT), TauREx and POSEIDON (BSD-3). We can run a GPL
+code as an external program and compare numbers. We must not port its source without taking on its
+licence.
+
+### 1.1 Where the codes disagree
+
+- [Barstow et al. 2020](https://arxiv.org/abs/2002.01063) compared TauREx, NEMESIS and CHIMERA. The
+  spectra agree to 20 to 40 ppm. With 30 ppm error bars, even that small difference can shift
+  retrieved values by several sigma. The larger exceptions include the CH4 band near 3.3 µm.
+- [Barstow et al. 2022](https://arxiv.org/abs/2203.00482) compared five codes for Ariel. One was
+  discrepant only because it *sampled* the same line lists differently.
+- [Niraula et al. 2022](https://arxiv.org/abs/2209.07464) found opacity-model choices limit
+  abundances to 0.5 to 1.0 dex and can cause biases above 5 sigma while the fit still looks good.
+- [Niraula et al. 2025](https://arxiv.org/abs/2506.12144) retrieved Titan. Hydrocarbon "detections" from the 3.3 µm
+  band were not reliable, and model choice moved CH4 by about 0.5 dex.
+
+### 1.2 Bayesian-evidence pitfalls
+
+- **Evidence is relative.** ln B says which of two models is better, not that either is right.
+  [Welbanks et al.](https://arxiv.org/abs/2504.21788) make this point with K2-18 b.
+- **Sigma inversion.** The formula in common use is `B <= -1/(e p ln p)`. Solving it for p gives the
+  *largest* sigma compatible with B ([Kipping & Benneke](https://arxiv.org/abs/2506.05392)).
+
+| ln B | B | `1/(1+B)` | Largest sigma from the inversion |
+|---|---|---|---|
+| 1.0 | 2.7 | 0.269 | 2.0 |
+| 2.5 | 12.2 | 0.076 | 2.8 |
+| 3.0 | 20.1 | 0.047 | 3.0 |
+| 5.0 | 148 | 0.0067 | 3.6 |
+
+  The table is computed by us. It assumes equal prior odds, which is generous to any exotic gas.
+- **Published cases, recomputed by [Thorngren et al.](https://arxiv.org/abs/2510.00169):** SO2 on
+  WASP-39 b at "3.67 sigma" has p(null) = 0.0044. DMS/DMDS on K2-18 b at "3 sigma" has 0.042.
+- **Sampler noise.** Repeat nested-sampling runs [disagree by 0.61 in ln Z](https://arxiv.org/abs/2611.38159)
+  and take 2.5 to 11 hours per spectrum. Treat |ln B| below about 1 as nothing.
+- **Many tries.** Testing hundreds of gases one at a time will turn up some with ln B above 2. See
+  section 2.1.
+
+---
+
+## 2. The state of the claims, December 2026
+
+| Planet | What is secure | What is not |
+|---|---|---|
+| WASP-39 b | CO2, H2O, SO2, Na, K. Hot gas giant, so no bearing on life | Exact abundances |
+| K2-18 b | CH4. CO2 is likely | DMS, DMDS, a liquid ocean |
+| TOI-270 d | CH4 and CO2 | Mean molecular weight, CS2, C2H6, DMS |
+| GJ 1214 b | Thick aerosols | CO2 and CH4 need confirmation |
+| L 98-59 b, d | Nothing confirmed | SO2 on b, H2S or SO2 on d |
+| L 98-59 c | Featureless | n/a |
+| LHS 1140 b | Not hydrogen-rich | Any atmosphere |
+| TRAPPIST-1 b, c | No thick atmosphere | A thin one on c |
+| TRAPPIST-1 d, e, f | Not hydrogen-dominated | Any atmosphere |
+
+3I/ATLAS is a comet, not a transiting planet, so it does not belong in this channel.
+
+### 2.1 K2-18 b
+
+**The claims.**
+- [Madhusudhan et al. 2023](https://arxiv.org/abs/2309.05566), NIRISS and NIRSpec: CH4 at 5 sigma,
+  CO2 at 3 sigma. DMS was 2.4 sigma with no detector offsets and below 1 sigma with them.
+- [Madhusudhan et al. 2025](https://arxiv.org/abs/2504.12267), MIRI: DMS and/or DMDS at "3 sigma",
+  ln B = 2.85 to 4.22.
+- [Pica-Ciamarra et al.](https://arxiv.org/abs/2505.10539) searched 661 molecules and found DMS the
+  only one consistently at ln B of 2 or more. The near-infrared part depends on offsets.
+
+**The re-analyses.**
+
+| Paper | Result |
+|---|---|
+| [Schmidt et al.](https://arxiv.org/abs/2501.18477) | 60 data treatments and over 250 retrievals. CH4 about 4 sigma. No significant CO2 or DMS |
+| [Welbanks et al.](https://arxiv.org/abs/2504.21788) | Reproduces the 3 sigma, then shows propyne alone does as well and a flat line fits the MIRI data |
+| [Luque et al.](https://arxiv.org/abs/2505.13407) | Joint 0.6 to 12 µm fit. ln B for DMS/DMDS at most 2.3 to 2.8. Ethane fits equally well. About 25 more MIRI transits needed for 3 sigma |
+| [Stevenson et al.](https://arxiv.org/abs/2508.05961) | MIRI result depends on binning. 87.5% of retrievals with their preferred binning do not favour DMS |
+| [Hu et al.](https://arxiv.org/abs/2507.12622) | Four new NIRSpec transits. CH4 and CO2 robust in three codes. Bayes factor for DMS 0.9 to 2.0 |
+| [Jaziri et al.](https://arxiv.org/abs/2509.13932) | Hazes match the MIRI feature near 7 µm |
+| [Fernández-Rodríguez et al.](https://arxiv.org/abs/2510.18098) | 12 versions of the spectrum. CH4 always above 4 sigma. DMS vanishes in most complete models |
+| [Lavvas et al.](https://arxiv.org/abs/2603.26474) | A metal-rich hazy hydrogen atmosphere explains the data with no extra gas |
+| [Tsai et al.](https://arxiv.org/abs/2603.19803) | New laboratory DMS and DMDS opacities. DMS not needed |
+| [Binet et al.](https://arxiv.org/abs/2609.05264) | Over 150 species. 10 reach ln B of 2 in both original reductions, led by chloroethane, not DMS |
+
+**Consensus.** CH4 is secure. CO2 is likely, and robust with the Hu data. DMS and DMDS are not
+detected. Whether there is an ocean is unresolved. [Haqq-Misra](https://arxiv.org/abs/2612.31440)
+(18 December 2026) classes the DMS claim as open and testable, neither refuted nor supported.
+
+**Why the DMS claim failed**, as failure modes our checks should reproduce:
+
+| Failure | Evidence |
+|---|---|
+| Model set too small | DMS won because few rivals were tried. Propyne, ethane, 2-butene and ethyl mercaptan do as well or better |
+| Evidence turned into sigma | ln B near 3 was printed as "3 sigma" |
+| No absolute fit test | A flat line gives reduced chi-squared 1.06 (p = 0.38) and 1.16 (p = 0.26). We reproduced both |
+| Reduction dependence | The bin at 5.125 µm is 2858, 3006 or 3242 ppm in [three reductions](https://zenodo.org/records/15685551) of the same data |
+| Detector offsets | DMS fell from 2.4 to below 1 sigma once offsets were free |
+| No non-living source ruled out | [Hu et al.](https://arxiv.org/abs/2507.12622) make DMS photochemically in hydrogen-rich air. It is also in [a comet](https://arxiv.org/abs/2410.08724) and in [interstellar gas](https://iopscience.iop.org/article/10.3847/2041-8213/adafa7) |
+
+One warning on the flat-line test: it depends on the reduction too. The three Luque MIRI spectra are
+*not* flat (reduced chi-squared 2.8 to 2.9, p below 1e-5, computed by us). Dropping the first bin
+still leaves p at or below 0.0013. Stevenson et al. report correlated noise in these data, which this test ignores.
+
+### 2.2 TRAPPIST-1
+
+- **b and c.** [Phase curves](https://arxiv.org/abs/2509.02128) disfavour atmospheres of 1 bar or
+  more on both. b looks airless. c may keep a thin one. For b alone, a
+  [CO2 atmosphere with hazes](https://arxiv.org/abs/2412.11627) also fits its two-band emission.
+- **c, a good template for our null test.** [Rathcke et al.](https://arxiv.org/abs/2609.37722) fit a
+  template amplitude plus a noise model per epoch, calibrated on 17 transits of airless b. They
+  report a 95% limit of 90 ppm on CO2, and a persistent false H2O signal of 55 ± 34 ppm.
+- **d.** [Star-induced slopes of 500 to 1000 ppm](https://arxiv.org/abs/2508.08416). Flat within 100
+  to 150 ppm once corrected.
+- **e.** Four transits ([data](https://arxiv.org/abs/2509.05414),
+  [interpretation](https://arxiv.org/abs/2509.05407)). Hydrogen-dominated air is ruled out above
+  3 sigma. Bare rock and nitrogen with traces of CO2 or CH4 both fit. A
+  [15-transit programme](https://arxiv.org/abs/2512.07695) pairs e with b to remove the star. We
+  found no final result from it.
+- **f.** [Five NIRISS visits](https://arxiv.org/abs/2608.17207) exclude more than 20 mbar of
+  hydrogen. **h:** [a flat spectrum is favoured](https://arxiv.org/abs/2612.29605).
+
+### 2.3 Other planets
+
+- **LHS 1140 b.** [NIRISS](https://arxiv.org/abs/2406.15136) shows unocculted faculae at 5.8 sigma
+  and a 2.3 sigma hint of nitrogen. [NIRSpec](https://arxiv.org/abs/2403.13265) shows no CH4 or CO2.
+  A ground-based helium claim was not confirmed by
+  [three](https://arxiv.org/abs/2608.13470) [separate](https://arxiv.org/abs/2608.13473)
+  [analyses](https://arxiv.org/abs/2608.19120) of JWST data.
+- **TOI-270 d.** [Benneke et al.](https://arxiv.org/abs/2403.03325): CH4 9.4 sigma, CO2 4.8 sigma.
+  [Holmberg & Madhusudhan](https://arxiv.org/abs/2403.03244): 3.8 to 4.9 and 2.9 to 3.9, by
+  analysis. [Felix et al.](https://arxiv.org/abs/2504.13039) could not tell CS2 from CH3Cl or CH3F.
+  [Constantinou et al.](https://arxiv.org/abs/2511.13830) see C2H6 and/or DMS at only 2.1 to 2.5
+  sigma. [MIRI](https://arxiv.org/abs/2607.00950) shows absorption that none of 203 species pins down.
+- **L 98-59.** On [b](https://arxiv.org/abs/2501.18680), SO2 is "3.6 sigma" by evidence, yet an
+  airless model fits adequately. [c](https://arxiv.org/abs/2409.07552) is featureless. For d, the
+  JWST case is [one transit](https://arxiv.org/abs/2408.15707) with
+  [2.6 to 5.6 sigma depending on reduction](https://arxiv.org/abs/2408.15855). A
+  [ground-based study](https://arxiv.org/abs/2603.02209) reports H2S at up to 3.9 sigma.
+- **GJ 1214 b.** [CO2 and CH4 are preferred at 3.3 and 3.6 sigma](https://arxiv.org/abs/2410.10183)
+  over a flat line. [Ground-based data](https://arxiv.org/abs/2604.15292) hint at CO2.
+- **WASP-39 b, our known answer.** [CO2 at 26 sigma](https://arxiv.org/abs/2208.11692).
+  [SO2 at 2.7 sigma (PRISM) and 4.5 sigma (G395H)](https://arxiv.org/abs/2211.10490), made by
+  starlight-driven chemistry. The [benchmark paper](https://arxiv.org/abs/2407.13893) finds PRISM
+  offset from other modes by -124 ± 6 ppm (NIRISS), 132 ± 13 (NIRCam) and 17 ± 11 (G395H).
+
+---
+
+## 3. Evidence frameworks
+
+### 3.1 The CoLD scale
+
+[Green et al. 2021](https://doi.org/10.1038/s41586-021-03804-9), wording from Table 1 of
+[Arthur et al.](https://arxiv.org/abs/2504.18431):
+
+| Level | Requirement | Can our software judge it? |
+|---|---|---|
+| 1 | Detection of a signal known to result from biological activity | Partly: gas identified, uniqueness tested |
+| 2 | Contamination ruled out | Partly: star, detector, reduction |
+| 3 | Demonstration or prediction of biological production in the environment of detection | No |
+| 4 | All known non-biological sources shown to be implausible in that environment | No. List each one as `NotRun` |
+| 5 | Additional independent signal from biology | No |
+| 6 | Future observations that rule out later alternatives | No |
+| 7 | Independent follow-up of predicted biological behaviour | No |
+
+**Do not print a CoLD level as a result.** Print which requirements have evidence and which do not.
+A number invites the overclaiming our first rule forbids.
+
+### 3.2 Standards of evidence
+
+[Meadows et al. 2022](https://arxiv.org/abs/2210.14293) ask five questions. Haqq-Misra keeps the
+first two and [rewrites the rest](https://arxiv.org/abs/2612.31440) so they can fail:
+
+| | Original | Revised | Our field |
+|---|---|---|---|
+| Q1 | Authentic signal? | unchanged | checks on noise, reduction, star |
+| Q2 | Adequately identified? | unchanged | uniqueness against the gas library |
+| Q3 | Abiotic sources? | Which abiotic sources have been proposed, and has each been tested and excluded? | one `Check` per source |
+| Q4 | Is life likely to do this here? | What observation would make you withdraw the claim, and can it be done? | required text, never empty |
+| Q5 | Independent lines of evidence? | Has the life hypothesis made a prediction that could have failed, and did it hold? | required text, usually "none yet" |
+
+Haqq-Misra applied these to 11 past claims. None had ruled out every non-living source. Every
+refuted claim failed at Q1 or Q2, which are the two our software can test.
+
+### 3.3 Bayesian frameworks
+
+[Catling et al. 2018](https://arxiv.org/abs/1705.06381) define
+`P(life|D,C) = P(D|C,life) P(life|C) / P(D|C)`, with levels from "very likely" (90 to 100%) to "very
+unlikely" (0 to 10%). The prior `P(life|C)` is unknown and the likelihoods need full planet models,
+so do not encode this. Later work moves towards something testable:
+[Wogan et al.](https://arxiv.org/abs/2604.21848) infer surface gas fluxes rather than abundances,
+and [Constantinou et al.](https://arxiv.org/abs/2505.01512) use a system's uninhabitable planets as
+the non-living baseline.
+
+### 3.4 Which false-positive rules can be code
+
+| Gas | Rule | Source | Applies to |
+|---|---|---|---|
+| CH4 + CO2 | CH4 above 1e-3 is "potentially biogenic", above 1e-2 "likely biogenic", if CO is not abundant | [Krissansen-Totton 2018](https://arxiv.org/abs/1801.08211) | Rocky, habitable-zone planets without much hydrogen |
+| CH4 + CO2 | Supporting: rocky density, heavy atmosphere, old star. CO/CH4 near 0.1 supports biology; abiotic sources give about 100 times more | [Thompson 2022](https://arxiv.org/abs/2204.04257) | Same |
+| O2 or O3 | Explained if CO is present and CH4 absent, which points to CO2 photolysis | [Meadows 2018](https://arxiv.org/abs/1705.07560) | Mainly M dwarfs |
+| O2 or O3 | Explained if O2-O2 bands at 1.06 and 1.27 µm show a massive O2 atmosphere, which points to a lost ocean | same | M dwarfs, mostly M4 and later |
+| O2 or O3 | Explained if water is absent, or background gas such as N2 is scarce | same | Any star |
+| O3 alone | Up to 10% of Earth's column can form with no O2 build-up | same | M dwarfs |
+| CH4 + O3 | Not sufficient near ultracool stars. It can arise without life | [Sneed 2026](https://arxiv.org/abs/2606.05451) | TRAPPIST-1-like stars |
+| N2O | 30 ppm needs 10 Tmol/yr on TRAPPIST-1 e. False positives: chemodenitrification, stellar activity | [Schwieterman 2022](https://arxiv.org/abs/2210.01669) | Rocky planets |
+| PH3 | Needs 1e10 to 1e14 molecules/cm²/s. No known non-living source reaches that on rocky planets | [Sousa-Silva 2020](https://arxiv.org/abs/1910.05224) | Not hydrogen-rich planets |
+| DMS | Never sufficient by itself. Non-living routes are known | section 2.1 | All |
+
+**First rule to run:** if the planet is hydrogen-rich (K2-18 b, TOI-270 d), none of the CH4, PH3 or
+N2O rules apply. Return `NotRun` with that reason. No rocky planet has a confirmed gas
+detection today, so these rules have nothing real to act on yet. Test them on published model atmospheres.
+
+---
+
+## 4. Machine-readable spectra
+
+### 4.1 NASA Exoplanet Archive
+
+- **Listing, no login (200).** TAP table `spectra`: 1,898 rows, 413 from JWST.
+  `https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+pl_name,instrument,bibcode,spec_path+from+spectra+where+facility+like+'%25Webb%25'&format=csv`
+- **The listing has no spectra, and the files have no stable URL.** To fetch one:
+  1. GET `https://exoplanetarchive.ipac.caltech.edu/cgi-bin/atmospheres/nph-firefly?atmospheres`
+  2. Take the first match of `/workspace/TMP_[A-Za-z0-9_]+`
+  3. GET `https://exoplanetarchive.ipac.caltech.edu<workspace>/atmospheres/tab1/data/<spec_path>`
+- **Consequence:** `fetch_pinned` cannot use these URLs, because they change per session. Fetch
+  live, then check the SHA-256 below. Prefer the Zenodo copies where one exists.
+- **Format:** IPAC table. Wavelength and bin width in µm, `PL_TRANDEP` **in percent** (multiply by
+  1e4 for ppm). `null` means missing. The author column contains spaces, so splitting on whitespace
+  is only safe for the leading numeric columns.
+- **Licence:** no explicit licence found (UNVERIFIED). The archive asks for an acknowledgement and a
+  citation of the original paper.
+
+| Spectrum | `spec_path` | Points | Bytes | SHA-256 |
+|---|---|---|---|---|
+| WASP-39 b PRISM, Carter | `40/24/96/78/WASP_39_b_3.11466_5502_6.tbl` | 147 | 84,119 | `3359e371ec0364d381be808534ab2b9e1ca92e793f35d02b8daf20266afb65e3` |
+| WASP-39 b PRISM, Rustamkulov | `48/21/79/45/WASP_39_b_3.11466_5087_1.tbl` | 207 | 130,857 | `135d6f22f6cf04f6d5a757d8570fbb50a0b2a0ef9f1f347dbaabef6a18e863e7` |
+| WASP-39 b G395H, Alderson | `90/40/28/43/WASP_39_b_3.11466_5077_1.tbl` | 344 | 191,631 | `673864e0da003115352d832c686a6b50abb975f21b6b6368fee61f771ce2a7a8` |
+| WASP-39 b MIRI, Powell | `39/42/53/41/WASP_39_b_3.11466_5352_1.tbl` | 28 | 17,768 | `51285c7a53b75ae15125f14f9ca6f4937f64a3358986c8f768bc3d627a1e38b6` |
+| K2-18 b NIRSpec, M23 | `53/95/71/99/K2_18_b_3.11793_5255_1.tbl` | 3,401 | 1,886,598 | `38f3d22ca12bf7a41206929ab1aa5d909918df80ceaff17eb5d668687b207a84` |
+| K2-18 b NIRISS, M23 | `42/18/18/80/K2_18_b_3.11793_5255_2.tbl` | 1,010 | 562,003 | `70123cee16e036be77f98f49fd72d3fec724778b58fd3ea6e98daffbe73a8a35` |
+| K2-18 b MIRI, M25 JExoRES | `82/49/11/80/K2_18_b_3.11793_5638_1.tbl` | 29 | 18,665 | `da76c097c48c60201ee02bf312020f0f1a26872301000767aac726183ee06245` |
+| K2-18 b MIRI, M25 JexoPipe | `22/00/77/70/K2_18_b_3.11793_5638_2.tbl` | 29 | 18,666 | `d969a1cca8bf3f8314c9bc1b8dde7cb2bb44e2fe2e3a6e34b3bd5c9bbc9a3c61` |
+| TOI-270 d NIRSpec, Holmberg | `00/08/96/61/TOI_270_d_3.12406_5949_1.tbl` | 34 | 21,723 | `d66803a137ecfef23032dc0169ddf6447f51e4ee2b6ddd0e99ec9b894a3c1d4b` |
+| TOI-270 d NIRSpec, Felix | `66/97/58/60/TOI_270_d_3.12406_5800_2.tbl` | 3,474 | 1,916,655 | `7b49330932dd9977982e07465a62097a8e9d713597ddc8f09bbdc4fd14bcfba4` |
+| LHS 1140 b NIRISS | `99/51/35/59/LHS_1140_b_3.12019_5422_1.tbl` | 142 | 80,692 | `0bde36991a27cc1c9f094d6c75008ce2c6f19d4968620fdfb312dfb61c7282d5` |
+| LHS 1140 b G235H | `02/33/10/72/LHS_1140_b_3.12019_5435_1.tbl` | 39 | 23,934 | `72fb0cb1b13da9296802486c69a1b1bbe00b0d52aa95b0018cc876da3b3fefea` |
+| LHS 1140 b G395H | `59/93/04/78/LHS_1140_b_3.12019_5435_2.tbl` | 37 | 22,832 | `68bfa2a1737c2b99e9b6eac99719bb87b39d2cf50a4917993f1c3345c39df9dd` |
+| L 98-59 c, version 1 | `41/06/60/13/L_98_59_c_3.12373_5503_1.tbl` | 106 | 61,541 | `fca4b5bbd8c5d58940343387c8d44dcfe2c550d05a4b90a00c2563433e692f4d` |
+| L 98-59 c, version 2 | `93/29/31/64/L_98_59_c_3.12373_5503_2.tbl` | 106 | 61,541 | `b766ad8023354e85cc14a60819f96445040177be996e0f5e66bd9420096b3789` |
+| L 98-59 c, version 3 | `94/98/01/69/L_98_59_c_3.12373_5503_3.tbl` | 109 | 63,216 | `16d17cc6a3fbaf98c501dbeb3ca3134b847ce3d8b206ca1b843acb8e3e97739e` |
+| L 98-59 c, version 4 | `07/34/84/68/L_98_59_c_3.12373_5503_4.tbl` | 109 | 63,216 | `eebb2ea4d5e5dc4746fd9dab9c9c66a7d2f77703c332b8a393016b7c995a87a2` |
+| TRAPPIST-1 b PRISM | `58/69/28/21/TRAPPIST_1_b_3.11876_5704_1.tbl` | 362 | 202,305 | `47e4cba3c67a767448083f58bf42e1a7c2f53b602413f7586ad58ba7fbd95642` |
+| TRAPPIST-1 c PRISM | `71/62/86/77/TRAPPIST_1_c_3.11877_5704_2.tbl` | 362 | 202,305 | `907176934370338a9bf21593c1ad553f7032acae8d06da2504893725d00d29bc` |
+| TRAPPIST-1 d, 1 of 2 | `99/33/69/46/TRAPPIST_1_d_3.11878_5840_1.tbl` | 24 | 16,313 | `37f0bb81a7a8c2f58dcbdd43642e98f98d7d78b73176f5833799f636b75b83fb` |
+| TRAPPIST-1 d, 2 of 2 | `52/97/56/47/TRAPPIST_1_d_3.11878_5840_2.tbl` | 24 | 16,313 | `0393d3acedb392098d30dfc2408d299457fa190a81a112423be05c79e5026cf2` |
+| TRAPPIST-1 e, 1 of 4 | `88/64/06/06/TRAPPIST_1_e_3.11990_5756_1.tbl` | 67 | 39,524 | `bd23c5be61c45969263e6e0b9619259c648be9db52ed341a0ca071cd50ddb7e1` |
+| TRAPPIST-1 e, 2 of 4 | `40/38/07/00/TRAPPIST_1_e_3.11990_5756_2.tbl` | 67 | 39,524 | `277ba54b03c3f413b41595ac93edcfc91c94e2e77d8c2f15584af82b8344a86e` |
+| TRAPPIST-1 e, 3 of 4 | `52/45/05/46/TRAPPIST_1_e_3.11990_5756_3.tbl` | 67 | 39,524 | `f99f6fbd2b34491a6d39a476bb7cfe3207ed0d919f09e79a53af3b31c8efb285` |
+| TRAPPIST-1 e, 4 of 4 | `73/78/08/08/TRAPPIST_1_e_3.11990_5756_4.tbl` | 67 | 39,524 | `2710c554c86c848b666bc14231556c25ffe087fd965c779af7a7b5fc01f475f5` |
+| TRAPPIST-1 f, combined | `09/58/62/33/TRAPPIST_1_f_3.11991_6157_6.tbl` | 50 | 29,840 | `cf2002cbed84ac3c59dc1efa541bc20b1a25c90c5b4ad7ad5b858949007592e0` |
+
+### 4.2 Zenodo: stable, and CC-BY-4.0
+
+Pattern: `https://zenodo.org/api/records/<id>/files/<name>/content`. It honours HTTP byte ranges
+(206), so one small spectrum can be pulled out of a multi-gigabyte zip. The bytes are raw DEFLATE
+and need inflating. `archive` has no range option today. Without one, commit the inflated files with
+attribution, which the licence allows.
+
+We tested this end to end for the first row: 6,302 bytes fetched, 147 points, values equal to the
+NASA copy.
+
+| Spectrum | Record and byte range | Size | SHA-256 after inflating |
+|---|---|---|---|
+| **WASP-39 b PRISM** (`bins_scale1.csv`) | [10161743](https://zenodo.org/records/10161743), `ERS_DataSynthesis_Zenodo.zip`, 1738001396-1738007697 | 15,206 | `dd6d808a931fbb55ea4377f76a9bac8765d5b2af55d63914c68a5c23a154e422` |
+| WASP-39 b best-fit model | same, 161614499-161648091 | 80,551 | `7305a2497f5891b011e3ef24d946ce1c8036ee7a63cea3cfd457e63a128f1e59` |
+| K2-18 b MIRI, SPARTA | [15685551](https://zenodo.org/records/15685551), `Zenodo_transmission-spectrum-and-retrievals_Luque2025.zip`, 2923912792-2923913733 | 1,931 | `fe2774eca949516e575ab07f421de9fb652d1ecc78425f626966be03ef872ce7` |
+| K2-18 b MIRI, exoTEDRF | same, 2923913877-2923914535 | 1,392 | `34342ab8090a7c1c1ba8a38e8fb1d552d59343a81586924407b33d7dacd9f293` |
+| K2-18 b MIRI, Eureka | same, 2923915760-2923916713 | 1,942 | `bb081551d389f98b3c202d624ebbc09a7a68b171fdddb5035c103b66c3bcea22` |
+| K2-18 b NIRISS R100 | same, 2923906042-2923912123 | 12,244 | `6c515630ef872cfa4cebeed1318fecc03e7dc0c6740fe98cca9a618ce381a89f` |
+| K2-18 b NRS1 R200, exoTEDRF | same, 2923923394-2923925782 | 4,728 | `fa73e452d4b3b4d52d3706f2eccf6b64226116ea7d01574d4a5b152d341de83c` |
+| K2-18 b NRS2 R200, exoTEDRF | same, 2923928850-2923931237 | 4,709 | `25b3235a5a0b911f3e37116bdff6d5fe6a9a8555d929c60cc9111606e065728d` |
+
+The WASP-39 b file stores the radius ratio, not the depth, so square it. Small files that need no
+byte range:
+
+| File | Record | Bytes | MD5 (published, matched) |
+|---|---|---|---|
+| TRAPPIST-1 f `combined_transit_spectrum.ecsv` | [14501417](https://zenodo.org/records/14501417) | 5,923 | `344bb22c27b1139e5da78ef720a3daa1` |
+| L 98-59 c `vis1_eureka_spectrum.csv` | [13363863](https://zenodo.org/records/13363863) | 7,998 | `eb4f6f45eb45913501aecb7f798e6836` |
+| TOI-270 d `TOI-270d_transit_spectra.zip` | [15228454](https://zenodo.org/records/15228454) | 104,480 | `b57c87ca5cd1460310179b7968de434e` |
+
+Also useful: [14735689](https://zenodo.org/records/14735689) (K2-18 b, Schmidt: several pipelines and
+binnings, 448 MB) and [16125662](https://zenodo.org/records/16125662) (TRAPPIST-1 e, per visit and
+per reduction, 51.9 MB). We did not find reduced spectra from Hu et al. 2025 (UNVERIFIED). Zenodo is
+not peer review: check that a record belongs to a published paper.
+
+### 4.3 MAST, for raw and calibrated data
+
+- Search, no login (200): POST to `https://mast.stsci.edu/api/v0/invoke`, service
+  `Mast.Caom.Filtered`. Programmes 1366 (WASP-39), 2722 and 2372 (K2-18) and 6456 (TRAPPIST-1) list
+  public products.
+- Download, no login (206):
+  `https://mast.stsci.edu/api/v0.1/Download/file?uri=mast:JWST/product/<file name>`
+- The product-listing service `Mast.Caom.Products` timed out twice (UNVERIFIED).
+- **Do not start here.** One WASP-39 PRISM file of extracted spectra is 1.3 GB, and turning it into a
+  transmission spectrum is a separate project.
+- STScI [asserts no copyright](https://www.stsci.edu/copyright) on its own material unless stated.
+
+### 4.4 Stage A test vectors, computed by us
+
+Weighted-mean flat line, symmetric errors (mean of upper and lower), degrees of freedom N - 1. Band
+contrast is the weighted mean inside the band minus the weighted mean of the reference windows.
+
+- CO2: 4.2-4.5 µm, against 3.75-3.95 and 4.8-5.2.
+- CH4: 3.15-3.45 µm, against 3.75-3.95.
+- SO2: 3.98-4.10 µm, against 3.75-3.95. It includes some CO2 wing, so it is only a rough guide.
+
+| Spectrum | Reduced chi-squared | p | CO2 (ppm) | CH4 (ppm) | SO2 (ppm) |
+|---|---|---|---|---|---|
+| WASP-39 b PRISM, Carter | 33.50 | 0 | **+1135 ± 46** | +259 ± 43 | +242 ± 62 |
+| WASP-39 b PRISM, Rustamkulov | 20.02 | 0 | **+1148 ± 50** | +252 ± 48 | +293 ± 69 |
+| WASP-39 b G395H, Alderson | 4.95 | 7e-178 | **+1062 ± 43** | +363 ± 44 | +293 ± 57 |
+| K2-18 b NIRSpec, M23 | 1.07 | 2.5e-3 | +42 ± 26 | +78 ± 26 | +3 ± 34 |
+| K2-18 b MIRI JExoRES | 1.06 | 0.38 | n/a | n/a | n/a |
+| K2-18 b MIRI JexoPipe | 1.16 | 0.26 | n/a | n/a | n/a |
+| TOI-270 d, Holmberg | 3.90 | 3e-13 | +41 ± 22 | +113 ± 21 | -30 ± 31 |
+| TOI-270 d, Felix | 1.10 | 3.3e-5 | +83 ± 17 | +101 ± 18 | -34 ± 24 |
+| L 98-59 c, version 1 | 0.96 | 0.60 | +7 ± 16 | +14 ± 15 | -14 ± 20 |
+| L 98-59 c, version 2 | 1.19 | 0.09 | +17 ± 16 | -4 ± 15 | -2 ± 20 |
+| L 98-59 c, version 3 | 1.23 | 0.055 | +2 ± 15 | +32 ± 15 | -14 ± 19 |
+| L 98-59 c, version 4 | 1.19 | 0.082 | +13 ± 15 | +1 ± 14 | +9 ± 19 |
+| LHS 1140 b G395H | 0.92 | 0.60 | +21 ± 24 | +14 ± 24 | +41 ± 31 |
+| LHS 1140 b NIRISS | 1.96 | 7e-11 | n/a | n/a | n/a |
+| TRAPPIST-1 b PRISM | 1.34 | 1.4e-5 | -7 ± 72 | -154 ± 70 | -176 ± 94 |
+| TRAPPIST-1 c PRISM | 1.38 | 2.5e-6 | +1 ± 69 | +3 ± 68 | +117 ± 91 |
+| TRAPPIST-1 e, visit 1 | 0.99 | 0.49 | -138 ± 86 | +87 ± 83 | +101 ± 102 |
+| TRAPPIST-1 e, visit 3 | 2.37 | 2.7e-9 | -136 ± 77 | -30 ± 65 | +9 ± 87 |
+
+- The two K2-18 b MIRI rows match the values Welbanks et al. published, including the 2848 ppm mean
+  depth for JexoPipe. That checks our reader against an independent source.
+- Across TRAPPIST-1 b to e, L 98-59 b to d and LHS 1140 b (41 band tests), none exceeds 2.2 sigma.
+  They are not independent: several share data.
+- On G395H, the CH4 band is on detector NRS1 and its reference window on NRS2, so a detector offset
+  goes straight into the CH4 number. PRISM has one detector and no such problem.
+- WASP-39 b's CH4 contrast is not evidence for CH4. Water absorbs there too. Band contrasts flag a
+  bump; only Stage B can name the gas.
+
+---
+
+## 5. Opacities
+
+### 5.1 Why not R ~ 1000 cross-sections
+
+[ExoMolOP](https://arxiv.org/abs/2009.00687) advises sampling about 100 times finer than the
+data, and [PICASO's opacity record](https://zenodo.org/records/14861730) says the same. JWST data
+are binned near R = 100, so R = 15,000 is roughly the minimum.
+
+We tested it on real CO2 tables: an isothermal 1100 K WASP-39 b-like planet, CO2 at 1e-4, binned to
+R = 100 over 0.6 to 12 µm. One scale height is 397 ppm. Differences are from the R = 15,000 table:
+
+| Method | RMS | Largest |
+|---|---|---|
+| Cross-section averaged to R = 1000 | 284 ppm | +2,575 ppm |
+| Cross-section sampled at R = 1000 | 93 ppm | 1,148 ppm |
+| Cross-section sampled at R = 3000 | 48 ppm | 442 ppm |
+| k-table at R = 1000 | 45 ppm | -296 ppm |
+
+The k-table row is not all k-table error. The two tables agree closely at 1 bar and split only at low
+pressure, where lines are narrow. That points to the R = 15,000 table undersampling the line
+cores, which makes the k-table the better reference. We have not confirmed this with a line-by-line
+run. **Before fixing test tolerances, compare against petitRADTRANS at R = 1e6.** The error scales
+with scale height, so it is far smaller on temperate planets.
+
+### 5.2 Main source: ExoMolOP
+
+k-tables at R = 1000 with 16 quadrature points, and cross-sections at R = 15,000. Both cover 0.3 to
+50 µm, 22 pressures (1e-5 to 100 bar) and 27 temperatures (100 to 3400 K), in cm² per molecule,
+broadened by H2 and He.
+
+**Licence depends on where you download.** The [ExoMol site](https://www.exomol.com/data/licence/)
+says CC BY-SA 4.0. The ExoMol team's Zenodo copies say **CC-BY-4.0**, which suits us better. MD5 values are
+as published by Zenodo:
+
+| Gas | Zenodo record | k-table MD5 (petitRADTRANS format) | R = 15,000 cross-section MD5 |
+|---|---|---|---|
+| H2O | [5722861](https://zenodo.org/records/5722861) | `fb8a63a6965456a7fb09574c50b063dc` | `9016bce82a894411ea2c2f45bd2a0f92` |
+| CO2 | [5716786](https://zenodo.org/records/5716786) | `2ca8ea06b8bd78b82664f8bde66e62d4` | `b79b2aa19801f50ea3ee7de8c902a38c` |
+| CH4 | [5716864](https://zenodo.org/records/5716864) | `5e53001a33e77f3e45e1c8569b7e26c5` | `c027068a6f12437c2909ba2a082aba09` |
+| CO | [5716770](https://zenodo.org/records/5716770) | `d96eeecd861c354d2b6ac34087da77c3` | `7c9009f46c654a89582618f899886893` |
+| SO2 | [5716834](https://zenodo.org/records/5716834) | `ebcdffa5c827b0c7a1cb164e6c4b27d5` | `f9305ea086f1901601c4a3184320099e` |
+| NH3 | [5716876](https://zenodo.org/records/5716876) | `93562271479e4d4feb10707e71a99a1e` | `d465cdf303aaa9ce7786f5085d8756d7` |
+| HCN | [5716828](https://zenodo.org/records/5716828) | `b885504e195a7701642ad3a425747472` | `5bc7e9627593be94f4686074b751d974` |
+| PH3 | [5716882](https://zenodo.org/records/5716882) | `ea2d30d9adf9eb2d4d3f93f8d2b38d5b` | `6753d9f412fa13d163c53d0eb900796d` |
+
+Each k-table is 389 MB (petitRADTRANS HDF5) or 243 MB (NEMESIS binary), and each cross-section file 365 MB.
+
+- **N2O and O2** are only on exomol.com (200), so CC BY-SA:
+  `https://www.exomol.com/db/N2O/14N2-16O/TYM/14N2-16O__TYM.R1000_0.3-50mu.ktable.petitRADTRANS.h5`
+  and the same pattern for `O2/16O2/HITRAN`.
+- **O3** has no ExoMol dataset. petitRADTRANS
+  [lists one derived from HITRAN](https://petitradtrans.readthedocs.io/en/latest/content/available_opacities.html).
+  Its [host](https://keeper.mpdl.mpg.de/d/ccf25082fda448c8a0d0/) answers (200), but we found no data
+  licence (UNVERIFIED).
+
+**Format.** The arrays are plain, uncompressed 64-bit floats in HDF5. In the CO2 k-table the data
+start at byte 94,848 with shape (22 pressures, 27 temperatures, 5115 bins, 16 points). In the
+cross-section file they start at byte 622,736 with shape (22, 27, 76744). So Blood can read them with
+an offset and no HDF5 library. Confirm the offset for each file.
+
+### 5.3 DMS and DMDS
+
+There is no line list. All tables trace to one laboratory set (Sharpe et al. 2004) at 1 bar in
+nitrogen, near room temperature. [Luque et al.](https://arxiv.org/abs/2505.13407) note that this
+biases abundances low. [Tsai et al.](https://arxiv.org/abs/2603.19803) measured new ones in 2026.
+
+- [Zenodo 15299348](https://zenodo.org/records/15299348): DMS, DMDS, CH4 and CO2 at R = 10,000, 0.5 to
+  15 µm, 1.46 GB, CC-BY-4.0, MD5 `75ae821eb05df52719c9612e1dda4d8a`.
+- [HITRAN](https://hitran.org/xsc/) has the originals, but they need a login.
+
+### 5.4 Collision-induced absorption and Rayleigh scattering
+
+HITRAN serves these with no login (200), at `https://hitran.org/data/CIA/`:
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `alternate/H2-H2_eq_2018.cia` | 2,113,010 | `4eb35fec6c237c5cf267cf35dd9a8243ccdfbcadc52b722f3bf70ccce75d8307` |
+| `main/H2-H2_2011.cia` | 24,824,179 | `14f56ff889a474402136be721fcc286921a1b47ce5f7c3dff90af2d4c74b20e5` |
+| `alternate/H2-He_eq_2011.cia` | 535,170 | `5b02fb3ff8469d53591f183221bc6e6b8a18f594568e6a2c245f463c74b7da25` |
+| `main/H2-He_2011.cia` | 146,854,122 | not downloaded |
+| `main/CO2-CO2_2024.cia` | 2,115,361 | `9db0856cb008cb147728e3a945f818c60a02370442d492c38d7f8884c9cfadca` |
+| `main/N2-N2_2021.cia` | 5,692,968 | `f0525f75c667802e8dbbfd7054a0a7e07863d8a4ffdb449fe80666bc658c849d` |
+
+- Format: a header line, then wavenumber (cm⁻¹) and coefficient (cm⁵ per molecule²).
+- `H2-H2_2011` covers 20 to 10,000 cm⁻¹ from 200 K. Below 1 µm we have no source yet. The 2018 file
+  starts at 40 K but stops at 2,400 cm⁻¹, so it only covers wavelengths longer than 4.2 µm.
+- The small H2-He file also stops at 2,400 cm⁻¹. The 147 MB `main/H2-He_2011.cia` reaches 20,000 cm⁻¹
+  (0.5 µm) from 200 K, so crop that one.
+- **HITRAN terms:** free to use, and it asks for a citation of
+  [HITRAN2024](https://doi.org/10.1016/j.jqsrt.2026.109807). We found **no statement allowing
+  redistribution** (UNVERIFIED), so fetch these and never commit them. The TauREx project does
+  redistribute a set as CC-BY-4.0 ([Zenodo 15495830](https://zenodo.org/records/15495830), 39 MB,
+  MD5 `80fca8905537397764284996e5f035ef`).
+- **H2 Rayleigh:** `sigma = 2.3e-27 cm² x (lambda / 430 nm)^-4`
+  ([Lecavelier des Etangs et al. 2008](https://arxiv.org/abs/0805.0595)). We have not collected
+  sources for He, N2, CO2 or H2O.
+
+[DACE](https://dace.unige.ch/opacityDatabase/) offers very fine tables but states no redistribution
+terms, so we should not depend on it.
+
+### 5.5 The smallest defensible set
+
+Start with H2O, CO2, CH4, CO, SO2 and NH3, plus H2-H2 and H2-He collisions and H2 Rayleigh. That
+covers WASP-39 b and the hydrogen-rich planets. Add HCN, PH3, N2O, O2 and O3 later.
+
+| Form, cropped to 0.6-12 µm, up to 10 bar and 1500 K | Size per gas |
+|---|---|
+| R = 15,000 cross-section, 32-bit | about 51 MB |
+| R = 1000 k-table, 32-bit | about 55 MB |
+| R = 1000 k-table, 16-bit log | about 27 MB |
+| k-table rebinned to R = 200, 32-bit | about 11 MB |
+
+Sizes are arithmetic from the grid, not files we made. Fetch the originals by digest and crop them
+locally. A committed crop at R = 200 is possible under CC-BY if we attribute it and say we changed it.
+
+---
+
+## 6. Transmission-spectrum physics
+
+SI units, except where noted. `mu` is mean molecular weight in atomic mass units.
+
+### 6.1 Isothermal, one opacity (Heng & Kitzmann 2017)
+
+From [Heng & Kitzmann](https://arxiv.org/abs/1702.02051):
+
+    H     = k T / (mu m_u g)                              scale height
+    tau0  = (P0 kappa / g) sqrt(2 pi R0 / H)              optical depth at the reference radius R0
+    R     = R0 + H [ gamma + ln(tau0) + E1(tau0) ]        gamma = 0.577216
+    depth = (R / Rstar)^2
+
+`kappa` is in m²/kg and `P0` is the pressure at `R0`. For large `tau0` the `E1` term vanishes. The
+effective optical depth at `R` is `exp(-gamma)` = 0.5615.
+
+The formula drops terms of order H/R0. For constant gravity and constant `kappa` the exact answer is
+
+    tau(b)  = 2 rho0 kappa b K1(b/H) exp(R0/H),   rho0 = P0 / (g H)
+    R^2     = R0^2 + 2 * integral from R0 to infinity of (1 - exp(-tau)) b db
+
+**Test vectors, computed by us.** The exact column was calculated two ways (Bessel function and direct
+quadrature) that agree to better than 1e-4 ppm in the three
+cases where we ran both. Constants: k = 1.380649e-23, m_u =
+1.66053906660e-27, R_Jup = 7.1492e7 m, R_Sun = 6.957e8 m, R_Earth = 6.371e6 m.
+
+| Case | kappa | tau0 | Formula (ppm) | Exact (ppm) | Difference |
+|---|---|---|---|---|---|
+| A | 1e-5 | 32.179 | 13142.7640 | 13145.7649 | -3.00 |
+| A | 1e-3 | 3217.9 | 13869.4303 | 13874.6406 | -5.21 |
+| A | 1e-1 | 3.2179e5 | 14615.6485 | 14623.1246 | -7.48 |
+| B | 1e-3 | 5886.7 | 23736.6715 | 23760.7372 | -24.07 |
+| B | 1e-1 | 5.8867e5 | 25778.1627 | 25812.4146 | -34.25 |
+| C | 1e-3 | 987.15 | 5071.1742 | 5071.2244 | -0.05 |
+
+- A: R0 = 1.25 R_Jup, P0 = 10 bar, T = 1500 K, mu = 2.3, g = 10, Rstar = 1.148 R_Sun.
+- B: R0 = 1.279 R_Jup, P0 = 10 bar, T = 1100 K, mu = 2.35, g = 4.26, Rstar = 0.932 R_Sun.
+- C: R0 = 0.920 R_Earth, P0 = 1 bar, T = 250 K, mu = 44, g = 8.0, Rstar = 0.1192 R_Sun.
+
+Test the formula against the formula column to rounding, and the layered model against the *exact*
+column. Do not expect the layered model to match the formula: on a puffy planet they differ by 30 ppm.
+
+The layered path formula in 6.2 converges on the exact column like this (computed by us, layers evenly
+spaced in log pressure from 1e-10 bar to P0, error in ppm):
+
+| Case | 50 layers | 100 | 200 | 400 |
+|---|---|---|---|---|
+| A, kappa 1e-3 | 6.77 | 2.16 | 0.69 | 0.23 |
+| B, kappa 1e-1 | 19.18 | 6.10 | 1.95 | 0.63 |
+| C, kappa 1e-3 | 0.37 | 0.12 | 0.04 | 0.01 |
+
+### 6.2 Layered model
+
+    d ln P / dr = - mu m_u G M / (k T r^2)                         from (R0, P0), up and down
+    tau(b) = 2 * integral from b to infinity of
+             [ sum_i n_i sigma_i(lambda, P, T) + sum_ij n_i n_j alpha_ij(lambda, T) ] r dr / sqrt(r^2 - b^2)
+    depth  = [ R_bottom^2 + 2 * integral of (1 - exp(-tau(b))) b db ] / Rstar^2
+
+- With layers, the path through shell j at impact radius b is
+  `2 [ sqrt(r_top^2 - b^2) - sqrt(r_bottom^2 - b^2) ]`, taking negative arguments as zero.
+- Interpolate `log sigma` in `log P` and in temperature.
+- **k-tables:** treat different gases as uncorrelated within a bin, so transmissions multiply:
+  `Trans(b) = product over gases of sum_g w_g exp(-tau_i,g(b))`. [petitRADTRANS](https://arxiv.org/abs/1904.11504)
+  discusses this "product of transmissions" and its limits.
+- Average to the data's bins, after convolving with the instrument profile for native-resolution data
+  ([Felix et al.](https://arxiv.org/abs/2504.13039)).
+- Add one free offset per detector.
+
+### 6.3 Reference radius degeneracy
+
+In the formula, abundance and reference pressure appear only as the product `kappa P0`. Multiplying
+the abundance by 10 and dividing `P0` by 10 gives the same spectrum. A small change in `R0` does the
+same: an error of `H ln(10)` in `R0` is one dex in abundance. So:
+
+- fix `R0` or `P0` and fit the other, never both with narrow priors;
+- report which was fixed;
+- test that the model really returns identical spectra under this swap.
+
+Pressure broadening, collisions (which scale as density squared) and Rayleigh scattering by a known
+main gas partly break it.
+
+### 6.4 Clouds and hazes
+
+    grey deck:        opaque below pressure P_cloud
+    power-law haze:   sigma_haze = a sigma_0 (lambda / lambda_0)^gamma
+                      sigma_0 = 5.31e-31 m^2 at lambda_0 = 350 nm
+    patchy:           depth = f depth_cloudy + (1 - f) depth_clear
+
+The haze constants are those [Aurora](https://arxiv.org/abs/2103.08600) uses. `gamma = -4` with
+`a = 1` is H2 Rayleigh. A high cloud and a heavy atmosphere both flatten a spectrum, so a flat
+result does not tell them apart.
+
+### 6.5 Stellar contamination
+
+Unocculted spots and faculae multiply the whole spectrum
+([Rackham et al. 2018](https://arxiv.org/abs/1711.05691), equation 3):
+
+    epsilon(lambda) = 1 / [ 1 - f_spot (1 - F_spot/F_phot) - f_fac (1 - F_fac/F_phot) ]
+    depth_observed  = epsilon * depth_true
+
+- **Test vector, computed by us:** f_spot = 0.08 with flux ratio 0.7, and f_fac = 0.54 with flux ratio
+  1.1, gives 0.970874. With spots only it is 1.024590.
+- On TRAPPIST-1 the paper estimates f_spot = 8% and f_fac = 54%, with contamination 1 to 15 times
+  larger than planetary features.
+- [Sumida et al.](https://arxiv.org/abs/2601.02621) show this simple form can be off by up to 400 ppm
+  in the visible but under 10 ppm in the near infrared.
+- For TRAPPIST-1, stellar models [cannot reproduce](https://arxiv.org/abs/2509.05407) the
+  contamination. Use a flexible noise term or the airless planet b as a reference.
+
+### 6.6 Published known-answer cases
+
+| Case | Inputs | Expected | Source |
+|---|---|---|---|
+| HD 209458 b benchmark | R0 = 1.25 R_Jup at 10 bar, Rstar = 1.148 R_Sun, g = 10 m/s², 1500 K, 90 layers from 0.1 nbar, H2 0.85, He 0.15, H2O 4.5e-4 | Formula and numerical model agree on average to 0.11% (13 ppm), at worst 0.61% (73 ppm) | [Heng & Kitzmann](https://arxiv.org/abs/1702.02051), Table 2 |
+| Same at 1000 K and 500 K | as above | Mean 0.29 to 0.47%, at worst 1.79% | same |
+| Three-code comparison | 1.162 M_Jup, 1.138 R_Jup, 0.781 R_Sun, 1500 K, 300 ppmv H2O, 350 ppmv CO, mu = 2.3, clear or 10 mbar cloud | 20 to 40 ppm between codes | [Barstow 2020](https://arxiv.org/abs/2002.01063) |
+| Warm Neptune version | 0.02 M_Jup, 0.238 R_Jup, 0.216 R_Sun, 400 K, 800 ppmv H2O, 400 CH4, 100 NH3 | same | same |
+| WASP-39 b | [published best-fit model](https://zenodo.org/records/10161743) | About 10 times solar metallicity, C/O 0.35 | [Carter & May 2024](https://arxiv.org/abs/2407.13893) |
+
+---
+
+## 7. Suggested checks for the atmosphere channel
+
+| Check | `Explained` when | `NotRun` when |
+|---|---|---|
+| Flat line | Flat-line p-value is above threshold | never |
+| Reduction | Detection disappears in any published reduction | Fewer than two reductions exist |
+| Detector offset | Detection disappears with free offsets | One detector |
+| Binning | Detection disappears under another binning | Only one binning published |
+| Star | A contamination-only model fits as well | No stellar parameters |
+| Aerosol | A haze or cloud model fits as well | never in Stage B |
+| Uniqueness | Another gas reaches ln B within 1 of the best | Gas has no opacity table |
+| Outlier | One data point carries the detection | never |
+| Abiotic source, one per known route | The rule in section 3.4 says so | Planet type or data are outside the rule |
+
+The threshold of 1 in ln B for uniqueness is our judgement, based on the 0.61 sampler scatter in
+section 1.2. Calibrate it by injection.
+
+**Completeness:** inject a model gas band into L 98-59 c and TRAPPIST-1 b, rerun, and count
+recoveries. Rathcke et al. (section 2.2) is the method to copy.
+
+## 8. What we could not verify
+
+- Whether Aurora and SCARLET have public code.
+- An explicit licence for NASA Exoplanet Archive spectra, petitRADTRANS tables, DACE tables or HITRAN
+  files.
+- Reduced spectra from Hu et al. 2025.
+- The MAST product-listing service, which timed out.
+- H2 collision opacity below 1 µm, and Rayleigh sources for gases other than H2.
+- Our reading that R = 15,000 sampling, not the k-table, causes the CO2 mismatch in section 5.1.
+- Anything behind a HITRAN login, including the original DMS files.
