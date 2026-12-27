@@ -128,8 +128,11 @@ real tone loses nothing by it outside the protected bands, because it cannot rea
   elsewhere. That is 8 and 15 if lines closer than 1.5 kHz are one signal. All 14 get `NotRun`. One other tone passes, at 1555.5 MHz, with none elsewhere
   from 1518 to 1559 MHz. That is no more than chance allows, and satellites transmit there too, so it stays `Unvetted`. No status changes.
 - *Since then* the search no longer makes lines of nothing where it takes a bright one out ([0004](0004-radio-noise-is-local.md)), which it
-  did among those bursts. The numbers above and below are from before. In the same scans it is now 5 tones and 9, or 4 signals and 7,
-  and none at 1555.5 MHz in either role. All 5 still get `NotRun`.
+  did among those bursts. The tones counted above and below are from before. In the same scans it is now 5 tones and 9, or 4 signals and 7,
+  and none at 1555.5 MHz in either role. All 5 still get `NotRun`. The 5 are one draw: with the noise blocks 256 or 512 channels earlier it
+  is 10 and 9, or 3 and 10, and mostly other tones. The raw samples hold the power of all 5, nearly all of it in one to three of 16 spectra.
+  So none looks like a steady tone. Two that the raw samples support are gone. The lines at 1625.300 MHz are still found, but not on one track.
+  At 1555.5165 MHz another line takes the samples in the third scan.
 - *How firm the counts are.* For Voyager 1 in 2020 they are 3 and 0, as with turboSETI. Among the satellite phones it hangs on details which tones a search
   finds. If ours does not look again behind what it has found, it has 6 and 9. A plain sum along every line, written without our code
   (`tools/check/on_off_counts.py`), has 35 and 22, and hardly the same ones: 1 of our 14 and none of our 21. Both
