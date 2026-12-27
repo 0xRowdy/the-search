@@ -3,7 +3,7 @@ namespace cli
 priv fn a_report(outcome: evidence.Outcome, ln_p: f64) -> evidence.Report {
     let source = evidence.Source { url: "https://example.org/x", sha256: "0".repeat(64), bytes: 1 }
     let d = evidence.Detection {
-        id: "x", channel: .Air, origin: .Real, target: evidence.Target { name: "p", ra: 62.0, dec: -48.0 },
+        id: "x", channel: .Air, origin: .Real, target: evidence.Target { name: "p", ra: .Some(62.0), dec: .Some(-48.0) },
         summary: "A bump.", ln_p_local: .Some(ln_p), trials: 52.0,
         checks: [evidence.Check { name: "Star", outcome: outcome.clone(), detail: "the detail" }],
         refute: "No bump next time.", sources: [source.clone()],
@@ -110,9 +110,11 @@ test "a printed report never passes off a missing number or simulated data" {
     assert text_of(evidence.Report { origin: .Simulated, ..r.clone() }).starts_with("Air channel, SIMULATED data\n")
     let made_up = evidence.Detection { origin: .Simulated, ..r.detections[0].clone() }
     assert text_of(evidence.Report { detections: [made_up], ..r.clone() }).contains("\n  SIMULATED. A bump.\n")
-    // The place of a file from the user is not known.
-    let lost = evidence.Detection { target: evidence.Target { name: "p", ra: std.f64.NAN, dec: std.f64.NAN }, ..r.detections[0].clone() }
-    assert text_of(evidence.Report { detections: [lost], ..r }).contains("\n  p\n  A bump.\n")
+    // The place of a file from the user is not known, and half a place is none.
+    for ra in [Option<f64>.None, .Some(62.0)] {
+        let lost = evidence.Detection { target: evidence.Target { name: "p", ra, dec: .None }, ..r.detections[0].clone() }
+        assert text_of(evidence.Report { detections: [lost], ..r.clone() }).contains("\n  p\n  A bump.\n")
+    }
 }
 
 test "a number of places has no more digits than it can mean" {
@@ -192,6 +194,9 @@ test "a long address is cut, but never inside a letter" {
 
 test "the JSON holds the report under its own name, with a status for each detection" {
     let r = a_report(.Explained, -20.0)
+    // A target without a place is read back as one.
+    r.detections[0].target.ra = .None
+    r.detections[0].target.dec = .None
     provide { std.sys.MemFs, KeepOutput } {
         assert show(r, true)? == 0
         let text = std.sys.Fs.read_text("out")?
