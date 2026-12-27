@@ -109,6 +109,12 @@ Consequences:
 - The search tries 392 steps of drift. That is 4 Hz/s in Green Bank's scans of 5 minutes but 0.7 Hz/s in Parkes'
   scans of 30. The report gives the number.
 
+- In a band full of interference, copies cannot be told from chance. The count at wrong offsets is also too high there.
+  That errs towards `NotRun`, but it hides copies ([issue 30](https://github.com/0xRowdy/the-search/issues/30)). Of
+  87,033 tones followed in the 128 MHz around blc1 four are left, blc1 among them, and all four stay `Unvetted`. We
+  chose the four scans because blc1 is in all of them. With cuts from the bands of its lookalikes, made where the paper has them, blc1 is explained
+  ([06](../research/06-blc1.md)).
+
 Limits, all measured on simulated tones by independent reviewers or by us. S/N is that of one scan, if all the power
 fell in one channel. The report gives what the search measures, which is less: 16.5 on average for tones of S/N 25
 that drift by 5 to 14 channels a scan.

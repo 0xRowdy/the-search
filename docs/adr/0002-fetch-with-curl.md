@@ -7,3 +7,6 @@ Blood's TLS is unaudited and speaks only TLS 1.3. Checked on 2026-12-26, the ESA
 archives, with retry. It ignores the user's `.curlrc`, which could turn off certificate checks.
 Every file is stored under its SHA-256 and that digest travels with
 every number computed from it.
+
+Some files are far too large to fetch for a few of their channels. Then one request asks for many ranges of bytes, and
+the pieces, joined, are pinned by their SHA-256. A server that sends other pieces is refused.
