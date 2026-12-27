@@ -27,7 +27,7 @@ Anything marked **UNVERIFIED** was not confirmed by a live request or an officia
 ### Seven decisions this forces
 
 1. **Make Parquet over HTTP range requests the main path.** Rubin PPDB, Rubin alerts, Gaia DR4, 2MASS, AllWISE and Roman catalogs are all anonymous Parquet. Reading a footer cost 64 to 205 KB.
-2. **The Parquet reader needs this feature set** (seen in the actual files): codecs ZSTD, SNAPPY, UNCOMPRESSED; encodings PLAIN, PLAIN_DICTIONARY, RLE, RLE_DICTIONARY, BIT_PACKED, DELTA_BINARY_PACKED, BYTE_STREAM_SPLIT; and struct-of-list columns for the Rubin light curves.
+2. **The Parquet reader needs this feature set** (seen in the actual files): codecs ZSTD, SNAPPY, UNCOMPRESSED; encodings PLAIN, PLAIN_DICTIONARY, RLE, RLE_DICTIONARY, DELTA_BINARY_PACKED, BYTE_STREAM_SPLIT; and struct-of-list columns for the Rubin light curves. Gaia's files also name BIT_PACKED, but only for columns without lists, where there is nothing in that encoding to read.
 3. **Parse 64-bit integers exactly.** Rubin and Gaia IDs exceed 2^53 and arrive as bare JSON numbers. A parser that goes through a double corrupts them silently.
 4. **FITS can wait, but not forever.** Only JWST spectra, SPHEREx images and the newest TESS sectors require it. HDF5 matters only for Breakthrough Listen, which also serves filterbank files.
 5. **Never depend on one host.** CDS, ARI Heidelberg and the Gaia sync queue all failed during this test. Every source needs a mirror list, a timeout and backoff.
