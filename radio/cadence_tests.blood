@@ -33,7 +33,11 @@ priv fn scan(start: f64, tones: [Fake], seed: u64) -> Vec<f32> {
 priv fn six(heard: Vec<Vec<Fake>>) -> Vec<Track> needs { std.tasks.Tasks } { six_in(heard, axis()) }
 
 priv fn six_in(heard: Vec<Vec<Fake>>, axis: Axis) -> Vec<Track> needs { std.tasks.Tasks } {
-    let power = [scan(320.0 * i.to_f64(), heard[i], 40 + i) for i in 0..6]
+    followed([scan(320.0 * i.to_f64(), heard[i], 40 + i) for i in 0..6], axis)
+}
+
+/// What is followed through these six scans, in turn on and off the target.
+priv fn followed(power: Vec<Vec<f32>>, axis: Axis) -> Vec<Track> needs { std.tasks.Tasks } {
     let looks: Vec<Look> = []
     for i in 0..6 {
         let s = Spectra { rows: 16, width: WIDE, power: power[i] }
@@ -58,8 +62,11 @@ test "a tone in every scan of the target and no other is followed, and the other
         // 640 s later it has moved 28 channels.
         assert k.on[1].line.chan == 3028 && k.on[2].line.chan == 3056
         assert !k.also_elsewhere()
-        // Three scans of S/N 40 add up to about 69: exp(-69^2 / 2).
-        assert k.ln_p < -1000.0
+        // The three have S/N 36.0, 33.9 and 33.9: together 59.93. A sum of 48 samples of 1000 +- 30 follows a gamma
+        // distribution of shape 48 * (1000 / 30)^2 = 53333, and ln of the chance to be that far above its mean is
+        // -1540.2 (continued fraction, Numerical Recipes eq. 6.2.7, in 60-digit arithmetic). The noise's own
+        // spread is only measured to a few parts in a thousand here.
+        assert (k.ln_p + 1540.2).abs() < 8.0
         // Every channel, and 60 drifts each way, was a chance to be fooled. So was every channel and drift
         // that would have passed for the same tone in the later scans.
         assert k.looks > 8192.0 * 120.0
@@ -86,12 +93,81 @@ test "a weak copy elsewhere, too faint for the search itself, is still heard on 
     }
 }
 
+/// Six scans with TONE in those of the target, and in the others TONE again but `by` channels higher, `level`
+/// strong and only in `rows` spectra from the one numbered `from`.
+priv fn part_time(by: f64, level: f64, from: u64, rows: u64, seed: u64) -> Track needs { std.tasks.Tasks } {
+    let power: Vec<Vec<f32>> = []
+    for i in 0..6 {
+        let start = 320.0 * i.to_f64()
+        if i % 2 == 0 { power.push(scan(start, [TONE], seed + i)); continue }
+        let v = scan(start, [], seed + i)
+        for t in from..from + rows {
+            let c = std.f64.round(TONE.at + by + TONE.rate * (start + t.to_f64() * axis().tsamp)).to_u64()
+            v[t * WIDE + c] = v[t * WIDE + c] + (level * 120.0 / 16.0).to_f32()
+        }
+        power.push(v)
+    }
+    followed(power, axis())[0].clone()
+}
+
+test "a copy that is there for a part of a scan is heard, whichever way it seems to drift" {
+    provide { std.tasks.PoolTasks } {
+        // A pulse in one spectrum of 16 fits lines of any drift, so the search finds it as some other line.
+        for i in 0..4 {
+            assert part_time(0.0, 200.0, 5 * i, 1, 100 + 10 * i).also_elsewhere()
+            assert part_time(0.0, 100.0, 4 * i, 2, 200 + 10 * i).also_elsewhere()
+        }
+    }
+}
+
 test "copies too weak to count one by one are heard together" {
     provide { std.tasks.PoolTasks } {
         let weak = Fake { level: 4.5, ..TONE }
         let found = six([[TONE], [weak], [TONE], [weak], [TONE], [weak]])
         assert found.len() == 1
         assert found[0].also_elsewhere()
+        // Three scans at S/N 4 add up to 6.9.
+        let missed: u64 = 0
+        for i in 0..8 { if !part_time(0.0, 4.0, 0, 16, 300 + 10 * i).also_elsewhere() { missed += 1 } }
+        assert missed == 0
+        // Two channels beside the path the tone takes in the scans of the target is still the same track.
+        for i in 0..4 { assert is_loud(part_time(2.0, 5.0, 0, 16, 500 + 10 * i).together ?? 0.0) }
+        // And noise is seldom heard as a copy.
+        let wrong: u64 = 0
+        for i in 0..8 { if part_time(0.0, 0.0, 0, 16, 400 + 10 * i).also_elsewhere() { wrong += 1 } }
+        assert wrong <= 1
+    }
+}
+
+test "a track that is loud only where other signals cross it is neither quiet nor a copy" {
+    provide { std.tasks.PoolTasks } {
+        // Through the middle of the track in each scan of another place, drifting this many steps more. The first
+        // takes more than a quarter of the track with it. Without the second, what is left of the track is quiet.
+        for (more, level) in [(25.0f64, 60.0f64), (-70.0, 100.0)] {
+            let heard: Vec<Vec<Fake>> = []
+            for i in 0..6 {
+                if i % 2 == 0 { heard.push([TONE]); continue }
+                let middle = 320.0 * i.to_f64() + 7.5 * axis().tsamp
+                let rate = TONE.rate + more / 273.804165
+                heard.push([Fake { at: TONE.at + (TONE.rate - rate) * middle, rate, bend: 0.0, level }])
+            }
+            let found = six(heard)
+            assert found.len() == 1 && !found[0].also_elsewhere()
+            assert found[0].off.all { h => h.ln_p.is_none() } && found[0].together.is_none()
+            assert off_source(found[0]).outcome is .NotRun(_)
+        }
+    }
+}
+
+test "noise passes for copies in all scans together no more often than it should" {
+    provide { std.tasks.PoolTasks } {
+        let tones: Vec<Fake> = [Fake { at: 200.0 + 190.0 * i.to_f64(), ..TONE } for i in 0..40]
+        let found = six([tones.clone(), [], tones.clone(), [], tones.clone(), []])
+        assert found.len() == 40
+        // One in ten should be this loud. Eleven or more of 40 would happen once in 700 tries (binomial).
+        let loud: u64 = 0
+        for k in found { if (k.together ?? 0.0) < std.f64.ln(0.1) { loud += 1 } }
+        assert loud <= 10
     }
 }
 
@@ -171,6 +247,17 @@ test "a broad signal is heard elsewhere even if only its far edge is there" {
         let found = six([block.clone(), [edge], block.clone(), [], block.clone(), []])
         assert found.len() == 1 && loud(found[0].off[0]) && !loud(found[0].off[1])
     }
+}
+
+test "a small error in the noise's level does not make a very broad track loud" {
+    // Noise alone, whose level was measured too low by 8% of one channel's spread: twice the usual error of a
+    // median over 1024 channels. Added up over 2000 channels that is 0.08 * sqrt(2000) = 3.6 spreads.
+    let power = scan(0.0, [], 9)
+    let s = Spectra { rows: 16, width: WIDE, power }
+    let noise = Noise { span: WIDE, mid: [16_000.0 - 0.08 * 120.0], sigma: [120.0] }
+    let g = Signal { line: Hit { chan: 4000, steps: 12, wide: 1, snr: 30.0 }, from: 3000, to: 5012, low: 3000, high: 5000 }
+    let (heard, _) = loudest_on(g, 320.0, Look { on: false, start: 320.0, s, noise }, [], axis())
+    assert !loud(heard)
 }
 
 /// Forty channels of solid power, moving as TONE does, with a ridge across it. In scan `i` the ridge starts

@@ -1,0 +1,60 @@
+namespace parquet_check
+
+// Writes everything the `parquet` package reads from a file, for compare.py to hold against pyarrow.
+//   parquet_check FILE         every column: a line of text, then raw little-endian arrays
+//   parquet_check time FILE    only the seconds spent decoding, on one core
+
+const MAX_BYTES: u64 = 8_000_000_000
+
+pub fn main() fails { std.sys.IoError, parquet.Bad } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let timed = args.len() == 2 && args[0] == "time"
+        let d = std.sys.Fs.read(args[args.len() - 1])?
+        let start = std.perf.now_ns()
+        let f = parquet.File.open(d, d.len())?
+        for g in 0..f.groups.len() {
+            for l in 0..f.leaves.len() {
+                let (at, len) = f.span(g, l)
+                if timed {
+                    if f.leaves[l].kind is .Other(_) { continue }
+                    let _ = f.read(g, l, d[at..at + len], MAX_BYTES)?.len().black_box()
+                } else {
+                    let out = std.bytes.Bytes.new()
+                    dump(f, g, l, d[at..at + len], mut out)?
+                    std.sys.Stdio.write_out(out)?
+                }
+            }
+        }
+        if timed { std.sys.Stdio.write_out("${(std.perf.now_ns() - start).to_f64() / 1.0e9}\n")? }
+    }
+}
+
+priv fn dump(f: parquet.File, g: u64, l: u64, d: [u8], mut out: std.bytes.Bytes) fails { parquet.Bad } {
+    let leaf = f.leaves[l]
+    if leaf.kind is .Other(what) {
+        out.push_str("${leaf.path}\tOther: $what\t0\t0\n")
+        return ()
+    }
+    let c = f.read(g, l, d, MAX_BYTES)?
+    out.push_str("${leaf.path}\t${leaf.kind}\t${c.rows}\t${c.len()}\n")
+    // Where each row starts, and whether it has a list; then the null flags; then the values.
+    for r in 0..c.rows {
+        let (from, to) = c.row(r) ?? (0, 0)
+        out.push_byte(if c.row(r).is_none() { 1 } else { 0 })
+        out.push_u64_le(to - from)
+    }
+    for i in 0..c.len() { out.push_byte(if c.is_null(i) { 1 } else { 0 }) }
+    for i in 0..c.len() {
+        match leaf.kind {
+            .Bool => out.push_byte(if c.bool(i) ?? false { 1 } else { 0 })
+            .I32 | .I64 => out.push_u64_le((c.int(i) ?? 0).to_u64())
+            .F32 | .F64 => out.push_u64_le(std.f64.to_bits(c.float(i) ?? 0.0))
+            _ => {
+                let s = c.text(i) ?? ""
+                out.push_u32_le(s.len().to_u32())
+                out.push_str(s)
+            }
+        }
+    }
+}

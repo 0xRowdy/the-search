@@ -1,24 +1,31 @@
 # 0005: How a radio tone is explained away
 
-Nearly every tone a telescope records comes from people. The first full scan we searched, five minutes at
-1.0 to 1.9 GHz, held 102,178 of them. So the value of the radio channel lies in its checks, and in what it
-says when a check could not run.
+Nearly every tone a telescope records comes from people. Three five-minute scans of the star Ross 128 at 1.0
+to 1.9 GHz hold about 459,000 signals above S/N 8 (Green Bank, 2016; the files are listed below). So the value
+of the radio channel lies in its checks, and in what it says when a check could not run.
 
 **One signal, not many lines.** A transmitter that carries data fills a block of channels with lines. Lines
-are one signal if the areas they fill touch for at least half the scan. Lines that only cross stay apart, so
-that interference does not swallow a tone that drifts through it.
+are one signal if the areas they fill touch for at least half the scan. Lines that cross at a wide angle stay
+apart, so that interference does not swallow a tone that drifts through it. Lines that cross at a narrow angle
+do not: see the limits below.
 
 **Elsewhere means on the same track.** For each scan that points away from the target we listen along the
-track of the tone, more weakly than the search itself does. The scans are judged one by one and together
-(Fisher's method), because a copy too weak for one scan shows in three. Samples that belong to other
-signals are left out. If they or dropped data cover the track, the check is `NotRun`: not heard is not the
-same as silent.
+track of the tone, more weakly than the search itself does. The scans are judged one by one, together by their
+chances (Fisher's method), and added up along one path, because a copy too weak for one scan shows in three.
+Quiet means quiet with everything on the track counted. If the track is loud only because another signal
+crosses it, the check is `NotRun`: it could be a copy or not. A line that disappears without the samples it has on
+the track is no other signal. It is a copy too short to show how it drifts.
+
+**Not heard is not silent.** If dropped data or other signals take a quarter of the track, the check is
+`NotRun`. A stretch of band that lost a quarter of its spectra counts as dropped.
 
 **Copies elsewhere in the band.** Electronics put copies of a tone at other frequencies, and that is what
 unmasked blc1 ([Sheikh et al. 2021](https://arxiv.org/abs/2111.06350)). We look for signals that move as the
 tone does, by as many hertz, in proportion to their frequency, or mirrored, and that are also there when
-pointing elsewhere. In a crowded band something always fits by chance, so we count how many fit at eight
-wrong offsets too. If the difference is not clear, the check is `NotRun`.
+pointing elsewhere. They may be right beside the tone, and broader than it. At least three scans must agree, and
+more of them than if the signal stood still, because most interference does. In a crowded band something
+always fits by chance, so we count how many fit at eight wrong offsets too. If the difference is not clear, or
+the tone moves too little to tell, the check is `NotRun`.
 
 **Bands clear almost nothing.** Only where all transmission is prohibited, as around the hydrogen line, does a
 frequency count in a tone's favour. In a band used by satellites, aircraft or the ground the check is
@@ -28,9 +35,29 @@ spacecraft: the ON-OFF test cannot tell one from a star.
 Consequences:
 
 - `FollowUp` is hard to reach on purpose: three or more scans of the target, scans of other places, at least
-  100 MHz of band, and a protected frequency.
+  100 MHz of band, a protected frequency, and nothing else on the track in any scan.
 - The drift of a tone may change only as fast as the turning Earth changes it. A transmitter on a fast orbit
   of its own would be missed, and the report says so.
 - Injected tones leak into neighbouring channels and beat against the noise, as real ones do. In
   Voyager 1's cadence a slow one needs an S/N of about 15 in each of the three scans to be found nine times
   in ten. `tools/check/recovery.py` simulates the same thing wave by wave, as an independent check.
+
+Limits, all measured on simulated tones by an independent reviewer or by us:
+
+- A tone of S/N 40 that crosses a line of S/N 60 in one scan is joined with it, and so lost, in all 45 cases if
+  their drifts differ by 10 or 20 channels a scan and in 24 of 45 if by 40. With a line of S/N 1000 and 40
+  channels it is lost in all 45; with 100 channels, in none.
+- A copy in the scans of other places is missed in 14 of 120 cases if it has S/N 4 in each of three scans, and in
+  55 of 120 if it has 3. In 3 of 120 cases with no copy, noise is taken for one.
+- Copies are compared by where their sides are. A broad copy with ragged sides may be missed.
+- Noise is taken to be independent from channel to channel. In spectra made with a tapered transform it is not,
+  and chances are then too small.
+
+The three scans: `https://bldata.berkeley.edu/pipeline/AGBT16A_999_200/holding/` followed by
+`spliced_blc0001020304050607_guppi_57532_` and
+
+| File | SHA-256 |
+|---|---|
+| `03272_GJ447_0009.gpuspec.0000.h5` | `79117b302b2303ef245977fd38bb8e40518c238d5c601373016d83475883eb36` |
+| `03953_GJ447_0011.gpuspec.0000.h5` | `98528b49f8757ccd848a2750d8c727c7aa222f540e84ce1e18d7925b1da9022d` |
+| `04637_GJ447_0013.gpuspec.0000.h5` | `fd412d6c29de987893e94456287b332db82f1a19b6fa33152d86498b0b11f0e0` |

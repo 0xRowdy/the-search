@@ -66,8 +66,8 @@ priv fn outcome(d: evidence.Detection, name: str) -> evidence.Outcome {
 test "a tone only in the scans of the target is reported, but not as survived: the band is too narrow to look for copies" {
     provide { std.tasks.PoolTasks } {
         let tone: Vec<(f64, f64, f64)> = [(30_000.0, 9.0, 60.0)]
-        let r = surveyed([recording(1420.0, 0.0, tone, 1), recording(1420.0, 320.0, [], 2), recording(1420.0, 640.0, tone, 3), recording(1420.0, 960.0, [], 4)], .Real)?
-        assert r.targets == 1 && r.sources.len() == 4 && r.detections.len() == 1
+        let r = surveyed([recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i) for i in 0..5], .Real)?
+        assert r.targets == 1 && r.sources.len() == 5 && r.detections.len() == 1
         let d = r.detections[0]
         assert outcome(d, "seen-every-time") == .Survived
         assert outcome(d, "off-source") == .Survived
@@ -77,10 +77,10 @@ test "a tone only in the scans of the target is reported, but not as survived: t
         // 1420 MHz + 30000 channels of 2.7939677 Hz, drifting 9 channels in 273.8 s.
         let parts = d.summary.split(", S/N ")
         assert parts[0] == "A tone at 1420.083819 MHz drifting by 0.092 Hz/s"
-        // Two scans at 60 add up to 85. The fast sums follow a line to within one channel, so up to a
+        // Three scans at 60 add up to 104. The fast sums follow a line to within one channel, so up to a
         // fifth of a tone one channel wide is missed.
         let snr = std.num.parse_f64(parts[1])?
-        assert snr > 0.8 * 84.9 && snr < 84.9 + 3.0
+        assert snr > 0.8 * 103.9 && snr < 103.9 + 3.0
         assert r.controls.len() == 1 && r.controls[0].passed == 0
         assert r.recovered.len() == 14
     }
@@ -131,7 +131,29 @@ test "a fast tone is followed far beyond the coarse channel it starts in" {
         let files = [wider(1410.0, foff, 4000.0 * (i / 2).to_f64() + 320.0 * (i % 2).to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 30 + i) for i in 0..4]
         let r = surveyed_to(files, .Real, Limits { max_steps: 100, ..EASY })?
         assert r.detections.len() == 1
-        assert r.detections[0].checks.any { c => c.name == "seen-every-time" && c.detail.contains("all 2 scans") }
+        assert r.searched.contains("2 signals above S/N 10.0 in the scans of the target; 1 followed")
+    }
+}
+
+test "a drift may change as fast as the Earth turns it at the frequency searched" {
+    provide { std.tasks.PoolTasks } {
+        // At 26.9 GHz the turning Earth changes a drift by up to 3.04 * 2 pi / 86164 Hz/s each second (see "a drift
+        // that changes as the Earth turns is followed"): 16 channels off a straight line after 640 s. The same
+        // tone at 1.4 GHz would have to change 19 times as fast as the Earth can make it.
+        let bend = 3.04 * 6.2832 / 86164.0 / 2.7939677
+        let scan = 15.0 * 18.253611
+        for (mhz, found) in [(26_900.0f64, 1u64), (1420.0f64, 0u64)] {
+            let files: Vec<std.bytes.Bytes> = []
+            for i in 0..5 {
+                let after = 320.0 * i.to_f64()
+                // Within one scan it is as good as straight.
+                let steps = 9.0 + bend * after * scan
+                let at = 30_000.0 + 9.0 * after / scan + 0.5 * bend * after * after
+                let tone: Vec<(f64, f64, f64)> = if i % 2 == 0 { [(at - steps * after / scan, steps, 60.0)] } else { [] }
+                files.push(recording(mhz, after, tone, 1 + i))
+            }
+            assert surveyed(files, .Real)?.detections.len() == found
+        }
     }
 }
 
@@ -205,6 +227,78 @@ test "a scan of another place with dropped data on the track was not listened to
         assert r.detections.len() == 1
         assert outcome(r.detections[0], "off-source") is .NotRun(_)
         assert r.status(r.detections[0]) == .Unvetted
+    }
+}
+
+test "a track at the edge of dropped data is not heard beside itself" {
+    provide { std.tasks.PoolTasks } {
+        // In the second scan the tone would run from 6 channels below the edge, 30 * 1024, to 3 above it. A line a
+        // little higher has all its data and is quiet, but that is not where the tone would be.
+        let tone: Vec<(f64, f64, f64)> = [(30_720.0 - 6.0 - 9.0 * 320.0 / 273.804165, 9.0, 60.0)]
+        let hole = Vec.from_fn(2048) { i => 28_672 + i }
+        let deaf = spoiled(recording(1420.0, 320.0, [], 2), hole, 0.0)?
+        let r = surveyed([recording(1420.0, 0.0, tone, 1), deaf, recording(1420.0, 640.0, tone, 3), recording(1420.0, 960.0, [], 4), recording(1420.0, 1280.0, tone, 5)], .Real)?
+        assert r.detections.len() == 1 && outcome(r.detections[0], "off-source") is .NotRun(_)
+    }
+}
+
+/// `file` with whole spectra lost: the first `n` are zero.
+priv fn cut_short(file: std.bytes.Bytes, n: u64) -> std.bytes.Bytes fails { Bad } {
+    let at = read_header(file)?.data_at
+    let v = file.view_of().to_vec()
+    std.slice.fill(mut v.items.slice_mut(at, at + n * SMALL * 4), 0u8)
+    std.bytes.Bytes.from_vec(move v)
+}
+
+test "a scan of another place that lost a quarter of its spectra was not listened to" {
+    provide { std.tasks.PoolTasks } {
+        let tone: Vec<(f64, f64, f64)> = [(30_000.0, 9.0, 60.0)]
+        for (lost, heard) in [(3u64, true), (4u64, false)] {
+            let files: Vec<std.bytes.Bytes> = []
+            for i in 0..6 {
+                let after = 320.0 * i.to_f64()
+                files.push(if i % 2 == 0 { recording(1420.0, after, tone, 1 + i) } else { cut_short(recording(1420.0, after, [], 1 + i), lost)? })
+            }
+            let r = surveyed(files, .Real)?
+            assert r.detections.len() == 1
+            assert (outcome(r.detections[0], "off-source") is .Survived) == heard
+            assert (outcome(r.detections[0], "off-source") is .NotRun(_)) == !heard
+            assert r.searched.contains("100.0% of the band had no usable data") == !heard
+        }
+    }
+}
+
+test "a lost spectrum gets the mean of the others, channel by channel" {
+    // Eight spectra of two blocks of 16 channels, brighter with each channel. The first block has lost its fourth.
+    let g = Grid { rows: 8, width: 32, power: Vec.from_fn(8 * 32) { i => if i / 32 == 3 && i % 32 < 16 { 0.0f32 } else { (100 + i % 32).to_f32() } } }
+    clean(mut g, 0, 1024, 16)
+    for i in 0..g.power.len() { assert g.power[i] == (100 + i % 32).to_f32() }
+}
+
+test "a tone is found at the right strength though a few spectra are lost" {
+    provide { std.tasks.PoolTasks } {
+        let tone: Vec<(f64, f64, f64)> = [(30_000.0, 9.0, 60.0)]
+        let r = surveyed([cut_short(recording(1420.0, 0.0, tone, 1), 2)?], .Real)?
+        assert r.detections.len() == 1
+        let snr = std.num.parse_f64(r.detections[0].summary.split(", S/N ")[1])?
+        // 14 samples of the tone in place of 16. The noise is measured on 14 spectra scaled up to 16, so it is
+        // 16 / 14 * sqrt(14 / 16) = 1.069 times what it was: 60 * 14 / 16 / 1.069 = 49. As above, up to a fifth
+        // of that is missed, and noise adds or takes about one.
+        assert snr > 0.8 * 49.1 - 3.0 && snr < 49.1 + 3.0
+    }
+}
+
+test "one damaged sample does not hide the tones around it" {
+    provide { std.tasks.PoolTasks } {
+        // A sum over 16 spectra is 16,000 here, so a sample of 1.6e14 stands 1e10 above it.
+        let tone: Vec<(f64, f64, f64)> = [(30_000.0, 9.0, 60.0)]
+        for value in [1.0e15f32, 1.0e24f32] {
+            let files = [spoiled(recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i), [50_000], value)? for i in 0..6]
+            let r = surveyed(files, .Real)?
+            assert r.detections.len() == 1 && outcome(r.detections[0], "off-source") is .Survived
+            // One block of 1024 channels out of 64.
+            assert r.searched.contains("1.6% of the band had no usable data")
+        }
     }
 }
 
