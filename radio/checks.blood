@@ -74,7 +74,7 @@ priv fn turned_away(on: Vec<bool>) -> (Vec<(u64, u64)>, u64) {
 
 /// The S/N that a tone as loud as on the target would have elsewhere, all scans added up but those of one turn away, and
 /// the S/N it would need to be missed less than once in 100 times. Both that S/N and the one on the target
-/// it follows from are uncertain by the noise.
+/// it follows from are uncertain by the noise. There has to be another turn away.
 priv fn expected_without(k: Track, on: Vec<bool>, rows: Vec<u64>, turn: (u64, u64)) -> (f64, f64) {
     let (sum, all, here, seen) = (0.0f64, 0.0f64, 0.0f64, 0u64)
     for i in 0..on.len() {
@@ -83,7 +83,6 @@ priv fn expected_without(k: Track, on: Vec<bool>, rows: Vec<u64>, turn: (u64, u6
         if i < turn.0 || i >= turn.1 { sum += k.off[seen].expected * std.f64.sqrt(n); all += n }
         seen += 1
     }
-    if all == 0.0 { return (0.0, std.f64.INFINITY) }
     let snr = sum / std.f64.sqrt(all)
     let part = snr / k.snr
     (snr, least_loud(k.on[0].line.wide, k.shape * all / here) + ONCE_IN_100 * std.f64.sqrt(1.0 + part * part))
@@ -109,9 +108,23 @@ priv fn stands_still(k: Track, on: Vec<bool>, starts: Vec<f64>, axis: Axis, over
     evidence.Check { name, outcome: if by <= still { .Explained } else { .Survived }, detail }
 }
 
-/// Copies are ruled out only if one scan elsewhere, at least, gives a tone this share of the S/N it has in the longest scan
-/// of the target. The limit in docs/adr/0005 was measured on such cadences.
+/// Copies are ruled out only if scans in two turns away, at least, each give a tone this share of the S/N it has in the
+/// longest scan of the target. The limit in docs/adr/0005 was measured on such cadences.
 const KEEN: f64 = 0.9
+
+/// The S/N a tone as loud as on the target would have in the best scan of each turn away: the second highest of these, or
+/// 0 if there is only one turn.
+priv fn second_turn(k: Track, on: Vec<bool>) -> f64 {
+    let (best, second, seen) = (0.0f64, 0.0f64, 0u64)
+    for (from, to) in turned_away(on).0 {
+        let most = 0.0
+        for x in k.off.slice(seen, seen + to - from) { most = std.f64.max(most, x.expected) }
+        seen += to - from
+        second = std.f64.max(second, std.f64.min(best, most))
+        best = std.f64.max(best, most)
+    }
+    second
+}
 
 /// A width of band, to the kilohertz if it is a narrow one.
 priv fn megahertz(mhz: f64) -> str { "${fixed(mhz, if mhz < 1.0 { 3 } else { 1 })} MHz" }
@@ -131,16 +144,18 @@ priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec
         return evidence.Check { name, outcome: .NotRun("it moves too little to tell a copy from a tone that stands still"), detail: "" }
     }
     let (found, chance) = copies(k, heard, on, starts, rows, axis, h)
-    let detail = "Tones elsewhere in the ${megahertz(mhz)} searched that move the same way and are also there when pointing elsewhere: $found. By chance: about ${fixed(chance, 1)}, but unrelated tones that happen to drift alike are not counted in that. Copies weaker than S/N ${fixed(min_snr, 1)} in a scan are not seen."
-    if found > 0 && more_than_chance(found, chance) { return evidence.Check { name, outcome: .Explained, detail } }
+    let detail = "Tones elsewhere in the ${megahertz(mhz)} searched that move the same way and are also there when pointing elsewhere: $found. At ${DECOYS.len()} wrong places nearby, ${fixed(chance, 1)} fit on average. That is not the chance of a mistake: unrelated tones that happen to drift alike are not counted in it. Copies weaker than S/N ${fixed(min_snr, 1)} in a scan are not seen."
+    if found > 0 && more_than_chance(found, chance) {
+        return evidence.Check { name, outcome: .Explained, detail: "$detail In a band with many drifting lines, unrelated tones alone can explain away a real one like this (docs/adr/0005)." }
+    }
     if found > 0 { return evidence.Check { name, outcome: .NotRun("too much interference to tell copies from chance"), detail } }
-    // A copy has to be found by the search in a scan of another place. One that is strong on the target may be too weak there.
-    let (longest, all, best) = (0u64, 0u64, 0.0f64)
+    // The search has to find a copy in three scans. The longest of the target and one in each of two turns away make three, and
+    // still show a copy that was off during one turn. One that is strong on the target may be too weak elsewhere.
+    let (longest, all) = (0u64, 0u64)
     for i in 0..on.len() { if on[i] { longest = std.num.max(longest, rows[i]); all += rows[i] } }
-    for x in k.off { best = std.f64.max(best, x.expected) }
-    let share = best / (k.snr * std.f64.sqrt(longest.to_f64() / all.to_f64()))
-    if share < KEEN {
-        let why = if share == 0.0 { "nothing would be heard elsewhere" } else { "a copy needs S/N ${fixed(min_snr / share, 1)} in the longest scan of the target to be found elsewhere" }
+    let share = second_turn(k, on) / (k.snr * std.f64.sqrt(longest.to_f64() / all.to_f64()))
+    if !(share >= KEEN) {
+        let why = if share > 0.0 { "a copy needs S/N ${fixed(min_snr / share, 1)} in the longest scan of the target to be found in two turns away" } else { "a copy could not be found in two turns away" }
         return evidence.Check { name, outcome: .NotRun(why), detail }
     }
     // blc1's copies sat megahertz apart, so a narrow band cannot rule them out.

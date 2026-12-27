@@ -27,6 +27,8 @@ priv fn wider(mhz: f64, foff: f64, after: f64, tones: [(f64, f64, f64)], seed: u
     put_str(mut b, "HEADER_START")
     put_str(mut b, "source_name")
     put_str(mut b, "SIMULATED")
+    put_f64(mut b, "src_raj", 40000.0)
+    put_f64(mut b, "src_dej", -123000.0)
     put_f64(mut b, "tstart", 59000.0 + after / 86400.0)
     put_f64(mut b, "tsamp", 18.253611)
     put_f64(mut b, "fch1", mhz)
@@ -69,6 +71,8 @@ test "a tone only in the scans of the target is reported, but not as survived: t
         let r = surveyed([recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i) for i in 0..5], .Real)?
         assert r.targets == 1 && r.sources.len() == 5 && r.detections.len() == 1
         let d = r.detections[0]
+        // 4 hours are 60 degrees.
+        assert d.target == evidence.Target { name: "SIMULATED", ra: .Some(60.0), dec: .Some(-12.5) }
         assert outcome(d, "seen-every-time") == .Survived
         assert outcome(d, "off-source") == .Survived
         assert outcome(d, "known-transmitters") == .Survived
@@ -83,6 +87,8 @@ test "a tone only in the scans of the target is reported, but not as survived: t
         assert snr > 0.8 * 103.9 && snr < 103.9 + 3.0
         assert r.controls.len() == 1 && r.controls[0].passed == 0
         assert r.recovered.len() == 21
+        // The rates say nothing about the check that keeps this tone from `FollowUp`, and the report says so.
+        assert r.searched.ends_with(" Where lookalikes or another check cannot run, no tone reaches FollowUp.")
     }
 }
 
@@ -96,6 +102,9 @@ test "interference that is there in every scan is explained, and copies of it ex
         assert outcome(r.detections[0], "off-source") is .Explained
         assert outcome(r.detections[1], "off-source") is .Survived
         assert outcome(r.detections[1], "lookalikes") is .Explained
+        let why = r.detections[1].checks[4].detail.clone()
+        assert why.contains("also there when pointing elsewhere: 1. At 8 wrong places nearby, 0.0 fit on average. That is not the chance of a mistake")
+        assert why.ends_with("In a band with many drifting lines, unrelated tones alone can explain away a real one like this (docs/adr/0005).")
         for d in r.detections { assert r.status(d) == .Rejected }
         // What is in every scan is no false alarm of the ON-OFF test.
         assert r.controls[0].passed == 0
@@ -192,6 +201,9 @@ test "scans that cannot be compared are refused" {
         // seem to overlap a little.
         for after in [1.0f64, 270.0] { assert (try surveyed([a.clone(), recording(1420.0, after, [], 2)], .Real)) is .Err(.Unsupported(_)) }
         assert (try surveyed([a.clone(), recording(1420.0, 292.0, [], 2)], .Real)) is .Ok(_)
+        // Each scan ends by its own length: 10 spectra last 168 s, and 50 last 839 s.
+        for third in [600.0f64, 1000.0] { assert (try surveyed([lasting(10, 0.0, [], 1), lasting(50, 200.0, [], 2), lasting(10, third, [], 3)], .Real)) is .Err(.Unsupported(_)) }
+        assert (try surveyed([lasting(10, 0.0, [], 1), lasting(50, 200.0, [], 2), lasting(10, 1040.0, [], 3)], .Real)) is .Ok(_)
         // Just over 12 hours apart.
         assert (try surveyed([a.clone(), recording(1420.0, 43_300.0, [], 2)], .Real)) is .Err(.Unsupported(_))
         // One channel, or one spectrum: nothing can be seen to drift.
