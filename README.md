@@ -17,6 +17,9 @@ wrong. Written in [Blood](https://blood-lang.org).
 `the-search targets` says where to look first: known planets and nearby stars, grouped by which telescope
 could study them. It ranks how well we could look, not how likely life is.
 
+`the-search roman 1018` joins the first public catalogues of the Roman Space Telescope into light curves of
+about 100,000 stars.
+
 See [AGENTS.md](AGENTS.md) to work on it and [docs/research](docs/research) for what exists already.
 
 ## License
