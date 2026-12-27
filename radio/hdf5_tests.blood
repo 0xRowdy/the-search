@@ -35,7 +35,7 @@ test "a compressed file reads as h5py reads it, whole or by channel range" {
         let file = std.sys.Fs.read(PACKED)?
         let f = Hdf5.open(file)?
         assert f.header == Header {
-            source_name: "SYNTHETIC-A", ra_deg: 262.5, dec_deg: 12.183, tstart: 57650.78209490741,
+            source_name: "SYNTHETIC-A", ra_deg: .Some(262.5), dec_deg: .Some(12.183), tstart: 57650.78209490741,
             tsamp: 18.253611008, fch1: 8421.386717353016, foff: -2.7939677238464355e-06,
             nchans: 19432, nsamples: 8, data_at: 0,
         }
@@ -82,6 +82,20 @@ test "what Breakthrough Listen does not write is refused by name" {
         assert refusal(patched(file, 1112, b"\x01\0")) == "unsupported: 1 filters, the first with id 1"
         assert refusal(patched(file, 1217, b"\x01")) == "unsupported: layout class 1, not chunked"
         assert refusal(patched(file, 1227, b"\x02")) == "unsupported: chunks of 2 time steps"
+    }
+}
+
+test "a file must say where the telescope pointed, but not with a number that means nothing" {
+    provide { std.sys.Host } {
+        // h5py: the name src_raj is at 4984 and its value at 5024; src_dej and its value are 64 bytes earlier.
+        let file = std.sys.Fs.read(PLAIN)?
+        assert refusal(patched(file, 4990, b"k")) == "header: no attribute src_raj"
+        assert refusal(patched(file, 4926, b"k")) == "header: no attribute src_dej"
+        let nan = b"\0\0\0\0\0\0\xf8\x7f"
+        let h = Hdf5.open(patched(file, 5024, nan))?.header
+        assert h.ra_deg is .None && h.dec_deg == .Some(12.183)
+        let g = Hdf5.open(patched(file, 4960, nan))?.header
+        assert g.ra_deg == .Some(262.5) && g.dec_deg is .None
     }
 }
 
@@ -201,5 +215,17 @@ test "a soft link to the samples is refused by name" {
         assert refusal(patched(file, node + 32, b"\xff\xff\xff\xff")) == ""
         let far = patched(file, node + 8, link)
         assert refusal(patched(far, node + 32, b"\xff\xff\xff\xff")) == "truncated"
+    }
+}
+
+test "a file without a time or a name is refused, and a place of 0, 0 is none" {
+    provide { std.sys.Host } {
+        // h5py: tstart is at byte 5216, source_name at 5400, src_raj at 5024 and src_dej at 4960.
+        let file = std.sys.Fs.read(PLAIN)?
+        let none = b"\0\0\0\0\0\0\0\0"
+        assert refusal(patched(file, 5216, none)) == "header: no tstart"
+        assert refusal(patched(file, 5400, b"\0\0\0\0\0\0\0\0\0\0\0")) == "header: no source_name"
+        let h = Hdf5.open(patched(patched(file, 5024, none), 4960, none))?.header
+        assert h.ra_deg is .None && h.dec_deg is .None && h.source_name == "SYNTHETIC-B"
     }
 }
