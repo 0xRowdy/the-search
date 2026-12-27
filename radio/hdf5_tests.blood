@@ -68,10 +68,31 @@ test "what Breakthrough Listen does not write is refused by name" {
         assert refusal(patched(file, 24, b"\x01")) == "unsupported: a file inside another file"
         assert refusal(patched(file, 993, b"\x02")) == "unsupported: 2 dimensions"
         assert refusal(patched(file, 1008, b"\x02")) == "unsupported: 2 IFs"
-        assert refusal(patched(file, 11340, b"\x08")) == "unsupported: samples of class 1, 8 bytes"
+        assert refusal(patched(file, 11340, b"\x08")) == "unsupported: samples that are not little-endian 32-bit floats: other floats, 8 bytes each"
+        // The type of fch1 starts at 11520: another exponent bias would halve it, another byte order scramble it.
+        for (at, new) in [(11536u64, b"\xfe"), (11521, b"\x21")] {
+            assert refusal(patched(file, at, new)) == "unsupported: fch1 is not a little-endian 64-bit float"
+        }
+        // The same for nchans: big-endian, then unsigned.
+        for new in [b"\x09", b"\0"] {
+            assert refusal(patched(file, 12217, new))
+                == "unsupported: nchans is not a signed little-endian integer of 4 or 8 bytes"
+        }
         assert refusal(patched(file, 1112, b"\x01\0")) == "unsupported: 1 filters, the first with id 1"
         assert refusal(patched(file, 1217, b"\x01")) == "unsupported: layout class 1, not chunked"
         assert refusal(patched(file, 1227, b"\x02")) == "unsupported: chunks of 2 time steps"
+    }
+}
+
+test "an attribute with two values is refused, not read as the first" {
+    provide { std.sys.Host } {
+        // The message of fch1 is at 4608 and has 56 bytes, the last 8 its value. It grows over the message after it, by
+        // the size of a dimension and a second value. h5py reads the result as [8421.38..., 9000].
+        let file = std.sys.Fs.read(PLAIN)?
+        let longer = patched(patched(file, 4602, b"\x78"), 4614, b"\x10")
+        let sized = patched(longer, 4648, b"\x01\x01\0\0\0\0\0\0\x02\0\0\0\0\0\0\0")
+        let two = patched(patched(sized, 4664, file.view_of()[4656..4664]), 4672, b"\0\0\0\0\0\x94\xc1\x40")
+        assert refusal(two) == "unsupported: fch1 does not hold exactly one value"
     }
 }
 
@@ -99,6 +120,11 @@ test "missing, repeated and undecodable chunks are errors, never invented sample
         let twice = patched(file, 79421 + 48 + 40, file.view_of()[79421 + 40..79421 + 48])
         assert refusal(twice).starts_with("header: chunks overlap at byte ")
         let first = std.bytes.load_u32_le(file, 79421 + 40).to_u64()
+        // The second chunk starts at the last byte of the first, and then 1024 channels too early.
+        let last = first + std.bytes.load_u32_le(file, 79421).to_u64() - 1
+        let bytes = [(last & 0xff).to_u8(), (last >> 8 & 0xff).to_u8(), (last >> 16 & 0xff).to_u8()]
+        assert refusal(patched(file, 79421 + 48 + 40, bytes)) == "header: chunks overlap at byte $last"
+        assert refusal(patched(file, 79421 + 48 + 24, b"\0\x04")) == "header: a chunk at time step 0, channel 1024"
         let hurt = patched(file, first + 12, b"\xff\xff")
         let f = Hdf5.open(hurt)?
         assert (try f.read(0, 2048)) is .Err(.Header(_))

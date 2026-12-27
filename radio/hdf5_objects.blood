@@ -73,6 +73,10 @@ priv fn root_group(file: [u8]) -> u64 fails { Bad } {
     }
     if le(top, base, 8)? != 0 { fail Bad.Unsupported("a file inside another file") }
     if le(top, base + 16, 8)? > file.len() { fail Bad.Truncated }
+    // An extension may hold a "metadata cache image" (message 0x18, H5Cimage.c in the HDF5 library; the specification
+    // leaves it out). That replaces older headers and indexes which are still in the file, so reading on could give
+    // samples that were overwritten since.
+    if modern && le(top, 20, 8)? != NOWHERE { fail Bad.Unsupported("a superblock with an extension") }
     le(top, root, 8)?
 }
 
@@ -105,7 +109,10 @@ priv fn messages(file: [u8], at: u64) -> Vec<Message> fails { Bad } {
         while p + head_len <= block.len() && found.len() < count {
             let kind = le(block, p, kind_len)?
             let body = part(block, p + head_len, le(block, p + kind_len, 2)?)?
-            if le(block, p + kind_len + 2, 1)? & 2 != 0 { fail Bad.Unsupported("a shared message of type $kind") }
+            let marks = le(block, p + kind_len + 2, 1)?
+            if marks & 2 != 0 { fail Bad.Unsupported("a shared message of type $kind") }
+            // "Always fail if you do not know this" (section IV.A.1.a). HDF5 sets it on no message that is read here.
+            if marks & 0x80 != 0 { fail Bad.Unsupported("a message of type $kind that must not be ignored") }
             if kind == 0x10 { blocks.push((le(body, 0, 8)?, le(body, 8, 8)?)) }
             found.push(Message { kind, body })
             p += head_len + body.len()

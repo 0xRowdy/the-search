@@ -187,6 +187,7 @@ test "what the newer format allows and nobody uses for filterbanks is refused by
             (V18, "OHDR", 0, 42, b"beta".to_vec(), "header: no /data"),
             (V18, "OHDR", 0, 4, b"\x03".to_vec(), "unsupported: object header version 3"),
             (V18, "OHDR", 1, 27, b"\x02".to_vec(), "unsupported: a shared message of type 1"),
+            (V18, "OHDR", 1, 27, b"\x80".to_vec(), "unsupported: a message of type 1 that must not be ignored"),
             (V18, "OHDR", 1, 28, b"\x03".to_vec(), "unsupported: dataspace version 3"),
             (V18, "OHDR", 1, 114, b"\x03".to_vec(), "unsupported: filter message version 3"),
             (V18, "OHDR", 1, 116, b"\x01\0".to_vec(), "unsupported: 1 filters, the first with id 1"),
@@ -197,9 +198,9 @@ test "what the newer format allows and nobody uses for filterbanks is refused by
             (V18, "FHIB", 0, 5, b"\x01".to_vec(), "header: a heap block at byte 3636 that belongs elsewhere"),
             (V18, "FHDB", 1, 5, b"\x01".to_vec(), "header: a heap block at byte 10597 that belongs elsewhere"),
             (V18, "FHDB", 1, 14, b"\x08".to_vec(), "header: a heap block at byte 10597 that belongs elsewhere"),
-            (V18, "OHDR", 1, 80, integers, "unsupported: samples of class 0, 1 bytes"),
+            (V18, "OHDR", 1, 80, integers, "unsupported: samples that are not little-endian 32-bit floats: integers, 1 bytes each"),
             // Another exponent bias: every sample would be wrong by a power of two.
-            (V18, "OHDR", 1, 100, b"\x7e".to_vec(), "unsupported: samples of class 1, 4 bytes"),
+            (V18, "OHDR", 1, 100, b"\x7e".to_vec(), "unsupported: samples that are not little-endian 32-bit floats: other floats, 4 bytes each"),
             (V18, "OHDR", 1, 205, b"\x04".to_vec(), "unsupported: layout version 4"),
             (ORDER, "OCHK", 0, 37, b"\x01".to_vec(), "unsupported: fch1 has a shared type"),
             // Its attribute fch0, which has two values, takes the name fch1. Then a type of dataspace without a value.
@@ -211,6 +212,16 @@ test "what the newer format allows and nobody uses for filterbanks is refused by
         let file = std.sys.Fs.read(V18)?
         assert refusal(patched(file, 100, b"\x01")) == "header: wrong checksum at byte 48"
         assert refusal(patched(file, 8, b"\x03")) == "unsupported: superblock version 3, of files written with libver=\"latest\""
+    }
+}
+
+// HDF5 can keep the newest headers and indexes in a "metadata cache image", which only the extension of the superblock
+// leads to. The older ones stay where they were, so the file looks whole and gives samples that were overwritten since.
+test "a file whose superblock has an extension is refused, as it may hold old samples" {
+    provide { std.sys.Host } {
+        let hurt = patched(std.sys.Fs.read(V18)?, 20, b"\0\x10\0\0\0\0\0\0")
+        reseal(mut hurt, (0, 48))
+        assert refusal(hurt) == "unsupported: a superblock with an extension"
     }
 }
 
