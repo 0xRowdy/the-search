@@ -1,0 +1,86 @@
+namespace cli
+
+/// python-sgp4 2.27, which carries the test cases of Vallado et al. 2006 and what their own program makes of them.
+const CASES: str = "https://raw.githubusercontent.com/brandon-rhodes/python-sgp4/6e7428df7acc48e8176828289a8c14486a114759/sgp4/"
+
+/// Every published test case of SGP4: near and deep space, resonances, and satellites about to come down. Three element sets
+/// in the file have a wrong checksum on purpose and must be refused.
+priv fn sgp4_cases() -> Known needs { std.sys.Fs, std.sys.Process } fails { archive.Error, std.sys.IoError, satellites.Bad } {
+    let elements = pinned_text("${CASES}SGP4-VER.TLE", "d246d1d9d768ace445a38a965713fa9ba52d80fd8a41a0502ff83d7acffe2881")?
+    let places = pinned_text("${CASES}tcppver.out", "687bf28dbe52df86e8e60ab5cb4a08d1aa3dbcaf4e63b1f7ab95f044fbe3833b")?
+    let c = satellites.compare(elements, places)?
+    // The last digit printed is 1e-8 km. A centimetre is far less than any orbit here is known to.
+    let ok = c.satellites == 30 && c.refused == 3 && c.places == 588 && c.km < 1.0e-5 && c.km_s < 1.0e-8
+    let detail = "\n    ${c.satellites} orbits at ${c.places} times, off by at most ${std.text.fmt_f64_fixed(c.km * 1.0e6, 1)} mm; ${c.refused} damaged element sets refused"
+    Known { name: "the published test cases of SGP4", ok, detail }
+}
+
+priv fn pinned_text(url: str, sha256: str) -> str needs { std.sys.Fs, std.sys.Process } fails { archive.Error, std.sys.IoError } {
+    std.text.from_utf8_lossy(std.sys.Fs.read(archive.fetch_pinned(CACHE, url, sha256, 1_000_000)?.path)?)
+}
+
+/// The second scan of GJ 447, and four pieces of it: spectrum, first byte, length and SHA-256 of the compressed channels
+/// 106,954,752 to 108,003,327, which are 1619.9 to 1623.0 MHz.
+const GJ447_2: str = "https://bldata.berkeley.edu/pipeline/AGBT16A_999_200/holding/spliced_blc0001020304050607_guppi_57532_03953_GJ447_0011.gpuspec.0000.h5"
+const GJ447_2_BYTES: u64 = 15_470_772_201
+const GJ447_2_TAG: str = "\"5ab943db-39a213fe9\""
+const PIECE: u64 = 1_048_576
+const PIECES: [(u64, u64, u64, str); 4] = [
+    (5, 5_161_003_542, 3_245_640, "cd5ca75a07f608c3313b8b6ad8116bc0683a73b14c6b7a7a3a66fbcddccf2be5"),
+    (7, 7_095_251_000, 3_247_854, "fb07002acb4bd2e6ea1c48719442d9fa192b438ccfaa4d0f26dc3e36dfc9e83e"),
+    (9, 9_029_499_992, 3_238_939, "ee204656ce8d6515ed71c4213fdeebe33c3b7c72799547446803b7339efb3fae"),
+    (12, 11_930_678_158, 3_197_633, "12ed364357fab90fdc0dc0523e1835dde1742f4e519c2665f244189ba3959ccd"),
+]
+
+/// The satellite's orbit on 2016 May 6, from CelesTrak's list as the Internet Archive kept it. `kept_lists` has the address
+/// and SHA-256 of the whole; here are the two lines of it that are needed, so that this asks one archive less.
+const IRIDIUM_39: str = "IRIDIUM 39 [+]
+1 25042U 97069D   16127.53106822  .00000309  00000-0  10341-3 0  9992
+2 25042  86.4020 192.2003 0002195 101.0424 259.1019 14.34216801968023
+"
+
+/// A real satellite in public radio data: Iridium 39 over Green Bank on 2016 May 24. Where its orbit puts its channels is
+/// where the bursts are, and at wrong times few are. Bursts of others are in the same band, so not all can fit.
+priv fn iridium_39() -> Known needs { std.sys.Fs, std.sys.Process } fails { archive.Error, std.sys.IoError, satellites.Bad, radio.Bad } {
+    let scan = archive.Remote { url: GJ447_2, size: GJ447_2_BYTES, tag: GJ447_2_TAG }
+    // From the file's header.
+    let h = radio.Header {
+        source_name: "GJ447", ra_deg: 11.795833333333333 * 15.0, dec_deg: 0.7988886111111111, tstart: 57532.045752314814,
+        tsamp: 17.986224128, fch1: 1926.26953125, foff: -2.835503418452676e-6, nchans: 318_230_528, nsamples: 16, data_at: 0, telescope: 6,
+    }
+    let heard: Vec<(f64, Vec<f64>)> = []
+    for (row, at, len, sha256) in PIECES {
+        let got = archive.fetch_part(CACHE, scan, at, len)?
+        if got.source.sha256 != sha256 { fail archive.Error.Digest { url: got.source.url.clone(), want: sha256.clone(), got: got.source.sha256.clone() } }
+        let power: Vec<f32> = Vec.filled(PIECE, 0.0)
+        if radio.unpack(std.sys.Fs.read(got.path)?, PIECE, 0, mut power.items.slice_mut(0, PIECE)) is .None { fail radio.Bad.Truncated }
+        heard.push((h.tstart + h.tsamp * (row.to_f64() + 0.5) / 86400.0, radio.bursts(power, h, 102 * PIECE)))
+    }
+    let orbit = satellites.Orbit.new(satellites.read_list(IRIDIUM_39)?[0])
+    let here = satellites.Telescope.numbered(h.telescope)
+    let all: u64 = 0
+    for x in heard { all += x.1.len() }
+    let fits = on_channel(heard, here, orbit, 0.0)
+    let wrong: u64 = 0
+    let best: u64 = 0
+    let times = radio.wrong_times()
+    for later in times {
+        let n = on_channel(heard, here, orbit, later)
+        wrong += n
+        best = std.num.max(best, n)
+    }
+    let ok = all >= 100 && fits * 10 >= all * 9 && best * 2 <= all && wrong <= all * times.len() / 5
+    let detail = "\n    $fits of $all bursts lie within ${std.text.fmt_f64_fixed(radio.TOLERANCE_HZ, 0)} Hz of its channels, where an orbit 17 days old puts them; at ${times.len()} wrong times ${wrong / times.len()} on average and at most $best"
+    Known { name: "Iridium 39 heard by Green Bank (2016)", ok, detail }
+}
+
+/// How many bursts lie on a channel of the satellite, had it been `later` seconds further along.
+priv fn on_channel(heard: Vec<(f64, Vec<f64>)>, here: Option<satellites.Telescope>, orbit: satellites.Orbit, later: f64) -> u64 {
+    let n: u64 = 0
+    let .Some(place) = here else { return 0 }
+    for (mjd, centres) in heard {
+        let .Ok(v) = try place.sees(orbit, mjd + later / 86400.0) else { continue }
+        for hz in centres { if radio.off_channel(hz / v.factor()).abs() <= radio.TOLERANCE_HZ { n += 1 } }
+    }
+    n
+}

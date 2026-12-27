@@ -1,0 +1,216 @@
+namespace radio
+
+// All scans here are SIMULATED filterbank files: noise, bursts shaped as Iridium's, and narrow lines. The orbits are real
+// where nothing else is said: CelesTrak's lists of 2016 June 8 and May 19 in the Internet Archive.
+
+const IRIDIUM_98: str = "IRIDIUM 98 [S]
+1 27451U 02031B   16159.50385740  .00000008  00000-0 -43087-5 0  9995
+2 27451  86.3970 178.8411 0002264  84.3542  78.4577 14.34218747737606
+"
+/// Made up: Iridium 98 as it would have to be to pass over Green Bank just so 10 minutes later, 10 earlier and 13 later.
+const LOOKALIKES: str = "IRIDIUM MADE UP 1
+1 90001U 02031B   16159.50385740  .00000008  00000-0 -43087-5 0  9996
+2 90001  86.3970 181.3479 0002264  84.3542  42.6022 14.34218747737608
+IRIDIUM MADE UP 2
+1 90002U 02031B   16159.50385740  .00000008  00000-0 -43087-5 0  9997
+2 90002  86.3970 176.3343 0002264  84.3542 114.3132 14.34218747737602
+IRIDIUM MADE UP 3
+1 90003U 02031B   16159.50385740  .00000008  00000-0 -43087-5 0  9998
+2 90003  86.3970 182.1000 0002264  84.3542  31.8456 14.34218747737600
+"
+const GOES_13: str = "GOES 13
+1 29155U 06018A   16139.55107855 -.00000255  00000-0  00000+0 0  9995
+2 29155   0.2538 269.5077 0006142 163.2445 287.3217  1.00279858 36601
+"
+
+const CHANNELS: u64 = 32_768
+const STEP_MHZ: f64 = -2.835503418452676e-6
+/// A moment when Iridium 98 was 30 degrees above Green Bank, and seconds from there to the start of each scan. It sets
+/// after the eighth spectrum of the last.
+const MOMENT: f64 = 57532.0378
+const BEGINS: [f64; 3] = [0.0, 170.0, 340.0]
+/// Where skyfield 1.55 with sgp4 2.27 puts the centre of Iridium's channel 145, sent at 1622.0208 MHz, at Green Bank in
+/// the middle of each spectrum, in Hz from 1622 MHz.
+const CENTRES: [[f64; 16]; 3] = [
+    [19142.2, 17180.2, 15247.4, 13358.1, 11525.4, 9759.8, 8070.3, 6463.0, 4942.4, 3510.5, 2168.0, 913.8, -254.2, -1339.2, -2344.8, -3275.3],
+    [-4928.5, -5660.2, -6334.6, -6956.0, -7528.2, -8055.3, -8540.6, -8987.5, -9399.1, -9778.2, -10127.3, -10448.9, -10745.1, -11018.0, -11269.3, -11500.6],
+    [-11909.5, -12089.7, -12255.3, -12407.2, -12546.6, -12674.2, -12790.8, -12897.3, -12994.1, -13082.1, -13161.6, -13233.3, -13297.6, -13354.9, -13405.7, -13450.3],
+]
+
+/// What to put into three scans.
+priv struct Made {
+    mhz: f64 = 1622.0
+    from: f64 = MOMENT
+    telescope: u32 = 6
+    /// The spectra of each scan that hold a burst, with a narrow line of S/N 10 of the whole scan in each.
+    lit: [Vec<u64>; 3] = [[2, 8, 14], [1, 8, 15], [0, 3, 6]]
+    /// How far the bursts of each scan are from where they belong, Hz.
+    off: [f64; 3] = [0.0, 0.0, 0.0]
+    /// S/N of the same line in all spectra of every scan.
+    steady: f64 = 0.0
+    /// How much more power than the noise a burst has in the seventh spectrum of the first scan, 8 kHz from any channel of the
+    /// satellite and without a line in it.
+    strange: f64 = 0.0
+    /// The channel at which the line starts. It rises by one with each spectrum.
+    chan: u64 = 16_384
+}
+
+priv fn made(m: Made, scan: u64) -> std.bytes.Bytes {
+    let rng = std.rand.seeded(100 + scan)
+    // Power in a channel scatters by 1 / sqrt(time * width).
+    let scatter = 1000.0 / std.f64.sqrt(10.0 * 2.835503418)
+    let v: Vec<f32> = []
+    for row in 0..16 {
+        let lit = m.lit[scan].contains(row)
+        let line = m.chan + row + 17 * scan
+        for c in 0..CHANNELS {
+            let x = 1000.0 + scatter * rng.normal()
+            if lit {
+                // A raised cosine from 7.5 to 17.5 kHz, 40% above the noise in the middle.
+                let away = ((c.to_f64() - 16_384.0) * -2.835503418 - CENTRES[scan][row] - m.off[scan]).abs()
+                if away < 17500.0 { x += 400.0 * (if away < 7500.0 { 1.0 } else { 0.5 + 0.5 * std.f64.cos(std.f64.PI * (away - 7500.0) / 10000.0) }) }
+            }
+            if scan == 0 && row == 6 {
+                let away = ((c.to_f64() - 16_384.0) * -2.835503418 - CENTRES[0][6] + 8000.0).abs()
+                if away < 17500.0 { x += 1000.0 * m.strange * (if away < 7500.0 { 1.0 } else { 0.5 + 0.5 * std.f64.cos(std.f64.PI * (away - 7500.0) / 10000.0) }) }
+            }
+            if c == line { x += (if lit { 40.0 } else { 0.0 } + m.steady / 4.0) * scatter }
+            v.push(x.to_f32())
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    put_str(mut b, "HEADER_START")
+    put_str(mut b, "source_name")
+    put_str(mut b, "SIMULATED")
+    put_int(mut b, "telescope_id", m.telescope)
+    // GJ 447.
+    put_f64(mut b, "src_raj", 114745.0)
+    put_f64(mut b, "src_dej", 4756.0)
+    put_f64(mut b, "tstart", m.from + BEGINS[scan] / 86400.0)
+    put_f64(mut b, "tsamp", 10.0)
+    put_f64(mut b, "fch1", m.mhz - 16_384.0 * STEP_MHZ)
+    put_f64(mut b, "foff", STEP_MHZ)
+    put_int(mut b, "nchans", CHANNELS.to_u32())
+    put_int(mut b, "nbits", 32)
+    put_str(mut b, "HEADER_END")
+    for x in v { b.push_u32_le(x.to_bits()) }
+    b
+}
+
+priv fn list(text: str) -> Orbits {
+    Orbits { what: "a list", text: text.clone(), source: evidence.Source { url: "https://example.org/list", sha256: SHA, bytes: 1 } }
+}
+
+/// The report on three scans of one place, and what it says of who else was sending.
+priv fn told(m: Made, lists: Vec<Orbits>) -> (evidence.Report, evidence.Check) needs { std.tasks.Tasks } fails { Bad } {
+    let files = [made(m, i) for i in 0..3]
+    let r = survey([f.view_of() for f in files], [true, true, true], [source(), source(), source()], .Simulated, EASY, lists)?
+    let said: Vec<evidence.Check> = []
+    for d in r.detections { for c in d.checks { if c.name == "known-transmitters" { said.push(c.clone()) } } }
+    if said.len() != 1 { return (r.clone(), evidence.Check { name: "", outcome: .NotRun("${said.len()} detections"), detail: "" }) }
+    (r, said[0].clone())
+}
+
+/// Why the check did not run, or how it came out.
+priv fn why(m: Made, lists: Vec<Orbits>) -> str needs { std.tasks.Tasks } fails { Bad } {
+    let (_, c) = told(m, lists)?
+    match c.outcome { .NotRun { why } => why.clone(), .Explained => "explained", .Survived => "survived" }
+}
+
+test "a line that is only there in bursts on a satellite's channels is explained by it" {
+    provide { std.tasks.PoolTasks } {
+        let (r, c) = told(Made {}, [list(IRIDIUM_98)])?
+        assert c.outcome == .Explained
+        assert r.status(r.detections[0]) == .Rejected
+        assert c.detail.contains("puts one of its channels: IRIDIUM 98 [S]. Compared with satellites at 40 wrong times, of which 0 do as well.")
+        // skyfield: the list is from 14.47 days later, and in the middle of the first scan the satellite is 26.66 degrees
+        // high and 86.49 from GJ 447.
+        assert c.detail.contains("Orbits from a list, 14 days after the scans. In scan 1 of the target 1 were up, the nearest IRIDIUM 98 [S], 27 degrees high and 86 from where it pointed.")
+        assert r.sources.len() == 4 && r.detections[0].sources.len() == 4 && r.terms.len() == 2
+    }
+}
+
+test "satellites of Iridium are asked about in their band and not below it" {
+    provide { std.tasks.PoolTasks } {
+        // 4 MHz are 96 channels, so the bursts lie on channels here too, but for 90 Hz that the Doppler shift differs by.
+        assert why(Made { mhz: 1618.0 }, [list(IRIDIUM_98)])? == "explained"
+        assert why(Made { mhz: 1626.0 }, [list(IRIDIUM_98)])? == "explained"
+        assert why(Made { mhz: 1617.5 }, [list(IRIDIUM_98)])? == "no list of which of them were overhead at the time"
+    }
+}
+
+test "without a list nothing is said about satellites" {
+    provide { std.tasks.PoolTasks } {
+        let (r, c) = told(Made {}, [])?
+        assert c.outcome == .NotRun("no list of which of them were overhead at the time")
+        assert r.sources.len() == 3 && r.terms.len() == 1
+    }
+}
+
+test "bursts off the satellite's channels, or from below the horizon, explain nothing" {
+    provide { std.tasks.PoolTasks } {
+        assert why(Made { off: [0.0, 700.0, 0.0] }, [list(IRIDIUM_98)])? == "explained"
+        // `CENTRES` moves by 1000 to 1960 Hz from one of these spectra to the next in the first scan, by 230 to 730 in the
+        // second. So 1250 Hz is within 1000 and half of that in the first, and not in the second.
+        assert why(Made { off: [-1250.0, 0.0, 0.0] }, [list(IRIDIUM_98)])? == "explained"
+        assert why(Made { off: [0.0, -1250.0, 0.0] }, [list(IRIDIUM_98)])?.starts_with("in scan 2 of the target it has S/N")
+        assert why(Made { off: [0.0, 0.0, -1500.0] }, [list(IRIDIUM_98)])?.starts_with("in scan 3 of the target it has S/N")
+        // In the first spectrum the channel is 19 kHz from the line, so the line there is beside the burst, not in it.
+        assert why(Made { lit: [[0, 8, 14], [1, 8, 15], [0, 3, 6]] }, [list(IRIDIUM_98)])?.contains("in the 14 of 16 spectra")
+        assert why(Made { lit: [[2, 8, 14], [1, 8, 15], [8, 11, 14]] }, [list(IRIDIUM_98)])?.starts_with("in scan 3 of the target it has S/N")
+    }
+}
+
+test "a steady line under the bursts is not explained by them" {
+    provide { std.tasks.PoolTasks } {
+        let w = why(Made { steady: 20.0 }, [list(IRIDIUM_98)])?
+        assert w.starts_with("in scan 1 of the target it has S/N") && w.contains("in the 13 of 16 spectra")
+        // Too weak for the search to find in what is left, but it is there.
+        let weak = why(Made { steady: 6.0 }, [list(IRIDIUM_98)])?
+        assert weak.starts_with("in scan 1 of the target it has S/N") && weak.contains("in the 13 of 16 spectra")
+        // Nothing is left that could show whether the line is steady.
+        let all = Vec.from_fn(16) { i => i }
+        assert why(Made { lit: [[2, 8, 14], all.clone(), [0, 3, 6]] }, [list(IRIDIUM_98)])?.contains("in the 0 of 16 spectra")
+    }
+}
+
+test "bursts of somebody else are not explained by the satellite" {
+    provide { std.tasks.PoolTasks } {
+        // As much power on the line as the search needs to find something, but none of it in a narrow line.
+        let w = why(Made { strange: 10.0 }, [list(IRIDIUM_98)])?
+        assert w.starts_with("in scan 1 of the target it has S/N") && w.contains("in the 13 of 16 spectra")
+    }
+}
+
+test "a fit that satellites at wrong times reach as well says nothing" {
+    provide { std.tasks.PoolTasks } {
+        let w = why(Made {}, [list("$IRIDIUM_98$LOOKALIKES")])?
+        assert w == "the satellites that were up account for it, but that says little: satellites at 40 wrong times, of which 3 do as well"
+    }
+}
+
+test "without a place, a fresh list or a readable one the check does not run" {
+    provide { std.tasks.PoolTasks } {
+        let lists: Vec<Orbits> = [list(IRIDIUM_98)]
+        assert why(Made { telescope: 0 }, lists)?.starts_with("the file does not say which telescope this is")
+        // 25.5 days after the list, 24.5 before it, and then only the satellite marked as dead.
+        assert why(Made { from: MOMENT + 40.0 }, lists)? == "no list of the Iridium satellites from within 20 days"
+        assert why(Made { from: MOMENT - 10.0 }, lists)? == "no list of the Iridium satellites from within 20 days"
+        assert why(Made {}, [list(IRIDIUM_98.replace("[S]", "[-]"))])? == "no list of the Iridium satellites from within 20 days"
+        assert why(Made {}, [list(IRIDIUM_98.replace("86.3970", "86.3971"))])? == "a list cannot be read: line 3, the checksum is wrong"
+        assert why(Made { chan: 5000 }, lists)?.starts_with("the tone is too near the edge of the band")
+    }
+}
+
+test "satellites whose frequencies we do not know are named, and explain nothing" {
+    provide { std.tasks.PoolTasks } {
+        let (r, c) = told(Made { mhz: 1685.0 }, [list(GOES_13), list(IRIDIUM_98)])?
+        assert c.outcome is .NotRun(_)
+        assert r.status(r.detections[0]) == .Unvetted
+        // skyfield: 44.90 degrees high, 8.51 from GJ 447, and the list is from 5.49 days before.
+        assert c.detail.contains("Orbits from a list, 5 days before the scans. In scan 1 of the target 1 were up, the nearest GOES 13, 45 degrees high and 9 from where it pointed.")
+        // Nobody here is known to send at 1650 MHz.
+        let (_, other) = told(Made { mhz: 1650.0 }, [list(GOES_13), list(IRIDIUM_98)])?
+        assert other.outcome == .NotRun("others may transmit at this frequency, and there is no list of who did")
+    }
+}

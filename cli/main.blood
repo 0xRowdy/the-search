@@ -4,8 +4,8 @@ const USAGE: str = """
     usage: the-search COMMAND
 
       verify [PART]      reproduce every known answer; exit 1 if any differs. PART is one of targets,
-                         radio, air, air-gases, sky, roman, heat, heat-offsets, heat-radio and
-                         heat-galaxy
+                         radio, satellites, air, air-gases, sky, roman, heat, heat-offsets,
+                         heat-radio and heat-galaxy
       targets [NAME]     list the planets and stars to look at first, and why; or explain where one
                          planet is placed
       radio FILE...      search radio scans for narrow drifting tones. With several files, the first
@@ -59,6 +59,7 @@ priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys
         radio.Bad.Truncated => complain("the file ends too early")
         radio.Bad.Header { detail } => complain("not a filterbank file: $detail")
         radio.Bad.Unsupported { detail } => complain("cannot search this file: $detail")
+        satellites.Bad { line, why } => complain("cannot use this list of orbits: line $line, $why")
         sky.Bad { why } => complain("cannot read the light curves: $why")
         std.json.Bad { .. } => complain("the archive sent something other than the table asked for")
         targets.Empty { table } => complain("the archive sent an empty $table table")
@@ -74,7 +75,7 @@ priv fn complain(what: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn run(all: Vec<str>) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
-    fails { archive.Error, std.sys.IoError, heat.Bad, radio.Bad, air.Bad, sky.Bad, std.json.Bad, targets.Empty, roman.Bad, RomanFailure }
+    fails { archive.Error, std.sys.IoError, heat.Bad, radio.Bad, satellites.Bad, air.Bad, sky.Bad, std.json.Bad, targets.Empty, roman.Bad, RomanFailure }
 {
     let json = all.contains("--json")
     let live = all.contains("--live")
@@ -149,7 +150,7 @@ priv fn show_page(paths: Vec<str>) -> u8
 }
 
 priv fn radio_files(paths: Vec<str>, folder: Option<str>, origin: evidence.Origin) -> evidence.Report
-    needs { std.sys.Fs, std.tasks.Tasks }
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { std.sys.IoError, radio.Bad }
 {
     let sources = sources_of(paths, folder)?
@@ -184,10 +185,12 @@ priv fn address(path: str, folder: Option<str>) -> str {
 /// Maps the files into memory one inside the other, so that scans larger than memory can be searched
 /// and each is closed again whatever happens.
 priv fn mapped(paths: Vec<str>, open: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidence.Origin) -> evidence.Report
-    needs { std.sys.Fs, std.tasks.Tasks }
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { std.sys.IoError, radio.Bad }
 {
-    if open.len() == paths.len() { return cadence(open, sources, origin)? }
+    if open.len() == paths.len() {
+        return cadence(open, sources, origin, orbits_near(radio.File.open(open[0])?.header().tstart))?
+    }
     let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(paths[open.len()]))?
     defer { let _ = try std.ReadMap.close(move map) }
     let more = Vec.from_fn(open.len() + 1) { i => if i < open.len() { open[i] } else { map.view_of() } }
@@ -195,10 +198,10 @@ priv fn mapped(paths: Vec<str>, open: Vec<[u8]>, sources: Vec<evidence.Source>, 
 }
 
 /// Searches scans that point at the target and elsewhere in turn, starting with the target.
-priv fn cadence(scans: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidence.Origin) -> evidence.Report
+priv fn cadence(scans: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidence.Origin, orbits: Vec<radio.Orbits> = []) -> evidence.Report
     needs { std.tasks.Tasks }
     fails { radio.Bad }
 {
     let on = [i % 2 == 0 for i in 0..scans.len()]
-    radio.survey(scans, on, sources, origin, SEARCH)?
+    radio.survey(scans, on, sources, origin, SEARCH, orbits)?
 }
