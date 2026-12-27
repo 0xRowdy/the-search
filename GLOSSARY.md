@@ -64,3 +64,9 @@ like.
 transits share their noise. A second transit does not.
 
 **Technosignature**: evidence of technology. **Biosignature**: evidence of biology.
+
+**ln B**: the natural log of a Bayes factor: how many times better one model explains the data than another, averaged
+over everything each allows. If both were equally likely before, the worse one keeps a chance of 1 in 1 + B. It is not a
+chance of life, and it is never turned into sigma.
+
+**Look**: one version of each of a planet's transits, fitted together. Every version of every transit is in some look.
