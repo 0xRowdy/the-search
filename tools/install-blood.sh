@@ -18,7 +18,13 @@ case "$(uname -sm)" in
 esac
 
 dir=${1:-"$HOME/.local/blood-$version"}
-if [ -x "$dir/blood" ]; then echo "$dir"; exit 0; fi
+# The stamp says which archive this directory was unpacked from. Without it, nobody checked.
+stamp="$dir/.archive-sha256"
+if [ -x "$dir/blood" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$want" ]; then echo "$dir"; exit 0; fi
+if [ -e "$dir" ]; then
+  echo "$dir exists but does not hold Blood $version as installed by this script. Remove it or name another directory." >&2
+  exit 1
+fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -35,5 +41,6 @@ fi
 
 mkdir -p "$(dirname "$dir")" "$tmp/x"
 tar -xzf "$archive" -C "$tmp/x"
+echo "$want" > "$tmp/x/.archive-sha256"
 mv "$tmp/x" "$dir"
 echo "$dir"

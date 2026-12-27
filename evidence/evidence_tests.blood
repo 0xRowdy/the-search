@@ -9,7 +9,7 @@ priv fn sample(checks: Vec<Check>, ln_p: f64) -> Detection {
         ln_p_local: ln_p,
         trials: 1.0e6,
         checks: checks.clone(),
-        sources: [],
+        sources: [Source { url: "https://example.org/x", sha256: "00", bytes: 1 }],
     }
 }
 
@@ -29,8 +29,25 @@ test "status: a detection expected by chance is noise" {
     assert sample([check_of(.Survived)], -10.0).status() == .Noise
 }
 
+test "status: the noise line is at a search-wide 1%" {
+    // A million looks at p = e^-18.4 and e^-18.5 give 1.02% and 0.92%.
+    assert sample([check_of(.Survived)], -18.4).status() == .Noise
+    assert sample([check_of(.Survived)], -18.5).status() == .FollowUp
+}
+
 test "status: follow-up needs every check survived" {
     assert sample([check_of(.Survived)], -500.0).status() == .FollowUp
+}
+
+test "status: impossible statistics or missing sources are never follow-up" {
+    let good = sample([check_of(.Survived)], -500.0)
+    for ln_p in [std.f64.NAN, std.f64.NEG_INFINITY, 1.0] {
+        assert Detection { ln_p_local: ln_p, ..good.clone() }.status() == .Unvetted
+    }
+    for trials in [0.0f64, -5.0, std.f64.NAN, std.f64.INFINITY] {
+        assert Detection { trials, ..good.clone() }.status() == .Unvetted
+    }
+    assert Detection { sources: [], ..good.clone() }.status() == .Unvetted
 }
 
 test "ln_normal_sf matches published normal tail values" {
@@ -40,23 +57,36 @@ test "ln_normal_sf matches published normal tail values" {
     assert_close(std.f64.exp(ln_normal_sf(5.0)), 2.866515718791939e-7, 1.0e-9)
 }
 
-test "ln_normal_sf joins its two branches and keeps falling where p underflows" {
-    assert_close(ln_normal_sf(24.999999), ln_normal_sf(25.000001), 1.0e-6)
-    assert ln_normal_sf(300.0) < ln_normal_sf(299.0)
-    assert ln_normal_sf(300.0).is_finite()
+test "ln_normal_sf keeps falling where p underflows" {
+    // mpmath 1.3 at 30 digits: log(erfc(z / sqrt(2)) / 2).
+    assert_close(ln_normal_sf(24.5), -304.24427074096371, 1.0e-10)
+    assert_close(ln_normal_sf(30.0), -454.3212439563432, 1.0e-10)
+    assert_close(ln_normal_sf(300.0), -45006.622732118663, 1.0e-12)
+    // The series and the direct formula meet at 25.
+    assert_close(ln_normal_sf(25.0 - 1.0e-9), ln_normal_sf(25.0), 1.0e-9)
 }
 
 test "ln_p_global: many looks make a rare thing likely" {
-    assert_close(std.f64.exp(ln_p_global(std.f64.ln(0.01), 1.0)), 0.01, 1.0e-12)
-    assert_close(std.f64.exp(ln_p_global(std.f64.ln(0.01), 100.0)), 0.6339676587267709, 1.0e-12)
+    // mpmath 1.3 at 30 digits: log(1 - (1 - p)^n).
+    assert_close(ln_p_global(std.f64.ln(0.01), 1.0), std.f64.ln(0.01), 1.0e-12)
+    assert_close(ln_p_global(std.f64.ln(0.01), 100.0), -0.45575733731801134, 1.0e-12)
+    assert_close(ln_p_global(-20.0, 1.0e6), -6.1855198408026757, 1.0e-12)
+    assert_close(ln_p_global(-49.8, 1.0e6), -35.984489442035723, 1.0e-12)
     assert_close(ln_p_global(-1000.0, 1.0e6), -1000.0 + std.f64.ln(1.0e6), 1.0e-12)
 }
 
-test "Rate.of matches the published Wilson interval and stays inside [0, 1]" {
-    // 8 of 10: Wilson 95% interval 0.4902 to 0.9433.
-    let r = Rate.of(8, 10)
-    assert_close(r.lo, 0.49016, 1.0e-4)
-    assert_close(r.hi, 0.94331, 1.0e-4)
+test "Rate.of is the Wilson interval and stays inside [0, 1]" {
+    // scipy 1.x: binomtest(k, n).proportion_ci(method="wilson").
+    let published: Vec<(u64, u64, f64, f64)> = [
+        (8, 10, 0.4901624715366418, 0.9433178485456248),
+        (81, 263, 0.2552885198782742, 0.36620957698280004),
+        (1, 29, 0.006113214292762667, 0.17175521879320282),
+    ]
+    for (k, n, lo, hi) in published {
+        let r = Rate.of(k, n)
+        assert_close(r.lo, lo, 1.0e-9)
+        assert_close(r.hi, hi, 1.0e-9)
+    }
     assert Rate.of(0, 10).lo == 0.0 && Rate.of(10, 10).hi == 1.0
     assert Rate.of(0, 0).lo == 0.0 && Rate.of(0, 0).hi == 1.0
 }
