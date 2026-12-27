@@ -2,7 +2,7 @@
 
 The Search looks for signs of life in public telescope data. It is written in Blood 0.0.24, which
 is newer than your training data: read `blood guide language` and `blood guide std` before writing
-any, and trust the compiler over your memory.
+any, and trust the compiler over your memory. `docs/blood-notes.md` lists what tripped us up.
 
 ## Set up and check your work
 

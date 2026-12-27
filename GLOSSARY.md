@@ -9,11 +9,23 @@ _Avoid_: signal, discovery.
 **Check**: a named attempt to explain a detection by something other than life. Its outcome is
 `Survived`, `Explained` or `NotRun`.
 
+**Refute**: the observation that would show a detection has an ordinary cause. Every detection names
+one.
+
+**Report**: what one channel did with one dataset: its detections, its controls, its completeness and
+its sources.
+
 **Status**: what the evidence supports, computed from the checks: `Rejected`, `Noise`, `Unvetted` or
 `FollowUp`. `FollowUp` is the top of the ladder. _Avoid_: confirmed, candidate for life.
 
-**Trials**: how many independent places a search looked. It turns a local false-alarm probability
-into a search-wide one.
+**Target**: one thing in the sky that was looked at, such as a star. Six scans of one star are one
+target.
+
+**Trials**: how many independent places a search looked, over all its targets. It turns a local
+false-alarm probability into a search-wide one, so it is never smaller than the number of targets.
+
+**Control**: the same search done where nothing real can be found, such as looking for what appears only
+when the telescope points *away* from the star. Whatever passes is a false alarm.
 
 **Known answer**: a published result from real data that a channel must reproduce.
 _Avoid_: smoke test, demo.

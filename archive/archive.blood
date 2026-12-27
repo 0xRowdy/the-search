@@ -40,14 +40,6 @@ priv fn hex(d: [u8; 32]) -> str {
     s
 }
 
-/// Whether `s` is written the way `digest_file` writes one, so it is safe as a file name.
-priv fn is_digest(s: str) -> bool {
-    for c in s.chars() {
-        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
-    }
-    s.len() == 64
-}
-
 /// Gets a file whose exact contents are known. A good copy in `cache` is used without the
 /// network; a damaged one is fetched again.
 pub fn fetch_pinned(cache: str, url: str, sha256: str, max_bytes: u64) -> Fetched
@@ -73,10 +65,11 @@ pub fn fetch_live(cache: str, url: str, max_bytes: u64, reuse: bool) -> Fetched
         // "digest url", so an index file under the wrong name is not believed.
         let line = std.sys.Fs.read_text(index) ?? ""
         let sha = line.strip_suffix(" $url") ?? ""
-        if is_digest(sha) {
-            if cached(cache, url, sha)? is .Some(got) { return got }
-            want = .Some(sha.clone())
+        if !evidence.is_digest(sha) {
+            fail Error.Transfer { url: url.clone(), detail: "the record of its last answer is damaged; delete $index to ask again" }
         }
+        if cached(cache, url, sha)? is .Some(got) { return got }
+        want = .Some(sha.clone())
     }
     let got = download(cache, url, max_bytes, want)?
     std.sys.Fs.write_atomic(index, "${got.source.sha256} $url")?
@@ -87,7 +80,8 @@ pub fn fetch_live(cache: str, url: str, max_bytes: u64, reuse: bool) -> Fetched
 priv fn cached(cache: str, url: str, sha256: str) -> Option<Fetched> needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = std.path.join(cache, sha256)
     if !std.sys.Fs.exists(path)? { return .None }
-    let (got, bytes) = digest_file(path)?
+    // A broken link or an unreadable file is as good as a damaged one.
+    let (got, bytes) = digest_file(path) ?? ("", 0)
     if got != sha256 { return .None }
     .Some(Fetched { path, source: evidence.Source { url: url.clone(), sha256: got, bytes } })
 }
@@ -104,7 +98,10 @@ priv fn download(cache: str, url: str, max_bytes: u64, want: Option<str>) -> Fet
     let cmd = std.sys.command("curl")
     cmd.args = curl_args(url, part, max_bytes)
     let out = std.sys.Process.run_status(cmd)?
-    if !(out.status is .Code(0)) { fail Error.Transfer { url: url.clone(), detail: out.stderr.trim() } }
+    if !(out.status is .Code(0)) {
+        let said = out.stderr.trim()
+        fail Error.Transfer { url: url.clone(), detail: if said.is_empty() { "curl ended with ${out.status}" } else { said } }
+    }
     // `--fail` lets odd answers such as "300 Multiple Choices" through.
     if out.stdout.trim() != "200" {
         fail Error.Transfer { url: url.clone(), detail: "unexpected HTTP status ${out.stdout.trim()}" }

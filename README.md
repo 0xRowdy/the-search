@@ -7,6 +7,13 @@ wrong. Written in [Blood](https://blood-lang.org).
 
 > Early development. Nothing here is a claim that life has been found.
 
+| Channel | Looks for | Known answer | State |
+|---|---|---|---|
+| Radio | narrow, drifting radio tones | Voyager 1 | being built |
+| Heat | stars with too much infrared light | Project Hephaistos | planned |
+| Sky | stars that dim or vanish in odd ways | ZTF dippers | planned |
+| Air | gases in the air of other planets | CO2 on WASP-39 b | planned |
+
 See [AGENTS.md](AGENTS.md) to work on it and [docs/research](docs/research) for what exists already.
 
 ## License

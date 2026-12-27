@@ -127,16 +127,32 @@ test "replay never changes the data quietly" {
     }
 }
 
-test "an index file under another URL's name is not believed" {
-    let other = "https://example.org/y"
+test "a damaged record of the last answer stops a replay" {
+    let index = "c/url-${hex(std.crypto.sha256(URL))}"
     provide { std.sys.MemFs, FakeCurl("abc", "200") } {
         let _ = fetch_live("c", URL, 100, false)?
-        std.sys.Fs.rename(
-            "c/url-${hex(std.crypto.sha256(URL))}", "c/url-${hex(std.crypto.sha256(other))}",
-        )?
-        provide { FakeCurl("xyz", "200") } {
-            assert fetch_live("c", other, 100, true)?.source.sha256 == XYZ
+        // Empty, and a record that belongs to another URL.
+        for text in ["", "$ABC https://example.org/y"] {
+            std.sys.write_text(index, text)?
+            let msg = try { let _ = fetch_live("c", URL, 100, true)?; "" } catch {
+                Error.Transfer { detail, .. } => detail.clone()
+                _ => ?
+            }
+            assert msg == "the record of its last answer is damaged; delete $index to ask again"
         }
+    }
+}
+
+test "a broken link in the cache is replaced" {
+    provide { std.sys.Host } {
+        let text = std.test.with_temp_dir("the-search") { dir =>
+            std.sys.Fs.symlink("nowhere", "$dir/$ABC")?
+            provide { FakeCurl("abc", "200") } {
+                assert trouble(dir, URL, ABC)? == ""
+                std.sys.Fs.read_text("$dir/$ABC") ?? ""
+            }
+        }?
+        assert text == "abc"
     }
 }
 

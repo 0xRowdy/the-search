@@ -10,6 +10,9 @@ step() { printf '\n== %s\n' "$*"; }
 command -v blood >/dev/null 2>&1 || {
   echo "blood is not on PATH. Run: export PATH=\"\$(tools/install-blood.sh):\$PATH\"" >&2; exit 1; }
 
+# Dependencies are pinned by hash in package.lock.
+if [ -f package.lock ]; then step fetch; blood pkg fetch; fi
+
 # `blood test` passes even when a definition no test reaches is refused, so check comes first.
 step check; blood check
 step lint; blood lint

@@ -26,10 +26,12 @@ if [ -e "$dir" ]; then
   exit 1
 fi
 
-tmp=$(mktemp -d)
+# Beside the destination, so that the last step is a single rename.
+mkdir -p "$(dirname "$dir")"
+tmp=$(mktemp -d "$(dirname "$dir")/.blood-XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 archive="$tmp/blood.tar.gz"
-curl -fsSL --proto '=https' --retry 5 --retry-all-errors -o "$archive" \
+curl -q -fsSL --proto '=https' --retry 5 --retry-all-errors -o "$archive" \
   "https://github.com/anomalyco/blood/releases/download/v$version/blood-$version-$host.tar.gz"
 
 if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$archive")
@@ -39,8 +41,12 @@ if [ "${got%% *}" != "$want" ]; then
   exit 1
 fi
 
-mkdir -p "$(dirname "$dir")" "$tmp/x"
+mkdir "$tmp/x"
 tar -xzf "$archive" -C "$tmp/x"
 echo "$want" > "$tmp/x/.archive-sha256"
-mv "$tmp/x" "$dir"
+# Unlike mv, rename never moves into a directory that another install has just put there.
+if ! perl -e 'exit !rename(shift, shift)' "$tmp/x" "$dir" && [ "$(cat "$stamp" 2>/dev/null)" != "$want" ]; then
+  echo "cannot create $dir" >&2
+  exit 1
+fi
 echo "$dir"

@@ -18,6 +18,21 @@ pub struct Source {
     pub bytes: u64
 }
 
+/// Whether `s` is a lowercase hex SHA-256.
+pub fn is_digest(s: str) -> bool {
+    for c in s.chars() {
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    s.len() == 64
+}
+
+/// Whether the data came from the sky.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Origin {
+    Real
+    Simulated
+}
+
 /// The result of one attempt to explain a detection away.
 @derive(Eq, Show, std.Json)
 pub enum Outcome {
@@ -37,19 +52,32 @@ pub struct Check {
     pub detail: str
 }
 
+/// A place on the sky, J2000 degrees.
+@derive(Eq, Show, std.Json)
+pub struct Target {
+    pub name: str
+    pub ra: f64
+    pub dec: f64
+}
+
 /// Something above a channel's threshold, with everything needed to argue about it.
 @derive(Eq, Show, std.Json)
 pub struct Detection {
     pub id: str
     pub channel: Channel
-    pub target: str
+    pub origin: Origin
+    pub target: Target
     pub summary: str
-    /// Natural log of the single-trial false-alarm probability. A log, because a strong radio
-    /// hit is far below the smallest `f64`. Must be finite and at most 0.
-    pub ln_p_local: f64
-    /// How many independent places the search looked. Must be finite and at least 1.
+    /// Natural log of the chance that noise alone does this well at one place, at most 0. A log,
+    /// because a strong radio hit is far below the smallest `f64`. `None` if the channel cannot
+    /// compute one: never put a score or a Bayes factor here.
+    pub ln_p_local: Option<f64>
+    /// How many places noise had to do this well, over the whole search and not only this target.
     pub trials: f64
     pub checks: Vec<Check>
+    /// The observation that would show this has an ordinary cause. If nobody can name one, it cannot
+    /// be tested and is not evidence.
+    pub refute: str
     pub sources: Vec<Source>
 }
 
@@ -71,17 +99,67 @@ pub enum Status {
 pub const NOISE_P: f64 = 0.01
 
 /// Status is computed from the checks each time and never stored, so it cannot disagree with them.
-/// Nothing can be concluded from a detection with no checks, no sources or impossible statistics,
-/// so those are `Unvetted`: absence of scrutiny is not survival.
+///
+/// Nothing can be concluded about simulated data, or from a detection with no checks, no sources, no
+/// way to refute it, or no usable false-alarm probability. Those are at best `Unvetted`: absence of
+/// scrutiny is not survival.
 pub fn Detection.status(d: Detection) -> Status {
     for c in d.checks {
         if c.outcome is .Explained { return .Rejected }
     }
-    let sound = d.ln_p_local.is_finite() && d.ln_p_local <= 0.0 && d.trials >= 1.0 && d.trials < 1.0e300
-    if !sound || d.checks.is_empty() || d.sources.is_empty() { return .Unvetted }
-    if ln_p_global(d.ln_p_local, d.trials) > std.f64.ln(NOISE_P) { return .Noise }
+    let trials_ok = d.trials >= 1.0 && d.trials < 1.0e300
+    let ln_p = d.ln_p_local ?? 1.0
+    let chance_known = trials_ok && ln_p.is_finite() && ln_p <= 0.0
+    if chance_known && ln_p_global(ln_p, d.trials) > std.f64.ln(NOISE_P) { return .Noise }
+    if !chance_known || d.origin is .Simulated { return .Unvetted }
+    if d.refute.trim().is_empty() || d.checks.is_empty() || d.sources.is_empty() { return .Unvetted }
+    for s in d.sources {
+        if s.url.trim().is_empty() || !is_digest(s.sha256) { return .Unvetted }
+    }
     for c in d.checks {
         if c.outcome is .NotRun(_) { return .Unvetted }
     }
     .FollowUp
+}
+
+/// How many injected signals of one kind and strength came back.
+@derive(Eq, Show, std.Json)
+pub struct Recovery {
+    /// What was injected, such as "steady tone, S/N 20, drifting 1 Hz/s".
+    pub signal: str
+    pub rate: Rate
+}
+
+/// The same search done where nothing real can be found, such as stars that are too faint in infrared
+/// instead of too bright. Whatever passes is a false alarm, so this measures how many to expect.
+@derive(Eq, Show, std.Json)
+pub struct Control {
+    pub what: str
+    pub passed: u64
+}
+
+/// What one channel did with one dataset: what it found, and what it could have found.
+@derive(Eq, Show, std.Json)
+pub struct Report {
+    pub channel: Channel
+    pub origin: Origin
+    /// What was searched and how, in a sentence or two a newcomer can follow.
+    pub searched: str
+    /// Distinct targets looked at, such as stars. Six scans of one star are one target.
+    pub targets: u64
+    pub detections: Vec<Detection>
+    pub controls: Vec<Control>
+    /// Completeness. Empty means it was not measured, and then finding nothing means nothing.
+    pub recovered: Vec<Recovery>
+    /// Conditions on reusing the results, such as "Gaia data: non-commercial use only".
+    pub terms: Vec<str>
+    pub sources: Vec<Source>
+}
+
+/// The status of one of the report's detections. A search of many targets had at least that many
+/// chances to be fooled, so a detection that counts fewer trials is `Unvetted`.
+pub fn Report.status(r: Report, d: Detection) -> Status {
+    let s = d.status()
+    if s is .FollowUp && (d.trials < r.targets.to_f64() || r.origin != d.origin) { return .Unvetted }
+    s
 }
