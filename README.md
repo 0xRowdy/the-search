@@ -22,6 +22,9 @@ Save a report with `--json`, then turn one or more of them into a web page:
     the-search radio on1.h5 off1.h5 on2.h5 off2.h5 on3.h5 off3.h5 --json > radio.json
     the-search page radio.json > page.html
 
+`the-search roman 1018` joins the first public catalogues of the Roman Space Telescope into light curves of
+about 100,000 stars.
+
 See [AGENTS.md](AGENTS.md) to work on it and [docs/research](docs/research) for what exists already.
 
 ## License

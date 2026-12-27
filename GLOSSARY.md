@@ -49,6 +49,9 @@ _Avoid_: smoke test, demo.
 
 **Limit**: what a null result rules out, such as the weakest transmitter that would have been seen.
 
+**Light curve**: the brightness of one star or other point of light over time, one point for each exposure
+that saw it.
+
 **Habitable zone**: the range of starlight in which a rocky planet with the right air could have liquid water
 on its surface. The _narrow_ limits come from climate models, the _wide_ ones from what Venus and Mars were once
 like.
