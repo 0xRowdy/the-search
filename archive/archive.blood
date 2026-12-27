@@ -7,6 +7,8 @@ pub enum Error {
     Transfer { url: str, detail: str }
     /// The bytes are not the ones expected: the archive changed or the copy is damaged.
     Digest { url: str, want: str, got: str }
+    /// The file on the server is no longer the one that was being read in parts.
+    Changed { url: str, want: str, got: str }
 }
 
 /// A file on disk whose bytes hash to `source.sha256`.
@@ -14,6 +16,17 @@ pub enum Error {
 pub struct Fetched {
     pub path: str
     pub source: evidence.Source
+}
+
+/// A file on a server that is read in parts, and how the server identified it. Parts belong together
+/// only if the size and the tag stay the same. A server that sends no tag leaves only the size, and
+/// then a change that keeps the size goes unnoticed.
+@derive(Eq, Show)
+pub struct Remote {
+    pub url: str
+    pub size: u64
+    /// The ETag, exactly as sent.
+    pub tag: str
 }
 
 const CHUNK: u64 = 1_048_576
@@ -49,7 +62,7 @@ pub fn fetch_pinned(cache: str, url: str, sha256: str, max_bytes: u64) -> Fetche
     requires sha256.len() == 64 && max_bytes > 0
 {
     if cached(cache, url, sha256)? is .Some(got) { return got }
-    download(cache, url, max_bytes, .Some(sha256.clone()), "=https,http")?
+    download(cache, url, max_bytes, .Some(sha256.clone()), "=https,http", "")?.file
 }
 
 /// Asks a live service, whose answer may differ each time. With `reuse`, the answer already in
@@ -63,18 +76,87 @@ pub fn fetch_live(cache: str, url: str, max_bytes: u64, reuse: bool) -> Fetched
     let index = std.path.join(cache, "url-${hex(std.crypto.sha256(url))}")
     let want: Option<str> = .None
     if reuse && std.sys.Fs.exists(index)? {
-        // "digest url", so an index file under the wrong name is not believed.
-        let line = std.sys.Fs.read_text(index) ?? ""
-        let sha = line.strip_suffix(" $url") ?? ""
-        if !evidence.is_digest(sha) {
-            fail Error.Transfer { url: url.clone(), detail: "the record of its last answer is damaged; delete $index to ask again" }
-        }
+        let sha = recall(index, url, url)?[0].clone()
         if cached(cache, url, sha)? is .Some(got) { return got }
         want = .Some(sha.clone())
     }
-    let got = download(cache, url, max_bytes, want, "=https")?
+    let got = download(cache, url, max_bytes, want, "=https", "")?.file
     std.sys.Fs.write_atomic(index, "${got.source.sha256} $url")?
     got
+}
+
+/// Asks for the last `len` bytes of a file, or all of it if it is shorter, and so learns which file
+/// this is. `reuse` works as in `fetch_live`.
+pub fn fetch_end(cache: str, url: str, len: u64, reuse: bool) -> (Remote, Fetched)
+    needs { std.sys.Fs, std.sys.Process }
+    fails { Error, std.sys.IoError }
+    requires len > 0
+{
+    let index = std.path.join(cache, "end-${hex(std.crypto.sha256("$len $url"))}")
+    let want: Option<str> = .None
+    if reuse && std.sys.Fs.exists(index)? {
+        let was = recall(index, url, "$len $url")?
+        let size = if was.len() == 3 { std.num.parse_u64(was[1]) ?? 0 } else { 0 }
+        if size == 0 { fail damaged(index, url) }
+        let of = Remote { url: url.clone(), size, tag: was[2].clone() }
+        let at = of.size - std.num.min(len, of.size)
+        if cached(cache, part_url(url, at, of.size - at), was[0])? is .Some(got) { return (of, got) }
+        want = .Some(was[0].clone())
+    }
+    let got = download(cache, url, len, want, "=https", "-$len")?
+    let of = Remote { url: url.clone(), size: got.size, tag: got.tag.clone() }
+    let at = of.size - std.num.min(len, of.size)
+    let file = check_part(got, of, at, of.size - at)?
+    std.sys.Fs.write_atomic(index, "${file.source.sha256} ${of.size} ${of.tag} $len $url")?
+    (of, file)
+}
+
+/// Gets `len` bytes from byte `at` of a file that `fetch_end` has identified. Parts in `cache` are
+/// used without the network. Fails with `Changed` if the server now has another file there.
+pub fn fetch_part(cache: str, of: Remote, at: u64, len: u64) -> Fetched
+    needs { std.sys.Fs, std.sys.Process }
+    fails { Error, std.sys.IoError }
+    requires len > 0 && at < of.size && len <= of.size - at
+{
+    let url = part_url(of.url, at, len)
+    let key = "${of.size} ${of.tag} $url"
+    let index = std.path.join(cache, "part-${hex(std.crypto.sha256(key))}")
+    let want: Option<str> = .None
+    if std.sys.Fs.exists(index)? {
+        let sha = recall(index, of.url, key)?[0].clone()
+        if cached(cache, url, sha)? is .Some(got) { return got }
+        want = .Some(sha.clone())
+    }
+    let file = check_part(download(cache, of.url, len, want, "=https", "$at-${at + len - 1}")?, of, at, len)?
+    std.sys.Fs.write_atomic(index, "${file.source.sha256} $key")?
+    file
+}
+
+/// Names a part in a `Source`. What follows `#` is never sent to a server, so the URL still works.
+priv fn part_url(url: str, at: u64, len: u64) -> str { "$url#bytes=$at-${at + len - 1}" }
+
+/// Checks that the server sent the part that was asked for, from the file it was asked of.
+priv fn check_part(got: Answer, of: Remote, at: u64, len: u64) -> Fetched fails { Error } {
+    if got.size != of.size || got.tag != of.tag {
+        fail Error.Changed { url: of.url.clone(), want: "${of.size} bytes, tag ${of.tag}", got: "${got.size} bytes, tag ${got.tag}" }
+    }
+    if got.at != at || got.file.source.bytes != len {
+        fail Error.Transfer { url: of.url.clone(), detail: "sent ${got.file.source.bytes} bytes from ${got.at}, not $len from $at" }
+    }
+    let source = evidence.Source { url: part_url(of.url, at, len), ..got.file.source.clone() }
+    Fetched { path: got.file.path.clone(), source }
+}
+
+/// The words of an index file: a digest, then whatever else was noted. The file must end with `key`,
+/// so one under the wrong name is not believed.
+priv fn recall(index: str, url: str, key: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let words = ((std.sys.Fs.read_text(index) ?? "").strip_suffix(" $key") ?? "").split(" ")
+    if words.is_empty() || !evidence.is_digest(words[0]) { fail damaged(index, url) }
+    words
+}
+
+priv fn damaged(index: str, url: str) -> Error {
+    Error.Transfer { url: url.clone(), detail: "the record of its last answer is damaged; delete $index to ask again" }
 }
 
 /// The copy named `sha256`, if it is there and undamaged.
@@ -87,8 +169,14 @@ priv fn cached(cache: str, url: str, sha256: str) -> Option<Fetched> needs { std
     .Some(Fetched { path, source: evidence.Source { url: url.clone(), sha256: got, bytes } })
 }
 
+/// A download, and for a part, where it lies in which file.
+priv struct Answer { file: Fetched, at: u64, size: u64, tag: str }
+
 /// Downloads to a temporary name, checks the bytes, then moves the file to the name of its digest.
-priv fn download(cache: str, url: str, max_bytes: u64, want: Option<str>, protocols: str) -> Fetched
+/// `range` is empty for a whole file, or written as in HTTP: `0-99`, or `-100` for the last 100 bytes.
+priv fn download(
+    cache: str, url: str, max_bytes: u64, want: Option<str>, protocols: str, range: str,
+) -> Answer
     needs { std.sys.Fs, std.sys.Process }
     fails { Error, std.sys.IoError }
 {
@@ -97,15 +185,22 @@ priv fn download(cache: str, url: str, max_bytes: u64, want: Option<str>, protoc
     // shortcut: a killed run leaves its part file behind; delete `part/` when nothing is running.
     defer { if !kept { let _ = try std.sys.Fs.remove(part) } }
     let cmd = std.sys.command("curl")
-    cmd.args = curl_args(url, part, max_bytes, protocols)
+    cmd.args = curl_args(url, part, max_bytes, protocols, range)
     let out = std.sys.Process.run_status(cmd)?
     if !(out.status is .Code(0)) {
         let said = out.stderr.trim()
         fail Error.Transfer { url: url.clone(), detail: if said.is_empty() { "curl ended with ${out.status}" } else { said } }
     }
-    // `--fail` lets odd answers such as "300 Multiple Choices" through.
-    if out.stdout.trim() != "200" {
-        fail Error.Transfer { url: url.clone(), detail: "unexpected HTTP status ${out.stdout.trim()}" }
+    // The status, Content-Range and ETag, a line each.
+    let said = out.stdout.split("\n")
+    // `--fail` lets odd answers such as "300 Multiple Choices" through, and a server that cannot send
+    // parts answers 200 with the whole file.
+    if said[0] != (if range.is_empty() { "200" } else { "206" }) {
+        fail Error.Transfer { url: url.clone(), detail: "unexpected HTTP status ${said[0]}" }
+    }
+    let (at, size): (u64, u64) = if range.is_empty() { (0, 0) } else {
+        content_range(if said.len() < 3 { "" } else { said[1] })
+            ?? fail Error.Transfer { url: url.clone(), detail: "a part without its place" }
     }
     let (sha, bytes) = digest_file(part)?
     // Some curl versions stop late when the server gives no length.
@@ -114,7 +209,17 @@ priv fn download(cache: str, url: str, max_bytes: u64, want: Option<str>, protoc
     let path = std.path.join(cache, sha)
     std.sys.Fs.rename(part, path)?
     kept = true
-    Fetched { path, source: evidence.Source { url: url.clone(), sha256: sha, bytes } }
+    let file = Fetched { path, source: evidence.Source { url: url.clone(), sha256: sha, bytes } }
+    Answer { file, at, size, tag: if said.len() < 3 { "" } else { said[2].clone() } }
+}
+
+/// The first byte and the size of the whole file, from `bytes 0-99/1234` (RFC 9110, section 14.4).
+priv fn content_range(s: str) -> Option<(u64, u64)> {
+    let place = (s.strip_prefix("bytes ") ?? "").split("/")
+    if place.len() != 2 { return .None }
+    let at = std.num.parse_u64(place[0].split("-")[0]) ?? return .None
+    let size = std.num.parse_u64(place[1]) ?? return .None
+    if at < size { .Some((at, size)) } else { .None }
 }
 
 /// Creates an empty file no other download is using, in this process or any other.
@@ -134,8 +239,8 @@ priv fn new_part(cache: str, url: str) -> str needs { std.sys.Fs } fails { std.s
 }
 
 /// Only the named protocols, including after redirects, and nothing from the user's own curl settings.
-priv fn curl_args(url: str, to: str, max_bytes: u64, protocols: str) -> Vec<str> {
-    [
+priv fn curl_args(url: str, to: str, max_bytes: u64, protocols: str, range: str) -> Vec<str> {
+    let args: Vec<str> = [
         // Must come first: a user's .curlrc can turn off certificate checks.
         "--disable",
         "--fail", "--silent", "--show-error", "--location",
@@ -144,9 +249,11 @@ priv fn curl_args(url: str, to: str, max_bytes: u64, protocols: str) -> Vec<str>
         // Without the second limit a server can ask for an hour's wait before each retry.
         "--retry", "4", "--retry-connrefused", "--retry-max-time", "600",
         "--max-filesize", "$max_bytes",
-        "--write-out", "%{http_code}",
+        "--write-out", "%{http_code}\\n%header{content-range}\\n%header{etag}",
         "--output", to.clone(),
-        // Keep brackets literal, and keep a URL from being read as an option.
-        "--globoff", "--", url.clone(),
     ]
+    if !range.is_empty() { args.push("--range"); args.push(range.clone()) }
+    // Keep brackets literal, and keep a URL from being read as an option.
+    for a in ["--globoff", "--", url.clone()] { args.push(a.clone()) }
+    args
 }

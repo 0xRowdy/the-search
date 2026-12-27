@@ -35,6 +35,7 @@ priv fn trouble(cache: str, url: str, sha: str) -> str needs { std.sys.Fs, std.s
     try { let _ = fetch_pinned(cache, url, sha, 100)?; "" } catch {
         Error.Digest { want, got, .. } => "want $want got $got"
         Error.Transfer { detail, .. } => detail.clone()
+        Error.Changed { want, got, .. } => "want $want got $got"
         _ => ?
     }
 }
@@ -181,7 +182,7 @@ test "plain HTTP is for pinned files only" {
 }
 
 test "curl is told to keep to the protocol, the size limit, and our settings only" {
-    let args = curl_args(URL, "out", 100, "=https")
+    let args = curl_args(URL, "out", 100, "=https", "")
     assert args[0] == "--disable"
     let line = std.text.join(args, " ")
     for part in [
@@ -191,4 +192,116 @@ test "curl is told to keep to the protocol, the size limit, and our settings onl
         assert line.contains(part)
     }
     assert line.ends_with("--output out --globoff -- $URL")
+}
+
+/// Stands in for curl and a server that can send parts of `body`, which it tags `tag`.
+layer FakeServer(move body: str, move tag: str): std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let to = ""
+        let range = ""
+        for i in 0..cmd.args.len() {
+            if cmd.args[i] == "--output" { to = cmd.args[i + 1].clone() }
+            if cmd.args[i] == "--range" { range = cmd.args[i + 1].clone() }
+        }
+        let ends = range.split("-")
+        let last = std.num.parse_u64(ends[1]) ?? 0
+        let from = std.num.parse_u64(ends[0]) ?? (body.len() - std.num.min(last, body.len()))
+        let past = if ends[0].is_empty() { body.len() } else { std.num.min(last + 1, body.len()) }
+        std.sys.write_text(to, body[from..past])?
+        std.sys.Output { status: .Code(0), stdout: "206\nbytes $from-${past - 1}/${body.len()}\n$tag", stderr: "" }
+    }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+/// What went wrong with fetching bytes 0 to 2, or "" if nothing did.
+priv fn part_trouble(of: Remote) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    try { let _ = fetch_part("c", of, 0, 3)?; "" } catch {
+        Error.Digest { want, got, .. } => "want $want got $got"
+        Error.Transfer { detail, .. } => detail.clone()
+        Error.Changed { want, got, .. } => "want $want got $got"
+        _ => ?
+    }
+}
+
+test "a file is read in parts that remember where they came from" {
+    provide { std.sys.MemFs, FakeServer("abcdefxyz", "\"v1\"") } {
+        let (of, end) = fetch_end("c", URL, 3, false)?
+        assert of == Remote { url: URL, size: 9, tag: "\"v1\"" }
+        assert end.source == evidence.Source { url: "$URL#bytes=6-8", sha256: XYZ, bytes: 3 }
+        let part = fetch_part("c", of, 0, 3)?
+        assert part.source == evidence.Source { url: "$URL#bytes=0-2", sha256: ABC, bytes: 3 }
+        assert std.sys.Fs.read_text(part.path)? == "abc"
+        // Both again without a network.
+        provide { FakeCurl("", "") } {
+            assert fetch_part("c", of, 0, 3)? == part
+            assert fetch_end("c", URL, 3, true)? == (of.clone(), end.clone())
+            assert part_trouble(Remote { tag: "\"v2\"", ..of.clone() })? == "curl: (6) Could not resolve host"
+        }
+        assert std.sys.Fs.list("c/part")?.is_empty()
+    }
+}
+
+test "the end of a file shorter than asked for is all of it" {
+    provide { std.sys.MemFs, FakeServer("abc", "") } {
+        let (of, end) = fetch_end("c", URL, 100, false)?
+        assert of.size == 3 && end.source.sha256 == ABC && end.source.url == "$URL#bytes=0-2"
+        assert fetch_end("c", URL, 100, true)? == (of.clone(), end.clone())
+    }
+}
+
+test "a damaged record of a part stops a replay" {
+    provide { std.sys.MemFs, FakeServer("abcdefxyz", "t") } {
+        let (of, _) = fetch_end("c", URL, 3, false)?
+        let index = "c/end-${hex(std.crypto.sha256("3 $URL"))}"
+        for text in ["", "$XYZ 3 $URL", "$XYZ 0 t 3 $URL", "$XYZ x t 3 $URL"] {
+            std.sys.write_text(index, text)?
+            let msg = try { let _ = fetch_end("c", URL, 3, true)?; "" } catch {
+                Error.Transfer { detail, .. } => detail.clone()
+                _ => ?
+            }
+            assert msg == "the record of its last answer is damaged; delete $index to ask again"
+        }
+        assert part_trouble(of)? == ""
+        for e in std.sys.Fs.list("c")? { if e.name.starts_with("part-") { std.sys.write_text("c/${e.name}", "$ABC x")? } }
+        assert part_trouble(of)?.starts_with("the record of its last answer is damaged")
+    }
+}
+
+test "a file that changes while it is read in parts is noticed" {
+    provide { std.sys.MemFs } {
+        let of = Remote { url: URL, size: 9, tag: "\"v1\"" }
+        provide { FakeServer("abcdefxyz", "\"v2\"") } {
+            assert part_trouble(of)? == "want 9 bytes, tag \"v1\" got 9 bytes, tag \"v2\""
+        }
+        provide { FakeServer("abcdefxyz!", "\"v1\"") } {
+            assert part_trouble(of)? == "want 9 bytes, tag \"v1\" got 10 bytes, tag \"v1\""
+        }
+        // The same tag, but other bytes than last time and a damaged copy: never replaced quietly.
+        provide { FakeServer("abcdefxyz", "\"v1\"") } { assert part_trouble(of)? == "" }
+        std.sys.write_text("c/$ABC", "rot")?
+        provide { FakeServer("xyzdefxyz", "\"v1\"") } { assert part_trouble(of)? == "want $ABC got $XYZ" }
+        provide { FakeServer("abcdefxyz", "\"v1\"") } { assert part_trouble(of)? == "" }
+    }
+}
+
+test "answers that are not the part are errors that say why" {
+    let of = Remote { url: URL, size: 9, tag: "t" }
+    provide { std.sys.MemFs } {
+        // A server that ignores ranges sends everything.
+        provide { FakeCurl("abc", "200\n\nt") } { assert part_trouble(of)? == "unexpected HTTP status 200" }
+        provide { FakeCurl("abc", "206\n\nt") } { assert part_trouble(of)? == "a part without its place" }
+        provide { FakeCurl("abc", "206\nbytes 9-11/9\nt") } { assert part_trouble(of)? == "a part without its place" }
+        provide { FakeCurl("abc", "206\nbytes 1-3/9\nt") } { assert part_trouble(of)? == "sent 3 bytes from 1, not 3 from 0" }
+        provide { FakeCurl("ab", "206\nbytes 0-1/9\nt") } { assert part_trouble(of)? == "sent 2 bytes from 0, not 3 from 0" }
+        assert std.sys.Fs.list("c/part")?.is_empty()
+    }
+}
+
+test "curl is asked for a range only when there is one" {
+    assert std.text.join(curl_args(URL, "out", 3, "=https", "0-2"), " ").contains(" --range 0-2 --globoff -- $URL")
+    assert !std.text.join(curl_args(URL, "out", 3, "=https", ""), " ").contains("--range")
 }
