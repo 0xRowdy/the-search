@@ -1,40 +1,99 @@
 namespace page
 
-priv fn report(name: str, origin: evidence.Origin) -> evidence.Report {
-    let source = evidence.Source { url: "https://example.org/a?x=1&y=2", sha256: "ab", bytes: 3 }
-    evidence.Report {
-        channel: .Radio, origin, searched: "Tones <1 Hz/s & slower", targets: 1,
-        detections: [evidence.Detection {
-            id: "a", channel: .Radio, origin, target: evidence.Target { name: name.clone(), ra: 0.0, dec: 0.0 },
-            summary: "a tone", ln_p_local: .Some(-900.0), trials: 1.0,
-            checks: [evidence.Check { name: "off-source", outcome: .NotRun("no scan"), detail: "" }],
-            refute: "it is there elsewhere", sources: [source.clone()],
-        }],
-        controls: [], recovered: [], terms: [], sources: [source, evidence.Source { url: "javascript:alert(1)", sha256: "cd", bytes: 1 }],
+/// Text that would run a script, or leave an attribute, if it reached the page as it is.
+const NASTY: str = "<script>alert('x')</script>\" onload=\" &"
+
+const DIGEST: str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+priv fn detection_like(checks: Vec<evidence.Check>) -> evidence.Detection {
+    evidence.Detection {
+        id: "a", channel: .Radio, origin: .Real, target: evidence.Target { name: "Star", ra: 0.0, dec: 0.0 },
+        summary: "a tone", ln_p_local: .Some(-900.0), trials: 1.0, checks: checks.clone(), refute: "it is there elsewhere",
+        sources: [evidence.Source { url: "https://example.org/a", sha256: DIGEST, bytes: 3 }],
     }
 }
 
-test "nothing from outside can become markup or a script link" {
-    let page = html([report("<script>alert('x')</script>\" onload=\"", .Real)])
+priv fn check(outcome: evidence.Outcome) -> evidence.Check { evidence.Check { name: "off-source", outcome: outcome.clone(), detail: "" } }
+
+priv fn report(detections: Vec<evidence.Detection>) -> evidence.Report {
+    evidence.Report {
+        channel: .Radio, origin: .Real, searched: "Slow tones", targets: 1, detections: detections.clone(),
+        controls: [], recovered: [], terms: [], sources: [evidence.Source { url: "https://example.org/a", sha256: DIGEST, bytes: 3 }],
+    }
+}
+
+test "nothing from outside can become markup, wherever it appears" {
+    let bad: str = NASTY
+    let source = evidence.Source { url: bad.clone(), sha256: bad.clone(), bytes: 1 }
+    let checks: Vec<evidence.Check> = [
+        evidence.Check { name: bad.clone(), outcome: .NotRun(bad.clone()), detail: bad.clone() },
+        evidence.Check { name: bad.clone(), outcome: .Explained, detail: bad.clone() },
+    ]
+    let d = evidence.Detection {
+        target: evidence.Target { name: bad.clone(), ra: 0.0, dec: 0.0 }, summary: bad.clone(), refute: bad.clone(), ..detection_like(checks)
+    }
+    let r = evidence.Report {
+        searched: bad.clone(), controls: [evidence.Control { what: bad.clone(), passed: 0 }],
+        recovered: [evidence.Recovery { signal: bad.clone(), rate: evidence.Rate.of(1, 2) }],
+        terms: [bad.clone()], sources: [source], ..report([d])
+    }
+    let page = html([r])
     assert !page.contains("<script") && !page.contains("onload=\"")
-    assert page.contains("&lt;script&gt;alert(&#39;x&#39;)")
-    assert page.contains("Tones &lt;1 Hz/s &amp; slower")
-    assert page.contains("<a href=\"https://example.org/a?x=1&amp;y=2\">")
-    assert !page.contains("href=\"javascript")
+    // Two names, a reason, two details, the target, its summary, what would refute it, what was
+    // searched, the control, the simulated signal, the terms, and the source's address and digest.
+    assert page.split("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;&quot; onload=&quot; &amp;").len() - 1 == 14
+}
+
+test "only web addresses become links" {
+    let links = ["https://example.org/a?x=1&y=2", "http://example.org/b", "javascript:alert(1)", "file:/tmp/a.h5"]
+    let r = evidence.Report { sources: [evidence.Source { url: u.clone(), sha256: DIGEST, bytes: 1 } for u in links], ..report([]) }
+    let page = html([r])
+    assert page.contains("<a href=\"https://example.org/a?x=1&amp;y=2\">") && page.contains("<a href=\"http://example.org/b\">")
+    assert page.split("<a ").len() - 1 == 2
+    assert page.contains("javascript:alert(1)<br>") && page.contains("file:/tmp/a.h5<br>")
+}
+
+test "each status and each outcome has its own words" {
+    let survived = detection_like([check(.Survived)])
+    let words: [(evidence.Detection, str, str); 4] = [
+        (survived.clone(), "A person should look", "Does not explain it"),
+        (detection_like([check(.NotRun("no scan"))]), "Not fully checked", "Not checked"),
+        // As likely as not from noise alone.
+        (evidence.Detection { ln_p_local: .Some(-0.5), ..survived.clone() }, "Expected by chance", "Does not explain it"),
+        (detection_like([check(.Explained)]), "Ordinary explanation", "Explains it"),
+    ]
+    for w in words {
+        let (d, status, outcome) = w
+        let page = html([report([d.clone()])])
+        assert page.contains("$status</dt><dd>1</dd>") && page.contains("$status: 1</h3>")
+        assert page.split("<dd>1</dd>").len() - 1 == 1
+        assert page.contains(">$outcome</td>")
+    }
 }
 
 test "simulated data is labelled and never counted" {
-    let page = html([report("Star", .Simulated)])
+    let d = detection_like([check(.Survived)])
+    let page = html([evidence.Report { origin: .Simulated, ..report([evidence.Detection { origin: .Simulated, ..d.clone() }]) }])
     assert page.contains("Simulated data. Nothing below was seen in the sky.")
-    assert page.contains("Not fully checked</dt><dd>0</dd>")
-    assert html([report("Star", .Real)]).contains("Not fully checked</dt><dd>1</dd>")
+    assert page.split("<dd>0</dd>").len() - 1 == 4
+    assert !html([report([d])]).contains("Simulated data.")
 }
 
 test "a report without completeness says that finding nothing means nothing" {
-    let r = report("Star", .Real)
-    assert html([r.clone()]).contains("finding nothing here means nothing")
+    assert html([report([])]).contains("Nothing found.") && html([report([])]).contains("finding nothing here means nothing")
+    let r = report([])
     r.recovered = [evidence.Recovery { signal: "tone", rate: evidence.Rate.of(9, 10) }]
+    r.controls = [evidence.Control { what: "Roles swapped", passed: 7 }]
     let page = html([r])
     assert !page.contains("finding nothing here means nothing")
-    assert page.contains("9 of 10") && page.contains("cx=\"90.0%\"")
+    // Wilson's 95% interval for 9 of 10 is 0.5958 to 0.9821 (Wilson 1927, worked out separately in Python).
+    assert page.contains("9 of 10") && page.contains("cx=\"90.0%\"") && page.contains("x1=\"59.6%\" x2=\"98.2%\"")
+    assert page.contains("<b>7</b> &ensp;Roles swapped")
+}
+
+test "a long list is cut, and says so" {
+    let many = [detection_like([check(.Survived)]) for _ in 0..53]
+    let page = html([report(many)])
+    assert page.contains("A person should look: 53</h3>") && page.contains("And 3 more, in the full report.")
+    assert page.split("<summary>Star: a tone").len() - 1 == 50
 }
