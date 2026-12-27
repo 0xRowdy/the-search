@@ -130,7 +130,7 @@ a tone that it has nothing to do with. If a band holds several such families, th
 however many scans it is in, can be told from chance by its drift.
 
 Real bands hold them. In the scans of Ross 128 there are 19 lines at multiples of 12.5 MHz, from 1049.9866 MHz (84 times) to 1899.9757 (152 times). Each is lower
-than the multiple by the same 12.8 parts in a million, each is there in all six scans, and all drift down in proportion to their frequency. That is what the harmonics of one
+than the multiple by the same 12.8 parts in a million, each is there in all six scans, and all drift up in proportion to their frequency. That is what the harmonics of one
 clock do. The seven new tones that were explained away wrongly move by 67 to 116 channels, as this family does.
 
 What could tell more is something other than the drift: whether a copy fades when the tone fades, whether both bend alike, whether their distance is a

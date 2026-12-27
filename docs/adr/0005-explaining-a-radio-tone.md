@@ -48,7 +48,8 @@ If one of them is not, the check is `NotRun`: something fits, so the tone has no
   help, nor does counting such lines, because they belong together. What helps is that a tone from far away has a drift of its own, which has
   nothing to do with the band. So we ask how well the band follows 400 other drifts that the tone could have had, evenly spread in their
   logarithm, as many slower as faster, and at most as fast as the search goes. The tone is explained only if at most three of them do as
-  well as its own. That is right about 99 times in 100 whatever the interference is, because it assumes nothing about it.
+  well as its own. That is right about 99 times in 100 if the tone could as well have had any of those drifts. If tones and interference
+  keep to the same narrow range of drifts it is wrong more often: for up to 5 tones in 100 in simulated bands where both have 0.05 to 0.15 Hz/s.
 
 Lines that stand still are left out before this, or something would fit every slow tone in a crowded band.
 [Research note 09](../research/09-copies-by-chance.md) has the measurements.
@@ -210,6 +211,9 @@ that drift by 5 to 14 channels a scan.
 - **Unrelated lines that drift still explain away about one real tone in a hundred.** They only have to drift alike and be there in every scan.
   Simulated with 5 to 100 such lines in the band: 0.6 to 1.4% of tones. In real scans: 7 of 1000 made-up tones in those of Ross 128, and 1 of
   600 in those with blc1. Until the band was asked about other drifts it was 14 to 91% in the same simulated bands.
+  That is an average over drifts, and the mistakes come together. The harmonics of 12.5 MHz in the scans of Ross 128 drift by 102 to 106 parts in
+  10^12 of their frequency each second. Of made-up tones that do so too, 45 of 90 are explained away, and 1 of 130 with 96 to 100 parts.
+  Steady tones of one star in one night all have the same share: that night the turning Earth gave those of Ross 128 about 89.
 - **Copies seldom explain a slow tone, or any tone in a crowded band.** In a quiet simulated band one copy explains 294 of 300 tones that move
   150 to 300 channels during the scans, 198 of 300 that move 60 to 150, and 4 of 300 that move 8 to 20. In the scans of Ross 128 ten strong copies
   explain 5 of 60. The rest is `NotRun`. A drift is known to one or two parts in a hundred, so in a band with several families of drifting
