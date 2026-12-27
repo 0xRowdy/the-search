@@ -50,10 +50,9 @@ pub const TEMPERATE_MAX: f64 = 2.0
 /// Transmission spectroscopy metric: about the signal-to-noise of 10 hours with JWST, if the planet
 /// has clear air. Kempton et al. 2018, Eq. 1. Sizes and mass in Earth units, the star's radius in
 /// Sun units. `.None` above 10 Earth radii, which the paper does not cover.
-pub fn tsm(size: Amount, mass: Amount, light: Amount, star_radius: Amount, j_mag: f64) -> Option<Amount> {
+pub fn tsm(size: Amount, mass: Amount, light: Amount, star_radius: Amount, j_dimming: Amount) -> Option<Amount> {
     let scale = tsm_scale(size.best, light.best)?
-    let k = scale * std.f64.pow(10.0, -j_mag / 5.0)
-    .Some(product(k, [(size, 3.0), (warmth(light), 1.0), (mass, -1.0), (star_radius, -2.0)]))
+    .Some(product(scale, [(size, 3.0), (warmth(light), 1.0), (mass, -1.0), (star_radius, -2.0), (j_dimming, 1.0)]))
 }
 
 /// Table 1, except for small temperate planets (section 2.2): those get the 0.167 of Tables 2 and 3,
@@ -68,9 +67,17 @@ priv fn tsm_scale(size: f64, light: f64) -> Option<f64> {
 
 /// Emission spectroscopy metric: about the signal-to-noise of the planet's heat in one eclipse with
 /// JWST. Kempton et al. 2018, Eq. 4. `ratio` is the planet's radius over the star's.
-pub fn esm(ratio: Amount, planet_k: Amount, star_k: Amount, k_mag: f64) -> Amount {
+pub fn esm(ratio: Amount, planet_k: Amount, star_k: Amount, k_dimming: Amount) -> Amount {
     let day = product(1.10, [(planet_k, 1.0)])
-    product(4.29e6 * std.f64.pow(10.0, -k_mag / 5.0), [(glow(day), 1.0), (glow(star_k), -1.0), (ratio, 2.0)])
+    product(4.29e6, [(glow(day), 1.0), (glow(star_k), -1.0), (ratio, 2.0), (k_dimming, 1.0)])
+}
+
+/// What a star of magnitude `mag` does to the TSM (with J) and the ESM (with K): 10^(-mag / 5), as in Eqs. 1
+/// and 4. The errors are 1-sigma, `down` being negative. Both magnitudes are from 2MASS, where an error above 8 is
+/// a flag for "could not be determined" (Explanatory Supplement to the All Sky Data Release, section 2.2a).
+pub fn dimming(mag: f64, up: Option<f64>, down: Option<f64>) -> Option<Amount> {
+    if (up ?? 0.0) > 8.0 { return dimming(mag, .None, .None) }
+    measured_log10(.Some(-mag / 5.0), .Some(-(down ?? 0.0) / 5.0), .Some(-(up ?? 0.0) / 5.0))
 }
 
 priv fn glow(t: Amount) -> Amount { Amount { best: planck(t.best), lo: planck(t.lo), hi: planck(t.hi), ..t } }
@@ -84,7 +91,7 @@ priv fn planck(k: f64) -> f64 {
 
 /// Widest angle between planet and star in milliarcseconds. `orbit` in au. Mamajek & Stapelfeldt
 /// 2024 (arXiv:2402.12414), section 2.
-pub fn separation_mas(orbit: Amount, distance_pc: f64) -> Amount { product(1000.0 / distance_pc, [(orbit, 1.0)]) }
+pub fn separation_mas(orbit: Amount, distance_pc: Amount) -> Amount { product(1000.0, [(orbit, 1.0), (distance_pc, -1.0)]) }
 
 /// The planet's reflected light over the star's: C = p phi(alpha) (R/r)^2, same paper. `phase` is
 /// the angle Sun-planet-observer in radians, half pi at the widest separation. Supposes the paper's
