@@ -137,6 +137,32 @@ test "a tone counts as found only if the scans that point elsewhere are quiet" {
     }
 }
 
+test "lines known to be in the scans of other places do not hide the tones that cross them" {
+    provide { std.tasks.PoolTasks } {
+        let rng = std.rand.seeded(6)
+        let n: u64 = 60_000
+        let power: Vec<f32> = Vec.from_fn(16 * n) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+        let s = Spectra { rows: 16, width: n, power }
+        let noise = local_noise(total_power(s), 1024)
+        // The last scan has a bright line that stands still in every 40th channel.
+        let lined = power.clone()
+        for t in 0..16 { for c in 0..n / 40 { lined[t * n + 40 * c] += 3000.0f32 } }
+        let last = Spectra { power: lined, ..s }
+        let axis = Axis { freq: 8.42e9, width: 2.7939677, tsamp: 18.253611, channels: n.to_f64() }
+        let limits = Limits { max_steps: 60, min_snr: 14.0, method: .Full }
+        let looks: Vec<Look> = [
+            Look { on: true, start: 0.0, s, noise: noise.clone() },
+            Look { on: false, start: 320.0, s, noise: noise.clone() },
+            Look { on: false, start: 640.0, s: last, noise: local_noise(total_power(last), 1024) },
+        ]
+        let seen = listen_to_all(looks, limits)
+        let known = completeness(looks, seen, axis, limits, 9)
+        // Were the lines not known, every fast tone would cross some and seem to be heard there too.
+        let blind = completeness(looks, [seen[0].clone(), seen[1].clone(), seen[1].clone()], axis, limits, 9)
+        assert known[13].rate.n > 20 && known[13].rate.lo > 0.7 && blind[13].rate.hits == 0
+    }
+}
+
 test "a tone is found if a track has its place and drift, is quiet elsewhere, and is not a real signal" {
     let tone = Tone { chan: 5.0e6, steps: 9.0 }
     assert is_found(tone, [track(9.0)], [])
