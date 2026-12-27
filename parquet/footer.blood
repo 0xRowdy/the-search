@@ -1,0 +1,465 @@
+namespace parquet
+
+// Structures follow https://github.com/apache/parquet-format at version 2.12.0: README.md,
+// Encodings.md, LogicalTypes.md and src/main/thrift/parquet.thrift. Field numbers are the ones there.
+//
+// Blood's own `parquet` package only adds up and filters columns; it cannot return them, and has no
+// floats, lists or BYTE_STREAM_SPLIT. So this one is ours, on top of Blood's Snappy and Zstandard.
+
+/// What a column holds.
+@derive(Eq, Show)
+pub enum Kind {
+    Bool
+    I32
+    I64
+    F32
+    F64
+    Text
+    /// Something this reader does not decode, such as a decimal or a timestamp.
+    Other { what: str }
+}
+
+/// A column that holds values: a leaf of the schema's tree.
+@derive(Eq, Show)
+pub struct Leaf {
+    /// The names on the way to it, such as `ra` or `diaSource.psfFlux.list.element`.
+    pub path: str
+    pub kind: Kind
+    /// The type number of parquet.thrift, which every column chunk must repeat.
+    priv physical: i64
+    /// The definition level of a value that is there. Lower levels mean something on its path is null.
+    priv full: u64
+    /// The lowest definition level at which the row's list has an item, or 0 if this is no list.
+    priv item: u64
+    /// How many lists are nested on its path.
+    priv lists: u64
+}
+
+/// A block of rows. Its columns can be read one at a time.
+pub struct Group {
+    pub rows: u64
+    priv chunks: Vec<Chunk>
+}
+
+/// The values of one column in one group.
+@derive(Copy) priv struct Chunk {
+    codec: i64
+    values: u64
+    at: u64
+    len: u64
+    range: Range
+}
+
+/// The least and greatest value of a chunk, if the file says so in a form that can be trusted.
+@derive(Copy) priv enum Range {
+    Unknown
+    Ints { low: i64, high: i64 }
+    Floats { low: f64, high: f64 }
+}
+
+/// What the end of a file says about the rest of it.
+pub struct File {
+    pub rows: u64
+    pub leaves: Vec<Leaf>
+    pub groups: Vec<Group>
+    /// The writer's own notes, such as units and observation times.
+    pub notes: Vec<(str, str)>
+}
+
+/// Survey catalogues need 200 KB or less.
+const MAX_FOOTER: u64 = 16_777_216
+const MAX_LEAVES: u64 = 10_000
+/// Bounds the memory a deep tree of long names can ask for.
+const MAX_PATH: u64 = 1_000
+
+/// How many bytes at the end of the file make up its footer, from the last 8 bytes or more.
+pub fn footer_len(end: [u8]) -> u64 fails { Bad } {
+    if end.len() < 8 { fail Bad.Truncated }
+    let tail = end[end.len() - 8..]
+    if std.bytes.eq(tail[4..], "PARE") { fail Bad.Unsupported("an encrypted file") }
+    if !std.bytes.eq(tail[4..], "PAR1") { fail Bad.Corrupt("not a Parquet file: no PAR1 at its end") }
+    let len = std.bytes.load_u32_le(tail, 0).to_u64()
+    if len > MAX_FOOTER { fail Bad.TooBig("a footer of $len bytes") }
+    len + 8
+}
+
+/// Reads the footer. `end` is the last `footer_len` bytes or more of a file of `size` bytes, so the
+/// whole file will do.
+pub fn File.open(end: [u8], size: u64) -> File fails { Bad } {
+    let len = footer_len(end)?
+    if len > end.len() || end.len() > size || size - len < 4 { fail Bad.Truncated }
+    let t = Thrift { d: end[end.len() - len..end.len() - 8], at: 0 }
+    let schema: Vec<Element> = []
+    let raw: Vec<RawGroup> = []
+    let notes: Vec<(str, str)> = []
+    let rows: Option<u64> = .None
+    let ordered: Vec<bool> = []
+    let last: i64 = 0
+    loop {
+        let f = field(mut t, mut last)?
+        if f.kind == STOP { break }
+        match f.id {
+            2 => {
+                let (item, n) = list(mut t, f)?
+                for _ in 0..n { schema.push(element(mut t, item)?) }
+            }
+            3 => { rows = .Some(count(mut t, f)?) }
+            4 => {
+                let (item, n) = list(mut t, f)?
+                for _ in 0..n { raw.push(raw_group(mut t, item)?) }
+            }
+            5 => {
+                let (item, n) = list(mut t, f)?
+                for _ in 0..n { notes.push(note(mut t, item)?) }
+            }
+            7 => {
+                let (item, n) = list(mut t, f)?
+                for _ in 0..n { ordered.push(is_type_ordered(mut t, item)?) }
+            }
+            8 => fail Bad.Unsupported("an encrypted file")
+            _ => skip(mut t, f, 0)?
+        }
+    }
+    let leaves = tree(schema)?
+    let .Some(rows) = rows else { fail Bad.Corrupt("no row count") }
+    let groups: Vec<Group> = []
+    let seen: u64 = 0
+    for g in raw {
+        if g.rows > rows - seen { fail Bad.Corrupt("groups hold more than the file's $rows rows") }
+        seen += g.rows
+        groups.push(group(g, leaves, ordered, size - len)?)
+    }
+    if seen != rows { fail Bad.Corrupt("groups hold $seen of the file's $rows rows") }
+    File { rows, leaves: move leaves, groups: move groups, notes: move notes }
+}
+
+/// The number of the column at `path`, which must hold `kind`.
+pub fn File.find(f: File, path: str, kind: Kind) -> u64 fails { Bad } {
+    let found: Option<u64> = .None
+    for i in 0..f.leaves.len() {
+        if f.leaves[i].path != path { continue }
+        if found.is_some() { fail Bad.Corrupt("two columns named $path") }
+        found = .Some(i)
+    }
+    let .Some(i) = found else { fail Bad.Unsupported("no column $path") }
+    if f.leaves[i].kind != kind { fail Bad.Unsupported("column $path holds ${f.leaves[i].kind}, not $kind") }
+    i
+}
+
+/// The writer's note called `key`.
+pub fn File.note(f: File, key: str) -> Option<str> {
+    for (k, v) in f.notes { if k == key { return .Some(v.clone()) } }
+    .None
+}
+
+/// Where the bytes of one column of one group are: the first byte and how many.
+pub fn File.span(f: File, group: u64, leaf: u64) -> (u64, u64) {
+    let c = f.groups[group].chunks[leaf]
+    (c.at, c.len)
+}
+
+/// Whether a group may hold a value from `low` to `high`. False only if the file's own statistics
+/// rule it out, so a group can be passed over without reading it.
+pub fn File.may_hold_int(f: File, group: u64, leaf: u64, low: i64, high: i64) -> bool {
+    match f.groups[group].chunks[leaf].range {
+        Range.Ints { low: a, high: b } => b >= low && a <= high
+        _ => true
+    }
+}
+
+/// `may_hold_int` for `F32` and `F64` columns. Says nothing about NaNs.
+pub fn File.may_hold_float(f: File, group: u64, leaf: u64, low: f64, high: f64) -> bool {
+    match f.groups[group].chunks[leaf].range {
+        Range.Floats { low: a, high: b } => b >= low && a <= high
+        _ => true
+    }
+}
+
+/// A node of the schema's tree, as stored.
+priv struct Element {
+    name: str
+    physical: Option<i64>
+    repetition: i64
+    children: u64
+    /// The older and the newer way to say what the values mean; 0 is none for `logical`.
+    converted: Option<i64>
+    logical: i64
+    /// For integers: unsigned and too wide to fit the signed type it is stored in.
+    too_wide: bool
+}
+
+const REQUIRED: i64 = 0
+const REPEATED: i64 = 2
+
+priv fn element(mut t: Thrift, item: Field) -> Element fails { Bad } {
+    expect(item, STRUCT)?
+    let name: Option<str> = .None
+    let e = Element {
+        name: "", physical: .None, repetition: REQUIRED, children: 0, converted: .None, logical: 0, too_wide: false,
+    }
+    let last: i64 = 0
+    loop {
+        let f = field(mut t, mut last)?
+        if f.kind == STOP { break }
+        match f.id {
+            1 => { e.physical = .Some(integer(mut t, f)?) }
+            3 => { e.repetition = integer(mut t, f)? }
+            4 => { name = .Some(text(binary(mut t, f)?)?) }
+            5 => { e.children = count(mut t, f)? }
+            6 => { e.converted = .Some(integer(mut t, f)?) }
+            10 => logical(mut t, f, mut e)?
+            _ => skip(mut t, f, 0)?
+        }
+    }
+    let .Some(name) = move name else { fail Bad.Corrupt("a column without a name") }
+    e.name = move name
+    e
+}
+
+/// A union: a struct whose only field says which type it is. Only integers have details we need.
+priv fn logical(mut t: Thrift, f: Field, mut e: Element) fails { Bad } {
+    expect(f, STRUCT)?
+    let last: i64 = 0
+    loop {
+        let u = field(mut t, mut last)?
+        if u.kind == STOP { return () }
+        e.logical = u.id
+        if u.id != LOGICAL_INTEGER { skip(mut t, u, 0)?; continue }
+        expect(u, STRUCT)?
+        let width: i64 = 0
+        let signed = false
+        let inner_last: i64 = 0
+        loop {
+            let i = field(mut t, mut inner_last)?
+            if i.kind == STOP { break }
+            match i.id {
+                1 => { width = integer(mut t, i)? }
+                2 => { signed = boolean(i)? }
+                _ => skip(mut t, i, 0)?
+            }
+        }
+        e.too_wide = !signed && width != 8 && width != 16
+    }
+}
+
+const LOGICAL_STRING: i64 = 1
+const LOGICAL_INTEGER: i64 = 10
+const CONVERTED_UTF8: i64 = 0
+const CONVERTED_UINT_8: i64 = 11
+const CONVERTED_UINT_32: i64 = 13
+const CONVERTED_UINT_64: i64 = 14
+const CONVERTED_INT_64: i64 = 18
+
+priv fn kind(e: Element, physical: i64) -> Kind {
+    let plain = e.converted.is_none() && e.logical == 0
+    let int = !e.too_wide && (e.logical == 0 || e.logical == LOGICAL_INTEGER) && match e.converted {
+        .Some(c) => c >= CONVERTED_UINT_8 && c <= CONVERTED_INT_64 && c != CONVERTED_UINT_32 && c != CONVERTED_UINT_64
+        .None => true
+    }
+    let string = (e.converted ?? CONVERTED_UTF8) == CONVERTED_UTF8 && (e.logical == LOGICAL_STRING || e.logical == 0)
+    match physical {
+        0 if plain => Kind.Bool
+        1 if int => Kind.I32
+        2 if int => Kind.I64
+        4 if plain => Kind.F32
+        5 if plain => Kind.F64
+        6 if string && !plain => Kind.Text
+        _ => Kind.Other("physical type $physical, converted type ${e.converted ?? -1}, logical type ${e.logical}")
+    }
+}
+
+/// A group of the schema whose children are being read.
+priv struct Branch { path: str, left: u64, full: u64, item: u64, lists: u64 }
+
+/// The schema is stored depth first, each group saying how many children follow.
+priv fn tree(schema: Vec<Element>) -> Vec<Leaf> fails { Bad } {
+    if schema.is_empty() { fail Bad.Corrupt("no schema") }
+    let leaves: Vec<Leaf> = []
+    let open: Vec<Branch> = [Branch { path: "", left: schema[0].children, full: 0, item: 0, lists: 0 }]
+    for i in 1..schema.len() {
+        while !open.is_empty() && open[open.len() - 1].left == 0 { open.truncate(open.len() - 1) }
+        if open.is_empty() { fail Bad.Corrupt("the schema has more columns than it says") }
+        let up = open.len() - 1
+        open[up].left -= 1
+        let e = schema[i]
+        if e.repetition < REQUIRED || e.repetition > REPEATED { fail Bad.Corrupt("repetition ${e.repetition}") }
+        let path = if up == 0 { e.name.clone() } else { "${open[up].path}.${e.name}" }
+        if path.len() > MAX_PATH { fail Bad.TooBig("a column name of ${path.len()} bytes") }
+        let full = open[up].full + (if e.repetition == REQUIRED { 0 } else { 1 })
+        let item = if e.repetition == REPEATED { full } else { open[up].item }
+        let lists = open[up].lists + (if e.repetition == REPEATED { 1 } else { 0 })
+        if e.physical is .Some(physical) {
+            if leaves.len() == MAX_LEAVES { fail Bad.TooBig("more than $MAX_LEAVES columns") }
+            leaves.push(Leaf { path: move path, kind: kind(e, physical), physical, full, item, lists })
+        } else {
+            if up > MAX_DEPTH { fail Bad.TooBig("columns nested more than $MAX_DEPTH deep") }
+            open.push(Branch { path: move path, left: e.children, full, item, lists })
+        }
+    }
+    for b in open { if b.left != 0 { fail Bad.Corrupt("the schema has fewer columns than it says") } }
+    leaves
+}
+
+priv struct RawGroup { rows: u64, chunks: Vec<RawChunk> }
+
+/// A column chunk as stored, before it is checked against the schema.
+priv struct RawChunk {
+    physical: i64 = -1
+    codec: i64 = -1
+    values: Option<u64> = .None
+    len: Option<u64> = .None
+    data_at: Option<u64> = .None
+    dictionary_at: u64 = 0
+    low: Vec<u8> = []
+    high: Vec<u8> = []
+}
+
+priv fn raw_group(mut t: Thrift, item: Field) -> RawGroup fails { Bad } {
+    expect(item, STRUCT)?
+    let rows: Option<u64> = .None
+    let chunks: Vec<RawChunk> = []
+    let last: i64 = 0
+    loop {
+        let f = field(mut t, mut last)?
+        if f.kind == STOP { break }
+        match f.id {
+            1 => {
+                let (chunk, n) = list(mut t, f)?
+                for _ in 0..n { chunks.push(raw_chunk(mut t, chunk)?) }
+            }
+            3 => { rows = .Some(count(mut t, f)?) }
+            _ => skip(mut t, f, 0)?
+        }
+    }
+    let .Some(rows) = rows else { fail Bad.Corrupt("a group without a row count") }
+    RawGroup { rows, chunks: move chunks }
+}
+
+priv fn raw_chunk(mut t: Thrift, item: Field) -> RawChunk fails { Bad } {
+    expect(item, STRUCT)?
+    let c: Option<RawChunk> = .None
+    let last: i64 = 0
+    loop {
+        let f = field(mut t, mut last)?
+        if f.kind == STOP { break }
+        match f.id {
+            1 => fail Bad.Unsupported("a column kept in another file")
+            3 => { c = .Some(column_meta(mut t, f)?) }
+            _ => skip(mut t, f, 0)?
+        }
+    }
+    let .Some(c) = move c else { fail Bad.Unsupported("a column without metadata, or an encrypted one") }
+    c
+}
+
+priv fn column_meta(mut t: Thrift, item: Field) -> RawChunk fails { Bad } {
+    expect(item, STRUCT)?
+    let c = RawChunk {}
+    let last: i64 = 0
+    loop {
+        let f = field(mut t, mut last)?
+        if f.kind == STOP { return c }
+        match f.id {
+            1 => { c.physical = integer(mut t, f)? }
+            4 => { c.codec = integer(mut t, f)? }
+            5 => { c.values = .Some(count(mut t, f)?) }
+            7 => { c.len = .Some(count(mut t, f)?) }
+            9 => { c.data_at = .Some(count(mut t, f)?) }
+            11 => { c.dictionary_at = count(mut t, f)? }
+            12 => statistics(mut t, f, mut c)?
+            _ => skip(mut t, f, 0)?
+        }
+    }
+}
+
+/// Fields 1 and 2 are an older pair of bounds whose order was never settled, so they are not used.
+priv fn statistics(mut t: Thrift, item: Field, mut c: RawChunk) fails { Bad } {
+    expect(item, STRUCT)?
+    let last: i64 = 0
+    loop {
+        let f = field(mut t, mut last)?
+        if f.kind == STOP { return () }
+        match f.id {
+            5 => { c.high = binary(mut t, f)?.to_vec() }
+            6 => { c.low = binary(mut t, f)?.to_vec() }
+            _ => skip(mut t, f, 0)?
+        }
+    }
+}
+
+/// Whether a column's statistics use the usual order of its type.
+priv fn is_type_ordered(mut t: Thrift, item: Field) -> bool fails { Bad } {
+    expect(item, STRUCT)?
+    let usual = false
+    let last: i64 = 0
+    loop {
+        let f = field(mut t, mut last)?
+        if f.kind == STOP { return usual }
+        if f.id == 1 { usual = true }
+        skip(mut t, f, 0)?
+    }
+}
+
+priv fn note(mut t: Thrift, item: Field) -> (str, str) fails { Bad } {
+    expect(item, STRUCT)?
+    let key = ""
+    let value = ""
+    let last: i64 = 0
+    loop {
+        let f = field(mut t, mut last)?
+        if f.kind == STOP { return (move key, move value) }
+        match f.id {
+            1 => { key = std.text.from_utf8_lossy(binary(mut t, f)?) }
+            2 => { value = std.text.from_utf8_lossy(binary(mut t, f)?) }
+            _ => skip(mut t, f, 0)?
+        }
+    }
+}
+
+priv fn text(d: [u8]) -> str fails { Bad } {
+    std.text.from_utf8_slice(d) ?? fail Bad.Corrupt("text that is not UTF-8")
+}
+
+/// Checks a group against the schema. Column chunks must lie in the first `room` bytes of the file.
+priv fn group(g: RawGroup, leaves: Vec<Leaf>, ordered: Vec<bool>, room: u64) -> Group fails { Bad } {
+    if g.chunks.len() != leaves.len() {
+        fail Bad.Corrupt("a group with ${g.chunks.len()} of ${leaves.len()} columns")
+    }
+    let chunks: Vec<Chunk> = []
+    for i in 0..leaves.len() {
+        let c = g.chunks[i]
+        let leaf = leaves[i]
+        let (.Some(values), .Some(len), .Some(data_at)) = (c.values, c.len, c.data_at) else {
+            fail Bad.Corrupt("column ${leaf.path} without a size")
+        }
+        // Some old writers put 0 where there is no dictionary.
+        let at = if c.dictionary_at > 0 { std.num.min(c.dictionary_at, data_at) } else { data_at }
+        // pyarrow gives a group without rows no place in the file, or only an empty dictionary.
+        if values == 0 { at = 4; len = 0 }
+        if at < 4 || at > room || len > room - at { fail Bad.Corrupt("column ${leaf.path} lies outside the file") }
+        if c.physical != leaf.physical { fail Bad.Corrupt("column ${leaf.path} changes type") }
+        if leaf.lists == 0 && values != g.rows { fail Bad.Corrupt("column ${leaf.path} has $values values in ${g.rows} rows") }
+        let range = if i < ordered.len() && ordered[i] { range(leaf.kind, c.low, c.high) } else { Range.Unknown }
+        chunks.push(Chunk { codec: c.codec, values, at, len, range })
+    }
+    Group { rows: g.rows, chunks: move chunks }
+}
+
+priv fn range(kind: Kind, low: [u8], high: [u8]) -> Range {
+    let size: u64 = match kind { .I32 | .F32 => 4, .I64 | .F64 => 8, _ => 0 }
+    if size == 0 || low.len() != size || high.len() != size { return .Unknown }
+    match kind {
+        .I32 => Range.Ints { low: std.bytes.load_i32_le(low, 0).to_i64(), high: std.bytes.load_i32_le(high, 0).to_i64() }
+        .I64 => Range.Ints { low: std.bytes.load_i64_le(low, 0), high: std.bytes.load_i64_le(high, 0) }
+        .F32 => floats(
+            std.f32.from_bits(std.bytes.load_u32_le(low, 0)).to_f64(),
+            std.f32.from_bits(std.bytes.load_u32_le(high, 0)).to_f64(),
+        )
+        _ => floats(std.f64.from_bits(std.bytes.load_u64_le(low, 0)), std.f64.from_bits(std.bytes.load_u64_le(high, 0)))
+    }
+}
+
+/// A bound that is NaN says nothing.
+priv fn floats(low: f64, high: f64) -> Range {
+    if low.is_nan() || high.is_nan() { Range.Unknown } else { Range.Floats { low, high } }
+}
