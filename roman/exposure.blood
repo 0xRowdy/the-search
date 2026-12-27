@@ -1,0 +1,151 @@
+namespace roman
+
+pub enum Bad {
+    /// Not a catalogue this channel can use, and why.
+    Catalogue { detail: str }
+}
+
+/// One source as the telescope's pipeline measured it in one exposure.
+@derive(Copy)
+pub struct Seen {
+    /// Degrees, ICRS, from the fit of a point source.
+    pub ra: f64
+    pub dec: f64
+    /// Nanojansky, and the pipeline's own error. Real scatter is about twice that at AB 19.
+    pub flux: f32
+    pub err: f32
+    /// The catalogue's bit flags as published. 0 means no remark.
+    pub image_flags: i32
+    pub psf_flags: i32
+    pub warning_flags: i32
+}
+
+/// One level-4 catalogue: everything one detector saw in one exposure.
+pub struct Exposure {
+    /// Middle of the exposure: modified Julian date, UTC, at the telescope.
+    pub at: f64
+    pub program: str
+    pub detector: str
+    pub filter: str
+    pub seen: Vec<Seen>
+    /// Rows without a usable position, flux or error. They are left out of `seen`.
+    pub unmeasured: u64
+}
+
+/// Columns that lie next to each other in the files are fetched as one range.
+const WANTED: Vec<Vec<str>> = [
+    ["ra_psf", "dec_psf"]
+    ["psf_flux", "psf_flux_err"]
+    ["warning_flags", "image_flags", "psf_flags"]
+]
+
+/// Most bytes one column may unpack to. The largest seen is 1 MB.
+const MAX_COLUMN: u64 = 10_000_000
+
+/// The byte ranges `(at, len)` of a catalogue that `Exposure.read` needs, in this order. None is empty.
+pub fn ranges(f: parquet.File) -> Vec<(u64, u64)> fails { Bad, parquet.Bad } {
+    // Every catalogue seen has one row group.
+    if f.groups.len() != 1 { fail Bad.Catalogue("${f.groups.len()} row groups instead of 1") }
+    let out: Vec<(u64, u64)> = []
+    for names in WANTED {
+        let from = std.u64.MAX
+        let to: u64 = 0
+        for name in names {
+            let (at, len) = f.span(0, column(f, name)?)
+            from = std.num.min(from, at)
+            to = std.num.max(to, at + len)
+        }
+        // A file without rows stores nothing, and an empty range cannot be fetched.
+        if to == from { fail Bad.Catalogue("it holds no sources") }
+        out.push((from, to - from))
+    }
+    out
+}
+
+priv fn column(f: parquet.File, name: str) -> u64 fails { parquet.Bad } {
+    f.find(name, match name {
+        "ra_psf" | "dec_psf" => .F64
+        "psf_flux" | "psf_flux_err" => .F32
+        _ => .I32
+    })?
+}
+
+/// Reads a catalogue from its footer and the bytes of its `ranges`.
+pub fn Exposure.read(f: parquet.File, parts: Vec<Vec<u8>>) -> Exposure fails { Bad, parquet.Bad } {
+    // Slitless spectra and engineering frames have catalogues too, and so do coadded images.
+    if note(f, "roman.meta.telescope")? != "ROMAN" || note(f, "roman.meta.exposure.type")? != "WFI_IMAGE" {
+        fail Bad.Catalogue("not from an image by Roman")
+    }
+    let quality = note(f, "roman.meta.exposure.engineering_quality")?
+    if quality != "OK" { fail Bad.Catalogue("the exposure's quality is $quality, not OK") }
+    let start = mjd(note(f, "roman.meta.exposure.start_time")?)?
+    let end = mjd(note(f, "roman.meta.exposure.end_time")?)?
+
+    let spans = ranges(f)?
+    if parts.len() != spans.len() { fail Bad.Catalogue("${parts.len()} parts instead of ${spans.len()}") }
+    let cols: Vec<parquet.Column> = []
+    for i in 0..spans.len() {
+        let (from, len) = spans[i]
+        if parts[i].len() != len { fail Bad.Catalogue("a part of ${parts[i].len()} bytes instead of $len") }
+        for name in WANTED[i] {
+            let leaf = column(f, name)?
+            let (at, n) = f.span(0, leaf)
+            cols.push(f.read(0, leaf, parts[i].view_of()[at - from..at - from + n], MAX_COLUMN)?)
+        }
+    }
+    let e = Exposure {
+        at: (start + end) / 2.0
+        program: note(f, "roman.meta.observation.program")?
+        detector: note(f, "roman.meta.instrument.detector")?
+        filter: note(f, "roman.meta.instrument.optical_element")?
+        seen: []
+        unmeasured: 0
+    }
+    for row in 0..cols[0].rows {
+        match seen(cols, row) {
+            .Some(s) => e.seen.push(s)
+            .None => e.unmeasured += 1
+        }
+    }
+    e
+}
+
+/// One row, if it has a position, a flux above zero, an error and its flags. The pipeline writes NaN for a fit that failed.
+priv fn seen(cols: Vec<parquet.Column>, row: u64) -> Option<Seen> {
+    let (.Some(ra), .Some(dec)) = (cols[0].float(row), cols[1].float(row)) else { return .None }
+    let (.Some(flux), .Some(err)) = (cols[2].float(row), cols[3].float(row)) else { return .None }
+    let ok = ra >= 0.0 && ra < 360.0 && dec.abs() <= 90.0 && flux > 0.0 && flux.is_finite() && err > 0.0 && err.is_finite()
+    if !ok { return .None }
+    let (.Some(warning), .Some(image), .Some(psf)) = (cols[4].int(row), cols[5].int(row), cols[6].int(row)) else { return .None }
+    .Some(Seen {
+        ra, dec, flux: flux.to_f32(), err: err.to_f32()
+        image_flags: image.to_i32(), psf_flags: psf.to_i32(), warning_flags: warning.to_i32()
+    })
+}
+
+priv fn note(f: parquet.File, key: str) -> str fails { Bad } {
+    f.note(key) ?? fail Bad.Catalogue("no $key in the file")
+}
+
+/// Modified Julian date of a time written as `2026-11-17T16:13:25.276`.
+priv fn mjd(time: str) -> f64 fails { Bad } {
+    let bad = Bad.Catalogue("$time is not a time")
+    let halves = time.split("T")
+    if halves.len() != 2 { fail bad }
+    let (day, clock) = (halves[0].split("-"), halves[1].split(":"))
+    if day.len() != 3 || clock.len() != 3 { fail bad }
+    let (y, m, d) = (number(day[0]), number(day[1]), number(day[2]))
+    let (h, min, s) = (number(clock[0]), number(clock[1]), number(clock[2]))
+    if !(y >= 1900.0 && y < 2100.0 && m >= 1.0 && m <= 12.0 && d >= 1.0 && d <= 31.0) { fail bad }
+    if !(h >= 0.0 && h < 24.0 && min >= 0.0 && min < 60.0 && s >= 0.0 && s < 61.0) { fail bad }
+    // Fliegel and Van Flandern (1968), CACM 11, 657, valid for 1900 to 2100.
+    let a = std.f64.trunc((m - 14.0) / 12.0)
+    let days = d - 32075.0 + std.f64.floor(1461.0 * (y + 4800.0 + a) / 4.0)
+        + std.f64.floor(367.0 * (m - 2.0 - a * 12.0) / 12.0)
+        - std.f64.floor(3.0 * std.f64.floor((y + 4900.0 + a) / 100.0) / 4.0)
+    // That is the Julian day number at noon; the modified Julian date starts at midnight.
+    days - 2_400_001.0 + (h + (min + s / 60.0) / 60.0) / 24.0
+}
+
+/// NaN if it is not a number, which every range check above refuses.
+priv fn number(s: str) -> f64 { std.num.parse_f64(s) ?? std.f64.NAN }

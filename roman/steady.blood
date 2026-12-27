@@ -1,0 +1,122 @@
+namespace roman
+
+/// How much one source varies, next to others of the same brightness.
+@derive(Copy)
+pub struct Steadiness {
+    /// Which of `Field.curves`.
+    pub curve: u64
+    /// Points used.
+    pub points: u64
+    /// Median flux in nanojansky, after levelling the frames.
+    pub flux: f64
+    /// Typical distance of a point from the median, as a fraction of it: 1.4826 times the median
+    /// absolute deviation, which equals the standard deviation for normal noise. Blind to short dips: a
+    /// star with 1% noise that loses half its light in 2 of 20 exposures has a `ratio` of about 1.
+    pub scatter: f64
+    /// `scatter` over the median `scatter` of the sources nearest in brightness. 1 is ordinary.
+    pub ratio: f64
+    /// The same measure of scatter for the position, per axis, in milliarcseconds.
+    pub wander_mas: f64
+}
+
+/// Stars measured to better than this fraction set the level of a frame.
+const LEVEL_ERR: f64 = 0.01
+/// A frame with fewer such stars gets no level.
+const LEVEL_STARS: u64 = 50
+
+/// How bright the typical star looks in each frame, against its own median over the frames: 1.02 means
+/// 2% too bright. Follows changes in the telescope that all stars share, but not those that depend on the
+/// place on the detector: ice on it leaves false steps of up to about 1% between the two runs of
+/// programme 1018. `.None` if the frame has too few stars seen in at least `min_points` frames.
+pub fn Field.levels(f: Field, min_points: u64) -> Vec<Option<f64>> {
+    let ratios: Vec<Vec<f64>> = Vec.from_fn(f.frames.len()) { _ => [] }
+    for c in f.curves {
+        if c.points.len() < min_points { continue }
+        let mid = median(Vec.from_fn(c.points.len()) { i => c.points[i].flux.to_f64() })
+        let err = median(Vec.from_fn(c.points.len()) { i => c.points[i].err.to_f64() })
+        if err > LEVEL_ERR * mid { continue }
+        for p in c.points { ratios[p.frame.to_u64()].push(p.flux.to_f64() / mid) }
+    }
+    let out: Vec<Option<f64>> = []
+    for r in ratios { out.push(if r.len() < LEVEL_STARS { .None } else { .Some(median(r.clone())) }) }
+    out
+}
+
+/// Times and fluxes of a curve, levelled, leaving out frames without a level.
+pub fn Field.series(f: Field, curve: u64, levels: Vec<Option<f64>>) -> (Vec<f64>, Vec<f64>) {
+    let at: Vec<f64> = []
+    let flux: Vec<f64> = []
+    for p in f.curves[curve].points {
+        let i = p.frame.to_u64()
+        let .Some(level) = levels[i] else { continue }
+        at.push(f.frames[i].at)
+        flux.push(p.flux.to_f64() / level)
+    }
+    (at, flux)
+}
+
+/// Sources on each side in brightness that a source is compared with.
+const PEERS: u64 = 50
+
+/// Every source with at least `min_points` levelled points whose position scatters by no more than
+/// `max_wander_mas`, the least steady first. A larger wander means that several sources are taking turns.
+pub fn Field.steadiness(f: Field, levels: Vec<Option<f64>>, min_points: u64, max_wander_mas: f64) -> Vec<Steadiness> requires min_points > 0 {
+    let all: Vec<Steadiness> = []
+    for i in 0..f.curves.len() {
+        let c = f.curves[i]
+        if c.points.len() < min_points { continue }
+        let (_, flux) = f.series(i, levels)
+        if flux.len() < min_points { continue }
+        let east = spread(Vec.from_fn(c.points.len()) { k => c.points[k].east.to_f64() })
+        let north = spread(Vec.from_fn(c.points.len()) { k => c.points[k].north.to_f64() })
+        let wander_mas = std.f64.sqrt((east * east + north * north) / 2.0)
+        if wander_mas > max_wander_mas { continue }
+        let mid = median(flux.clone())
+        all.push(Steadiness { curve: i, points: flux.len(), flux: mid, scatter: spread(move flux) / mid, ratio: 0.0, wander_mas })
+    }
+    all.sort_unstable_by { (a: Steadiness, b: Steadiness) -> std.Ordering => a.flux.cmp(b.flux) }
+    let out: Vec<Steadiness> = []
+    for i in 0..all.len() {
+        let from = if i < PEERS { 0 } else { i - PEERS }
+        let to = std.num.min(i + PEERS + 1, all.len())
+        let s = all[i]
+        s.ratio = s.scatter / median(Vec.from_fn(to - from) { k => all[from + k].scatter })
+        out.push(s)
+    }
+    out.sort_unstable_by { (a: Steadiness, b: Steadiness) -> std.Ordering => b.ratio.cmp(a.ratio) }
+    out
+}
+
+/// The curve nearest to a position, within `radius_mas`, among those with at least `min_points` points
+/// and a median brightness between two AB magnitudes.
+pub fn Field.nearest(f: Field, ra: f64, dec: f64, radius_mas: f64, min_points: u64, bright: f64, faint: f64) -> Option<u64>
+    requires min_points > 0
+{
+    let best: Option<(f64, u64)> = .None
+    for i in 0..f.curves.len() {
+        let c = f.curves[i]
+        let (east, north) = offset(c, ra, dec)
+        let apart = std.f64.hypot(east, north)
+        if apart > radius_mas || c.points.len() < min_points { continue }
+        if best is .Some((had, _)) && had <= apart { continue }
+        let mag = ab_mag(median(Vec.from_fn(c.points.len()) { k => c.points[k].flux.to_f64() }))
+        if mag >= bright && mag <= faint { best = .Some((apart, i)) }
+    }
+    best.map { move x => x.1 }
+}
+
+/// AB magnitude of a flux in nanojansky. Zero is 3631 Jy (Oke and Gunn 1983, ApJ 266, 713).
+pub fn ab_mag(flux: f64) -> f64 { 2.5 * (std.f64.log10(3631.0e9) - std.f64.log10(flux)) }
+
+/// 1.4826 times the median distance from the median.
+priv fn spread(move xs: Vec<f64>) -> f64 requires xs.len() > 0 {
+    let mid = median(xs.clone())
+    1.4826 * median(Vec.from_fn(xs.len()) { i => (xs[i] - mid).abs() })
+}
+
+/// The middle value, or the mean of the middle two.
+pub fn median(move xs: Vec<f64>) -> f64 requires xs.len() > 0 {
+    xs.sort_unstable_by { (a: f64, b: f64) -> std.Ordering => a.cmp(b) }
+    let n = xs.len()
+    if n % 2 == 1 { xs[n / 2] } else { (xs[n / 2 - 1] + xs[n / 2]) / 2.0 }
+}
