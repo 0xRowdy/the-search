@@ -238,14 +238,14 @@ test "what no single scan shows counts when all of them together do" {
 }
 
 /// The verdict of the ON-OFF test on a tone of S/N `each` in every scan of the target, all of 107 spectra, and nothing heard
-/// in the others: o has 18 spectra, s has 8, and t has 2.
+/// in the others: O has 107 spectra, o has 18, s has 8, and t has 2.
 priv fn scans(order: str, each: f64) -> evidence.Outcome {
     let on: Vec<bool> = []
     let rows: Vec<u64> = []
     let off: Vec<Heard> = []
     for c in order.chars() {
         on.push(c == 'T')
-        rows.push(if c == 'T' { 107 } else if c == 'o' { 18 } else if c == 's' { 8 } else { 2 })
+        rows.push(if c == 'T' || c == 'O' { 107 } else if c == 'o' { 18 } else if c == 's' { 8 } else { 2 })
         // As its power adds up, spectrum by spectrum, against noise that grows with the square root.
         if c != 'T' { off.push(Heard { expected: each * std.f64.sqrt(rows[rows.len() - 1].to_f64() / 107.0), ..quiet() }) }
     }
@@ -271,9 +271,18 @@ test "a scan too short to hear the tone is not silent" {
     // 2.7 in each is 7.7 in eight of them together.
     assert scans("TttttTttttTttttT", 20.0) == .Survived
     // One turn away tells as much as many if the others are too short, for a transmitter may be off just then.
-    assert scans("ToTtT", 20.0) is .NotRun(_) && scans("ToTtTo", 20.0) == .Survived
+    assert scans("ToTtT", 20.0) is .NotRun(_) && scans("TtToT", 20.0) is .NotRun(_) && scans("ToTtTo", 20.0) == .Survived
+    // Long and short ones together: 18 + 3 * 2 = 24 spectra in each turn give S/N 13.1 * sqrt(24 / 107) = 6.2.
+    assert scans("TotttTotttT", 13.1) == .Survived
     // S/N 12 is 4.9 in 18 spectra, and 7.0 in 36.
     assert scans("ToToT", 12.0) is .NotRun(_) && scans("TooTooT", 12.0) == .Survived
+}
+
+test "what a tone would have elsewhere is known no better than its strength on the target" {
+    // One turn away as long as a scan of the target. S/N 5.9 there follows from S/N 10.2 in three such scans, which noise
+    // moves by 1, and so 5.9 by 0.58. With the noise elsewhere that makes 1.15, and 5.9 falls below S/N 3.4 in 1.4 of
+    // 100 cases (tools/check/missed.py). If the strength were known, that would be 0.6 of 100.
+    assert scans("TOTOT", 5.9) is .NotRun(_) && scans("TOTOT", 6.3) == .Survived
 }
 
 /// Whether copies were looked for of a tone of S/N 30 in each scan of the target, of 107 spectra, where no other line was
@@ -294,6 +303,35 @@ test "copies are not ruled out by scans too short to show them" {
     assert why.contains("S/N 19.5 in the longest scan of the target")
     // 0.9 of the S/N takes 0.81 of the 107 spectra, or 86.7.
     for short in [86u64, 80, 2] { assert copies_with(short) is .NotRun(_) }
+}
+
+/// The verdict on copies of a tone of S/N 30 in the longest scan of the target, where no other line was found. In `order` T
+/// stands for a scan of the target, and scan `i` has `rows[i]` spectra.
+priv fn copies_in(order: str, rows: Vec<u64>) -> evidence.Outcome requires order.len() == rows.len() {
+    let on = [c == 'T' for c in order.chars()]
+    let h = Header { tsamp: 16.777216, nsamples: 107, ..band(1400.0) }
+    let when: Vec<f64> = [2000.0 * i.to_f64() for i in 0..on.len()]
+    let (longest, all) = (0u64, 0u64)
+    for i in 0..on.len() { if on[i] { longest = std.num.max(longest, rows[i]); all += rows[i] } }
+    let off = [Heard { expected: 30.0 * std.f64.sqrt(rows[i].to_f64() / longest.to_f64()), ..quiet() } for i in 0..on.len() if !on[i]]
+    let k = Track { on: [moving(5.0e6, 0.01, i, 0.0) for i in 0..on.len() if on[i]], off, snr: 30.0 * std.f64.sqrt(all.to_f64() / longest.to_f64()), ..track(9.0) }
+    let none: Vec<Vec<Signal>> = [[] for _ in on]
+    lookalikes(k, none, on, when, rows, whole(h), h, 8.0).outcome
+}
+
+test "copies are not ruled out unless scans in two turns away could show one" {
+    // A copy of S/N 15 in 107 spectra has S/N 6 in 18 of them. It counts if it is found in three scans.
+    for rows in [[18u64, 107, 18, 107, 18], [18, 107, 107, 107, 18]] { assert copies_in("ToToT", std.slice.to_vec(rows)) == .Survived }
+    for rows in [[107u64, 107, 18, 18, 18], [107, 107, 107, 18, 107], [107, 18, 107, 107, 107], [18, 36, 107, 36, 107]] {
+        assert copies_in("ToToT", std.slice.to_vec(rows)) is .NotRun(_)
+    }
+    // Two long scans in one turn do not show a copy that was off just then.
+    assert copies_in("TooToT", [107, 107, 107, 107, 18, 107]) is .NotRun(_)
+    // One long scan in each turn will do, whichever it is.
+    assert copies_in("TooTooT", [107, 107, 18, 107, 18, 107, 107]) == .Survived
+    assert copies_in("TooTooT", [107, 18, 107, 107, 107, 18, 107]) == .Survived
+    let .NotRun(why) = copies_in("TooTT", [107, 107, 107, 107, 107]) else { assert false; return }
+    assert why == "a copy could not be found in two turns away"
 }
 
 test "a tone has to be there in three scans of the target" {
