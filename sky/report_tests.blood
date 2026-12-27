@@ -91,8 +91,9 @@ test "report: a star measured beside its place dims in the reference image too" 
         stars[0].points[j].reference = .None
         stars[3].points[j].flux = stars[0].points[j].flux
     }
-    let less = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }) }
-    assert less.controls[2].what.contains("on the nights of 4 of") && less.controls[2].what.ends_with(", 2 are in this control, and the same shows here for 1")
+    let limits = Limits.published()
+    let less = provide { std.tasks.PoolTasks } { controls(stars, [look(s, limits) for s in stars], limits) }
+    assert less[2].what.contains("on the nights of 4 of") && less[2].what.ends_with(", 2 are in this control, and the same shows here for 1")
     let name = "no change on the difference image"
     assert outcome(r.detections[0].checks, name) is .Survived && outcome(r.detections[1].checks, name) is .Explained
     assert r.status(r.detections[0]) == .Unvetted && r.status(r.detections[1]) == .Rejected
@@ -257,7 +258,7 @@ test "completeness: another dip of the same star is not the made-up signal" {
 }
 
 test "report: it says for how many stars the data could not have shown a change" {
-    let about = About { searched: "", terms: [], sources: [] }
+    let limits = Limits.published()
     let both: Vec<Reference> = [Reference { band: .G, flux: 1000.0 }, Reference { band: .R, flux: 2000.0 }]
     let stars = simulated(5, 120)
     // 120 nights are 360 days, too short to do without a reference image. 240 are enough.
@@ -266,11 +267,14 @@ test "report: it says for how many stars the data could not have shown a change"
     stars[3].references = [both[0], Reference { band: .R, flux: 0.0 }]
     stars[3].forced = true
     stars[4].points = made_up(240, []).points
-    let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), about) }
-    assert r.searched.contains(" For 3 of the 5 stars searched the data cannot show fades: a band has no reference image, and fewer than three stretches of 200 days to compare with instead.")
-    assert r.searched.contains(" For 4 of the 5 stars searched the data cannot show vanished stars: they list only what was seen, not the nights that missed it.")
+    let fades = " For 3 of the 5 stars searched the data cannot show fades: a band has no reference image, and fewer than three stretches of 200 days to compare with instead."
+    let gone = " For 4 of the 5 stars searched the data cannot show vanished stars: they list only what was seen, not the nights that missed it."
+    assert not_shown(stars, limits) == "$fades$gone"
+    // The report says so.
+    let r = provide { std.tasks.PoolTasks } { report([stars[0].clone()], limits, About { searched: "", terms: [], sources: [] }) }
+    assert r.searched.contains("vanished stars 0. For 1 of the 1 stars searched the data cannot show fades: ")
     for i in 0..5 { stars[i].references = both.clone(); stars[i].forced = true }
-    assert !(provide { std.tasks.PoolTasks } { report(stars, Limits.published(), about) }).searched.contains("cannot show")
+    assert not_shown(stars, limits) == ""
 }
 
 test "report: two changes of one star count as two" {
