@@ -1,0 +1,113 @@
+namespace satellites
+
+/// Why a list of orbits cannot be used.
+@derive(Eq, Show)
+pub struct Bad {
+    /// Counting from 1.
+    pub line: u64
+    pub why: str
+}
+
+/// One satellite's orbit as a two-line element set gives it, in the units of the propagator.
+@derive(Eq, Show)
+pub struct Elements {
+    /// The name on the line above the two, without the spaces around it.
+    pub name: str
+    /// Its number in the US Space Command's catalogue, as written.
+    pub number: str
+    /// When the orbit was right, MJD in UTC.
+    pub epoch: f64
+    /// How fast air slows it, per Earth radius (B*).
+    pub drag: f64
+    /// Inclination, right ascension of the ascending node, argument of perigee and mean anomaly, radians.
+    pub inclination: f64
+    pub node: f64
+    pub perigee: f64
+    pub anomaly: f64
+    pub eccentricity: f64
+    /// Mean motion as published (Kozai's), radians per minute.
+    pub motion: f64
+}
+
+/// Reads a list with a name and two lines per satellite, or only the two lines, whose columns are described in
+/// Vallado et al. 2006 (AIAA 2006-6753), appendix A. A line whose checksum is wrong fails the whole list: a
+/// satellite in the wrong place is worse than none.
+pub fn read_list(text: str) -> Vec<Elements> fails { Bad } {
+    let lines: Vec<(u64, str)> = []
+    let n: u64 = 0
+    for l in text.lines() {
+        n += 1
+        let clean = l.trim_end().clone()
+        if !clean.is_empty() { lines.push((n, clean)) }
+    }
+    let out: Vec<Elements> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let name = ""
+        if !lines[i].1.starts_with("1 ") {
+            name = lines[i].1.trim().clone()
+            i += 1
+        }
+        if i + 1 >= lines.len() { fail Bad { line: lines[lines.len() - 1].0, why: "a satellite without its two lines" } }
+        out.push(read_one(name, lines[i], lines[i + 1])?)
+        i += 2
+    }
+    out
+}
+
+priv fn read_one(name: str, first: (u64, str), second: (u64, str)) -> Elements fails { Bad } {
+    check_line(first, "1")?
+    check_line(second, "2")?
+    let a = first.1.clone()
+    let b = second.1.clone()
+    if a[2..7] != b[2..7] { fail Bad { line: second.0, why: "the two lines are of different satellites" } }
+    // Two digits for the year: 57 to 99 are of the 1900s, because the first satellite flew in 1957.
+    let yy = number(first, 18, 20)?
+    let day = number(first, 20, 32)?
+    let year = if yy < 57.0 { 2000.0 + yy } else { 1900.0 + yy }
+    if !(yy >= 0.0 && yy == std.f64.floor(yy) && day >= 1.0 && day < 367.0) { fail Bad { line: first.0, why: "no date in ${a[18..32]}" } }
+    let rad = std.f64.PI / 180.0
+    let e = Elements {
+        name: name.clone(), number: a[2..7].trim().clone(),
+        epoch: new_year(year) + day - 1.0,
+        drag: scaled(first, 53)?,
+        inclination: number(second, 8, 16)? * rad, node: number(second, 17, 25)? * rad,
+        perigee: number(second, 34, 42)? * rad, anomaly: number(second, 43, 51)? * rad,
+        eccentricity: number(second, 26, 33)? * 1.0e-7,
+        motion: number(second, 52, 63)? * TURN / 1440.0,
+    }
+    if !(e.eccentricity >= 0.0 && e.eccentricity < 1.0) { fail Bad { line: second.0, why: "eccentricity ${e.eccentricity}" } }
+    // From once a century to closer than the ground.
+    if !(e.motion > 1.0e-7 && e.motion < 0.08) { fail Bad { line: second.0, why: "no orbit has ${b[52..63]} turns a day" } }
+    e
+}
+
+/// MJD of the first of January, for the years 1901 to 2099.
+priv fn new_year(year: f64) -> f64 { 15385.0 + 365.0 * (year - 1901.0) + std.f64.floor((year - 1901.0) / 4.0) }
+
+/// Length, number and checksum: the last digit is the sum of all digits before it, with 1 for each minus, modulo 10.
+priv fn check_line(l: (u64, str), which: str) fails { Bad } {
+    let line = l.0
+    let s = l.1.clone()
+    if s.len() < 69 || !s.starts_with("$which ") { fail Bad { line, why: "not line $which of a two-line element set" } }
+    let sum: u64 = 0
+    for i in 0..68 {
+        let c = s.byte(i)
+        // Anything outside ASCII would also make the columns below fall inside a letter.
+        if c >= 0x80 { fail Bad { line, why: "a letter that does not belong there" } }
+        if c >= 0x30 && c <= 0x39 { sum += c.to_u64() - 0x30 } else if c == 0x2d { sum += 1 }
+    }
+    if s.byte(68).to_u64() != 0x30 + sum % 10 { fail Bad { line, why: "the checksum is wrong" } }
+}
+
+priv fn number(l: (u64, str), from: u64, to: u64) -> f64 fails { Bad } {
+    let s = l.1[from..to].trim()
+    std.num.parse_f64(s) ?? fail Bad { line: l.0, why: "$s is not a number" }
+}
+
+/// Eight columns that hold a sign, five digits after an unwritten decimal point, and a power of ten: ` 12808-3`.
+priv fn scaled(l: (u64, str), from: u64) -> f64 fails { Bad } {
+    let digits = number(l, from + 1, from + 6)? * 1.0e-5
+    let power = number(l, from + 6, from + 8)?
+    (if l.1.byte(from) == 0x2d { -digits } else { digits }) * std.f64.pow(10.0, power)
+}
