@@ -5,8 +5,9 @@ namespace radio
 pub struct Hit {
     /// Channel at the first spectrum.
     pub chan: u64
-    /// Channels moved by the last row, counting the empty rows that pad the scan to a power of two.
-    /// Positive means rising channel number.
+    /// Channels moved by the last row, counting the empty rows that pad the scan to a power of two. In a cadence
+    /// all scans count over the longest one, so a line that goes on has the same steps in each. Positive means
+    /// rising channel number.
     pub steps: i64
     /// Channels added together at each spectrum: more than one when the line is so steep that the
     /// signal crosses several while one spectrum is taken.
@@ -40,6 +41,13 @@ priv fn padded_rows(rows: u64) -> u64 {
     n
 }
 
+/// How many spectra after the first the steps of a cadence are counted over, for scans of these lengths.
+priv fn counted_over(rows: Vec<u64>) -> u64 {
+    let most: u64 = 1
+    for n in rows { most = std.num.max(most, padded_rows(n) - 1) }
+    most
+}
+
 /// Hz/s for one step, turboSETI's convention: time runs over the padded row count.
 pub fn drift_per_step(h: Header) -> f64 {
     h.foff * 1.0e6 / ((padded_rows(h.nsamples) - 1).to_f64() * h.tsamp)
@@ -50,7 +58,7 @@ pub fn drift_per_step(h: Header) -> f64 {
 /// shows up as drifting by one step.
 pub fn search(s: Spectra, noise: Noise, limits: Limits) -> Vec<Hit>
     needs { std.tasks.Tasks }
-    requires s.rows > 1 && s.power.len() == s.rows * s.width
+    requires s.rows > 1 && s.power.len() == s.rows * s.width && (s.over == 0 || s.over >= s.rows - 1)
 {
     let all = Vec.from_fn((s.width + TILE - 1) / TILE) { i => i * TILE }
     let found = search_tiles(s, noise, limits, all)
@@ -106,9 +114,13 @@ priv struct Best {
 
 priv fn search_tile(s: Spectra, noise: Noise, limits: Limits, from: u64) -> Vec<Hit> {
     let own = std.num.min(TILE, s.width - from)
-    let rising = best_lines(s, noise, limits, from, own, false)
+    // A short scan is summed over its own length, and its steps are converted afterwards.
+    let last = padded_rows(s.rows) - 1
+    let over = s.last()
+    let most = Limits { max_steps: (limits.max_steps * last + over - 1) / over, ..limits }
+    let rising = best_lines(s, noise, most, from, own, false)
     // Falling lines are rising lines in a mirror, so their channels come out in reverse.
-    let falling = best_lines(s, noise, limits, from, own, true)
+    let falling = best_lines(s, noise, most, from, own, true)
     let hits: Vec<Hit> = []
     for i in 0..own {
         let m = own - 1 - i
@@ -116,7 +128,8 @@ priv fn search_tile(s: Spectra, noise: Noise, limits: Limits, from: u64) -> Vec<
         let snr = if falls { falling.snr[m] } else { rising.snr[i] }
         if snr.to_f64() < limits.min_snr { continue }
         let steps = if falls { falling.steps[m].to_i64() } else { rising.steps[i].to_i64() }
-        let wide = widening(limits.method, steps.to_u64() / (padded_rows(s.rows) - 1))
+        let wide = widening(limits.method, steps.to_u64() / last)
+        steps = (2 * steps * over.to_i64() + last.to_i64()) / (2 * last.to_i64())
         hits.push(Hit { chan: from + i, steps: if falls { -steps } else { steps }, wide, snr: snr.to_f64() })
     }
     hits

@@ -8,7 +8,17 @@ priv fn repeats(k: Track) -> evidence.Check {
     evidence.Check { name, outcome: .Survived, detail: "Present in all ${k.on.len()} scans of the target, on one track." }
 }
 
-priv fn off_source(k: Track) -> evidence.Check {
+/// A normal curve is this many spreads below its middle, or more, once in 100 times (Abramowitz and Stegun, table
+/// 26.5): as often as `evidence.NOISE_P`.
+const ONCE_IN_100: f64 = 2.326
+
+/// Whether the tone was there only when the telescope pointed at the target. `on` says which scans did, and scan `i`
+/// has `rows[i]` spectra.
+///
+/// Not hearing it elsewhere means nothing if it could not have been heard. And a transmitter that stops, or stops once
+/// and starts again, does the same as a tone from the target if the telescope turned away only then. So the tone has to come
+/// back after two turns away, and must be loud enough to be heard elsewhere even if it was off during one of them.
+priv fn off_source(k: Track, on: Vec<bool>, rows: Vec<u64>) -> evidence.Check {
     let name = "off-source"
     if k.off.is_empty() {
         return evidence.Check { name, outcome: .NotRun("no scan of a place away from the target"), detail: "" }
@@ -18,7 +28,10 @@ priv fn off_source(k: Track) -> evidence.Check {
     for h in k.off { if h.ln_p.is_none() { deaf += 1 } else { worst = std.f64.max(worst, h.snr) } }
     let of = "${k.off.len()} scans that point elsewhere"
     if k.also_elsewhere() {
-        return evidence.Check { name, outcome: .Explained, detail: "Also there, in one or all of $of together, up to S/N ${fixed(worst, 1)}." }
+        let how = if deaf < k.off.len() { "in one or all of $of together, up to S/N ${fixed(worst, 1)}." } else {
+            "in all of $of together. In each of them alone data are missing or another signal crosses the track, so there is no S/N to give."
+        }
+        return evidence.Check { name, outcome: .Explained, detail: "Also there, $how" }
     }
     if deaf > 0 {
         return evidence.Check { name, outcome: .NotRun("in $deaf of $of the track has no usable data, or another signal crosses it"), detail: "" }
@@ -26,16 +39,65 @@ priv fn off_source(k: Track) -> evidence.Check {
     if k.together.is_none() {
         return evidence.Check { name, outcome: .NotRun("other signals cross the track in the $of"), detail: "" }
     }
-    evidence.Check { name, outcome: .Survived, detail: "Nothing above noise on the same track in $of (at most S/N ${fixed(worst, 1)})." }
+    let (away, between) = turned_away(on)
+    if between < 2 {
+        let why = if between == 0 { "the target was not observed again after a scan of another place" } else {
+            "the target was observed again after only one turn away: a transmitter may have been off just then"
+        }
+        return evidence.Check { name, outcome: .NotRun(why), detail: "" }
+    }
+    let (expected, _) = expected_without(k, on, rows, (0, 0))
+    let detail = "Nothing above noise on the same track in $of (at most S/N ${fixed(worst, 1)}). As loud as on the target, it would have S/N ${fixed(expected, 1)} there in all."
+    for a in away {
+        let (snr, enough) = expected_without(k, on, rows, a)
+        if snr < enough {
+            let why = "a transmitter that was off during one turn away would have S/N ${fixed(snr, 1)} in the other scans elsewhere, and needs ${fixed(enough, 1)} to be told from noise"
+            return evidence.Check { name, outcome: .NotRun(why), detail }
+        }
+    }
+    evidence.Check { name, outcome: .Survived, detail }
 }
 
-/// A transmitter fixed to the ground, like the telescope, does not drift. Something in the sky drifts
-/// because the Earth turns, unless it was tuned for this one telescope.
-priv fn stands_still(k: Track, on: Vec<bool>, starts: Vec<f64>, axis: Axis, rows: u64) -> evidence.Check {
+/// The turns away from the target, each as its first scan and the one after its last, and how many of them have scans of the
+/// target on both sides.
+priv fn turned_away(on: Vec<bool>) -> (Vec<(u64, u64)>, u64) {
+    let away: Vec<(u64, u64)> = []
+    let between: u64 = 0
+    let from: u64 = 0
+    for i in 0..on.len() + 1 {
+        if i < on.len() && !on[i] { continue }
+        if i > from {
+            away.push((from, i))
+            if from > 0 && i < on.len() { between += 1 }
+        }
+        from = i + 1
+    }
+    (away, between)
+}
+
+/// The S/N that a tone as loud as on the target would have elsewhere, all scans added up but those of one turn away, and
+/// the S/N it would need to be missed less than once in 100 times. Both that S/N and the one on the target
+/// it follows from are uncertain by the noise. There has to be another turn away.
+priv fn expected_without(k: Track, on: Vec<bool>, rows: Vec<u64>, turn: (u64, u64)) -> (f64, f64) {
+    let (sum, all, here, seen) = (0.0f64, 0.0f64, 0.0f64, 0u64)
+    for i in 0..on.len() {
+        let n = rows[i].to_f64()
+        if on[i] { here += n; continue }
+        if i < turn.0 || i >= turn.1 { sum += k.off[seen].expected * std.f64.sqrt(n); all += n }
+        seen += 1
+    }
+    let snr = sum / std.f64.sqrt(all)
+    let part = snr / k.snr
+    (snr, least_loud(k.on[0].line.wide, k.shape * all / here) + ONCE_IN_100 * std.f64.sqrt(1.0 + part * part))
+}
+
+/// A transmitter fixed to the ground, like the telescope, does not drift. Something in the sky drifts because the
+/// Earth turns, unless it was tuned for this one telescope. Steps are counted over `over` spectra.
+priv fn stands_still(k: Track, on: Vec<bool>, starts: Vec<f64>, axis: Axis, over: u64) -> evidence.Check {
     let name = "fixed-to-the-ground"
     let a = k.on[0]
     let b = k.on[k.on.len() - 1]
-    let t = span(axis, rows)
+    let t = over.to_f64() * axis.tsamp
     let first = starts[0]
     let last = starts[0]
     for i in 0..on.len() { if on[i] { last = starts[i] } }
@@ -49,11 +111,39 @@ priv fn stands_still(k: Track, on: Vec<bool>, starts: Vec<f64>, axis: Axis, rows
     evidence.Check { name, outcome: if by <= still { .Explained } else { .Survived }, detail }
 }
 
+/// Copies are ruled out only if three scans, and one of them elsewhere, each give a tone this share of the S/N it has in the
+/// longest scan of the target, whichever turn away is left out. The limit in docs/adr/0005 was measured on such cadences.
+const KEEN: f64 = 0.9
+
+/// The S/N that a tone as loud as on the target would have, or more, in three scans in which `copies` could tell it from a line
+/// that stands still, if it was off during one turn away: that turn for which this is lowest. 0 if there are no such scans. One of
+/// the three points elsewhere, and in another the track is further away from there than such a line can seem to be.
+priv fn in_three_scans(k: Track, on: Vec<bool>, path: Vec<Place>) -> f64 {
+    let still = (3 + 2 * k.on[0].line.wide).to_f64()
+    let least = k.snr
+    for (from, to) in turned_away(on).0 {
+        let best = 0.0f64
+        let left = [i for i in 0..on.len() if i < from || i >= to]
+        for i in left {
+            if on[i] { continue }
+            for j in left {
+                if (path[j].chan - path[i].chan).abs() <= still { continue }
+                for m in left { if m != i && m != j { best = std.f64.max(best, std.f64.min(k.would[i], std.f64.min(k.would[j], k.would[m]))) } }
+            }
+        }
+        least = std.f64.min(least, best)
+    }
+    least
+}
+
+/// A width of band, to the kilohertz if it is a narrow one.
+priv fn megahertz(mhz: f64) -> str { "${fixed(mhz, if mhz < 1.0 { 3 } else { 1 })} MHz" }
+
 /// Interference made inside one device often shows up at many frequencies that drift alike. Finding a
 /// copy that is also there when pointing elsewhere unmasked blc1 (Sheikh et al. 2021, arXiv:2111.06350).
 ///
 /// `axis.channels` counts the channels with data in every scan, and `heard` holds the signals above `min_snr`.
-priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>, axis: Axis, h: Header, min_snr: f64) -> evidence.Check {
+priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>, rows: Vec<u64>, axis: Axis, h: Header, min_snr: f64) -> evidence.Check {
     let name = "lookalikes"
     let mhz = axis.channels * axis.width / 1.0e6
     if k.off.is_empty() {
@@ -63,13 +153,24 @@ priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec
     if moved_by(k.on[0], k.on[k.on.len() - 1]).abs().to_u64() <= 3 + k.on[0].line.wide {
         return evidence.Check { name, outcome: .NotRun("it moves too little to tell a copy from a tone that stands still"), detail: "" }
     }
-    let (found, chance) = copies(k, heard, on, starts, axis, h)
-    let detail = "Tones elsewhere in the ${fixed(mhz, 1)} MHz searched that move the same way and are also there when pointing elsewhere: $found. By chance: about ${fixed(chance, 1)}. Copies weaker than S/N ${fixed(min_snr, 1)} in a scan are not seen."
-    if found > 0 && more_than_chance(found, chance) { return evidence.Check { name, outcome: .Explained, detail } }
+    let (found, chance) = copies(k, heard, on, starts, rows, axis, h)
+    let detail = "Tones elsewhere in the band that move the same way and are also there when pointing elsewhere: $found. Of the band ${megahertz(mhz)} has usable data in every scan. At ${DECOYS.len()} wrong places nearby, ${fixed(chance, 1)} fit on average. That is not the chance of a mistake: unrelated tones that happen to drift alike are not counted in it. Copies weaker than S/N ${fixed(min_snr, 1)} in a scan are not seen."
+    if found > 0 && more_than_chance(found, chance) {
+        return evidence.Check { name, outcome: .Explained, detail: "$detail In a band with many drifting lines, unrelated tones alone can explain away a real one like this (docs/adr/0005)." }
+    }
     if found > 0 { return evidence.Check { name, outcome: .NotRun("too much interference to tell copies from chance"), detail } }
+    // The search has to find a copy in three scans, also if it was off during one turn away. One that is strong in a long scan
+    // may be too weak in a short one.
+    let (longest, all) = (0u64, 0u64)
+    for i in 0..on.len() { if on[i] { longest = std.num.max(longest, rows[i]); all += rows[i] } }
+    let share = in_three_scans(k, on, places(k.on, on, starts, counted_over(rows).to_f64() * axis.tsamp)) / (k.snr * std.f64.sqrt(longest.to_f64() / all.to_f64()))
+    if !(share >= KEEN) {
+        let why = if share > 0.0 { "a copy needs S/N ${fixed(min_snr / share, 1)} in the longest scan of the target to be found in three scans if it was off during one turn away" } else { "a copy could not be found if it was off during one turn away" }
+        return evidence.Check { name, outcome: .NotRun(why), detail }
+    }
     // blc1's copies sat megahertz apart, so a narrow band cannot rule them out.
     if mhz < 100.0 {
-        return evidence.Check { name, outcome: .NotRun("only ${fixed(mhz, 1)} MHz of the band was searched"), detail }
+        return evidence.Check { name, outcome: .NotRun("only ${megahertz(mhz)} of the band has usable data in every scan"), detail }
     }
     evidence.Check { name, outcome: .Survived, detail }
 }

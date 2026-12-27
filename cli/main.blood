@@ -8,8 +8,9 @@ const USAGE: str = """
                          heat-radio and heat-galaxy
       targets [NAME]     list the planets and stars to look at first, and why; or explain where one
                          planet is placed
-      radio FILE...      search radio scans for narrow drifting tones. With several files, the first
-                         points at the target, the second elsewhere, and so on in turn
+      radio FILE...      search radio scans, in time order, for narrow drifting tones. The first points
+                         at the target, and so does every other one whose file names the same source.
+                         Files with the same start time are bands of one scan, lowest channel first
       page REPORT...     turn reports saved with --json into one web page, printed as HTML
       air [FILE]         look for gases in the air of other planets, or in one spectrum file
       sky [RA DEC ARCSEC [MOST]]
@@ -184,11 +185,28 @@ priv fn mapped(paths: Vec<str>, open: Vec<[u8]>, sources: Vec<evidence.Source>, 
     mapped(paths, more, sources, origin)?
 }
 
-/// Searches scans that point at the target and elsewhere in turn, starting with the target.
+/// Searches scans of the target and of other places. The first is one of the target.
 priv fn cadence(scans: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidence.Origin, orbits: Vec<radio.Orbits> = []) -> evidence.Report
     needs { std.tasks.Tasks }
     fails { radio.Bad }
 {
-    let on = [i % 2 == 0 for i in 0..scans.len()]
-    radio.survey(scans, on, sources, origin, SEARCH, orbits)?
+    let files: Vec<(f64, str)> = []
+    for s in scans {
+        let h = radio.File.open(s)?.header()
+        files.push((h.tstart, h.source_name.clone()))
+    }
+    radio.survey(scans, aimed(files), sources, origin, SEARCH, orbits)?
 }
+
+/// Which scans point at the target, from the start and the source each file names. Files that start together are the
+/// bands of one scan. The scans of the target are those that name the same source as the first: cadences need not
+/// alternate, and those of Proxima Centauri with blc1 have two other places in a row. The report lists the other names,
+/// so that a person can see what was taken for another place.
+priv fn aimed(files: Vec<(f64, str)>) -> Vec<bool> {
+    let bands: u64 = 0
+    for f in files { if f.0 == files[0].0 { bands += 1 } }
+    [plain(files[i].1) == plain(files[0].1) for i in 0..files.len() if i % bands == 0]
+}
+
+/// A name without what people write in more than one way: `HIP 123`, `Hip123` and `hip_123` are one star.
+priv fn plain(name: str) -> str { name.lower().replace(" ", "").replace("_", "").replace("\t", "") }

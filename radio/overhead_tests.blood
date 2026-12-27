@@ -60,6 +60,8 @@ priv struct Made {
     on: [bool; 3] = [true, true, true]
     /// Whether the files say where the telescope pointed.
     aimed: bool = true
+    /// Spectra in each scan. Bursts can only be in the first 16.
+    rows: [u64; 3] = [16, 16, 16]
 }
 
 priv fn made(m: Made, scan: u64) -> std.bytes.Bytes {
@@ -67,7 +69,7 @@ priv fn made(m: Made, scan: u64) -> std.bytes.Bytes {
     // Power in a channel scatters by 1 / sqrt(time * width).
     let scatter = 1000.0 / std.f64.sqrt(10.0 * 2.835503418)
     let v: Vec<f32> = []
-    for row in 0..16 {
+    for row in 0..m.rows[scan] {
         let lit = m.lit[scan].contains(row)
         let line = m.chan + (row + 17 * scan) * m.slope
         for c in 0..CHANNELS {
@@ -86,6 +88,19 @@ priv fn made(m: Made, scan: u64) -> std.bytes.Bytes {
             v.push(x.to_f32())
         }
     }
+    recorded(m, scan, m.mhz - 16_384.0 * STEP_MHZ, v)
+}
+
+/// The same scan in another band of `QUIET` channels, `at` channels after the first of `made`, that holds noise alone.
+priv fn quiet_band(m: Made, scan: u64, at: f64) -> std.bytes.Bytes {
+    let rng = std.rand.seeded(200 + scan)
+    let scatter = 1000.0 / std.f64.sqrt(10.0 * 2.835503418)
+    recorded(m, scan, m.mhz + (at - 16_384.0) * STEP_MHZ, Vec.from_fn(QUIET * m.rows[scan]) { _ => (1000.0 + scatter * rng.normal()).to_f32() })
+}
+const QUIET: u64 = 8192
+
+/// A file with one band of a scan. The first channel is at `mhz`.
+priv fn recorded(m: Made, scan: u64, mhz: f64, v: Vec<f32>) -> std.bytes.Bytes {
     let b = std.bytes.Bytes.new()
     put_str(mut b, "HEADER_START")
     put_str(mut b, "source_name")
@@ -98,9 +113,9 @@ priv fn made(m: Made, scan: u64) -> std.bytes.Bytes {
     }
     put_f64(mut b, "tstart", m.from + BEGINS[scan] / 86400.0)
     put_f64(mut b, "tsamp", 10.0)
-    put_f64(mut b, "fch1", m.mhz - 16_384.0 * STEP_MHZ)
+    put_f64(mut b, "fch1", mhz)
     put_f64(mut b, "foff", STEP_MHZ)
-    put_int(mut b, "nchans", CHANNELS.to_u32())
+    put_int(mut b, "nchans", (v.len() / m.rows[scan]).to_u32())
     put_int(mut b, "nbits", 32)
     put_str(mut b, "HEADER_END")
     for x in v { b.push_u32_le(x.to_bits()) }
@@ -113,8 +128,12 @@ priv fn list(text: str) -> Orbits {
 
 /// The report on three scans of one place, and what it says of who else was sending.
 priv fn told(m: Made, lists: Vec<Orbits>) -> (evidence.Report, evidence.Check) needs { std.tasks.Tasks } fails { Bad } {
-    let files = [made(m, i) for i in 0..3]
-    let r = survey([f.view_of() for f in files], [x for x in m.on], [source(), source(), source()], .Simulated, Limits { max_steps: 40 * m.slope, ..EASY }, lists)?
+    told_of(m, [made(m, i) for i in 0..3], lists)?
+}
+
+/// The same for these files.
+priv fn told_of(m: Made, files: Vec<std.bytes.Bytes>, lists: Vec<Orbits>) -> (evidence.Report, evidence.Check) needs { std.tasks.Tasks } fails { Bad } {
+    let r = survey([f.view_of() for f in files], [x for x in m.on], [source() for _ in files], .Simulated, Limits { max_steps: 40 * m.slope, ..EASY }, lists)?
     let said: Vec<evidence.Check> = []
     for d in r.detections { for c in d.checks { if c.name == "known-transmitters" { said.push(c.clone()) } } }
     if said.len() != 1 { return (r.clone(), evidence.Check { name: "", outcome: .NotRun("${said.len()} detections"), detail: "" }) }
@@ -137,6 +156,42 @@ test "a line that is only there in bursts on a satellite's channels is explained
         // high and 86.49 from GJ 447.
         assert c.detail.contains("Orbits from a list, 14 days after the scans. In scan 1 of the target 1 were up, the nearest IRIDIUM 98 [S], 27 degrees high and 86 from where it pointed.")
         assert r.sources.len() == 4 && r.detections[0].sources.len() == 4 && r.terms.len() == 2
+    }
+}
+
+test "a tone in one of two bands is looked at in the files of that band and of the scans of the target" {
+    provide { std.tasks.PoolTasks } {
+        // The telescope pointed elsewhere in the second scan, which has neither the line nor a burst.
+        let m = Made { on: [true, false, true], lit: [[2, 8, 14], [], [0, 3, 6]] }
+        for after in [true, false] {
+            // Bands come in the order of their channels. The other one ends 1000 channels before the line's, or begins as far after it.
+            let other = [quiet_band(m, i, if after { -(QUIET + 1000).to_f64() } else { (CHANNELS + 1000).to_f64() }) for i in 0..3]
+            let files: Vec<std.bytes.Bytes> = []
+            for i in 0..3 {
+                if after { files.push(other[i].clone()) }
+                files.push(made(m, i))
+                if !after { files.push(other[i].clone()) }
+            }
+            let (r, c) = told_of(m, files, [list(IRIDIUM_98)])?
+            assert r.detections[0].summary.starts_with("A tone at 1622.0000")
+            assert c.outcome == .Explained && c.detail.contains("puts one of its channels: IRIDIUM 98 [S].")
+        }
+    }
+}
+
+test "a line is followed at its own slope when a scan of another place is longer" {
+    provide { std.tasks.PoolTasks } {
+        // One more spectrum there, and the search counts drifts over 32 spectra in all three scans, not over 16. Followed at
+        // twice its slope, the steady line would be missed, and the bursts would explain it.
+        for steady in [6.0f64, 0.0] {
+            let m = Made { rows: [16, 17, 16], on: [true, false, true], lit: [[2, 8, 14], [], [0, 3, 6]], steady }
+            let (_, c) = told_of(m, [made(m, 0), made(Made { steady: 0.0, ..m.clone() }, 1), made(m, 2)], [list(IRIDIUM_98)])?
+            if steady == 0.0 { assert c.outcome == .Explained; continue }
+            match c.outcome {
+                .NotRun { why } => { assert why.starts_with("in scan 1 of the target the power on its line has S/N") && why.contains("in the 13 of 16 spectra") }
+                _ => { assert false }
+            }
+        }
     }
 }
 
@@ -173,7 +228,7 @@ test "the report names a list that could not be fetched, and says what completen
         let (r, c) = told(Made {}, [gone.clone(), list(IRIDIUM_98)])?
         assert c.outcome == .Explained && r.sources.len() == 4 && r.terms.len() == 2
         assert r.searched.contains(" Satellites may be missing, because a list of their orbits could not be fetched: a lost list.")
-        assert r.searched.contains(" Completeness counts a tone as found if it is in every scan of the target and not heard elsewhere, whatever the other checks say.")
+        assert r.searched.contains(" no tone reaches FollowUp. Satellites may be missing,") && r.searched.ends_with(" Nor does completeness tell how often satellites explain a steady tone by mistake.")
         let (none, open) = told(Made {}, [gone])?
         assert open.outcome == .NotRun("no list of the Iridium satellites from within 20 days, but these could not be fetched: a lost list")
         assert none.sources.len() == 3 && none.terms.len() == 1 && none.searched.contains("a lost list")

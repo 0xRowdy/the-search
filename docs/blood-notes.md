@@ -23,6 +23,8 @@ Things that cost us time in Blood 0.0.24. The compiler and `blood guide` win if 
 - A trait cannot extend another. Ask for both, `<T: A + B>`, and then say which one a call means: `A.size<T>()`.
 - A closure that uses local variables can only be passed straight to a call. Otherwise write a `priv fn`.
   Such a closure may use the caller's services, so tests can put a cheap function where the program does real work.
+- A comprehension or `push` cannot collect views such as `[u8]`. `Vec.from_fn(n) { i => xs[i] }` can. The list
+  that owns the data must be bound to a name of its own first, outside the loop that takes the views.
 - `[a, b]` is a fixed-size array. For `.map`, `.contains` or `.push` write `let v: Vec<T> = [a, b]`.
 - `let (a, b) = f()` works, `(a, b) = f()` does not.
 

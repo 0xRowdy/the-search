@@ -28,14 +28,16 @@ false-alarm probability into a search-wide one, so it is never smaller than the 
 **Control**: the same search done where nothing real can be found, such as looking for what appears only
 when the telescope points *away* from the star. Whatever passes is a false alarm.
 
-**Cadence**: radio scans that point at the target and away from it in turn. A signal from the target is
-there each time the telescope points at it (**ON**) and never when it does not (**OFF**).
+**Cadence**: radio scans, some that point at the target and some away from it. A signal from the target is there
+each time the telescope points at it (**ON**) and never when it does not (**OFF**).
+
+**Band**: the stretch of frequencies that one file holds. A scan may be recorded in several bands at once.
 
 **Track**: a radio signal followed from one ON scan to the next. A track is not a detection until its checks
 have been written down.
 
 **Copy**: a tone at another frequency that moves as a track does. One that is also there in the OFF scans
-explains the track as interference.
+explains the track as interference. The papers on blc1 call it a lookalike.
 
 **Burst**: what a transmitter sends in one go, a few thousandths of a second long and many channels wide. A straight line
 through several of them can look like a **track**.

@@ -2,6 +2,9 @@ namespace radio
 
 /// Channels held in memory at once when the coarse channels are not known.
 const WINDOW: u64 = 1_048_576
+/// Spectra, over all scans, that a window of that size is meant for: six scans of 16. More of them get
+/// narrower windows, so that long scans need no more memory than short ones.
+const SPECTRA: u64 = 96
 /// Noise is measured in blocks of this many channels: about 3 kHz, narrow enough to follow the
 /// receiver's bandpass and wide enough to give the spread to 4%.
 const BLOCK_CHANNELS: u64 = 1024
@@ -12,50 +15,74 @@ const SAMPLED: u64 = 8
 const LISTED: u64 = 100
 
 /// Searches one scan, or a cadence of ON and OFF scans, for narrow drifting tones, and tries to explain
-/// each one away. `scans` are whole files in time order; `on` says which of them pointed at the target.
+/// each one away. `files` are whole files in time order; `on` says which of the scans pointed at the target.
 ///
-/// Windows of the band are searched side by side, each holding about 200 MB for each scan. `orbits` are lists of the
-/// satellites that could have been overhead; without any, tones in their bands stay unexplained.
-pub fn survey(scans: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, origin: evidence.Origin, limits: Limits, orbits: Vec<Orbits> = []) -> evidence.Report
+/// A scan may be recorded in several files, one for each band. Then the files of a scan follow each other, in the
+/// order of their channels. A tone is followed inside its own band, but copies of it are looked for in all of
+/// them. What lies between the bands is not searched, and the report says so.
+///
+/// The scans need not be equally long. Windows of the band are searched side by side, each holding about 1.2 GB. `orbits`
+/// are lists of the satellites that could have been overhead; without any, tones in their bands stay unexplained.
+pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, origin: evidence.Origin, limits: Limits, orbits: Vec<Orbits> = []) -> evidence.Report
     needs { std.tasks.Tasks }
     fails { Bad }
-    requires on.len() == scans.len() && sources.len() == scans.len()
+    requires sources.len() == files.len()
 {
-    if scans.is_empty() { fail Bad.Unsupported("no scans") }
-    let head = [File.open(s)?.header() for s in scans]
-    let h = head[0].clone()
-    check_alike(head)?
+    let n = on.len()
+    if files.is_empty() || n == 0 || files.len() % n != 0 { fail Bad.Unsupported("${files.len()} files for $n scans") }
+    let bands = files.len() / n
     let ons = targets(on)
     if ons == 0 { fail Bad.Unsupported("no scan of the target itself") }
-    let coarse = h.coarse()
-    let starts = [(x.tstart - h.tstart) * 86400.0 for x in head]
-    let plan = Plan {
-        on: on.clone(), starts: starts.clone(), limits, coarse, nchans: h.nchans, rows: h.nsamples,
-        window: if coarse <= h.nchans { coarse } else { WINDOW },
-        axis: Axis { freq: h.freq(h.nchans / 2) * 1.0e6, width: h.foff.abs() * 1.0e6, tsamp: h.tsamp, channels: h.nchans.to_f64() },
+    let heads: Vec<Vec<Header>> = []
+    for b in 0..bands { heads.push([File.open(files[i * bands + b])?.header() for i in 0..n]) }
+    let h = heads[0][0].clone()
+    let firsts = place_bands(heads)?
+    let starts = [(x.tstart - h.tstart) * 86400.0 for x in heads[0]]
+    let rows = [x.nsamples for x in heads[0]]
+    let nchans: u64 = 0
+    for x in heads { nchans += x[0].nchans }
+    let plans: Vec<Plan> = []
+    let windows: Vec<(u64, u64)> = []
+    for b in 0..bands {
+        let x = heads[b][0]
+        let coarse = x.coarse()
+        let window = window_for(if coarse <= x.nchans { coarse } else { WINDOW }, rows)
+        plans.push(Plan {
+            on: on.clone(), starts: starts.clone(), limits, coarse, nchans: x.nchans, first: firsts[b], rows: rows.clone(), window,
+            bands, band: b,
+            axis: Axis { freq: x.freq(x.nchans / 2) * 1.0e6, width: h.foff.abs() * 1.0e6, tsamp: h.tsamp, channels: nchans.to_f64() },
+        })
+        for i in 0..(x.nchans + window - 1) / window { windows.push((b, i)) }
     }
+    let axis = plans[0].axis
 
     let tracks: Vec<Track> = []
-    let heard: Vec<Vec<Signal>> = [[] for _ in scans]
+    let heard: Vec<Vec<Signal>> = [[] for _ in on]
     let deaf: u64 = 0
     let dead: u64 = 0
     let gaps: u64 = 0
     let swapped: u64 = 0
-    let recovered: Vec<evidence.Recovery> = []
-    let windows = Vec.from_fn((h.nchans + plan.window - 1) / plan.window) { i => i }
-    let parts = std.tasks.par_map_dynamic(windows, 1) { i => try search_window(scans, plan, i) }
+    let places: Vec<Vec<evidence.Recovery>> = []
+    // Completeness is measured in every `apart`-th window, spread over the bands.
+    let apart = std.num.max(windows.len() / SAMPLED, 1)
+    let order = Vec.from_fn(windows.len()) { i => i }
+    let parts = std.tasks.par_map_dynamic(order, 1) { i =>
+        let (b, index) = windows[i]
+        let seed: Option<u64> = if i % apart == apart / 2 { .Some(1 + i) } else { .None }
+        try search_window(files, plans[b], index, seed)
+    }
     for part in parts {
         let w = match part { .Ok(w) => w.clone(), .Err(e) => { fail e.clone() } }
-        for i in 0..scans.len() { heard[i].append_copy(w.heard[i]) }
+        for i in 0..n { heard[i].append_copy(w.heard[i]) }
         for k in w.tracks { tracks.push(k.clone()) }
         deaf += w.deaf
         dead += w.dead
         gaps += w.gaps
         swapped += w.swapped
-        recovered = pooled(recovered, w.recovered)
+        if !w.recovered.is_empty() { places.push(w.recovered.clone()) }
     }
     let controls: Vec<evidence.Control> = []
-    if ons > 1 && scans.len() > ons {
+    if ons > 1 && n > ons {
         controls.push(evidence.Control {
             what: "The same scans with the roles swapped: signals heard every time the telescope pointed elsewhere and never when it pointed at the target",
             passed: swapped,
@@ -64,15 +91,28 @@ pub fn survey(scans: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
     let report = evidence.Report {
         channel: .Radio,
         origin,
-        searched: describe(h, plan, heard, tracks, deaf, dead, gaps),
-        targets: if deaf == h.nchans { 0 } else { 1 },
-        detections: detections(worth_listing(tracks), heard, on, starts, sources, origin, h, Axis { channels: (h.nchans - dead).to_f64(), ..plan.axis }, limits.min_snr),
+        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${by_place(places)}$CHECKS_LEFT_OUT",
+        targets: if deaf == nchans { 0 } else { 1 },
+        detections: detections(worth_listing(tracks), heard, on, starts, rows, sources, origin, h, Axis { channels: axis.channels - dead.to_f64(), ..axis }, limits.min_snr),
         controls,
-        recovered,
+        recovered: over_places(places),
         terms: ["Breakthrough Listen states no data licence: link to the data, do not copy it."],
         sources: sources.clone(),
     }
-    with_satellites(move report, worth_listing(tracks), scans, on, limits.min_snr, orbits)?
+    let target = [i for i in 0..n if on[i]]
+    let recorded: Vec<BandFiles> = []
+    for b in 0..bands {
+        recorded.push(BandFiles { first: firsts[b], files: [File.open(files[i * bands + b])? for i in target], heads: [heads[b][i].clone() for i in target] })
+    }
+    with_satellites(move report, worth_listing(tracks), recorded, counted_over(rows), limits.min_snr, orbits)?
+}
+
+/// Channels to hold at once of scans with this many spectra each: `most`, or fewer if there are many spectra.
+priv fn window_for(most: u64, rows: Vec<u64>) -> u64 {
+    let all: u64 = 0
+    for n in rows { all += n }
+    if all <= SPECTRA { return most }
+    std.num.max(most * SPECTRA / all / BLOCK_CHANNELS, 1) * BLOCK_CHANNELS
 }
 
 /// What to search, and how.
@@ -82,14 +122,21 @@ priv struct Plan {
     starts: Vec<f64>
     limits: Limits
     axis: Axis
-    /// Channels and spectra in each file, channels in a coarse channel, and channels searched at once.
+    /// How many files each scan has, and which of them this is about.
+    bands: u64
+    band: u64
+    /// Spectra in each scan.
+    rows: Vec<u64>
+    /// Channels in each file, and the number its first one gets: they are counted through all bands and the gaps
+    /// between them.
     nchans: u64
-    rows: u64
+    first: u64
+    /// Channels in a coarse channel, and channels searched at once.
     coarse: u64
     window: u64
 }
 
-/// What one window of the band gave. Channels count from the start of the file.
+/// What one window of a band gave.
 priv struct Window {
     /// Every signal in each scan.
     heard: Vec<Vec<Signal>>
@@ -105,30 +152,33 @@ priv struct Window {
     recovered: Vec<evidence.Recovery>
 }
 
-priv fn search_window(scans: Vec<[u8]>, plan: Plan, index: u64) -> Window needs { std.tasks.Tasks } fails { Bad } {
+/// Searches one window. Completeness is measured there if there is a `seed` for its random tones.
+priv fn search_window(files: Vec<[u8]>, plan: Plan, index: u64, seed: Option<u64>) -> Window needs { std.tasks.Tasks } fails { Bad } {
     let (on, axis, limits) = (plan.on.clone(), plan.axis, plan.limits)
     let from = index * plan.window
     let to = std.num.min(from + plan.window, plan.nchans)
     // Every channel a tone that starts in the window can reach before the last scan ends.
-    let t = span(axis, plan.rows)
+    let over = counted_over(plan.rows)
+    let t = over.to_f64() * axis.tsamp
     let margin = (limits.max_steps.to_f64() * (plan.starts[on.len() - 1] + 2.0 * t) / t).to_u64() + BLOCK_CHANNELS
     let lo = from.saturating_sub(margin)
     let hi = std.num.min(to + margin, plan.nchans)
     let grids: Vec<Grid> = []
     let lost: Vec<Vec<bool>> = []
-    for s in scans {
-        let g = File.open(s)?.read(lo, hi)?
+    for i in 0..on.len() {
+        let g = File.open(files[i * plan.bands + plan.band])?.read(lo, hi)?
         lost.push(clean(mut g, lo, plan.coarse, BLOCK_CHANNELS))
         grids.push(move g)
     }
     let looks: Vec<Look> = []
-    for i in 0..scans.len() {
-        let s = Spectra { rows: plan.rows, width: hi - lo, power: grids[i].power }
+    for i in 0..on.len() {
+        let s = Spectra { rows: plan.rows[i], width: hi - lo, power: grids[i].power, over }
         looks.push(Look { on: on[i], start: plan.starts[i], s, noise: local_noise(total_power(s), BLOCK_CHANNELS).without(lost[i]) })
     }
     let seen = listen_to_all(looks, limits)
-    let heard = [[moved(g, lo) for g in x.signals if within(g, from - lo, to - lo)] for x in seen]
-    let tracks = [shifted(k, lo) for k in follow(looks, seen, axis, limits) if within(k.on[0], from - lo, to - lo)]
+    let by = plan.first + lo
+    let heard = [[moved(g, by) for g in x.signals if within(g, from - lo, to - lo)] for x in seen]
+    let tracks = [shifted(k, by) for k in follow(looks, seen, axis, limits) if within(k.on[0], from - lo, to - lo)]
     let swapped: u64 = 0
     if targets(on) > 1 && on.len() > targets(on) {
         let other = [Look { on: !l.on, ..l.clone() } for l in looks]
@@ -136,9 +186,7 @@ priv fn search_window(scans: Vec<[u8]>, plan: Plan, index: u64) -> Window needs 
             if !k.also_elsewhere() && within(k.on[0], from - lo, to - lo) { swapped += 1 }
         }
     }
-    // Completeness is measured in every `apart`-th window, spread over the band.
-    let apart = std.num.max((plan.nchans + plan.window - 1) / plan.window / SAMPLED, 1)
-    let recovered = if index % apart == apart / 2 { completeness(looks, seen, axis, limits, 1 + index) } else { [] }
+    let recovered = if seed is .Some(n) { completeness(looks, seen, axis, limits, n) } else { [] }
     let (deaf, dead, gaps) = missing(looks, from - lo, to - lo)
     Window { heard, tracks, deaf, dead, gaps, swapped, recovered }
 }
@@ -151,16 +199,6 @@ priv fn worth_listing(tracks: Vec<Track>) -> Vec<Track> {
     [k.clone() for k in tracks if k.on[0].line.snr >= least || !k.also_elsewhere()]
 }
 
-/// Adds up the same measurements made in two parts of the band.
-priv fn pooled(a: Vec<evidence.Recovery>, b: Vec<evidence.Recovery>) -> Vec<evidence.Recovery> {
-    if a.is_empty() { return b.clone() }
-    if b.is_empty() { return a.clone() }
-    Vec.from_fn(a.len()) { i =>
-        let rate = evidence.Rate.of(a[i].rate.hits + b[i].rate.hits, a[i].rate.n + b[i].rate.n)
-        evidence.Recovery { signal: a[i].signal.clone(), rate }
-    }
-}
-
 /// How many scans pointed at the target.
 priv fn targets(on: Vec<bool>) -> u64 {
     let n: u64 = 0
@@ -171,27 +209,70 @@ priv fn targets(on: Vec<bool>) -> u64 {
 /// Scans can only be compared channel by channel if they were recorded alike.
 priv fn check_alike(head: Vec<Header>) fails { Bad } {
     let a = head[0]
-    if a.nsamples < 2 { fail Bad.Unsupported("a single spectrum: nothing can be seen to drift") }
+    for h in head { if h.nsamples < 2 { fail Bad.Unsupported("a single spectrum: nothing can be seen to drift") } }
     if a.nchans < 2 { fail Bad.Unsupported("a single channel: nothing can be seen to drift") }
     for i in 1..head.len() {
         let b = head[i]
-        if a.nchans != b.nchans || a.nsamples != b.nsamples || a.fch1 != b.fch1 || a.foff != b.foff || a.tsamp != b.tsamp {
+        if a.nchans != b.nchans || a.fch1 != b.fch1 || a.foff != b.foff || a.tsamp != b.tsamp {
             fail Bad.Unsupported("scan ${i + 1} was recorded with different settings from scan 1")
         }
         if !(b.tstart > head[i - 1].tstart) { fail Bad.Unsupported("scan ${i + 1} does not start after scan $i") }
+        // Two recordings of one moment are not two sightings. Start times may be rounded, but not by a whole spectrum.
+        let ends = (head[i - 1].tstart - a.tstart) * 86400.0 + head[i - 1].nsamples.to_f64() * a.tsamp
+        if (b.tstart - a.tstart) * 86400.0 + a.tsamp < ends { fail Bad.Unsupported("scan ${i + 1} starts before scan $i has ended") }
     }
     // Longer than a target is up, and a drift can no longer be followed from one scan to the next.
     if head[head.len() - 1].tstart - a.tstart > 0.5 { fail Bad.Unsupported("the scans span more than 12 hours") }
 }
 
-priv fn describe(h: Header, plan: Plan, heard: Vec<Vec<Signal>>, tracks: Vec<Track>, deaf: u64, dead: u64, gaps: u64) -> str {
+/// Checks that the bands belong to the same scans, and gives the channel each begins at, counted from the start of
+/// the first.
+priv fn place_bands(heads: Vec<Vec<Header>>) -> Vec<u64> fails { Bad } {
+    let a = heads[0]
+    let firsts: Vec<u64> = []
+    let end: u64 = 0
+    for b in 0..heads.len() {
+        let x = heads[b]
+        check_alike(x)?
+        let same = x.len() == a.len() && x[0].foff == a[0].foff && x[0].tsamp == a[0].tsamp
+        for i in 0..std.num.min(x.len(), a.len()) {
+            if x[i].tstart != a[i].tstart || x[i].nsamples != a[i].nsamples || x[i].source_name != a[i].source_name { same = false }
+        }
+        if !same { fail Bad.Unsupported("band ${b + 1} was not recorded in the same scans as band 1") }
+        let at = (x[0].fch1 - a[0].fch1) / a[0].foff
+        let whole = std.f64.round(at)
+        // Channels of a millionth of a hertz over 10 THz would be 1e19 of them.
+        if !((at - whole).abs() < 0.01 && whole >= end.to_f64() && whole < 1.0e15) {
+            fail Bad.Unsupported("band ${b + 1} does not follow band $b, channel by channel")
+        }
+        firsts.push(whole.to_u64())
+        end = whole.to_u64() + x[0].nchans
+    }
+    firsts
+}
+
+/// The names of the places that are not the target, each once.
+priv fn names_elsewhere(scans: Vec<Header>, on: Vec<bool>) -> Vec<str> {
+    let names: Vec<str> = []
+    for i in 0..on.len() { if !on[i] && !names.contains(scans[i].source_name) { names.push(scans[i].source_name.clone()) } }
+    names
+}
+
+/// `bands` holds a header for each band, and `others` the names of the other places.
+priv fn describe(bands: Vec<Header>, others: Vec<str>, plan: Plan, heard: Vec<Vec<Signal>>, tracks: Vec<Track>, deaf: u64, dead: u64, gaps: u64) -> str {
     let (on, axis, limits) = (plan.on.clone(), plan.axis, plan.limits)
     let ons = targets(on)
-    let a = h.freq(0)
-    let b = h.freq(h.nchans - 1)
-    let hz = limits.max_steps.to_f64() * axis.width / span(axis, h.nsamples)
-    let s = "Narrow tones drifting up to ${fixed(hz, 1)} Hz/s between ${fixed(std.f64.min(a, b), 3)} and ${fixed(std.f64.max(a, b), 3)} MHz"
-    s.push(", in $ons scans of ${h.source_name} and ${on.len() - ons} scans of other places.")
+    let hz = limits.max_steps.to_f64() * axis.width / (counted_over(plan.rows).to_f64() * axis.tsamp)
+    let s = "Narrow tones drifting up to ${fixed(hz, 1)} Hz/s"
+    let deep = 0.0
+    for i in 0..bands.len() {
+        let (a, b) = (bands[i].freq(0), bands[i].freq(bands[i].nchans - 1))
+        let (lo, hi) = (std.f64.min(a, b), std.f64.max(a, b))
+        s.push("${if i == 0 { "" } else if i + 1 < bands.len() { "," } else { " and" }} between ${fixed(lo, 3)} and ${fixed(hi, 3)} MHz")
+        deep += deep_space_share(lo, hi) * bands[i].nchans.to_f64() / axis.channels
+    }
+    let list = if others.is_empty() { "" } else { " (${std.text.join(others, ", ")})" }
+    s.push(", in $ons scans of ${bands[0].source_name} and ${on.len() - ons} scans of other places$list.")
     s.push(" The drift may change only as fast as the turning Earth changes it.")
     let seen: u64 = 0
     for i in 0..on.len() { if on[i] { seen += heard[i].len() } }
@@ -202,13 +283,14 @@ priv fn describe(h: Header, plan: Plan, heard: Vec<Vec<Signal>>, tracks: Vec<Tra
         s.push(" $elsewhere of those were also there when the telescope pointed elsewhere")
         s.push(if elsewhere > LISTED { "; the $LISTED loudest of these are listed." } else { "." })
     }
-    let deep = deep_space_share(std.f64.min(a, b), std.f64.max(a, b))
     if deep > 0.0 { s.push(" ${fixed(100.0 * deep, 1)}% of the band belongs to spacecraft far from Earth, and any tone there is explained by them.") }
     for (n, why) in [(deaf, "a scan of the target and was not searched"), (dead - deaf, "a scan of another place, so less can be said of a tone there")] {
-        if n > 0 { s.push(" ${fixed(100.0 * n.to_f64() / h.nchans.to_f64(), 1)}% of the band had no usable data in $why.") }
+        if n > 0 { s.push(" ${fixed(100.0 * n.to_f64() / axis.channels, 1)}% of the band had no usable data in $why.") }
     }
     if gaps > 0 {
-        let share = 100.0 * gaps.to_f64() / ((h.nchans - dead) * h.nsamples * on.len()).to_f64()
+        let spectra: u64 = 0
+        for n in plan.rows { spectra += n }
+        let share = 100.0 * gaps.to_f64() / ((axis.channels - dead.to_f64()) * spectra.to_f64())
         s.push(" ${if share < 0.1 { "Less than 0.1" } else { fixed(share, 1) }}% of the samples in the rest were left out, because data was lost there or close by. What was only there then was missed.")
     }
     s
@@ -248,19 +330,17 @@ priv fn shifted(k: Track, by: u64) -> Track { Track { on: [moved(g, by) for g in
 priv fn fixed(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed(x, decimals) }
 
 priv fn detections(
-    tracks: Vec<Track>, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>,
+    tracks: Vec<Track>, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>, rows: Vec<u64>,
     sources: Vec<evidence.Source>, origin: evidence.Origin, h: Header, axis: Axis, min_snr: f64,
 ) -> Vec<evidence.Detection> {
-    let t = span(axis, h.nsamples)
+    let over = counted_over(rows)
+    let t = over.to_f64() * axis.tsamp
     let sign = if h.foff < 0.0 { -1.0 } else { 1.0 }
     let out: Vec<evidence.Detection> = []
     for k in tracks {
         let g = k.on[0]
         let mhz = h.freq(g.line.chan)
-        let total: f64 = 0.0
-        for x in k.on { total += x.line.snr }
-        let snr = total / std.f64.sqrt(k.on.len().to_f64())
-        let summary = "A tone at ${fixed(mhz, 6)} MHz drifting by ${fixed(sign * g.line.steps.to_f64() * axis.width / t, 3)} Hz/s, S/N ${fixed(snr, 1)}"
+        let summary = "A tone at ${fixed(mhz, 6)} MHz drifting by ${fixed(sign * g.line.steps.to_f64() * axis.width / t, 3)} Hz/s, S/N ${fixed(k.snr, 1)}"
         if g.high > g.low { summary.push(", part of a signal ${fixed((g.to - g.from).to_f64() * axis.width, 0)} Hz wide") }
         out.push(evidence.Detection {
             id: "radio-${fixed(h.tstart, 5)}-${fixed(mhz, 6)}",
@@ -270,7 +350,7 @@ priv fn detections(
             summary,
             ln_p_local: .Some(std.f64.min(k.ln_p, 0.0)),
             trials: std.f64.max(k.looks, 1.0),
-            checks: [repeats(k), off_source(k), stands_still(k, on, starts, axis, h.nsamples), known_transmitters(mhz), lookalikes(k, heard, on, starts, axis, h, min_snr)],
+            checks: [repeats(k), off_source(k, on, rows), stands_still(k, on, starts, axis, over), known_transmitters(mhz), lookalikes(k, heard, on, starts, rows, axis, h, min_snr)],
             refute: "It is heard when the telescope points elsewhere, or not heard when the target is observed again with another telescope.",
             sources: sources.clone(),
         })
