@@ -417,6 +417,22 @@ file size, because `nsamples` is often missing. Treat every length as hostile: c
   `sawtooth_test_files/` and `mlc1/`) have the same superblock, one filter and one time step per chunk, with 65,536 or 1,048,576 channels per chunk.
   In the `mlc1/` file the last chunk of each row runs past the last channel. The chirp file has 4-byte integer attributes,
   fixed-length strings and an unlimited time axis, where the others have 8-byte integers, variable-length strings and a fixed one.
+- Newer structures do turn up. What decides is the HDF5 library behind the writer, and the oldest format it is told to use. Checked on 2026-12-27
+  by running each writer and dumping its file with `h5debug` and `h5dump` 2.3.0. Section numbers are those of the
+  [format specification](https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t3.html), version 3.0:
+
+  | Who writes it | Superblock (II.A) | Object headers (IV.A.1) | Links of the root group | Attributes of `/data` | Index of chunks |
+  |---|---|---|---|---|---|
+  | blimpy 2.1.4 and setigen 2.7.0 with h5py 3.16, which asks for the oldest format, as in the files above | 0 | 1 | symbol table | in the header | version 1 B-tree |
+  | [rawspec](https://github.com/UCBerkeleySETI/rawspec)'s writer (a5cc3b0) with HDF5 2.3.0. [Since 2.0](https://github.com/HDFGroup/hdf5/blob/hdf5_2.0.0/release_docs/CHANGELOG.md) HDF5 writes the format of 1.8 by default | 2 | 2 | link messages (IV.A.2.g) | 21, in a fractal heap (IV.A.2.v, III.G) with a version 2 B-tree of names (III.A.2) | version 1 B-tree |
+  | the public file with injected signals, `setigen/power_law_blc73_guppi_58832_16209_MESSIER031_0057.rawspec.0000.h5` | 0 | 1 | link messages | in the header | version 1 B-tree |
+  | h5py 3.14 and 3.16 with `libver="latest"`, which none of these programs asks for | 3 | 2 | link messages | in a fractal heap if over 8 | fixed array (VII.C), or an extensible array (VII.D) if the time axis is unlimited |
+
+  The file with injected signals has a group `/setigen`, which lists the injections, besides `/data` and `/mask`. Its name is marked as UTF-8. A
+  symbol table cannot say that, so HDF5 turned the root group into one with link messages; `radio/testdata/make_hdf5.py` does the same.
+  Our reader handles the structures in the first three rows and refuses files of the last by name, whatever their index of chunks. A GitHub code
+  search for `libver` and `H5Pset_libver_bounds` on 2026-12-27, in UCBerkeleySETI and the accounts that hold setigen, seticore and BLADE, found no
+  program that writes filterbanks in that format.
 - One filter: id **32008** (bitshuffle), optional flag, parameters `(0, 3, 4, 0, 2)` = version 0.3, element size 4, default block size, 2 = LZ4.
 - Ignore `/mask` and `DIMENSION_LABELS`. In the 2015 file the mask width does not match `/data` and the labels are in the wrong order.
 

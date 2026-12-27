@@ -111,13 +111,14 @@ priv fn voyager_2020() -> Known
         detail.push("\n    false alarms with the roles of target and elsewhere swapped: ${c.passed}")
         if c.passed > 0 { ok = false }
     }
-    // Slow tones well above the threshold must come back.
+    // Slow tones well above the threshold must come back: the slowest, and those after them in the report.
     let measured: u64 = 0
-    for x in r.recovered {
-        if !x.signal.starts_with(radio.slow_tones(30.0)) { continue }
+    for i in 1..r.recovered.len() {
+        let (a, b) = (r.recovered[i - 1].clone(), r.recovered[i].clone())
+        if !a.signal.starts_with(radio.slowest_tones(30.0)) { continue }
         measured += 1
-        detail.push("\n    found again of ${x.rate.n} simulated tones (${x.signal}): ${x.rate.hits}")
-        if x.rate.lo < 0.9 { ok = false }
+        for x in r.recovered.slice(i - 1, i + 1) { detail.push("\n    found again of ${x.rate.n} simulated tones (${x.signal}): ${x.rate.hits}") }
+        if evidence.Rate.of(a.rate.hits + b.rate.hits, a.rate.n + b.rate.n).lo < 0.9 { ok = false }
     }
     if r.controls.len() != 1 || measured != 1 { ok = false }
     Known { name: "Voyager 1 in an ON-OFF cadence (Green Bank, 2020)", ok, detail }
@@ -135,9 +136,9 @@ priv fn verify(live: bool) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
 {
     let failed: u8 = 0
-    for part in ["targets", "radio", "radio-blc1", "air", "roman", "heat", "heat-offsets", "heat-radio", "sky"] {
-        if part == "heat-radio" && !live {
-            std.sys.Stdio.eprintln("not run: heat-radio, which has to ask VizieR. `the-search verify --live` does.")
+    for part in ["targets", "radio", "radio-blc1", "air", "air-gases", "roman", "heat", "heat-offsets", "heat-radio", "heat-galaxy", "sky"] {
+        if (part == "heat-radio" || part == "heat-galaxy") && !live {
+            std.sys.Stdio.eprintln("not run: $part, which has to ask an archive. `the-search verify --live` does.")
             continue
         }
         let args: Vec<str> = ["verify", part.clone()]
@@ -159,10 +160,12 @@ priv fn known_answers(part: str, live: bool) -> Option<Vec<Known>>
     if part == "radio" { return .Some([voyager_2015()?, voyager_2020()?]) }
     if part == "radio-blc1" { return .Some([blc1()?]) }
     if part == "air" { return .Some(air_known()?) }
+    if part == "air-gases" { return .Some(gases_known()?) }
     if part == "roman" { return .Some([roman_periods()?]) }
     if part == "heat" { return .Some(heat_answers(live)?) }
-    if part == "heat-offsets" { return .Some([heat_places(live)?]) }
-    if part == "heat-radio" { return .Some([radio_sources()?]) }
+    if part == "heat-offsets" { return .Some([heat_places(candidates()?, if live { .Some(all_tiles()?) } else { .None })?]) }
+    if part == "heat-radio" { return .Some([radio_sources(candidates()?)]) }
+    if part == "heat-galaxy" { return .Some([galaxy_of_d(candidates()?)]) }
     if part == "sky" { return .Some(dippers(live)?) }
     .None
 }

@@ -141,7 +141,8 @@ licence.
 |---|---|
 | [Schmidt et al.](https://arxiv.org/abs/2501.18477) | 60 data treatments and over 250 retrievals. CH4 about 4 sigma. No significant CO2 or DMS |
 | [Welbanks et al.](https://arxiv.org/abs/2504.21788) | Reproduces the 3 sigma, then shows propyne alone does as well and a flat line fits the MIRI data |
-| [Luque et al.](https://arxiv.org/abs/2505.13407) | Joint 0.6 to 12 µm fit. ln B for DMS/DMDS at most 2.3 to 2.8. Ethane fits equally well. About 25 more MIRI transits needed for 3 sigma |
+| [Taylor](https://arxiv.org/abs/2504.15916) | In 5 of 6 tests a flat line fits the MIRI data better than bumps do (reduced chi-squared 1.06). In the sixth, two bumps where DMS and DMDS absorb, ln B is 1.21 |
+| [Luque et al.](https://arxiv.org/abs/2505.13407) | Joint 0.6 to 12 µm fit. All three reductions prefer much CH4. ln B for DMS/DMDS at most 2.3 to 2.8. Ethane fits equally well. About 25 more MIRI transits needed for 3 sigma |
 | [Stevenson et al.](https://arxiv.org/abs/2508.05961) | MIRI result depends on binning. 87.5% of retrievals with their preferred binning do not favour DMS |
 | [Hu et al.](https://arxiv.org/abs/2507.12622) | Four new NIRSpec transits. CH4 and CO2 robust in three codes. Bayes factor for DMS 0.9 to 2.0 |
 | [Jaziri et al.](https://arxiv.org/abs/2509.13932) | Hazes match the MIRI feature near 7 µm |
@@ -272,15 +273,17 @@ the non-living baseline.
 | CH4 + O3 | Not sufficient near ultracool stars. It can arise without life | [Sneed 2026](https://arxiv.org/abs/2606.05451) | TRAPPIST-1-like stars |
 | N2O | 30 ppm needs 10 Tmol/yr on TRAPPIST-1 e. False positives: chemodenitrification, stellar activity | [Schwieterman 2022](https://arxiv.org/abs/2210.01669) | Rocky planets |
 | PH3 | Needs 1e10 to 1e14 molecules/cm²/s. No known non-living source reaches that on rocky planets | [Sousa-Silva 2020](https://arxiv.org/abs/1910.05224) | Not hydrogen-rich planets |
-| DMS | Never sufficient by itself. Non-living routes are known | section 2.1 | All |
+| DMS | Never sufficient by itself. Explained in a hydrogen-rich planet near 284 K, where a model of K2-18 b makes it without life | [Hu 2025](https://arxiv.org/abs/2507.12622), section 2.1 | 213 to 355 K |
 | CO2 | Explained in a hydrogen-rich planet near 1100 K, where heat alone makes it | [JWST ERS 2022](https://arxiv.org/abs/2208.11692) | 825 to 1375 K |
 | SO2 | Explained in the same kind of planet, where starlight makes it from H2S | [Tsai 2022](https://arxiv.org/abs/2211.10490) | 825 to 1375 K |
 | CH4 | Explained in a hydrogen-rich planet cooler than 700 K, where heat alone makes it | [Fortney 2020](https://arxiv.org/abs/2010.00146) | up to 700 K |
 
 **What `Explained` takes.** Something measured on this very planet: a published spectrum that shows its air is mostly
 hydrogen, a temperature in the range above, and a bump no higher than 5 scale heights of hydrogen. Without all three the
-check is `NotRun` with the reason. The papers for CO2 and SO2 model WASP-39 b only, so a quarter either way of 1100 K is
-our own choice, and so is the limit of 5 scale heights.
+check is `NotRun` with the reason. The papers for CO2 and SO2 model WASP-39 b only, and the one for DMS K2-18 b only, so a quarter either way
+of their temperatures is our own choice, and so is the limit of 5 scale heights. For PH3, N2O and O3 the check is always
+`NotRun`: the rules above need gas flows from the ground, flares or other gases that these spectra do not give. A gas without
+a rule gets a `NotRun` that says so.
 
 **First rule to run:** if the planet is hydrogen-rich (K2-18 b, TOI-270 d), none of the CH4, PH3 or
 N2O rules apply. Return `NotRun` with that reason. No rocky planet has a confirmed gas
@@ -318,6 +321,7 @@ detection today, so these rules have nothing real to act on yet. Test them on pu
 | K2-18 b MIRI, M25 JexoPipe | `22/00/77/70/K2_18_b_3.11793_5638_2.tbl` | 29 | 18,666 | `d969a1cca8bf3f8314c9bc1b8dde7cb2bb44e2fe2e3a6e34b3bd5c9bbc9a3c61` |
 | TOI-270 d NIRSpec, Holmberg | `00/08/96/61/TOI_270_d_3.12406_5949_1.tbl` | 34 | 21,723 | `d66803a137ecfef23032dc0169ddf6447f51e4ee2b6ddd0e99ec9b894a3c1d4b` |
 | TOI-270 d NIRSpec, Felix | `66/97/58/60/TOI_270_d_3.12406_5800_2.tbl` | 3,474 | 1,916,655 | `7b49330932dd9977982e07465a62097a8e9d713597ddc8f09bbdc4fd14bcfba4` |
+| TOI-270 d NIRISS, Felix | `86/01/55/03/TOI_270_d_3.12406_5800_1.tbl` | 2,037 | 1,124,857 | `6ff51f2c077e3d93c956c393ecb3e338f009c586e40ee0d3b8f2816671370097` |
 | LHS 1140 b NIRISS | `99/51/35/59/LHS_1140_b_3.12019_5422_1.tbl` | 142 | 80,692 | `0bde36991a27cc1c9f094d6c75008ce2c6f19d4968620fdfb312dfb61c7282d5` |
 | LHS 1140 b G235H | `02/33/10/72/LHS_1140_b_3.12019_5435_1.tbl` | 39 | 23,934 | `72fb0cb1b13da9296802486c69a1b1bbe00b0d52aa95b0018cc876da3b3fefea` |
 | LHS 1140 b G395H | `59/93/04/78/LHS_1140_b_3.12019_5435_2.tbl` | 37 | 22,832 | `68bfa2a1737c2b99e9b6eac99719bb87b39d2cf50a4917993f1c3345c39df9dd` |
@@ -334,6 +338,9 @@ detection today, so these rules have nothing real to act on yet. Test them on pu
 | TRAPPIST-1 e, 3 of 4 | `52/45/05/46/TRAPPIST_1_e_3.11990_5756_3.tbl` | 67 | 39,524 | `f99f6fbd2b34491a6d39a476bb7cfe3207ed0d919f09e79a53af3b31c8efb285` |
 | TRAPPIST-1 e, 4 of 4 | `73/78/08/08/TRAPPIST_1_e_3.11990_5756_4.tbl` | 67 | 39,524 | `2710c554c86c848b666bc14231556c25ffe087fd965c779af7a7b5fc01f475f5` |
 | TRAPPIST-1 f, combined | `09/58/62/33/TRAPPIST_1_f_3.11991_6157_6.tbl` | 50 | 29,840 | `cf2002cbed84ac3c59dc1efa541bc20b1a25c90c5b4ad7ad5b858949007592e0` |
+
+The archive lists five more versions of the Holmberg spectrum of TOI-270 d (`..._5949_2` to `_6`). They are other settings of
+the same reduction, and we do not read them.
 
 ### 4.2 Zenodo: stable, and CC-BY-4.0
 
@@ -548,6 +555,12 @@ covers WASP-39 b and the hydrogen-rich planets. Add HCN, PH3, N2O, O2 and O3 lat
 Sizes are arithmetic from the grid, not files we made. Fetch the originals by digest and crop them
 locally. A committed crop at R = 200 is possible under CC-BY if we attribute it and say we changed it.
 
+**What we built.** 20 gases in `air/data/opacity/`, 3.9 MB together: H2O, CO2, CH4, CO, SO2, NH3, HCN, PH3, H2S, C2H2, C2H4,
+C2H6, CH3Cl, CH3F, H2CO, N2O, O3, OCS, DMS and DMDS. Each is a k-table at R = 100 from 1.007 to 12.02 µm, with six factors of
+ten in pressure, seven temperatures from 200 to 1500 K and eight shares, in 16 bits. The README there lists the sources, digests and
+weak spots. C2H6, N2O, O3 and OCS come from [Zenodo 20397663](https://zenodo.org/records/20397663) (CC-BY-4.0), which section 5.2 did
+not know. Missing are CS2, propyne, O2, sodium and potassium. H2-H2 and H2-He collisions are fetched from HITRAN by byte range.
+
 ---
 
 ## 6. Transmission-spectrum physics
@@ -669,27 +682,187 @@ Unocculted spots and faculae multiply the whole spectrum
 | Warm Neptune version | 0.02 M_Jup, 0.238 R_Jup, 0.216 R_Sun, 400 K, 800 ppmv H2O, 400 CH4, 100 NH3 | same | same |
 | WASP-39 b | [published best-fit model](https://zenodo.org/records/10161743) | About 10 times solar metallicity, C/O 0.35 | [Carter & May 2024](https://arxiv.org/abs/2407.13893) |
 
+### 6.7 Stage B as built
+
+The code is `air/model.blood` (the model), `air/fit.blood` (the likelihood), `air/nested.blood` (the sampler) and
+`air/gases.blood` (the search).
+
+**The model** is section 6.2 with one temperature and one mixture at all heights, hydrogen and helium filling up what the
+gases leave, a grey cloud top, and H2 Rayleigh scattering and collisions. It cuts the air into 16 layers from 1e-8 bar down
+to the cloud. The planet's radius is taken to be at 10 mbar. Haze (section 6.4) and a spotted star (section 6.5, black bodies)
+are added only to test a gas that was found.
+
+**What is free.** Each range is our own choice and wide on purpose; every gas starts with the same one.
+
+| Unknown | Range |
+|---|---|
+| Temperature | 0.5 to 1.5 times the planet's |
+| Cloud top | 1e-6 to 10 bar, even in the logarithm |
+| Share of each gas | 1e-10 to 1, even in the logarithm |
+| Offset of each detector on each visit | any; averaged out exactly |
+| Noise that the error bars miss, for each detector and visit | 1 to 1000 ppm, even in the logarithm; averaged out over 40 steps |
+| Haze, if tried | strength 1e-4 to 1e10, slope -20 to 2, as [MacDonald & Madhusudhan](https://arxiv.org/abs/1701.01113) |
+| Star, if tried | dark and bright shares of 0 to 1 that together cover no more than the star, at 0.5 to 1 and 1 to 1.5 times its temperature. A limit of a half would leave out the 54% of section 6.5 |
+
+The missing-noise term matters. Without it a model that fits poorly makes any gas that helps a little look certain.
+
+**Checked against other programs.**
+
+- 400 layers reach the exact column of section 6.1 to within 1/200 of a scale height in all six cases.
+- A separate numpy integration in 4000 layers gives 96.50 ppm for a made-up band on K2-18 b, and the 16 layers give 96.18.
+- [TauREx](https://github.com/ucl-exoplanets/TauREx3) 3.4.0, run as an outside program (`air/data/taurex/`), over all 248 bins:
+
+| Case | Mean difference (ppm) | Scatter around it (ppm) | One scale height (ppm) |
+|---|---|---|---|
+| K2-18 b, H2O 1e-3 | -6.8 | 1.6 | 25 |
+| K2-18 b, the same with collisions | -6.9 | 0.8 | 25 |
+| K2-18 b, H2O 1e-3, CO2 1e-2, CH4 1e-2 (R = 15,000 cross-sections) | -5.9 | 2.9 | 20 |
+| L 98-59 c, CH4 1e-2 | -9.8 | 1.5 | 59 |
+| WASP-39 b, H2O 3e-3 | -71 | 8.6 | 366 |
+| WASP-39 b, H2O 3e-3, CO2 1e-4, CH4 1e-6 (R = 15,000 cross-sections) | -64 | 28 | 366 |
+| WASP-39 b, H2O 3e-3, cloud at 1 mbar | -26 | 9.0 | 366 |
+
+  The mean does not matter, because every fit frees it. It is there because 16 layers are few: with 24 the scatter on the cool planets with one gas is a
+  quarter to a half smaller, and a fit takes twice as long. The two rows against cross-sections hold the sampling error of section 5.1 as well.
+
+**The sampler** drops the worst of 60 guesses at a time and draws a better one from an ellipsoid or, once that wastes most
+draws, by a random walk. Against shapes whose evidence is known, 100 runs each, `Z` comes out too low or high by:
+two thin shells in 10 dimensions ([Feroz et al. 2009](https://arxiv.org/abs/0809.3437)) -5%; in 8 dimensions with half the unknowns at a
+wall -4%, all in a corner -10%. **All 10 unknowns in a corner: -46%**, or 0.6 in ln Z. Its claimed error matches the scatter between runs.
+Walks that bounce off the walls of the cube are wrong by far more, so steps through a wall are refused.
+
+**The search.** Start with no gas and weigh all 20, one at a time. The best one joins the model if its ln B is at least ln 99, and the
+search goes on beside it. If no single gas gets there but one helps, every other gas is tried beside that one. This second try is
+needed: a made-up spectrum by TauREx with CO2 and CH4 equally strong showed neither, because each hid the other. At the end
+every gas in the model is weighed again against the best model without it.
+
+**The line.** By Markov's inequality, noise that the model describes gives a Bayes factor above k in at most one case in k. With N
+weighings, a gas therefore counts as found from ln B = ln(100 N). N counts every gas on every planet and every version of its
+spectra. It holds for noise of the kind the model allows, so false alarms are also counted with each planet's own noise.
+The re-weighing at the end of a search and the checks of a find are not counted: they ask again what was counted already. With
+the re-weighing the line would go from 11.63 to 11.64.
+
+**Gases that one spectrum cannot tell apart.** A gas in the model is weighed beside the others in it, so two gases that do the
+same work both look weak. The program therefore also lists, for every set of spectra, the ln B of each gas alone beside the
+found ones. If the best leads another by less than 5, it says that the spectrum cannot tell them apart. 5 (150 to 1) is where
+evidence becomes strong on the usual scale ([Trotta 2008](https://arxiv.org/abs/0803.4089), table 1). Below 1 that scale calls it
+inconclusive, so a gas under 1 is not listed.
+
+**The height of a gas** is that of its own band: the spectrum of this air against that of the same air with this gas made
+transparent, at the point where they differ most less the point where they differ least. An earlier version compared with air
+without the gas. Much of a heavy gas makes the air denser and flattens the bands of all others, and that was counted as the
+height of the gas: what it called 240 ppm of CO2 on TOI-270 d was 142 ppm of CO2, and CH4 bands up to 72 ppm lower.
+
+### 6.8 What Stage B finds
+
+One run of `the-search air`: 1,122 weighings, so the line is ln B 11.6. It takes about 130 minutes of processor time, or 22 minutes on
+six threads, most of it for WASP-39 b.
+
+| Planet | Found | In the model but below the line, or next best | Status | Published |
+|---|---|---|---|---|
+| WASP-39 b | CO2 120.1, H2O 88.3, SO2 15.0 | CO 9.0, H2CO 6.9 | CO2 and SO2 `Rejected`: such a planet makes them without life. H2O `Unvetted` | CO2 [26 sigma](https://arxiv.org/abs/2208.11692), SO2 [2.7 and 4.5 sigma](https://arxiv.org/abs/2211.10490), H2O seen |
+| TOI-270 d | CH4 23.9 | CO2 9.2 | `Rejected`: such a planet makes it without life | CH4 [9.4 sigma](https://arxiv.org/abs/2403.03325) and CO2 4.8, or [6.4](https://arxiv.org/abs/2511.13830) and 3.9 |
+| K2-18 b | nothing | CH4 6.5 (5.3 to 7.3 over six looks; in the seventh 4.0 alone, and 0.9 beside DMDS), CO2 2.2, DMS 0.9, DMDS 0.5 | none | CH4 [5 sigma](https://arxiv.org/abs/2309.05566), DMS disputed (section 2.1) |
+| L 98-59 c | nothing | CH3Cl 0.1 | none | [nothing](https://arxiv.org/abs/2409.07552) |
+| LHS 1140 b | nothing | N2O 0.5 | none | section 2.3 |
+| TRAPPIST-1 b, c, d, f | nothing | H2O 2.2 on c, 0.2 or less on the others | none | a false H2O signal on c (section 2.2) |
+| TRAPPIST-1 e | nothing | H2CO 8.5 | none | section 2.2 |
+
+- **K2-18 b.** The data favour CH4: ln B 6.5 is odds of 660 to 1 for one question. The whole search asks 1,122, so CH4 does not count as
+  found. **No version tells CH4 from DMDS.** Alone, DMDS gives 4.3 and DMS 3.7 in the main version, so CH4 leads by only 2.2. With the
+  G395H spectrum of Luque et al. (exoTEDRF, R = 200) CH4 alone gives 4.0 and DMDS alone 4.3; both together give 5.5, so each adds
+  about 1 to the other. The program says so for all seven versions. The 0.9 and 0.5 above are what DMS and DMDS add beside
+  CH4. Beside the best model of the air DMS never gets above 1.8, and DMDS never above 1.2.
+- **K2-18 b against Luque et al.** They write that all their reductions prefer much CH4. In our fits with their G395H spectrum CH4 and
+  DMDS do equally well. Their baseline model always holds CH4, so they ask how much of it there is, and not whether DMDS could stand in its place.
+- **K2-18 b against the paper.** Its 5 sigma for CH4 is about ln B 10.7 by the usual formula. Ours is lower because our fits allow for
+  error bars that are too small: the reviewer of pull request 13 got 11.0 without that and 5.8 with it, for NIRSpec and NIRISS.
+- **TOI-270 d.** G395H alone fits CH3F better than CH4 (ln B 22.8 against 16.9, each with CO2 beside it). [Felix et al.](https://arxiv.org/abs/2504.13039)
+  met the same trap. With their NIRISS spectrum CH4 wins, 29.7 against 19.8. That is why every find is also tried against pairs of
+  stand-ins, and why CH3F, 9.6 worse, still leaves "Another gas" at `NotRun`.
+- **TOI-270 d's CO2** at 9.2 also depends on where the 1% bins start: the reviewer got 5.0, 6.0, 6.9 and 8.4 for four starts. The printed
+  error, 0.4, is the sampler's alone. The gas is under the line each time.
+- **TRAPPIST-1 e.** Formaldehyde at 8.5 is no find, and should not be read as one. The same bump alone gives CH3F 4.8, C2H6 4.3, DMS 4.2 and
+  DMDS 3.9, and beside H2CO all four are below 0. The star alone puts slopes of 500 to
+  1000 ppm into spectra of TRAPPIST-1 d (section 2.2), and the model holds no spectra of spots.
+- **WASP-39 b's SO2** is stronger than published because three spectra are fitted together. Alone, PRISM gives 3.7, G395H 7.1 and MIRI 2.5.
+  The other reduction of PRISM, alone, gives 1.2. Without its best point SO2 falls to 11.3, and in points twice as wide to 10.7: neither would
+  count as found. [Powell et al.](https://arxiv.org/abs/2407.07965) detect it in the MIRI spectrum itself.
+
+**How much it would have missed.** Each gas was mixed into the best model of each planet's air until its own band had this height (section 6.7).
+That spectrum got the planet's own noise, 100 times over. The first number says how often the gas passed the line. The numbers in
+brackets are the lowest and the highest rate in four other airs that fit the planet, drawn by how well they fit. They are left out where
+all rates are the same. Each mark (') is one of the four that cannot show such a height, and a dash means that the best air cannot. The
+last column is false alarms: how often any of the 20 gases passed with nothing added.
+
+| Planet | CO2 60, 120, 240 ppm | CH4 60, 120, 240 ppm | DMS 60, 120, 240 ppm | DMDS 60, 120, 240 ppm | Nothing added |
+|---|---|---|---|---|---|
+| WASP-39 b | 0 (0-1), 3 (1-6), 42 (27-41) | 0, 0, 4 (2-8) | 0, 0, 56 (41-49) | 0, 0, 51 (31-51) | 0 |
+| K2-18 b | 0, 0 (1), 77 (88)''' | 0 (0-5), 25 (44-84), 100'' | 0, 20 (21-28), 88 (91-99) | 0, 17 (18-33), 95 (96-100) | 0 |
+| TOI-270 d | 10 (10-11), 25 (20-25), – | 1 (0-2), 93 (64-96), 100' | 0 (0-1), 16 (9-41), 100 (98-100) | 1 (0-1), 25 (11-37), 98 (98-100) | 6 |
+| LHS 1140 b | 0, 0 (0-7), 84 (76-96)' | 0 (0-37), 60 (34-100), 100' | 0, 11 (8-43), 97 (95-100) | 0, 20 (15-75), 99 (98-100) | 0 |
+| L 98-59 c | 7 (2-5), 98 (97), 100 | 21 (21-30), 100, 100 | 29 (36-43), 100, 100 | 5 (6-15), 99 (98-100), 100 | 0 |
+| TRAPPIST-1 b | 0, 0, 0 | 0, 1 (1-2), 4 (4-6) | 0, 0, 4 | 0, 0, 4 | 0 |
+| TRAPPIST-1 c | 0, 0, 4 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 | 0 |
+| TRAPPIST-1 d | 0, 0, 0 | 0, 0, 0 (0-5) | 0, 0, 0 | 0, 0, 0 | 0 |
+| TRAPPIST-1 e | 0, 0, 30 (29-34) | 0, 18 (2-11), 99 (75-98) | 0, 6 (5-6), 48 (43-45) | 0, 6, 64 (44-59) | 0 |
+| TRAPPIST-1 f | 0, 0, 0 | 0, 0, 2 (12-24) | 0, 0, 5 (6-8) | 0, 0, 9 (10-14) | 0 |
+
+- **The other 16 gases have no such number.** For them, finding nothing means nothing.
+- **DMS and DMDS on K2-18 b.** A band of 60 ppm is always missed, and one of 120 ppm at least two times in three. So "not identified" rules out strong
+  bands only.
+- On TRAPPIST-1 b, c and d even 240 ppm is missed at least nine times in ten, and on f at least three times in four. Finding nothing there says little.
+- **One rate holds for one air.** The best air of K2-18 b has 424 K, and the planet about 284 K. Cooler air fits as well, and
+  there CH4 at 120 ppm is found 44 to 84 times, not 25. The best air is also at 1.48 times the planet's temperature or more on
+  L 98-59 c and TRAPPIST-1 b, c, d and f. The 95% limits that the program prints count only the 100 noises, not the choice of the air.
+- **The added spectrum is one that such air makes.** Temperature, cloud and the other gases are those of the best model. A cloud too high for the
+  gas to show that much comes down until it can. An earlier version shrank the spectrum of 1% gas to the height wanted. No air looks like
+  that, and it was found far too often: CO2 at 120 ppm on TOI-270 d 61 times, not 25.
+- **How the noise is made.** The best model with only the gases that were *found* is taken away. What is left is multiplied by random numbers, in blocks
+  of five points. So a band that nobody found stays in the noise and can raise a false alarm. All six on TOI-270 d are CO2, whose own band (9.2)
+  is there. With CO2 in the model there are none.
+- **What "0 false alarms" does not show.** Noise that keeps its shape over more than five points is broken up, so it is not counted. The
+  reviewer added smooth noise to flat spectra: up to twice the error bars nothing passed, and at three times 4 of 15 did on L 98-59 c and 1 of 15 on
+  LHS 1140 b. They also counted with longer blocks. False alarms of 100, for blocks of 5, 10 and 20 points: TRAPPIST-1 c 0, 2, 3; TRAPPIST-1 e
+  0, 0, 1; TOI-270 d 6, 1, 0; none on six others (WASP-39 b was not tried). And the count uses one set of versions for each planet, while
+  the search tries up to seven and takes the best.
+- **One fit for 100 noises.** The spectrum without noise is fitted once, and the guesses on the way are scored again for each noise. Against
+  full fits of 324 spectra on six planets this gave the same answer, found or not, every time. With 400 more, in the five airs of K2-18 b, TOI-270 d and
+  LHS 1140 b, 19 of 20 counts were the same and one was 9 instead of 10 of 20. All 100 share the error of that one fit. On
+  WASP-39 b, where it is largest, earlier runs gave CO2 40, DMS 63 and DMDS 43 at 240 ppm where the table has 42, 56 and 51. The count asks only whether the
+  gas itself passes, not whether another gas would take its place.
+- Turned upside down, the spectra of the eight planets without a find give none either (20 gases each). WASP-39 b and TOI-270 d are left out.
+
+**What it cannot see.** Temperature and mixture that change with height, patchy clouds, heavy air other than by a large share of
+one of the 20 gases, night and day sides, lines of cool star spots, and every gas that is not in the library. DMS and DMDS rest on one laboratory spectrum each.
+
 ---
 
 ## 7. Suggested checks for the atmosphere channel
 
+Stage A looks at a band, Stage B at a gas in a fit. "Gone" means that ln B for the gas falls below ln 99 = 4.6.
+
 | Check | `Explained` when | `NotRun` when |
 |---|---|---|
-| Flat line | A flat line fits the band and the wavelengths beside it, in points half as wide as the band | never |
-| Reduction or transit | Another one contradicts it (the difference has p < 0.01) | None reaches the band, or it is too noisy to tell |
-| Detector offset | Detection disappears with free offsets | One detector |
-| Binning | Detection disappears under another binning | Only one binning published |
-| Star | A contamination-only model fits as well | No stellar parameters |
-| Aerosol | A haze or cloud model fits as well | never in Stage B |
-| Uniqueness | Another gas reaches ln B within 1 of the best | Gas has no opacity table |
-| Outlier | One data point carries the detection | never |
-| Abiotic source, one per known route | The rule in section 3.4 says so | Planet type or data are outside the rule |
+| Flat line | A: a flat line fits the band and the wavelengths beside it, in points half as wide as the band. B: no model beats a flat line by 4.6 | never |
+| Another reduction | A: it contradicts the band (the difference has p < 0.01). B: ln B is below -1 with it, fitted without the spectra that were reduced only once | None is published, or it is too weak to tell |
+| Another transit | A: as above. B: never | None is published, or (B) fewer than two show the gas alone |
+| Doubted spectrum (B) | The gas is gone without the spectra whose noise or offset is in dispute | not listed if there are none |
+| One odd point | The gas is gone without the point that carries it most | never |
+| Binning | The gas is gone when every two neighbours are one point | A: only one binning published |
+| Star | The gas is gone when the star may have spots and bright patches | B: in every other case. They glow like black bodies here, and real ones have bands. The review of pull request 13 put patches 200 to 300 K hotter, from PHOENIX star spectra, on a star of 3100 K whose planet has no air: H2CO came out at up to 14.9 |
+| Cloud or haze | The gas is gone when haze is allowed | never |
+| Detector offset | Never in Stage B | A: one detector. B: always, because every fit frees all offsets and there is none without to compare |
+| Another gas | A gas, or two together, fits within 1 in ln B in its place | One fits within the line of a find, or the literature names a stand-in that the library lacks (CS2 for CH3F and CH3Cl) |
+| Source without life, one per known route | The rule in section 3.4 says so | Planet type or data are outside the rule |
 
 The threshold of 1 in ln B for uniqueness is our judgement, based on the 0.61 sampler scatter in
 section 1.2. Calibrate it by injection.
 
-**Completeness:** inject a model gas band into L 98-59 c and TRAPPIST-1 b, rerun, and count
-recoveries. Rathcke et al. (section 2.2) is the method to copy.
+A check that leaves a gas standing (above 4.6) but under the line of a find says so in its text.
+
+**Completeness:** mix a gas into the model of the planet's air, add the planet's own noise, and count how often it is found, as
+Rathcke et al. (section 2.2) do. Results are in section 6.8.
 
 ## 8. What we could not verify
 

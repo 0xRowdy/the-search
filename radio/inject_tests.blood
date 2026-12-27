@@ -74,14 +74,13 @@ test "completeness in clean noise is nothing far below the threshold and everyth
         let limits = Limits { max_steps: 60, min_snr: 14.0, method: .Full }
         let seen = listen_to_all(looks, limits)
         let r = completeness(looks, seen, axis, limits, 9)
-        assert r.len() == 14
-        for i in 0..7 { assert r[2 * i].signal.starts_with(slow_tones(LEVELS[i])) }
-        // S/N 8 against a threshold of 14, then S/N 70: slow ones, then fast ones smeared over up to 5 channels.
-        assert r[0].rate.hits == 0 && r[1].rate.hits == 0 && r[0].rate.n > 100 && r[1].rate.n > 100
-        assert r[12].rate.lo > 0.95 && r[13].rate.lo > 0.95
-        // Slow tones of S/N 20 score 13.6 on average, and 39.5% of them pass 14: 400 tones simulated wave by wave
-        // in another program (tools/check/recovery.py). Stronger or weaker injected ones would not agree.
-        assert r[6].rate.lo < 0.395 && r[6].rate.hi > 0.395 && r[6].rate.n > 100
+        assert r.len() == 21
+        for i in 0..7 { assert r[3 * i].signal.starts_with(slowest_tones(LEVELS[i])) }
+        // S/N 8 against a threshold of 14, then S/N 70: the slowest, slow ones, and fast ones smeared over up to 5 channels.
+        for i in 0..3 { assert r[i].rate.hits == 0 && r[i].rate.n > 50 && r[18 + i].rate.lo > 0.9 }
+        // How many tones of S/N 20 pass 14: 1500 of each kind, simulated wave by wave in another program
+        // (tools/check/recovery.py). Stronger or weaker injected ones would not agree.
+        for (i, share) in [(9u64, 0.531f64), (10, 0.339)] { assert r[i].rate.lo < share && r[i].rate.hi > share && r[i].rate.n > 50 }
         assert completeness(looks, seen, axis, limits, 9) == r
     }
 }
@@ -108,8 +107,8 @@ test "a tone raises the noise it is judged by, as a real one does" {
         let limits = Limits { max_steps: 15, min_snr: 14.0, method: .Full }
         for (span, all) in [(32u64, false), (1024, true)] {
             let looks: Vec<Look> = [Look { on: true, start: 0.0, s, noise: local_noise(total_power(s), span) }]
-            let strong = completeness(looks, listen_to_all(looks, limits), axis, limits, 9)[12].rate
-            if all { assert strong.n > 20 && strong.hits == strong.n } else { assert strong.n > 900 && strong.hi < 0.97 }
+            let strong = completeness(looks, listen_to_all(looks, limits), axis, limits, 9)[19].rate
+            if all { assert strong.n > 20 && strong.hits == strong.n } else { assert strong.n > 600 && strong.hi < 0.97 }
         }
     }
 }
@@ -130,14 +129,13 @@ test "lost spectra cost a tone as much as the strength they held" {
             let looks: Vec<Look> = [Look { on: true, start: 0.0, s, noise: local_noise(total_power(s), 1024).without(lost) }]
             let seen = listen_to_all(looks, limits)
             let real = follow(looks, seen, axis, limits)
-            let (same, _) = recovered(looks, seen, real, axis, limits, 20.0, mut rng)
-            let (more, _) = recovered(looks, seen, real, axis, limits, 20.0 / kept, mut rng)
-            rates.push(same)
-            rates.push(more)
+            // No drift here is faster than one channel per spectrum, so three in four are of the second kind.
+            rates.push(recovered(looks, seen, real, axis, limits, 20.0, mut rng)[1])
+            rates.push(recovered(looks, seen, real, axis, limits, 20.0 / kept, mut rng)[1])
         }
         let (whole, less, made_up) = (rates[0], rates[2], rates[3])
         // Strong enough to make up for the loss, as many are found as in a whole scan. Otherwise far fewer.
-        assert whole.n > 200 && made_up.lo < whole.hi && made_up.hi > whole.lo
+        assert whole.n > 150 && made_up.lo < whole.hi && made_up.hi > whole.lo
         assert less.hi < whole.lo
     }
 }
@@ -158,9 +156,9 @@ test "a tone counts as found only if the scans that point elsewhere are quiet" {
                 Look { on: true, start: 0.0, s, noise: noise.clone() },
                 Look { on: false, start: 320.0, s, noise: second.clone() },
             ]
-            let strong = completeness(looks, listen_to_all(looks, limits), axis, limits, 9)[12].rate
-            assert strong.n > 20
-            if all { assert strong.lo > 0.8 } else { assert strong.hits == 0 }
+            let strong = completeness(looks, listen_to_all(looks, limits), axis, limits, 9)[19].rate
+            assert strong.n > 10
+            if all { assert strong.lo > 0.7 } else { assert strong.hits == 0 }
         }
     }
 }
@@ -187,7 +185,7 @@ test "lines known to be in the scans of other places do not hide the tones that 
         let known = completeness(looks, seen, axis, limits, 9)
         // Were the lines not known, every fast tone would cross some and seem to be heard there too.
         let blind = completeness(looks, [seen[0].clone(), seen[1].clone(), seen[1].clone()], axis, limits, 9)
-        assert known[13].rate.n > 20 && known[13].rate.lo > 0.7 && blind[13].rate.hits == 0
+        assert known[20].rate.n > 20 && known[20].rate.lo > 0.7 && blind[20].rate.hits == 0
     }
 }
 
@@ -221,7 +219,65 @@ test "a tone is weaker in a short scan of the target, and its drift is known les
             let axis = Axis { freq: 1.42e9, width: 2.7939677, tsamp: 18.253611, channels: n.to_f64() }
             let limits = Limits { max_steps: 60, min_snr: 10.0, method: .Full }
             let r = completeness(looks, listen_to_all(looks, limits), axis, limits, 9)
-            assert r[10].rate.n > 50 && r[10].rate.lo > 0.8 && r[6].rate.hi < 0.3
+            assert r[16].rate.n > 40 && r[16].rate.lo > 0.8 && r[10].rate.hi < 0.3
         }
     }
+}
+
+priv fn rates_of(hits: Vec<u64>, n: u64) -> Vec<evidence.Rate> { [evidence.Rate.of(h, n) for h in hits] }
+
+test "the interval of a rate covers how much places in the band differ" {
+    // Worked out by another program (tools/check/interval.py). With few places, their scatter itself is poorly known.
+    let few = clustered(rates_of([9, 16, 12, 13], 20))
+    assert (few.lo - 0.3933).abs() < 1e-4 && (few.hi - 0.8108).abs() < 1e-4
+    let uneven = clustered([evidence.Rate.of(5, 10), evidence.Rate.of(14, 20), evidence.Rate.of(10, 20)])
+    assert (uneven.lo - 0.2900).abs() < 1e-4 && (uneven.hi - 0.8236).abs() < 1e-4
+    // Tones of S/N 30 that an independent reviewer added to real scans of Parkes at eight places, 29 at each: 56% came back.
+    // At eight other places of the same band we found 73%, which 232 tones scattered all over it would rule out.
+    let real = clustered(rates_of([1, 27, 24, 11, 7, 25, 28, 7], 29))
+    assert real.hits == 130 && real.n == 232 && real.hi > 0.73 && real.lo > 0.1 && evidence.Rate.of(130, 232).hi < 0.73
+    // Eight places, each with a share of its own between 0 and 1: 95 of 100 intervals should hold 0.5, their mean. Of
+    // those that count each tone fewer than half do.
+    let rng = std.rand.seeded(12)
+    let (held, naive) = (0u64, 0u64)
+    for _ in 0..1000 {
+        let some: Vec<u64> = []
+        for _ in 0..8 {
+            let share = rng.unit()
+            let hits: u64 = 0
+            for _ in 0..29 { if rng.unit() < share { hits += 1 } }
+            some.push(hits)
+        }
+        let r = clustered(rates_of(some, 29))
+        let all = evidence.Rate.of(r.hits, r.n)
+        if r.lo < 0.5 && r.hi > 0.5 { held += 1 }
+        if all.lo < 0.5 && all.hi > 0.5 { naive += 1 }
+    }
+    assert held > 930 && held < 975 && naive < 500
+}
+
+test "places that agree, or a single one, count every tone" {
+    assert clustered(rates_of([15, 15, 15, 15], 30)) == evidence.Rate.of(60, 120)
+    assert clustered(rates_of([7], 30)) == evidence.Rate.of(7, 30)
+    assert clustered(rates_of([0, 0], 30)) == evidence.Rate.of(0, 60) && clustered(rates_of([30, 30], 30)) == evidence.Rate.of(60, 60)
+    // A place where nothing could be added says nothing.
+    assert clustered([evidence.Rate.of(7, 30), evidence.Rate.of(0, 0)]) == evidence.Rate.of(7, 30)
+    assert clustered([]).n == 0
+}
+
+/// What one place in the band gives: 10 tones of every strength and kind, of which nothing comes back but, at S/N 30, `slowest`,
+/// `slow` and all fast ones.
+priv fn one_place(slowest: u64, slow: u64) -> Vec<evidence.Recovery> {
+    let hits: Vec<u64> = Vec.filled(21, 0)
+    hits[12] = slowest
+    hits[13] = slow
+    hits[14] = 10
+    [evidence.Recovery { signal: "", rate: evidence.Rate.of(h, 10) } for h in hits]
+}
+
+test "the report gives the worst and the best place, for the tones that interference hides most" {
+    let s = by_place([one_place(3, 9), one_place(0, 1), one_place(8, 10)])
+    assert s.contains("added at 3 places") && s.contains("with S/N 30 that move at most one channel per spectrum, 5% came back at the worst place and 90% at the best.")
+    // One place has nothing to be compared with.
+    assert by_place([one_place(3, 9)]) == "" && by_place([]) == ""
 }

@@ -155,7 +155,7 @@ test "a track that is loud only where other signals cross it is neither quiet no
             let found = six(heard)
             assert found.len() == 1 && !found[0].also_elsewhere()
             assert found[0].off.all { h => h.ln_p.is_none() } && found[0].together.is_none()
-            assert off_source(found[0]).outcome is .NotRun(_)
+            assert off_source(found[0], std.slice.to_vec(TURNS), even()).outcome is .NotRun(_)
         }
     }
 }
@@ -459,4 +459,36 @@ test "a short scan sounds as loud whether the longest scan of its cadence is lon
     }
     // S/N 8 has a chance of e^-33 or so. Eight times the tries would add ln 8 = 2.1.
     assert heard[0] < -15.0 && (heard[0] - heard[1]).abs() < 1.0
+}
+
+/// The S/N that a tone of S/N 45 in the 50 spectra of the only scan of the target is expected to have in a scan of `rows`
+/// spectra of another place, whose noise has a spread of `noise` and not 30, and which lost its first `gone` spectra.
+priv fn expected_there(rows: u64, noise: f64, gone: u64) -> f64 {
+    let rng = std.rand.seeded(91)
+    let other: Vec<f32> = Vec.from_fn(rows * WIDE) { i => if i / WIDE < gone { 0.0f32 } else { (1000.0 + noise * rng.normal()).to_f32() } }
+    let g = Grid { rows, width: WIDE, power: other }
+    let lost = clean(mut g, 0, 1 << 20, 1024)
+    let mine = spectra_with(50, 0.0, 0.0, 191.0, 90)
+    let looks: Vec<Look> = []
+    for (n, power) in [(50u64, mine.view_of()), (rows, g.power.view_of())] {
+        let s = Spectra { rows: n, width: WIDE, power, over: 63 }
+        let on = looks.is_empty()
+        let l = local_noise(total_power(s), 1024)
+        looks.push(Look { on, start: if on { 0.0 } else { 1000.0 }, s, noise: if on { l } else { l.without(lost) } })
+    }
+    let tone = Hit { chan: 4000, steps: 1, wide: 1, snr: 45.0 }
+    let seen: Vec<Found> = [Found { lines: [tone], signals: group([tone], 50, 63) }, Found { lines: [], signals: [] }]
+    follow(looks, seen, Axis { freq: 1.0e6, ..axis() }, LIMITS)[0].off[0].expected
+}
+
+priv fn alike(x: f64, y: f64) -> bool { (x / y - 1.0).abs() < 0.07 }
+
+test "what a tone would have elsewhere follows from the length, the noise and the losses of that scan" {
+    // The noise of either scan is measured in 1024 channels, to 1 in sqrt(2 * 1024), or 2.2%.
+    // S/N grows with the square root of the number of spectra.
+    assert alike(expected_there(50, 30.0, 0), 45.0) && alike(expected_there(8, 30.0, 0), 45.0 * std.f64.sqrt(8.0 / 50.0))
+    // Three times the noise, as beside a bright source, leaves a third. Less noise may be a receiver turned down.
+    assert alike(expected_there(50, 90.0, 0), 15.0) && alike(expected_there(50, 10.0, 0), 45.0)
+    // 38 of 50 spectra are left.
+    assert alike(expected_there(50, 30.0, 12), 45.0 * std.f64.sqrt(0.76))
 }

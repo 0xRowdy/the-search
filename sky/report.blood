@@ -21,9 +21,6 @@ pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report
     for s in searched { trials += s.nights(limits.pick(s).0).mjd.len().to_f64() }
     trials = std.f64.max(trials, 1.0)
     let events = std.tasks.par_map_dynamic(searched, 1) { s => look(s, limits) }
-    let upside_down = std.tasks.par_map_dynamic(searched, 1) { s => look(s.flipped(), limits).len() }
-    let passed: u64 = 0
-    for n in upside_down { passed += n }
     let detections: Vec<evidence.Detection> = []
     let quiet: Vec<Star> = []
     for i in 0..searched.len() {
@@ -34,7 +31,7 @@ pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report
     let hidden = if quiet.is_empty() {
         "What is missed was not measured: no light curve was left to hide made-up signals in."
     } else {
-        "Made-up signals were hidden in the ${quiet.len()} light curves where nothing was found and that are not known to be galaxies, $PER_SIGNAL of each kind. The ranges given are those of one try on each light curve."
+        "Made-up signals were hidden in the ${quiet.len()} light curves where nothing was found and that are not known to be galaxies, $PER_SIGNAL of each kind. A made-up dip is deepest on any day between the first and the last measurement of its light curve, whether the star was measured on that day or not. One counts as found if it passes the search and no check explains it away. The ranges given are those of one try on each light curve."
     }
     evidence.Report {
         channel: .Sky,
@@ -42,14 +39,46 @@ pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report
         searched: "${about.searched} $hidden",
         targets: searched.len(),
         detections: move detections,
-        controls: [evidence.Control {
-            what: "the same light curves turned upside down and searched for dips and fades, before any check. Only brightenings can pass, so this shows how often ordinary changes do. It is not a limit, because some stars dim more often than they brighten, and it says nothing about vanished stars, which have no upside down",
-            passed,
-        }],
-        recovered: completeness(quiet, stars, limits, trials),
+        controls: controls(searched, events, limits),
+        recovered: completeness(quiet, stars, limits, .AnyDay),
         terms: about.terms.clone(),
         sources: about.sources.clone(),
     }
+}
+
+/// The same search where nothing can have dimmed, before any check, one count for each kind of change. `events`
+/// is what each of these stars really showed.
+priv fn controls(searched: Vec<Star>, events: Vec<Vec<Event>>, limits: Limits) -> Vec<evidence.Control> needs { std.tasks.Tasks } {
+    let upside_down = std.tasks.par_map_dynamic(searched, 1) { s => look(s.flipped(), limits) }
+    let out = [evidence.Control {
+        what: "${kind.plural()} upside down. The same light curves mirrored, so that only a brightening can pass. A fault that only takes light away, such as measuring beside the star, cannot show here",
+        passed: number_of(upside_down, kind),
+    } for kind in [Kind.Dip, .Fade]]
+    let still = [s.in_reference() for s in searched]
+    let used = still.count { s => limits.can_search(s) }
+    if used == 0 { return out }
+    let seen = std.tasks.par_map_dynamic(still, 1) { s => if limits.can_search(s) { look(s, limits) } else { [] } }
+    for kind in [Kind.Dip, .Fade, .Vanished] {
+        let (found, here): (u64, u64) = (0, 0)
+        for i in 0..searched.len() {
+            if !limits.can_search(still[i]) || !events[i].any({ e => e.kind == kind }) { continue }
+            found += 1
+            if seen[i].any({ e => e.kind == kind }) { here += 1 }
+        }
+        let same = if found == 0 { "" } else { ". Of the stars where one was found, $found are in this control, and the same shows here for $here" }
+        out.push(evidence.Control {
+            what: "${kind.plural()} in the reference image. The light of one fixed picture, measured at the places and on the nights of $used of the light curves. Nothing in it can dim unless the survey replaces it, so these are faults of the measurement. Faults of the nightly images cannot show here$same",
+            passed: number_of(seen, kind),
+        })
+    }
+    out
+}
+
+/// How many events of one kind there are over all stars.
+priv fn number_of(events: Vec<Vec<Event>>, kind: Kind) -> u64 {
+    let n: u64 = 0
+    for of_star in events { n += of_star.count { e => e.kind == kind } }
+    n
 }
 
 /// Whether both bands have enough nights.
@@ -94,6 +123,7 @@ pub fn Star.flipped(s: Star) -> Star {
             let turned = p
             turned.flux = usual * usual / p.flux
             turned.err = p.err * turned.flux / p.flux
+            turned.reference = .None
             points.push(turned)
         }
         for r in s.references {
@@ -101,6 +131,14 @@ pub fn Star.flipped(s: Star) -> Star {
         }
     }
     Star { id: s.id.clone(), ra: s.ra, dec: s.dec, points: move points, references: move references, forced: s.forced, catalogue: s.catalogue.clone() }
+}
+
+/// The light curve that the survey's reference image gives at the same places.
+pub fn Star.in_reference(s: Star) -> Star {
+    let out = s.clone()
+    out.points = []
+    for p in s.points { if p.reference is .Some(flux) { out.points.push(Point { flux, ..p }) } }
+    out
 }
 
 /// A made-up dimming, the same in every band.
@@ -141,8 +179,13 @@ priv fn shape(signal: Signal, t: f64, mid: f64, end: f64) -> f64 {
     if t >= end - signal.days { 1.0 } else { 0.0 }
 }
 
+/// When a made-up dip is deepest: on any day between a star's first and last measurement, which tells how
+/// many real dips are missed, or only on nights with data.
+@derive(Copy)
+pub enum Deepest { AnyDay, MeasuredNight }
+
 /// How often injected signals come back through the whole chain, checks included.
-priv fn completeness(quiet: Vec<Star>, field: Vec<Star>, limits: Limits, trials: f64) -> Vec<evidence.Recovery>
+pub fn completeness(quiet: Vec<Star>, field: Vec<Star>, limits: Limits, deepest: Deepest) -> Vec<evidence.Recovery>
     needs { std.tasks.Tasks }
 {
     if quiet.is_empty() { return [] }
@@ -150,7 +193,7 @@ priv fn completeness(quiet: Vec<Star>, field: Vec<Star>, limits: Limits, trials:
     for signal in signals(field) {
         let back = std.tasks.par_map_dynamic(Vec.from_fn(PER_SIGNAL) { k => k }, 1) { k =>
             let s = quiet[k * quiet.len() / PER_SIGNAL]
-            comes_back(s, signal, field, limits, trials, SEED + k)
+            comes_back(s, signal, field, limits, deepest, SEED + k)
         }
         out.push(evidence.Recovery { signal: signal.name(), rate: recovery_rate(back.count { b => b }, quiet.len()) })
     }
@@ -191,16 +234,19 @@ pub fn Signal.name(s: Signal) -> str {
     }
 }
 
-priv fn comes_back(s: Star, signal: Signal, field: [Star], limits: Limits, trials: f64, seed: u64) -> bool {
+priv fn comes_back(s: Star, signal: Signal, field: [Star], limits: Limits, deepest: Deepest, seed: u64) -> bool {
     let r = std.rand.seeded(seed)
     let nights = s.nights(limits.pick(s).0).mjd
-    let mid = nights[r.below(nights.len())]
+    let mid = match deepest {
+        .AnyDay => nights[0] + r.unit() * (s.last() - nights[0])
+        .MeasuredNight => nights[r.below(nights.len())]
+    }
     let star = inject(s, signal, mid, mut r)
     for e in look(star, limits) {
         // Something else in the same light curve does not count.
         let (from, to) = if signal.kind is .Dip { (mid - signal.days, mid + signal.days) } else { (s.last() - signal.days, s.last()) }
         if e.from > to || e.to < from { continue }
-        if !(detection(star, e, field, trials, []).status() is .Rejected) { return true }
+        if !(detection(star, e, field, 1.0, []).status() is .Rejected) { return true }
     }
     false
 }

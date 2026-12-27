@@ -7,7 +7,8 @@ const STORED: str = "air/data"
 priv fn air_terms() -> Vec<str> {
     [
         "NASA Exoplanet Archive spectra: acknowledge the archive and cite the paper of each spectrum.",
-        "Zenodo spectra: CC-BY-4.0, credit the authors.",
+        "Zenodo spectra and opacities: CC-BY-4.0, credit the authors.",
+        "HITRAN collision tables: cite HITRAN2024 (doi:10.1016/j.jqsrt.2026.109807).",
     ]
 }
 
@@ -41,6 +42,36 @@ priv fn load(l: air.Listing) -> air.Subject
     air.Subject { planet: l.planet.clone(), versions: out }
 }
 
+/// How strongly each gas absorbs, and where that comes from: the repository, and HITRAN for colliding hydrogen.
+priv fn load_library() -> (air.Library, Vec<evidence.Source>)
+    needs { std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError, air.Bad }
+{
+    let sources: Vec<evidence.Source> = []
+    let gases: Vec<air.Gas> = []
+    for (name, mass, record, sha256) in air.gas_files() {
+        let got = archive.open_pinned(std.path.join(STORED, "opacity/$name.k16"), "https://zenodo.org/records/$record", sha256)?
+        gases.push(air.read_gas(name, mass, std.sys.Fs.read(got.path)?)?)
+        sources.push(got.source.clone())
+    }
+    let (same, mixed) = air.collision_blocks()
+    let pairs = (load_pair(same, mut sources)?, load_pair(mixed, mut sources)?)
+    (air.Library { gases, pairs }, sources)
+}
+
+priv fn load_pair(blocks: Vec<air.Block>, mut sources: Vec<evidence.Source>) -> air.Pair
+    needs { std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError, air.Bad }
+{
+    let out: Vec<Vec<u8>> = []
+    for b in blocks {
+        let got = archive.fetch_pinned_part(CACHE, b.url, b.at, b.len, b.sha256)?
+        out.push(std.sys.Fs.read(got.path)?)
+        sources.push(got.source.clone())
+    }
+    air.read_pair(out)?
+}
+
 /// One spectrum file from the user. Nothing is known about it but its numbers.
 priv fn load_file(path: str) -> air.Subject needs { std.sys.Fs } fails { std.sys.IoError, air.Bad } {
     let bins = air.read_spectrum(std.sys.Fs.read(path)?)?
@@ -54,7 +85,7 @@ priv fn load_file(path: str) -> air.Subject needs { std.sys.Fs } fails { std.sys
 
 /// `the-search air [FILE]`
 priv fn air_command(files: Vec<str>, json: bool) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process }
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, air.Bad }
 {
     if files.len() > 1 || (files.len() == 1 && files[0].starts_with("--")) {
@@ -65,20 +96,46 @@ priv fn air_command(files: Vec<str>, json: bool) -> u8
     if files.len() == 1 { subjects.push(load_file(files[0])?) }
     else { for l in air.catalog() { subjects.push(load(l)?) } }
     let (report, measured) = air.screen(subjects)
+    let fitted: Vec<air.Fitted> = []
     if files.is_empty() { report.terms = air_terms() }
-    if json {
-        std.sys.Stdio.write_out("${std.json.encode(AirOutput { report, measured })}\n")?
-        return 0
+    if !json { std.sys.Stdio.write_out("${show_measured(measured)}${show_report(report)}\n")? }
+    if files.is_empty() {
+        std.sys.Stdio.eprintln("Now fitting models of the air. This takes minutes, most of them on WASP-39 b.")
+        let (lib, sources) = load_library()?
+        let (gases, looks) = air.name_gases(subjects, lib)
+        gases.terms = air_terms()
+        for s in sources { gases.sources.push(s.clone()) }
+        if !json { std.sys.Stdio.write_out("${show_fitted(looks)}${show_report(gases)}")? }
+        report = both(report, gases)
+        fitted = looks
+    } else if !json {
+        std.sys.Stdio.write_out("No gas was looked for by fitting: a file does not say how large, heavy and warm its planet is.\n")?
     }
-    std.sys.Stdio.write_out(show_measured(measured))?
-    std.sys.Stdio.write_out(show_report(report))?
+    if json { std.sys.Stdio.write_out("${std.json.encode(AirOutput { report, measured, fitted })}\n")? }
     0
 }
 
+/// What `--json` prints. Every channel has a `report`.
 @derive(std.Json)
 struct AirOutput {
     report: evidence.Report
     measured: Vec<air.Measured>
+    /// Empty for a file from the user.
+    fitted: Vec<air.Fitted>
+}
+
+/// The search for bumps and the fits as one report. Each find keeps the number of tests of its own search.
+priv fn both(bumps: evidence.Report, gases: evidence.Report) -> evidence.Report {
+    let out = bumps.clone()
+    out.searched = "Two searches. First: ${bumps.searched} Second: ${gases.searched}"
+    // The same planets, but for those that one of the two names as left out.
+    out.targets = std.num.max(bumps.targets, gases.targets)
+    for d in gases.detections { out.detections.push(d.clone()) }
+    for c in gases.controls { out.controls.push(c.clone()) }
+    for r in gases.recovered { out.recovered.push(r.clone()) }
+    for t in gases.terms { if !out.terms.contains(t) { out.terms.push(t.clone()) } }
+    for s in gases.sources { if !out.sources.contains(s) { out.sources.push(s.clone()) } }
+    out
 }
 
 priv fn show_measured(measured: Vec<air.Measured>) -> str {
@@ -97,3 +154,31 @@ priv fn show_measured(measured: Vec<air.Measured>) -> str {
     s.push("\n")
     s
 }
+
+/// How many gases that were not found are worth a mention.
+const SHOWN_GASES: u64 = 4
+
+priv fn show_fitted(fitted: Vec<air.Fitted>) -> str {
+    let s = "How much better each spectrum fits with a gas than without, ln B.\n"
+    for f in fitted {
+        s.push("${f.planet}, ${std.text.join(f.versions, " + ")}: ${f.points} points, best model against a flat line ${one_decimal(f.ln_b_flat)}\n")
+        let found = f.gases.filter { g => g.found }
+        let held = f.gases.filter { g => g.used && !g.found }
+        let rest = f.gases.filter { g => !g.used }
+        s.push("  found: ${if found.is_empty() { "nothing" } else { weighed_text(found) }}. Not found: ${weighed_text(rest.slice(0, std.num.min(SHOWN_GASES, rest.len())))}\n")
+        if !held.is_empty() { s.push("  In the model but not found, each weighed beside all others in it: ${weighed_text(held)}\n") }
+        if !f.cannot_tell_apart.is_empty() {
+            let each = std.text.join(f.cannot_tell_apart.map { a => "${a.gas} ${one_decimal(a.ln_b)}" }, ", ")
+            s.push("  CANNOT TELL APART: $each, each weighed alone${if f.beside.is_empty() { "" } else { " beside ${std.text.join(f.beside, ", ")}" }}. The first leads by less than ${one_decimal(air.STRONG)}, so the evidence for it over the others is not strong.\n")
+        }
+        for c in f.cautions { s.push("  CAUTION: $c\n") }
+    }
+    s.push("\n")
+    s
+}
+
+priv fn weighed_text(gases: Vec<air.Weighed>) -> str {
+    std.text.join(gases.map { g => "${g.gas} ${one_decimal(g.ln_b)} ± ${one_decimal(g.err)}" }, ", ")
+}
+
+priv fn one_decimal(x: f64) -> str { std.text.fmt_f64_fixed(x, 1) }

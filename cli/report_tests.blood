@@ -58,6 +58,9 @@ test "a printed report never passes off a missing number or simulated data" {
     let r = a_report(.Survived, -20.0)
     let unmeasured = show_report(evidence.Report { recovered: [], detections: [], ..r.clone() })
     assert unmeasured.contains("Found: nothing.") && unmeasured.contains("Completeness was not measured, so finding nothing means nothing.")
+    let untried = evidence.Recovery { signal: "CO2 band of p, 60 ppm", rate: evidence.Rate.of(0, 0) }
+    assert show_report(evidence.Report { recovered: [untried], detections: [], ..r.clone() }) == unmeasured
+    assert show_report(evidence.Report { controls: [], ..r.clone() }).contains("False alarms were not measured.")
     assert show_report(evidence.Report { origin: .Simulated, ..r.clone() }).contains("SIMULATED DATA")
     let d = evidence.Detection { ln_p_local: .None, ..r.detections[0].clone() }
     assert show_report(evidence.Report { detections: [d], ..r.clone() }).contains("if the error bars are right: not known.")
@@ -74,4 +77,56 @@ test "the table of spectra prints its warnings and both chances" {
     let row = "K2-18 b, MIRI: 28 points, p 1.4e-6 (4.9e-3), CO2 61 ± 32\n"
     assert text.ends_with("$row  CAUTION: Shared noise.\n$row\n")
     assert text.contains("if the error bars are right")
+}
+
+priv fn weighed(gas: str, ln_b: f64, used: bool, found: bool) -> air.Weighed {
+    air.Weighed { gas: gas.clone(), ln_b, err: 0.4, used, found }
+}
+
+test "a gas below the line is never printed as found" {
+    let f = air.Fitted {
+        planet: "TOI-270 d", versions: ["G395H", "NIRISS"], points: 161, ln_b_flat: 30.2, cautions: ["Shared noise."],
+        gases: [weighed("CH4", 23.8, true, true), weighed("CO2", 9.0, true, false), weighed("CH3F", 1.5, false, false),
+            weighed("CO", 1.4, false, false), weighed("N2O", 0.7, false, false), weighed("PH3", 0.6, false, false), weighed("O3", 0.5, false, false)],
+        cannot_tell_apart: [air.Alone { gas: "CO2", ln_b: 9.0 }, air.Alone { gas: "N2O", ln_b: 6.1 }], beside: ["CH4"],
+    }
+    let none = air.Fitted { gases: f.gases.filter { g => !g.used }, cannot_tell_apart: [], beside: [], cautions: [], ..f.clone() }
+    let text = show_fitted([f.clone(), none, air.Fitted { beside: [], ..f.clone() }])
+    let want = """
+        How much better each spectrum fits with a gas than without, ln B.
+        TOI-270 d, G395H + NIRISS: 161 points, best model against a flat line 30.2
+          found: CH4 23.8 ± 0.4. Not found: CH3F 1.5 ± 0.4, CO 1.4 ± 0.4, N2O 0.7 ± 0.4, PH3 0.6 ± 0.4
+          In the model but not found, each weighed beside all others in it: CO2 9.0 ± 0.4
+          CANNOT TELL APART: CO2 9.0, N2O 6.1, each weighed alone beside CH4. The first leads by less than 5.0, so the evidence for it over the others is not strong.
+          CAUTION: Shared noise.
+        TOI-270 d, G395H + NIRISS: 161 points, best model against a flat line 30.2
+          found: nothing. Not found: CH3F 1.5 ± 0.4, CO 1.4 ± 0.4, N2O 0.7 ± 0.4, PH3 0.6 ± 0.4
+        TOI-270 d, G395H + NIRISS: 161 points, best model against a flat line 30.2
+          found: CH4 23.8 ± 0.4. Not found: CH3F 1.5 ± 0.4, CO 1.4 ± 0.4, N2O 0.7 ± 0.4, PH3 0.6 ± 0.4
+          In the model but not found, each weighed beside all others in it: CO2 9.0 ± 0.4
+          CANNOT TELL APART: CO2 9.0, N2O 6.1, each weighed alone. The first leads by less than 5.0, so the evidence for it over the others is not strong.
+          CAUTION: Shared noise.
+
+
+        """
+    assert text == want
+}
+
+test "both searches of the air are saved as one report" {
+    let bumps = a_report(.Survived, -20.0)
+    let fitted = evidence.Detection { id: "y", ln_p_local: .None, trials: 1100.0, ..bumps.detections[0].clone() }
+    let opacity = evidence.Source { url: "https://example.org/opacity", sha256: "1".repeat(64), bytes: 1 }
+    let gases = evidence.Report {
+        searched: "Some fits.", targets: 10, detections: [fitted], controls: [evidence.Control { what: "upside down", passed: 1 }],
+        recovered: [evidence.Recovery { signal: "CO2 on p, 60 ppm", rate: evidence.Rate.of(1, 100) }],
+        terms: ["cite them", "and these"], sources: [bumps.sources[0].clone(), opacity], ..bumps.clone()
+    }
+    let r = both(bumps, gases)
+    assert r.searched == "Two searches. First: Some spectra. Second: Some fits." && r.targets == 10
+    // Nothing is lost or counted anew, and what both share is listed once.
+    assert r.detections == [bumps.detections[0].clone(), gases.detections[0].clone()]
+    assert r.controls.map { c => c.passed } == [0, 1] && r.recovered.len() == 4
+    assert r.terms == ["cite them", "and these"] && r.sources.len() == 2
+    // `the-search page` reads the field `report`, whatever the channel.
+    assert std.json.encode(AirOutput { report: r, measured: [], fitted: [] }).starts_with("{\"report\":{\"channel\":\"")
 }
