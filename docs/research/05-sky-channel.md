@@ -23,7 +23,8 @@ Every change found goes through 15 checks. Seeing can never be checked on the da
 nothing gets past `Unvetted`. That is on purpose. ZTF data also have no positions or alignment flags.
 
 **The checks count nights, not exposures, and look at each band by itself.** Measurements less than half a day
-apart are one night, and rows that measured nothing are left out before anything is counted. If a check
+apart are one night, and rows that measured nothing are left out before anything is counted. A night is faint
+if all its exposures together are, not if one of forty is. If a check
 explains the change in either band, it explains it. If either band has fewer than three nights that can
 answer, the check is "not run". It is never "passed" on the strength of the other band. Only the dust check
 looks at the two bands together, since it compares colours.
@@ -37,7 +38,9 @@ is unlikely.
 
 We ran all 81 on two versions of ZTF's photometry. **Zubercal** is the recalibration the paper names, from
 its [public service](http://atua.caltech.edu/ZTF/Zubercal.html). **Release 24** is ZTF's own, from
-[SNAD](https://ztf.snad.space/). `the-search verify` uses release 24, because SNAD can be fetched over HTTPS.
+[SNAD](https://ztf.snad.space/). `the-search verify` uses release 24. It reads our copies of SNAD's answers from
+the release [`data-sky-1`](https://github.com/0xRowdy/the-search/releases/tag/data-sky-1), whose notes give the
+terms and the credits. With `--live` it asks SNAD itself.
 The authors' code is [LINCC-dippers-demo](https://github.com/AndyTza/LINCC-dippers-demo), commit 625682b.
 
 | | Paper | Ours, Zubercal | Authors' code, Zubercal | Ours, release 24 | Authors' code, release 24 |
@@ -123,13 +126,13 @@ read it, that is what the paper does: it adds the dip to the observed magnitudes
 |---|---|---|---|---|
 | 40% deep, 50 days | 51% | 72% | 99% | about 100% |
 | 40% deep, 150 days | 50% | 79% | 100% | about 100% |
-| 40% deep, 10 days | 42% | 57% | 90% | 20 to 60% |
-| 40% deep, 3 days | 25% | 29% | 62% | |
+| 40% deep, 10 days | 42% | 57% | 91% | 20 to 60% |
+| 40% deep, 3 days | 26% | 30% | 63% | |
 | 20% deep, 50 days | 36% | 38% | 94% | |
 | 10% deep, 50 days | 13% | 12% | 57% | |
 | 80% deep, 150 days | 41% | 99% | 73% | |
 | 40% deep, 50 days, falls fast and recovers slowly | 48% | 67% | 98% | |
-| 80% deep, 10 days, falls fast and recovers slowly | 26% | 55% | 61% | |
+| 80% deep, 10 days, falls fast and recovers slowly | 26% | 55% | 62% | |
 
 **We get the paper's 100% only on stars bright enough to stay visible.** On all 82 stars half of the dips of 40%
 over 50 days are missed, for two reasons:
@@ -141,6 +144,16 @@ over 50 days are missed, for two reasons:
   the paper's test stars were.
 
 Lopsided dips cost little when wide. When 80% deep and 10 days wide, about a third of those found are lost.
+
+**Two things nobody would hear about.**
+
+- **A star that goes dark at once and comes back.** All made-up dips above are smooth, and none is deeper than
+  80%. The dip search uses magnitudes, and a night without light has none. Its score also falls when a dip is not
+  bell-shaped. We made up a steady star with forced photometry every four days for 640 days and errors of 2%. A
+  spell of 30 days without 80% or 100% of its light is not reported, and neither is one of 90 days without 60%,
+  80% or 100%. Only a star that stays away to the end of the data counts as vanished.
+- **A third band.** Only the two bands with most nights are searched. A star that is gone in those and steady
+  in a third is still reported as gone, and nothing in the report says so.
 
 ## Rubin
 
@@ -155,11 +168,19 @@ For 30 of them the list does not say. 33 had enough nights: 10 to 27 in each of 
   more look extended in most of their own alerts. That leaves eight.
 - **Two changes passed the cuts, and two passed with the light curves upside down**, where no real dimming
   can be found. So the cuts alone say nothing on Rubin data yet.
-- **The checks explained both.** LSST 170028500058112099 is an extended source, so probably a galaxy. LSST
-  314007345844715621 was measured 0.37 arcsec away from its usual place. Most other checks could not run on
-  them, because they were clearly faint on only one or two nights in one of the bands.
+- **One check each explained them.** LSST 170028500058112099 is an extended source, so probably a galaxy. LSST
+  314007345844715621 was measured 0.37 arcsec away from its usual place in g. In i nobody knows: no place was
+  measured there during the change. Most other checks could not run on them, because they were clearly faint on
+  only one or two nights in one of the bands.
+- **One more was left out by a threshold we chose after seeing it.** LSST 171141218426159198 is 19% fainter in i
+  and g since MJD 61343 and still so at MJD 61401. That is more than 3 times what it does anyway, but not the 5 that
+  a fade needs. No check explained it, and nine of the 15 could not run. With a threshold of 3 it is reported, as
+  `Unvetted`. A quasar that slowly gets fainter would look the same.
+  ["Choices that are ours"](#choices-that-are-ours-not-published) says why it is 5.
 
-ALeRCE gave nine light curves on the same day, and no change in them passed the cuts.
+ALeRCE gave nine light curves on the same day, and no change in them passed the cuts. With a threshold of 3,
+three do. The checks explain one. They do not explain LSST 170028485667979414 and LSST 313985347983245314, which are
+`Unvetted`. ALeRCE sends no catalogues. With Fink's, the second is explained: its colours are not a star's.
 
 Nothing here is a sign of life.
 
@@ -173,9 +194,9 @@ are not known galaxies. The range is what one try on each of them would tell:
 | Lasting fade of 40% | 31% | 8 to 75% |
 | Star gone for 60 days | 42% | 8 to 75% |
 
-One of the seven, LSST 171141218426159198, is already about a fifth fainter than its reference image, just too
-unsure to be reported. It alone gives every lasting fade of 10% or 20% that comes back. Finding nothing in this
-field would rule out very little.
+**One star flatters the fades.** LSST 171141218426159198, the one above, is among the seven, and a made-up fade on
+top of its own is easy to find. It gives every fade of 10% or 20% that comes back, and 15 of the 31 of 40%. On
+the other six, fades of 40% come back in 17%. Finding nothing in this field would rule out very little.
 
 **Things to know about these data**
 
@@ -184,9 +205,9 @@ field would rule out very little.
   only the nights that have them and is not run on fewer than three.
 - **The place that is measured moves.** On galaxies the centre used by Rubin shifted by 0.3 to 0.8 arcsec
   between seasons, and the brightness changed by up to 4 times. That looked just like dimming stars. A check
-  compares the middle of the places during the change with the middle at other times, and one pixel (0.2
-  arcsec) between them is enough to explain a change. If the place jumps about by more than a pixel anyway,
-  nothing can be compared and the check is "not run".
+  compares the middle of the places during the change with the middle at other times. More than one pixel (0.2
+  arcsec) between them explains a change, even if the place also jumps about. If the middles are closer than that
+  and the place jumps about by more than a pixel, the check is "not run".
 - **Fink's lookups can fail, and only SIMBAD says so.** `Fail` means that the lookup did not work and `nan`
   that it worked and found nothing. Here 94 of 100 objects had one that worked. A column with no value at all
   is left out of the answer. For the other catalogues, "not listed" and "not asked" look the same
@@ -199,8 +220,11 @@ field would rule out very little.
 - **The Legacy Surveys can only say "not a star".** A low chance of being a star explains a change. A high one
   says nothing, because known galaxies get it too.
 - **A broken answer is an error, not a quiet sky.** If an answer holds no objects or no brightness, it is
-  asked for once more, then ALeRCE is asked instead. ALeRCE is asked for one object at a time, and one that
-  stays broken is left out and counted in the report. It has no catalogue lookups and says nothing about shape.
+  asked for once more, then ALeRCE is asked instead. If Fink takes more than two minutes for an answer, ALeRCE is
+  asked at once, and the program says so. Fink's nine answers took less than half a minute together. ALeRCE is
+  asked for one object at a time. If one cannot be had, the report names it, says why, and says that nothing was
+  run on it. After three failures in a row the rest are not asked for. ALeRCE has no catalogue lookups and says
+  nothing about shape.
 - **Only things that changed are in it.** Rubin sends alerts only for differences from the reference image, so
   these objects are not typical stars.
 - `scienceFlux` is the star itself. `psfFlux` is only the difference, so a depth cannot be read from it.
@@ -208,22 +232,34 @@ field would rule out very little.
 ## Choices that are ours, not published
 
 - **Fades:** five nights, and 5 times the largest of: the scatter, how much the star wanders anyway, and
-  ZTF's 2% calibration. For a while it was 3 times. We went back, because 3 finds hardly more and is wrong more
-  often. Of 100 made-up fades of 40% in the same light curves, 5 finds 17 and 3 finds 19 on Rubin, and 52 and
-  55 on ZTF. On Rubin 3 lets six changes pass instead of two, and five upside down instead of two. The six
-  light curves used for that Rubin comparison are the ones that are quiet at both values.
+  ZTF's 2% calibration. **We chose 5 after seeing what it removes.** It was 5, then 3, and at 3 LSST
+  171141218426159198 is reported and nothing explains it. The only reason for 5 is the control: with the same
+  light curves upside down, where every change is a brightening, 3 lets five through and 5 lets two. ZTF gives no
+  reason either way: 0 of 82 stars at both values, and 0 upside down.
+
+  | Of 100 made-up signals in the same light curves | At 5 | At 3 |
+  |---|---|---|
+  | Rubin: lasting fade of 40% | 17 | 19 |
+  | Rubin: dip, 40% deep, 50 days | 7 | 12 |
+  | Rubin: dip, 40% deep, 150 days | 13 | 21 |
+  | ZTF: lasting fade of 40% | 52 | 55 |
+
+  So 5 also misses more. The Rubin rows use the six light curves that are quiet at both values.
 - **Vanished:** two nights seen and two missing in each band, half the usual brightness in the reference
   image, and one night in ten allowed to fail before that.
-- **Checks:** at least three nights in each band before a check says anything, and 60 days that count as a gap.
-  To call something a star and not an outburst, it has to be at its usual brightness for 365 days and on more
-  than half of the nights outside the change.
+- **Checks:** at least three nights in each band before a check says anything, and 60 days that count as a gap. A
+  night too shallow to show the star at half its brightness does not end a gap. For the colour of dust, each of
+  the three nights in one band needs its own night in the other, at most a day away. The camera check asks
+  whether neighbours lost half as much, and is not run if the star itself lost less than 3.7%: half of that can be
+  ZTF's calibration alone. To call something a star and not an outburst, it has to be at its usual brightness for
+  365 days and on more than half of the nights outside the change.
 - **Rubin:** 10 nights.
 
 ## How to get these numbers again
 
 | Numbers | Command |
 |---|---|
-| The seven stars, and "What is missed" but for "faint nights kept" | `the-search verify` |
+| The seven stars, and "What is missed" but for "faint nights kept" and the dark spells | `the-search verify sky` |
 | "Ours, release 24" for all 81 stars, and the 11 we lose | `blood run dippers.main` (in `tools/check/dippers`) |
 | Rubin | `the-search sky`, on whatever alerts are public that day |
 
@@ -232,6 +268,8 @@ field would rule out very little.
 - *Zubercal* and *authors' code*, in both tables that have them, came from the services and the commit named above,
   with scripts that are not kept here. The printed log scores were read off the paper's figures.
 - *Faint nights kept*, *without the skewness cut* and *3 times instead of 5* came from this code with one place
-  changed: `inject` in `sky/report.blood`, `Search.passes` in `sky/dips.blood` and `MIN_SURE` in `sky/fade.blood`.
-  For 3 against 5 on Rubin, the light curves were also held to the six that are quiet at both.
+  changed. In `inject` in `sky/report.blood`, the brightness and its error were both scaled, with no noise added
+  and no night dropped. The other two are `Search.passes` in `sky/dips.blood` and `MIN_SURE` in `sky/fade.blood`.
+  For 3 against 5 on Rubin, the light curves were also held to the six that are quiet at both. For ALeRCE, Fink's
+  address was made wrong. The stars that go dark at once were made up in a test that is not kept.
 - The counts of colours, shapes, flags and lookups in Rubin's alerts were made from that day's answers.
