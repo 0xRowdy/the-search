@@ -84,7 +84,7 @@ def explained(looks, on, snr):
     for spectra, lit in zip(looks, on):
         above = beside = num = den = left = 0
         for r, (theirs, line, near, wider, quiet, n) in enumerate(spectra):
-            samples = np.sqrt(TSAMP * WIDTH)
+            samples = np.sqrt(2 * TSAMP * WIDTH)  # in two polarisations; the program measures this, and finds the same
             if not theirs:
                 left += 1
                 above, beside = above + (line / quiet - 1) * samples * np.sqrt(n), beside + (line / wider - 1) * samples * np.sqrt(n)

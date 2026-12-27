@@ -73,6 +73,9 @@ where it lies in a burst that is centred on a channel of a satellite above the h
 if satellites at wrong times hardly ever do as well. That a satellite was up is not enough, because one always is. If anything is left,
 or if the tone in those spectra is a line too narrow for a burst of 20 ms, which something else may have sent at the same moments,
 the check stays `NotRun`, never `Survived`: a satellite missing from our list must not make a tone look better.
+What is left is weighed against noise that is measured in the file, beside the bursts, and not worked out from time and width. Files may add up
+one polarisation or two, and their headers do not say which. We once took the wrong one, and published five tones as explained that
+are not ([issue 64](https://github.com/0xRowdy/the-search/issues/64)). Where the channels are too wide to measure it, the check is `NotRun`.
 [Research note 07](../research/07-satellites-overhead.md) has the measurements and what the check gets wrong.
 
 **Does interference pass the same test here?** With the roles of target and elsewhere swapped, `off-source` can pass nothing that comes

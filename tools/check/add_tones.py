@@ -58,8 +58,9 @@ def put(cuts, out, snr, seed, when="always"):
         for k in there:
             f, d = hz[k], drift[k]
             at = int((f - fch1) / foff)
-            # Noise scatters by 1 / sqrt(time * width) of itself.
-            each = snr * np.sqrt(rows) / len(spectra[k]) * np.median(power[:, at - 3000:at + 3000]) / np.sqrt(tsamp * abs(foff))
+            # Noise scatters by 1 / sqrt(2 * time * width) of itself: these files add up two polarisations (Lebofsky et al. 2019,
+            # arXiv:1906.07391). Measured in the six cuts: 0.100, and this is 0.099.
+            each = snr * np.sqrt(rows) / len(spectra[k]) * np.median(power[:, at - 3000:at + 3000]) / np.sqrt(2 * tsamp * abs(foff))
             for row in spectra[k]:
                 for part in np.arange(8) / 8:  # it moves while a spectrum is taken
                     power[row, round((f + d * (since + (row + part) * tsamp) - fch1) / foff)] += each / 8

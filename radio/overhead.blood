@@ -51,6 +51,9 @@ pub const TOLERANCE_HZ: f64 = 1000.0
 const LEAST_CONTRAST: f64 = 0.1
 /// Channels are averaged over about this width to see the shape of a burst.
 const COARSE_HZ: f64 = 181.0
+/// The fewest channels in such a mean. The noise is measured in the quietest means. With fewer channels in each, these would
+/// be quiet by chance, and the noise in them too low: by 3% for 16.
+const LEAST_BIN: u64 = 16
 /// Channels this far from a tone, Hz, tell how much power there is without it: beyond its spill, and within a burst.
 const BESIDE_HZ: (f64, f64) = (57.0, 940.0)
 /// The same right beside the tone, 17 to 40 Hz away, for the power that a burst itself has there. The longest burst lasts
@@ -260,6 +263,10 @@ priv fn Sky.explains(sky: Sky, k: Track, band: BandFiles, last: u64, min_snr: f6
     if !sky.fleet.iridium {
         return (.NotRun("we do not know at which frequencies the ${sky.fleet.who} sent, and that they were up fits any tone here"), sky.seen.clone())
     }
+    let width = band.heads[0].foff.abs() * 1.0e6
+    if bin_of(width) < LEAST_BIN {
+        return (.NotRun("channels ${fixed(width, 1)} Hz wide are too wide to measure the noise beside a burst, or to tell a narrow line from one"), sky.seen.clone())
+    }
     let spots: Vec<Vec<Option<Spot>>> = []
     for i in 0..band.files.len() {
         let line = Hit { chan: k.on[i].line.chan - band.first, ..k.on[i].line }
@@ -467,24 +474,32 @@ priv fn spot(power: [f32], from: u64, to: u64, bin: u64, half: u64, shape: Vec<f
     let sides = both_sides(power, from, to, BESIDE_HZ, width)
     std.slice.sort_f32(mut sides.items.slice_mut(0, sides.len()))
     let floor = percentile(sides, 0.5)
-    std.slice.sort_f64(mut bins.items.slice_mut(0, bins.len()))
-    let quiet = bins[bins.len() / 10]
+    let sorted = bins.clone()
+    std.slice.sort_f64(mut sorted.items.slice_mut(0, sorted.len()))
+    let quiet = sorted[sorted.len() / 10]
     let line = 0.0
     for c in from..to + 1 { line += power[c].to_f64() }
     let n = (to - from + 1).to_f64()
-    // The power in a channel of noise scatters by 1 / sqrt(time * width) of itself.
-    let samples = std.f64.sqrt(h.tsamp * width * n)
+    // By how much noise scatters depends on how many samples were added up: time * width in one polarisation, and twice that in the
+    // files of Breakthrough Listen, which add up two (Lebofsky et al. 2019, arXiv:1906.07391). No header says which. So it is
+    // measured, as the search does, but where no burst is: in the quietest tenth of the bins.
+    let calm: Vec<f32> = []
+    for i in 0..bins.len() { if bins[i] <= quiet { for c in start + i * bin..start + (i + 1) * bin { calm.push(power[c]) } } }
+    let noise = local_noise(calm, calm.len())
+    // Without any scatter this is no data.
+    if !noise.sigma[0].is_finite() { return .None }
+    let clear = std.f64.sqrt(n) * quiet / noise.sigma[0]
     let close = both_sides(power, from, to, RIGHT_BESIDE_HZ, width)
     let there: f64 = 0.0
     for x in close { there += x.to_f64() / close.len().to_f64() }
     // Noise scatters less in a mean over more channels. A burst can scatter by as much as its own power however wide the line is:
     // one stretch of a random signal has a spectrum whose standard deviation is all of its mean (Press et al., Numerical
     // Recipes, section 13.4). Many bursts in one spectrum scatter less, but nothing tells how many there were.
-    let noise = std.f64.max(there / quiet, 1.0) * std.f64.sqrt(1.0 + n / close.len().to_f64()) / samples
+    let chance = std.f64.max(there / quiet, 1.0) * std.f64.sqrt(1.0 + n / close.len().to_f64()) / clear
     let own = std.f64.max(there / quiet - 1.0, 0.0)
     .Some(Spot {
-        above: (line / n / quiet - 1.0) * samples, beside: (line / n / floor - 1.0) * samples,
-        narrow: (line / n - there) / quiet, strays: std.f64.sqrt(noise * noise + own * own), burst,
+        above: (line / n / quiet - 1.0) * clear, beside: (line / n / floor - 1.0) * clear,
+        narrow: (line / n - there) / quiet, strays: std.f64.sqrt(chance * chance + own * own), burst,
     })
 }
 

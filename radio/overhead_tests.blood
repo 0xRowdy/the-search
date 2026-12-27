@@ -71,12 +71,16 @@ priv struct Made {
     aimed: bool = true
     /// Spectra in each scan. Bursts can only be in the first 16.
     rows: [u64; 3] = [16, 16, 16]
+    /// Polarisations added up. Breakthrough Listen adds two (Lebofsky et al. 2019, arXiv:1906.07391).
+    polarisations: f64 = 2.0
+    /// From one channel to the next, MHz.
+    step: f64 = STEP_MHZ
 }
 
 priv fn made(m: Made, scan: u64) -> std.bytes.Bytes {
     let rng = std.rand.seeded(300 + scan)
-    // Power in a channel scatters by 1 / sqrt(time * width).
-    let scatter = 1000.0 / std.f64.sqrt(10.0 * 2.835503418)
+    // Power in a channel scatters by 1 / sqrt(polarisations * time * width): 0.133 of itself for two.
+    let scatter = 1000.0 / std.f64.sqrt(m.polarisations * 10.0 * 2.835503418)
     let v: Vec<f32> = []
     for row in 0..m.rows[scan] {
         let lit = m.lit[scan].contains(row)
@@ -103,13 +107,13 @@ priv fn made(m: Made, scan: u64) -> std.bytes.Bytes {
             v.push(x.to_f32())
         }
     }
-    recorded(m, scan, m.mhz - 16_384.0 * STEP_MHZ, v)
+    recorded(m, scan, m.mhz - 16_384.0 * m.step, v)
 }
 
 /// The same scan in another band of `QUIET` channels, `at` channels after the first of `made`, that holds noise alone.
 priv fn quiet_band(m: Made, scan: u64, at: f64) -> std.bytes.Bytes {
     let rng = std.rand.seeded(200 + scan)
-    let scatter = 1000.0 / std.f64.sqrt(10.0 * 2.835503418)
+    let scatter = 1000.0 / std.f64.sqrt(m.polarisations * 10.0 * 2.835503418)
     recorded(m, scan, m.mhz + (at - 16_384.0) * STEP_MHZ, Vec.from_fn(QUIET * m.rows[scan]) { _ => (1000.0 + scatter * rng.normal()).to_f32() })
 }
 const QUIET: u64 = 8192
@@ -129,7 +133,7 @@ priv fn recorded(m: Made, scan: u64, mhz: f64, v: Vec<f32>) -> std.bytes.Bytes {
     put_f64(mut b, "tstart", m.from + BEGINS[scan] / 86400.0)
     put_f64(mut b, "tsamp", 10.0)
     put_f64(mut b, "fch1", mhz)
-    put_f64(mut b, "foff", STEP_MHZ)
+    put_f64(mut b, "foff", m.step)
     put_int(mut b, "nchans", (v.len() / m.rows[scan]).to_u32())
     put_int(mut b, "nbits", 32)
     put_str(mut b, "HEADER_END")
@@ -180,12 +184,12 @@ test "a narrow line that is on only during a satellite's bursts is not explained
         assert r.status(r.detections[0]) == .Unvetted
         let w = match c.outcome { .NotRun { why } => why.clone(), _ => "" }
         assert w.starts_with("in scan 1 of the target the tone lies in bursts of satellites that were up, but it is a line too narrow for them: S/N ")
-        // By hand, in units of the noise: S/N 10 in 3 of 16 spectra is 40 * 0.188 = 7.5 in one channel of each, or 3.76 over the
+        // By hand, in units of the noise: S/N 10 in 3 of 16 spectra is 40 * 0.133 = 5.31 in one channel of each, or 2.66 over the
         // two that the search adds up. The burst is 1.5 strong, but 15.2 kHz from its centre only 0.18. So the line strays by
-        // sqrt(0.18^2 + (1.18 * 0.140)^2) = 0.244 in one spectrum and by sqrt(1.5^2 + (2.5 * 0.140)^2) = 1.54 in two, where 0.140 =
-        // 0.188 * sqrt(1/2 + 1/18). Together 3.76 * sqrt(1 / 0.244^2 + 2 / 1.54^2) = 15.8.
+        // sqrt(0.18^2 + (1.18 * 0.0990)^2) = 0.215 in one spectrum and by sqrt(1.5^2 + (2.5 * 0.0990)^2) = 1.52 in two, where 0.0990 =
+        // 0.133 * sqrt(1/2 + 1/18). Together 2.66 * sqrt(1 / 0.215^2 + 2 / 1.52^2) = 12.6.
         let snr = std.num.parse_f64(w.split("too narrow for them: S/N ")[1].split(" ")[0]) ?? 0.0
-        assert (snr - 15.8).abs() < 2.0
+        assert (snr - 12.6).abs() < 2.0
         // On a hump of S/N 8 that the burst has itself, half as much more could be the burst's.
         assert why(Made { thin: 4.0 }, [list(IRIDIUM_98)])? == "explained"
         // One scan is enough, and it need not be the first.
@@ -194,30 +198,37 @@ test "a narrow line that is on only during a satellite's bursts is not explained
 }
 
 test "a line is compared with the channels 17 to 40 Hz beside it, and strays by the noise and by all of the burst's power" {
-    // Without noise, so that everything can be worked out by hand: 100 samples a channel, so noise would scatter by a tenth.
+    // Noise that scatters by a tenth, as with 50 samples of each of two polarisations. So that everything can be worked out by hand,
+    // it is not random: each value is as far from the mean as half of all are if it is. Around the tone there is none.
     let width = -STEP_MHZ * 1.0e6
-    let h = Header { source_name: "", ra_deg: .None, dec_deg: .None, tstart: 0.0, tsamp: 100.0 / width, fch1: 1622.0, foff: STEP_MHZ, nchans: 40_000, nsamples: 1, data_at: 0 }
+    let h = Header { source_name: "", ra_deg: .None, dec_deg: .None, tstart: 0.0, tsamp: 50.0 / width, fch1: 1622.0, foff: STEP_MHZ, nchans: 40_000, nsamples: 1, data_at: 0 }
     let shape = burst_shape(64.0 * width)
     let half = shape.len() / 2 + 96
     let mid = half * 64 + 32
-    // The burst's own power, the line's channels, and by hand: the line above what is beside it, and how far that strays.
-    for (burst, to, narrow, strays) in [
-        // 9 - 3, and sqrt(2^2 + (3 * 0.1)^2 * (1 + 1/18)).
-        (2.0f64, mid, 6.0f64, 2.023610f64),
-        // (9 + 3) / 2 - 3, and sqrt(2^2 + (3 * 0.1)^2 * (1/2 + 1/18)).
-        (2.0, mid + 1, 3.0, 2.012461),
-        // 7 - 1, and 0.1 * sqrt(1 + 1/18).
-        (0.0, mid, 6.0, 0.102740),
+    // The burst's own power, the line's channels, and by hand: the line above what is beside it, how far that strays, and the
+    // line's S/N above the quiet band and above the 1 kHz around it.
+    for (burst, to, narrow, strays, above, beside) in [
+        // 9 - 3, sqrt(2^2 + (3 * 0.1)^2 * (1 + 1/18)), (9 - 1) / 0.1 and (9 / 3 - 1) / 0.1.
+        (2.0f64, mid, 6.0f64, 2.023610f64, 80.0f64, 20.0f64),
+        // (9 + 3) / 2 - 3, sqrt(2^2 + (3 * 0.1)^2 * (1/2 + 1/18)), (6 - 1) * sqrt(2) / 0.1 and (6 / 3 - 1) * sqrt(2) / 0.1.
+        (2.0, mid + 1, 3.0, 2.012461, 70.7107, 14.1421),
+        // 7 - 1, 0.1 * sqrt(1 + 1/18), and twice (7 - 1) / 0.1.
+        (0.0, mid, 6.0, 0.102740, 60.0, 60.0),
     ] {
         let power: Vec<f32> = Vec.from_fn((2 * half + 1) * 64) { c =>
             let away = (c.to_f64() - mid.to_f64()).abs() * width
             let near = c.to_i64() - mid.to_i64()
-            (1.0 + (if away < 7500.0 { burst } else { 0.0 }) + (if near == 0 { 6.0 } else { 0.0 })).to_f32()
+            let noise: f64 = if away < 1000.0 { 0.0 } else if c % 2 == 0 { 0.1 / 1.4826 } else { -0.1 / 1.4826 }
+            // In a burst it scatters by a tenth of all the power there, which is not the noise of the quiet band.
+            ((1.0 + (if away < 7500.0 { burst } else { 0.0 })) * (1.0 + noise) + (if near == 0 { 6.0 } else { 0.0 })).to_f32()
         }
         // 14 Hz away a tone spills over, and 45 Hz away a burst may differ. Neither counts.
         for c in [mid - 5, mid - 16, to + 5, to + 16] { power[c] = 50.0 }
         let .Some(s) = spot(power, mid, to, 64, half, shape, h, 0) else { assert false; return }
         assert (s.narrow - narrow).abs() < 1.0e-4 && (s.strays - strays).abs() < 1.0e-4
+        assert (s.above - above).abs() < 0.001 && (s.beside - beside).abs() < 0.001
+        // Where nothing scatters there is no data.
+        assert spot([1.0f32 for _ in power], mid, to, 64, half, shape, h, 0) is .None
     }
 }
 
@@ -246,7 +257,8 @@ test "a line is followed at its own slope when a scan of another place is longer
         // One more spectrum there, and the search counts drifts over 32 spectra in all three scans, not over 16. Followed at
         // twice its slope, the steady line would be missed in the spectra that are left.
         for steady in [8.0f64, 0.0] {
-            let m = Made { rows: [16, 17, 16], on: [true, false, true], lit: [[2, 8, 14], [], [0, 3, 6]], steady, thin: steady, hump: 8.0 - steady }
+            // With a hump of S/N 8 the search follows a second line, on the side of the same hump.
+            let m = Made { rows: [16, 17, 16], on: [true, false, true], lit: [[2, 8, 14], [], [0, 3, 6]], steady, thin: steady, hump: 10.0 - 1.25 * steady }
             let (_, c) = told_of(m, [made(m, 0), made(Made { steady: 0.0, ..m.clone() }, 1), made(m, 2)], [list(IRIDIUM_98)])?
             if steady == 0.0 { assert c.outcome == .Explained; continue }
             match c.outcome {
@@ -341,13 +353,24 @@ test "a steady line under the bursts is not explained by them" {
     provide { std.tasks.PoolTasks } {
         let w = why(Made { steady: 20.0 }, [list(IRIDIUM_98)])?
         assert w.starts_with("in scan 1 of the target the power on its line has S/N") && w.contains("in the 13 of 16 spectra")
-        // Too weak for the search to find in what is left, but it is there.
-        let weak = why(Made { hump: 0.0, thin: 10.0, steady: 8.0 }, [list(IRIDIUM_98)])?
-        assert weak.starts_with("in scan 1 of the target the power on its line has S/N") && weak.contains("in the 13 of 16 spectra")
         // Nothing is left that could show whether the line is steady.
         let all = Vec.from_fn(16) { i => i }
         let few = "in scan 2 of the target the 0 of 16 spectra without a burst of a satellite that was up are too few to tell whether the tone is steady"
         assert why(Made { lit: [[2, 8, 14], all.clone(), [0, 3, 6]] }, [list(IRIDIUM_98)])? == few
+    }
+}
+
+test "a line is counted in the noise that the file has, whether it adds up one polarisation or two" {
+    provide { std.tasks.PoolTasks } {
+        for polarisations in [1.0f64, 2.0] {
+            // Too weak for the search to find in what is left, but it is there.
+            let weak = why(Made { hump: 0.0, thin: 10.0, steady: 8.0, polarisations }, [list(IRIDIUM_98)])?
+            assert weak.starts_with("in scan 1 of the target the power on its line has S/N") && weak.contains("in the 13 of 16 spectra")
+            // 13 of 16 equal parts of S/N 8, over the two channels that the search adds up: 8 * sqrt(13 / 16) / sqrt(2) = 5.1. Counted
+            // as if it were one polarisation it would be 3.6 for two, and the other way round 7.2.
+            let left = std.num.parse_f64(weak.split("satellite that was up it has ")[1].split(",")[0]) ?? 0.0
+            assert (left - 5.1).abs() < 1.0
+        }
     }
 }
 
@@ -417,9 +440,9 @@ test "bursts of somebody else are not explained by the satellite" {
         assert w.starts_with("in scan 1 of the target the power on its line has S/N") && w.contains("in the 13 of 16 spectra")
         // The search asks for S/N 10 here. By how much a burst this strong lifts the line was read off this check itself: what
         // the test fixes is that the limit is the search's own, and not one a fifth higher or a tenth lower.
-        let over = why(Made { strange: 3.3 }, [list(IRIDIUM_98)])?
+        let over = why(Made { strange: 2.5 }, [list(IRIDIUM_98)])?
         assert over.contains(" it has 11.") && over.contains(", of which 1.")
-        assert why(Made { strange: 2.5 }, [list(IRIDIUM_98)])? == "explained"
+        assert why(Made { strange: 2.0 }, [list(IRIDIUM_98)])? == "explained"
     }
 }
 
@@ -448,6 +471,14 @@ test "without a working satellite, a readable list or room beside the tone the c
         assert why(Made {}, [list(IRIDIUM_98.replace("[S]", "[-]"))])? == "no list of the Iridium satellites from within 20 days"
         assert why(Made {}, [list(IRIDIUM_98.replace("86.3970", "86.3971"))])? == "a list cannot be read: line 3, the checksum is wrong"
         assert why(Made { chan: 5000 }, lists)?.starts_with("the tone is too near the edge of the band")
+    }
+}
+
+test "with channels too wide to measure the noise the check does not run" {
+    provide { std.tasks.PoolTasks } {
+        // 181 Hz are 16 channels of 11.6 Hz, and 15 of 11.8 Hz.
+        assert !why(Made { step: -11.6e-6 }, [list(IRIDIUM_98)])?.contains("too wide")
+        assert why(Made { step: -11.8e-6 }, [list(IRIDIUM_98)])?.starts_with("channels 11.8 Hz wide are too wide to measure the noise beside a burst")
     }
 }
 

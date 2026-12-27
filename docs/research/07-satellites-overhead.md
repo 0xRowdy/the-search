@@ -1,21 +1,30 @@
 # 07. Which satellites were overhead, and did one of them send this tone?
 
-The radio channel searched six scans of the star GJ 447 (Ross 128) from Green Bank, 2016 May 24, 00:54 to 01:28 UTC,
-and left 16 tones that it could not explain. 14 of them lie between 1618 and 1626 MHz, where Iridium's satellites
-send. This note says whether old orbits can settle that (issue #18), how the check works, and what it said.
+The radio channel searches six scans of the star GJ 447 (Ross 128) from Green Bank, 2016 May 24, 00:54 to 01:28 UTC.
+Some of the tones that nothing else explains lie between 1618 and 1627 MHz, where Iridium's satellites send. This
+note says whether old orbits can settle that (issue #18), how the check works, and what it said.
 
 **In short.** Orbits from the right weeks can be had without an account, and they are good enough: at 1622 MHz they
-give the Doppler shift of most Iridium satellites to a few hundred hertz, and the channels are 41.667 kHz apart. The
-14 do not look like tones that a satellite sends. They look like thin slices of bursts that are 35 kHz wide, one
-burst here and another there, which a straight line happens to cross. The check explains **5 of the 14 tones, or 4
-of the 8 separate signals** they come from. The other 9 tones stay open, because in one scan something is left that
-no satellite in our lists accounts for. A line that is on only during the bursts but is too narrow for them is not
-explained either. How many are explained depends on the limits we chose, and [a table
-below](#how-much-the-limits-matter) says how much. **These numbers are too high.** The check takes the noise 1.41
-times too large, so every S/N it gives is 1.41 times too low, and its limit of 8 is really 11.3 ([issue
-64](https://github.com/0xRowdy/the-search/issues/64)). With the noise put right and the same limits it explains none
-of the 14. For the two tones outside Iridium's band it cannot run. One of those is also there when the telescope
-points elsewhere.
+give the Doppler shift of most Iridium satellites to a few hundred hertz, and the channels are 41.667 kHz apart.
+Five tones are left there. They do not look like tones that a satellite sends. They look like thin slices of bursts
+that are 35 kHz wide, one burst here and another there, which a straight line happens to cross. But the check
+explains **none of the five**. In each of them, in at least one scan, something is left that no satellite in our
+lists accounts for. In the control, the same scans with the roles of target and elsewhere swapped, it explains 4 of
+9 tones. Outside Iridium's band the check cannot run. One tone is left there, and it is also there when the
+telescope points elsewhere.
+
+**Until December 2026 this note said 5 of 14 tones, and 9 of 24 in the control. That was wrong twice over:**
+
+- **Most of those tones were made by the search itself.** When it took a bright line out, it raised the quiet
+  samples along that line to the mean of the scan. This gave S/N to whatever crossed there ([decision
+  0004](../adr/0004-radio-noise-is-local.md)). With that repaired, 12 of the 14 are no longer found.
+- **The check was too easy.** It took the noise 1.41 times too large, and so its limits were 1.41 times too easy
+  ([issue 64](https://github.com/0xRowdy/the-search/issues/64)). With the noise put right it explains none of those
+  14 either, and 6 of those 24. No limit was moved.
+
+So **no tone that we published as explained by satellites is.** They were 1623.849070, 1623.848787, 1622.553741,
+1622.455775 and 1619.361115 MHz. The search still finds the last one, now at 1619.361118 MHz. It is `Unvetted`: not
+fully checked, and no better for it.
 
 ## Where the orbits come from
 
@@ -75,12 +84,13 @@ how wide it was.
 
 Not as one tone. From Green Bank, during the scans, every Iridium satellite that was up drifted downwards, by up to
 329 Hz/s. Slower than 4.2 Hz/s, about the most the search looks for, it was only close to the horizon, for less than
-two minutes. One scan takes five. And 2 of the 14 tones drift upwards, which none of them did.
+two minutes. One scan takes five. And 2 of the 5 tones drift upwards, which none of them did.
 
-What the search follows is something else. In each scan of the target, four fifths of what such a "tone" has above the
-noise is in one to six of the 16 spectra, mostly in one to three. There it nearly always lies in a burst with the
-shape given above, and the next bright spectrum holds another burst. The search takes any straight line on which the
-sum is high, and among thousands of bursts there are always some.
+What the search follows is something else. In each scan of the target, four fifths of what such a "tone" has above
+the noise is in one to six of the 16 spectra, mostly in one to three. In 13 of the 15 cases, five tones in three
+scans, at least 85% of it lies in bursts with the shape given above on a satellite's channel, and the next bright
+spectrum holds another burst. The search takes any straight line on which the sum is high, and among thousands of
+bursts there are always some.
 
 ## Do the bursts lie on Iridium's channels?
 
@@ -117,26 +127,37 @@ Iridium it goes on:
    from](#how-narrow-a-line-can-a-burst-make)).
 5. The same is asked with the satellites at 40 wrong times. If more than 2 of them do as well, the fit says nothing.
 
+**The noise is measured, not worked out.** By how much noise scatters depends on how many samples were added up. It
+is 1 / √(18 s × 2.8 Hz) = 0.140 of the level in one polarisation, and 0.099 in the files of Breakthrough Listen,
+which add up two ([Lebofsky et al. 2019](https://arxiv.org/abs/1906.07391)). No header says so. In all the files we
+have, `nifs` is 1, which is how many polarisations are kept apart, and not how many were added. So the check
+measures the scatter in each spectrum with the function that the search uses, the median distance from the median.
+It does so where no burst is, in the quietest tenth of the band around the tone, some 2750 channels. A copy of this
+in Python, around the 14 tones of the target and the control, gives 0.098 in the median and 0.095 to 0.102 for nine
+in ten. To choose the quietest tenth makes the noise 0.6% too low. Where channels are wider than 11.7 Hz the noise
+would be more than about 3% too low, and a narrow line is hard to tell from a burst. There the check is `NotRun` and
+says so. A spectrum without any scatter counts as lost data.
+
 In every other case the answer is `NotRun`, with the reason. It is never `Survived`: our list may lack a satellite,
 and that must not make a tone look better. If the lists cannot be fetched or are too old, or the telescope is not
 Green Bank or Parkes, it is `NotRun` too. The report names each list that could not be fetched, because even one
 changes the result (see the table below). It also says that completeness does not include this check: a tone counts
 as found if it is in every scan of the target and not heard elsewhere, whatever the other checks say.
 
-**Choices that are ours, made with these tones in view.** 1000 Hz comes from the table above. The contrast from
-which a bump counts as a burst (0.1), the S/N of 3 for a line that is left, and 2 of 40 wrong times are round
+**Choices that are ours, made with the first 14 tones in view.** 1000 Hz comes from the table above. The contrast
+from which a bump counts as a burst (0.1), the S/N of 3 for a line that is left, and 2 of 40 wrong times are round
 numbers. A first version compared a burst only with where the channel was in the middle of the spectrum. On a cut of
-the band with 9 of the 14 tones it explained 2, and the present one explains 3. We added the motion because it is a
-known effect, after seeing that it was the reason for some misses. The range of 17 to 40 Hz in step 4 comes from a
-[review of the first version](https://github.com/0xRowdy/the-search/pull/36#issuecomment-8124536363), which had
-measured it on the five tones that are explained. It hardly matters. With one thing in step 4 changed:
+the band with 9 of the 14 tones it explained 2, and the next one 3, both with too much noise. We added the motion
+because it is a known effect, after seeing that it was the reason for some misses. The range of 17 to 40 Hz in step
+4 comes from a [review of the first version](https://github.com/0xRowdy/the-search/pull/36#issuecomment-8124536363),
+which had measured it on the five tones that were explained then. It hardly matters. None of the 5 tones of today is
+explained with any of these, nor without step 4. In the control, with one thing in step 4 changed:
 
-| Changed in step 4 | Explained of 14 tones | In the control, of 24 |
-|---|---|---|
-| nothing | 5 | 9 |
-| compared with 9 to 31 / 17 to 28 / 17 to 60 / 31 to 54 / 60 to 159 Hz beside the line | 5 / 5 / 5 / 5 / 5 | 9 / 9 / 9 / 9 / 8 |
-| S/N below 1 / 1.5 / 2 / 4 / any | 3 / 4 / 5 / 5 / 5 | 7 / 8 / 9 / 9 / 9 |
-
+| Changed in step 4 | Explained in the control, of 9 tones |
+|---|---|
+| nothing | 4 |
+| compared with 9 to 31 / 17 to 28 / 17 to 60 / 31 to 54 / 60 to 159 Hz beside the line | 4 / 4 / 3 / 4 / 4 |
+| S/N below 1 / 1.5 / 2 / 4 / any | 1 / 3 / 3 / 4 / 4 |
 
 ### How narrow a line can a burst make?
 
@@ -149,10 +170,8 @@ scatters.
   was chosen with the tones in view, see above.) A steady tone has less than 0.4% of its own there: a channel is 2.8
   Hz wide, and six channels away what spills over is 1 / (5.5 π)² at most. A tone that lies across two channels, or
   drifts through ten, is compared as a whole.
-- **Noise.** The mean of n channels on the line and of the 18 beside it differ by chance by √(1/n + 1/18) / √(18 s ×
-  2.8 Hz) of the power there. That is what the check uses, and it is 1.41 times too much: the files add up two
-  polarisations, which are two samples and not one ([issue 64](https://github.com/0xRowdy/the-search/issues/64)). In
-  the six scans noise scatters by 0.100 of itself, and not by 0.140.
+- **Noise.** The mean of n channels on the line and of the 18 beside it differ by chance by √(1/n + 1/18) times the
+  scatter of one channel. That is measured, as said above, and it grows with the power there.
 - **The burst itself.** Its data are as good as random, and the spectrum of one stretch of a random signal is not
   smooth. In each channel it scatters by as much as it is strong (Press et al., *Numerical Recipes*, [section
   13.4](https://phys.uri.edu/nigh/NumRec/bookfpdf/f13-4.pdf)). Many bursts in one spectrum scatter less, but nothing
@@ -179,71 +198,73 @@ leaves explained:
 
 | S/N of the line in each scan | Drift up to 0.16 Hz/s | 0.16 to 3.9 Hz/s |
 |---|---|---|
-| 8 | 1 of 318 | 17 of 228 |
-| 15 | 0 of 353 | 7 of 261 |
-| 30 | 0 of 354 | 3 of 264 |
-| 50 | 0 of 354 | 2 of 264 |
-| 100 | 0 of 354 | 0 of 264 |
+| 8 | 1 of 289 | 12 of 181 |
+| 15 | 0 of 334 | 2 of 215 |
+| 30 | 0 of 337 | 2 of 218 |
+| 50 | 0 of 337 | 2 of 218 |
+| 100 | 0 of 337 | 0 of 218 |
 
-S/N here is that of all the power on the line, in the noise that the files really have. It is not the S/N of the
-table under [Tones that come and go](#what-the-check-gets-wrong).
+S/N here is that of all the power on the line. The search follows one channel in each spectrum, so of a line that
+crosses several it sees less.
 
-A line 25 to 50 Hz wide has much of its own power 17 to 40 Hz away, so step 4 misses it: at S/N 15, 289 of the 353
-slow ones stay explained if they are 25 Hz wide, and all if they are 50 Hz wide. The search follows few that wide: 3
+A line 25 to 50 Hz wide has much of its own power 17 to 40 Hz away, so step 4 misses it: at S/N 15, 202 of the 334
+slow ones stay explained if they are 25 Hz wide, and 333 if they are 50 Hz wide. The search follows few that wide: 3
 of 128 at 50 Hz in the [review of this step](https://github.com/0xRowdy/the-search/pull/55#issuecomment-8129754909).
 
-**What real bursts do.** We called each three of the six scans the target, in all 20 ways. The search then finds 273
-tones that come down to this check. Steps 1 to 3 and 5 explain 105 of them, and step 4 lets all 105 stand. The
-largest S/N that one of them has in the bursts of a scan is 1.9, and for half of them it is at most 0.65. (The 20
-ways share scans, so these are fewer than 105 separate tests.)
+**What real bursts do.** We called each three of the six scans the target, in all 20 ways. The search then finds 121
+tones that come down to this check. Steps 1 to 3 and 5 explain 24 of them, and step 4 lets all 24 stand. The largest
+S/N that one of them has in the bursts of a scan is 2.7, and for half of them it is at most 0.8. (The 20 ways share
+scans, so these are fewer than 24 separate tests.)
 
 ### How much the limits matter
 
-The program again, with one number changed at a time. In brackets: how many separate signals that is (see below).
-The control is the same six scans with the roles swapped.
+The program again, with one number changed at a time. **Of the 5 tones of the target none is explained in any row
+but the last.** The control is the same six scans with the roles swapped. In brackets: how many separate signals
+that is (see below).
 
-| Changed | Explained of 14 tones (8 signals) | In the control, of 24 (16) |
-|---|---|---|
-| nothing | **5 (4)** | **9 (7)** |
-| any number of wrong times allowed | 5 (4) | 9 (7) |
-| a burst is flat to 5 / 10 kHz | 5 (4) / 6 (5) | 11 (8) / 10 (7) |
-| a burst is gone at 15 / 20 kHz | 9 (5) / 5 (4) | 8 (6) / 7 (5) |
-| tolerance 500 / 700 / 850 / 1200 / 3000 Hz | 1 (1) / 2 (2) / 5 (4) / 6 (5) / 6 (5) | 8 (6) / 9 (7) / 9 (7) / 11 (8) / 10 (8) |
-| S/N left below 5 / 7 / 7.5 / 8.5 / 12 | 1 (1) / 3 (2) / 5 (4) / 9 (5) / 9 (5) | 7 (5) / 9 (7) / 9 (7) / 9 (7) / 9 (7) |
-| S/N of the narrow line below 2 / 2.5 / 3.5 / 4 | 4 (3) / 5 (4) / 4 (3) / 4 (3) | 7 (5) / 8 (6) / 8 (6) / 7 (5) |
-| contrast 0.05 / 0.075 / 0.125 / 0.2 | 11 (6) / 5 (4) / 4 (3) / 3 (2) | 9 (7) / 9 (7) / 8 (6) / 7 (5) |
-| satellites where they were 30 / 10 / 5 / 2 s before | 0 (0) / 4 (3) / 5 (4) / 6 (5) | 0 (0) / 7 (6) / 11 (8) / 10 (8) |
-| satellites where they were 2 / 5 / 10 / 30 s after | 5 (4) / 4 (3) / 2 (2) / 0 (0) | 9 (7) / 10 (7) / 4 (3) / 0 (0) |
-| only the list of May 7 / of June 8 | 5 (4) / 1 (1) | 9 (7) / 2 (2) |
+| Changed | Explained in the control, of 9 tones (7 signals) |
+|---|---|
+| nothing | **4 (3)** |
+| any number of wrong times allowed | 4 (3) |
+| a burst is flat to 5 / 10 kHz | 4 (3) / 4 (3) |
+| a burst is gone at 15 / 20 kHz | 2 (2) / 4 (3) |
+| tolerance 500 / 700 / 850 / 1200 / 3000 Hz | 4 (3) / 4 (3) / 4 (3) / 4 (3) / 6 (4) |
+| S/N left below 5 / 7 / 7.5 / 8.5 / 12 | 2 (2) / 4 (3) / 4 (3) / 4 (3) / 4 (3) |
+| S/N of the narrow line below 2 / 2.5 / 3.5 / 4 | 1 (1) / 2 (2) / 4 (3) / 4 (3) |
+| contrast 0.05 / 0.075 / 0.125 / 0.2 | 5 (4) / 5 (4) / 4 (3) / 2 (1) |
+| satellites where they were 30 / 10 / 5 / 2 s before | 0 / 4 (3) / 4 (3) / 4 (3) |
+| satellites where they were 2 / 5 / 10 / 30 s after | 4 (3) / 4 (3) / 0 / 0 |
+| only the list of May 7 / of June 8 | 4 (3) / 0 |
+| the noise 1.41 times too large, as it was | 5 (4), and 1 of the 5 tones of the target |
 
-So "5 of 14" is what these limits give, not a property of the tones: other limits that one could defend give 1 to
-11. The wrong times are no help in choosing. Only one tone, in the control at 3000 Hz, fits at more than two of
-them. What does not change is that it takes the right orbits: with the satellites 30 seconds off, nothing is
-explained.
+So for the target it is not the limits that decide. For the control they matter some. It takes the right orbits:
+with the satellites 30 seconds off, nothing is explained there either.
 
-## What it said about the 16 tones
+## What it said about the tones that are left
 
-The program ran on a cut of the six files: coarse channels 100 to 103, 1617.05 to 1628.95 MHz. It finds the same 14
-tones there as the full search did, and no others. (Without channel 100 five of them come out differently: the search
-measures noise in windows of one coarse channel and also reads a little on either side.)
+The program ran on a cut of the six files: coarse channels 99 to 103, 1617.05 to 1631.92 MHz. It finds the same five
+tones there as the full search did, with the same S/N, and as many in the control. Channel 99 has none, but it has
+to be there. The search measures noise in blocks of 1024 channels, which it counts from a little above each coarse
+channel, and in a cut nothing is above the first one. Without channel 99 the blocks of the next one lie elsewhere,
+and the three tones at 1626.4 MHz are explained: they seem to be there when the telescope points elsewhere.
 
 | Tone, MHz | Hz/s | Result | Why |
 |---|---|---|---|
-| 1622.553741, 1622.455775 | -3.5, -2.0 | **Explained** | bursts of Iridium 21, 39, 72, 80 and 98. At 40 wrong times never |
-| 1623.849070, 1623.848787 | -3.7, -3.6 | **Explained** | 21, 39, 40, 53, 72, 80 and 98. Never |
-| 1619.361115 | -4.1 | **Explained** | 39, 40, 52, 53 and 80. Never |
-| 1618.874318, .874015, .873995, .873505 | -4.1 to -3.4 | not run | in the third scan S/N 8.3 is left in 8 spectra, and 8 is the limit. None of it is in a narrow line |
-| 1623.798261 | -3.9 | not run | in the second scan S/N 15.7 is left in 5 spectra, none of it in a narrow line |
-| 1625.300570, 1625.300201 | -4.1 | not run | in the second scan there is no burst but a line that lasts for 2 spectra and smears over 100 Hz in each |
-| 1619.851501, 1619.850540 | 3.2, 3.6 | not run | in the second scan there is no burst but a faint line, S/N 7 to 8, nearly all in one spectrum |
-| 1555.516503 | -0.5 | cannot run | we do not know on which channels the satellites there sent |
-| 1694.587128 | -0.1 | cannot run | the same for GOES. GOES 13 was up, 45 degrees high and 9 degrees from where the telescope pointed |
+| 1626.465704 | -4.0 | not run | in the first scan S/N 15.0 is left in 8 spectra, in the second 15.7 in 5, of which 4.1 in a narrow line |
+| 1626.434102 | 4.1 | not run | in the third scan S/N 24.6 is left in 9 spectra, of which 9.8 in a narrow line. In the second it is 9.1 |
+| 1626.433892 | 4.1 | not run | in the third scan S/N 145 is left in 10 spectra, of which 97 in a narrow line. In the others it is 8.2 and 10.0 |
+| 1623.798266 | -4.0 | not run | in the second scan S/N 22.9 is left in 5 spectra, none of it in a narrow line |
+| 1619.361118 | -4.1 | not run | in each scan S/N 3.1 to 3.4 is left in a narrow line, and 3 is the limit. In the third there is 8.0 in all, and 8 is the limit |
+| 1694.587128 | -0.1 | cannot run | we do not know on which channels GOES sent. GOES 13 was up, 45 degrees high and 9 degrees from where the telescope pointed |
 
-- The first four that are left miss the limit by 0.3. We saw that and did not move the limit.
-- **The 14 tones are 8 signals.** Those that share a line in at least one scan are one signal here: four at
-  1618.874, two each at 1619.851, 1623.849 and 1625.300, and 1619.361, 1622.456, 1622.554 and 1623.798 alone.
-  Satellites explain 4 of the 8.
-- "Not run" says nothing in favour of a tone. In each of the 14, in at least two of the three scans, most of the
+The report names only the first scan that fails. The numbers of the others are from a copy of the check in Python,
+which agrees with the program on all 14 tones of the target and the control, and to 0.1 in the scans that the
+program names.
+
+- **1619.361118 misses two limits by little.** We saw that and moved neither.
+- **The 5 tones are 4 signals.** Lines closer than 1.5 kHz count as one signal here, as in [decision
+  0005](../adr/0005-explaining-a-radio-tone.md), and two are 210 Hz apart.
+- "Not run" says nothing in favour of a tone. In each of the 5, in at least two of the three scans, most of the
   power is in bursts on Iridium's channels.
 - **1694.587128 MHz is also there when the telescope points elsewhere.** By hand, not by the program: a smooth
   curve through the tone in the three scans of the target alone runs through the same line in all three others, at
@@ -251,60 +272,61 @@ measures noise in windows of one coarse channel and also reads a little on eithe
   come from the star. In the full search the program's own check of this did not run, because bursts cross the
   track. On a cut of this one coarse channel it does run, and explains the tone.
 
-**The control says the same.** With the roles swapped, the search looks for tones that are heard only when the
-telescope points elsewhere. It counts 26 in the whole band and 25 in this cut. Nothing else explains 24 of them,
-and satellites explain 9 of those: 9 of 24 tones, or 7 of 16 separate signals. For the target it is 5 of 14 tones
-and 4 of 8 signals. That is what one expects if neither has to do with the star.
+**The control says no more.** With the roles swapped, the search looks for tones that are heard only when the
+telescope points elsewhere. It counts 10 in the whole band and 9 in this cut. Nothing else explains these 9, and
+satellites explain 4 of them, or 3 of 7 separate signals. For the target it is none of 5 tones and 4 signals. That
+is no clear difference: if the 3 lay among the 11 signals by chance, none would be in the target's 4 in 21 of 100
+cases.
 
-8 of the 15 control tones that are left lie between 1621.68 and 1621.74 MHz. In the scan at 00:59 UTC there is a row
-of bursts there, 41.67 kHz apart, that drifts by -114 Hz/s and fits no Iridium satellite of either list, dead ones
-included. It could be one that both lists put in the wrong place. We do not know.
+One of the 5 control tones that are left, at 1621.697 MHz, lies in a row of bursts in the scan at 00:59 UTC. They
+are 41.67 kHz apart, drift by -114 Hz/s and fit no Iridium satellite of either list, dead ones included. It could be
+one that both lists put in the wrong place. We do not know.
 
 ## What the check gets wrong
 
 **Steady tones wrongly explained: none so far.** `tools/check/add_tones.py` adds SIMULATED steady tones to the scans
-of the target, between 1617.8 and 1626.4 MHz, among the real bursts. We put in 1440 with S/N 15 to 200. The search
-found 783, and other checks explained 114 of them. The rest is what this check can get wrong. The reviewer of the
-pull request ([#36](https://github.com/0xRowdy/the-search/pull/36)) did the same with
-tones and code of their own, S/N 10 to 1000:
+of the target, between 1617.8 and 1626.4 MHz, among the real bursts. We put in 1440 with S/N 20 to 280. The search
+found 790, and other checks explained 90 of them. The rest is what this check can get wrong. The reviewer of the
+pull request ([#36](https://github.com/0xRowdy/the-search/pull/36)) did the same with tones and code of their own,
+S/N 10 to 1000, before the search and the noise were repaired:
 
 | Drift, Hz/s | Ours | 95% limit | The review's | 95% limit |
 |---|---|---|---|---|
-| up to 0.16 | 0 of 468 | 0.8% | 0 of 1605 | 0.23% |
-| 0.16 to 4 (the 14 tones: 2 to 4.1) | 0 of 201 | 1.8% | 0 of 882 | 0.42% |
+| up to 0.16 | 0 of 496 | 0.7% | 0 of 1605 | 0.23% |
+| 0.16 to 4 (the 5 tones: 4.0 to 4.1) | 0 of 204 | 1.8% | 0 of 882 | 0.42% |
 
 Weak fast tones are the thin part, because the search itself rarely finds them here: of our 360 fast ones up to S/N
-30 it found 35. These counts are from before step 4, which can only take explanations away.
+40 it found 34.
 
 **Tones that come and go.** The same with SIMULATED tones that are on in 1 to 8 of the 16 spectra of each scan, with
-the same S/N in a scan as if they were on all the time. This S/N is in the noise that the check assumes, so it is
-1.41 times too low: 15 is really 21. "Without step 4" is the check as it was:
+the same S/N in a scan as if they were on all the time:
 
-| On | S/N | Put in | Found | Left for this check | Explained without step 4 | Explained now |
+| On | S/N | Put in | Found | Left for this check | Explained without step 4 | Explained |
 |---|---|---|---|---|---|---|
-| only during bursts | 8 | 265 | 0 | 0 | 0 | 0 |
-| | 15 | 265 | 8 | 8 | 4 | **0** |
-| | 25 | 265 | 17 | 17 | 6 | **0** |
-| | 50 | 265 | 49 | 46 | 19 | **0** |
-| | 100 | 265 | 70 | 57 | 22 | **0** |
-| at random | 15 | 240 | 22 | 21 | 0 | 0 |
-| | 30 | 240 | 57 | 51 | 0 | 0 |
-| | 80 | 240 | 106 | 84 | 0 | 0 |
-| always | 15 | 240 | 50 | 49 | 0 | 0 |
-| | 30 | 240 | 111 | 100 | 0 | 0 |
-| | 100 | 240 | 195 | 162 | 0 | 0 |
+| only during bursts | 10 | 265 | 0 | 0 | 0 | 0 |
+| | 20 | 265 | 7 | 7 | 3 | **0** |
+| | 35 | 265 | 18 | 18 | 6 | **0** |
+| | 70 | 265 | 50 | 47 | 20 | **0** |
+| | 140 | 265 | 76 | 64 | 26 | **0** |
+| at random | 20 | 240 | 23 | 21 | 0 | 0 |
+| | 40 | 240 | 56 | 52 | 0 | 0 |
+| | 110 | 240 | 109 | 95 | 0 | 0 |
+| always | 20 | 240 | 49 | 47 | 0 | 0 |
+| | 40 | 240 | 97 | 91 | 0 | 0 |
+| | 140 | 240 | 196 | 172 | 0 | 0 |
 
-So of 128 tones that are on only during bursts, satellites explained 51 without step 4, and now none. Of 156 that
-come and go at random and of 311 that stay on it was none before and is none now. The same places serve for every
-S/N, so these tests are not independent. The largest row of each kind alone gives 95% limits of 5%, 3.5% and 1.8%. A
-tone that is on in a few spectra is rarely found at all here, and at S/N 8 the search found none, so the weak ones
+So of 136 tones that are on only during bursts, satellites would explain 55 without step 4, and with it none. Of the
+168 that come and go at random and the 310 that stay on it is none either way. The same places serve for every S/N,
+so these tests are not independent. The largest row of each kind alone gives 95% limits of 5.6%, 3.8% and 2.1%. A
+tone that is on in a few spectra is rarely found at all here, and at S/N 10 the search found none, so the weak ones
 rest on [the Python copy](#how-narrow-a-line-can-a-burst-make).
 
-**Tones it should explain and does not:** at least the nine above, if they are what they look like. It misses a tone
-if
+**Tones it should explain and does not:** all 5 above, if they are what they look like. It misses a tone if
 
 - one scan has a burst of a satellite that our lists lack, or put in the wrong place because it was moved,
 - two bursts overlap, so that the centre is that of neither,
+- several bursts too faint to be seen as such add up to S/N 8 (with half the contrast from which we count one, 5 of
+  the 9 in the control are explained and not 4),
 - something else, however short, crosses the line in one scan.
 
 **A transmitter from elsewhere that sends in bursts like Iridium's, on Iridium's channels, at the moments when a
@@ -313,8 +335,9 @@ has less than about four times their power beside it. The table above has none o
 some among weak fast ones.
 
 **In the top 12 channels, from 1626.0 MHz, it errs the other way.** The bursts there have a line of their own, about
-50 Hz wide. Where the tone is steep enough to lie on all of it, we measured S/N up to 15 above what is beside it. A
-tone in them can stay open though a satellite made it. None of the tones here lies that high.
+50 Hz wide. Where the tone is steep enough to lie on all of it, we measured S/N of 15 and more above what is beside
+it. A tone in them can stay open though a satellite made it. Three of the five tones lie that high. They would stay
+open without step 4 too.
 
 **A tone in this band can still not reach `FollowUp`.** The check can only take away.
 
@@ -334,8 +357,9 @@ tone in them can stay open though a satellite made it. None of the tones here li
 | SGP4 and Iridium 39 | `the-search verify satellites` |
 | How wrong an old orbit is, and the drifts | `tools/check/orbit_error.py OLD NEW MHZ`, with lists from the Archive (its first lines say how) |
 | The tones | `tools/check/gj447_cut.py` makes the cuts, and `the-search radio` on the six of them, in order, prints the tones. It fetches the lists itself |
-| The control | the same with `!=` for `==` between the two names in `aimed` (`cli/main.blood`) |
-| How much the limits matter | the same with one number changed in `radio/overhead.blood`: a constant at the top, `min_snr` in `nothing_left`, or the `0.0` given to `passes`: -10 puts the satellites where they were 10 s before |
+| The control | the same with `!=` for `==` between the two names in `aimed` (`cli/main.blood`). The 20 ways: with three scans named there |
+| The first 14 and 24 tones | the check of today in the search of commit 945e2fc, which still raised samples |
+| How much the limits matter | the same with one number changed in `radio/overhead.blood`: a constant at the top, `min_snr` in `nothing_left`, or the `0.0` given to `passes`: -10 puts the satellites where they were 10 s before. The noise as it was: `clear` is √(`h.tsamp` × `width` × `n`) in `spot` |
 | Tones wrongly explained, and those that come and go | `tools/check/add_tones.py` |
 | How narrow a line a burst makes | `tools/check/bursts.py` |
 | How a line fares | `tools/check/narrow_lines.py` |
@@ -346,6 +370,7 @@ The files are at `https://bldata.berkeley.edu/pipeline/AGBT16A_999_200/holding/`
 `03613_HIP56677_0010`, `03953_GJ447_0011`, `04295_HIP56682_0012`, `04637_GJ447_0013` and `04976_HIP56691_0014`. We
 have not run this version on the whole files, only on the cut.
 
-The 2824 bursts, the line at 1694.587 MHz and the first version of the check came from scripts that are not kept here.
+The 2824 bursts, the line at 1694.587 MHz, the scatter around the 14 tones, what is left in the scans that the
+report does not name and the first version of the check came from scripts that are not kept here.
 
 To check scans of another date, add the nearest lists to `kept_lists` in `cli/orbits.blood`, with their SHA-256.
