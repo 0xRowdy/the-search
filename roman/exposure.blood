@@ -29,19 +29,21 @@ pub struct Exposure {
     pub filter: str
     pub seen: Vec<Seen>
     /// The rows that are not in `seen`.
-    pub left_out: LeftOut
+    pub left_out: Vec<LeftOut>
+    /// The corners of the detector on the sky, in order: right ascension and declination in degrees.
+    pub outline: Vec<(f64, f64)>
 }
 
-/// Rows of a catalogue without a usable fit of a point source, by the first thing that is wrong with it. That says
-/// nothing about the star: most of the rows with a flux below zero in programme 1018 are of stars of about AB 19.
+/// A row of a catalogue without a usable fit of a point source. That says nothing about the star: most of the rows
+/// with a flux below zero in programme 1018 are of stars of about AB 19.
 @derive(Copy)
 pub struct LeftOut {
-    /// No usable position from the fit. The row has another one, which is not read here.
-    pub nowhere: u64
-    /// A fitted position, and a fitted flux of zero or below.
-    pub dark: u64
-    /// A fitted position, and no usable flux, error or flags.
-    pub unsure: u64
+    /// The middle of the light (`ra` and `dec` in the catalogue, the same as `ra_centroid` and `dec_centroid`), not
+    /// from the fit. NaN if the row has none, which no real one is known to do.
+    pub ra: f64
+    pub dec: f64
+    /// The first thing that is wrong with the fit: `NoPosition`, `NoLight` or `NoError`.
+    pub why: Missing
 }
 
 /// Columns that lie next to each other in the files are fetched as one range.
@@ -49,6 +51,7 @@ const WANTED: Vec<Vec<str>> = [
     ["ra_psf", "dec_psf"]
     ["psf_flux", "psf_flux_err"]
     ["warning_flags", "image_flags", "psf_flags"]
+    ["ra", "dec"]
 ]
 
 /// Most bytes one column may unpack to. The largest seen is 1 MB.
@@ -76,7 +79,7 @@ pub fn ranges(f: parquet.File) -> Vec<(u64, u64)> fails { Bad, parquet.Bad } {
 
 priv fn column(f: parquet.File, name: str) -> u64 fails { parquet.Bad } {
     f.find(name, match name {
-        "ra_psf" | "dec_psf" => .F64
+        "ra_psf" | "dec_psf" | "ra" | "dec" => .F64
         "psf_flux" | "psf_flux_err" => .F32
         _ => .I32
     })?
@@ -111,31 +114,28 @@ pub fn Exposure.read(f: parquet.File, parts: Vec<Vec<u8>>) -> Exposure fails { B
         detector: note(f, "roman.meta.instrument.detector")?
         filter: note(f, "roman.meta.instrument.optical_element")?
         seen: []
-        left_out: LeftOut { nowhere: 0, dark: 0, unsure: 0 }
+        left_out: []
+        outline: outline(note(f, "roman.meta.wcsinfo.s_region")?)?
     }
     for row in 0..cols[0].rows {
         match seen(cols, row) {
-            .Good(s) => e.seen.push(s)
-            .Nowhere => e.left_out.nowhere += 1
-            .Dark => e.left_out.dark += 1
-            .Unsure => e.left_out.unsure += 1
+            .Ok(s) => e.seen.push(s)
+            .Err(why) => e.left_out.push(LeftOut { ra: cols[7].float(row) ?? std.f64.NAN, dec: cols[8].float(row) ?? std.f64.NAN, why })
         }
     }
     e
 }
 
-enum Row { Good(Seen), Nowhere, Dark, Unsure }
-
 /// One row, if it has a position, a flux above zero, an error and its flags. The pipeline writes NaN for a fit that failed.
-priv fn seen(cols: Vec<parquet.Column>, row: u64) -> Row {
-    let (.Some(ra), .Some(dec)) = (cols[0].float(row), cols[1].float(row)) else { return .Nowhere }
-    if !(ra >= 0.0 && ra < 360.0 && dec.abs() <= 90.0) { return .Nowhere }
-    let .Some(flux) = cols[2].float(row) else { return .Unsure }
-    if flux <= 0.0 { return .Dark }
-    let .Some(err) = cols[3].float(row) else { return .Unsure }
-    if !(flux.is_finite() && err > 0.0 && err.is_finite()) { return .Unsure }
-    let (.Some(warning), .Some(image), .Some(psf)) = (cols[4].int(row), cols[5].int(row), cols[6].int(row)) else { return .Unsure }
-    .Good(Seen {
+priv fn seen(cols: Vec<parquet.Column>, row: u64) -> Result<Seen, Missing> {
+    let (.Some(ra), .Some(dec)) = (cols[0].float(row), cols[1].float(row)) else { return .Err(.NoPosition) }
+    if !(ra >= 0.0 && ra < 360.0 && dec.abs() <= 90.0) { return .Err(.NoPosition) }
+    let .Some(flux) = cols[2].float(row) else { return .Err(.NoError) }
+    if flux <= 0.0 { return .Err(.NoLight) }
+    let .Some(err) = cols[3].float(row) else { return .Err(.NoError) }
+    if !(flux.is_finite() && err > 0.0 && err.is_finite()) { return .Err(.NoError) }
+    let (.Some(warning), .Some(image), .Some(psf)) = (cols[4].int(row), cols[5].int(row), cols[6].int(row)) else { return .Err(.NoError) }
+    .Ok(Seen {
         ra, dec, flux: flux.to_f32(), err: err.to_f32()
         image_flags: image.to_i32(), psf_flags: psf.to_i32(), warning_flags: warning.to_i32()
     })
@@ -143,6 +143,17 @@ priv fn seen(cols: Vec<parquet.Column>, row: u64) -> Row {
 
 priv fn note(f: parquet.File, key: str) -> str fails { Bad } {
     f.note(key) ?? fail Bad.Catalogue("no $key in the file")
+}
+
+/// The corners in `POLYGON ICRS  80.28 -69.54 80.62 -69.58 ..`. All 44 programmes that have catalogues of single
+/// exposures on 2026-12-27 write four of them.
+priv fn outline(text: str) -> Vec<(f64, f64)> fails { Bad } {
+    let words = [w.clone() for w in text.split(" ") if !w.is_empty()]
+    let bad = Bad.Catalogue("$text is not the outline of a detector")
+    if words.len() != 10 || words[0] != "POLYGON" || words[1] != "ICRS" { fail bad }
+    let out = Vec.from_fn(4) { i => (number(words[2 * i + 2]), number(words[2 * i + 3])) }
+    for (ra, dec) in out { if !(ra >= 0.0 && ra < 360.0 && dec.abs() <= 90.0) { fail bad } }
+    out
 }
 
 /// Modified Julian date of a time written as `2026-11-17T16:13:25.276`.

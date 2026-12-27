@@ -60,6 +60,10 @@ _Avoid_: smoke test, demo.
 **Light curve**: the brightness of one star or other point of light over time, one point for each exposure
 that saw it.
 
+**Missing point**: an exposure in which a light curve has no measurement. The star was _seen, not measured_ (its row has
+no usable fit), or _another source_ was measured there, or it was _not covered_, or it was _not listed_. None of these
+says that the star is gone. _Avoid_: vanished.
+
 **Habitable zone**: the range of starlight in which a rocky planet with the right air could have liquid water
 on its surface. The _narrow_ limits come from climate models, the _wide_ ones from what Venus and Mars were once
 like.

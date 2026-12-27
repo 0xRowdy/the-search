@@ -45,7 +45,16 @@ priv fn check_sources(e: Exposure) {
     assert (e.at - 61361.67638962384).abs() < 1.0e-8
     // Left out: no position, flux or error; a flux of -5 or 0; an error of 0; an infinite flux or error; and
     // places that do not exist, at RA 360 and -0.1 and at Dec 90.1.
-    assert e.seen.len() == 3 && (e.left_out.nowhere, e.left_out.dark, e.left_out.unsure) == (4, 2, 5)
+    // Each with the place of its light, which is 80.label and -69.label in the list of made-up rows.
+    let left = [(3u64, Missing.NoError), (4, .NoLight), (5, .NoError), (8, .NoPosition), (9, .NoLight), (10, .NoError), (11, .NoError), (12, .NoError), (13, .NoPosition), (14, .NoPosition)]
+    assert e.seen.len() == 3 && e.left_out.len() == 11 && e.left_out[0].why == .NoPosition && e.left_out[0].ra == 80.2 && e.left_out[0].dec == -69.2
+    for i in 0..10 {
+        let (r, (label, why)) = (e.left_out[i + 1], left[i])
+        assert r.why == why && (r.dec + 69.0 + label.to_f64() / 10.0).abs() < 1.0e-9
+        // The tenth row has no place in one of the two.
+        assert if label == 10 { r.ra.is_nan() } else { (r.ra - 80.0 - label.to_f64() / 10.0).abs() < 1.0e-9 }
+    }
+    assert e.outline == [(80.313466772, -69.558686724), (80.664446041, -69.566228796), (80.686278965, -69.440987170), (80.337479154, -69.434162509)]
     let s = e.seen[0]
     assert s.ra == 80.41302732 && s.dec == -69.49338359 && s.flux == 734290.25 && s.err == 1017.3791
     assert s.image_flags == 1073745926 && s.psf_flags == 0 && s.warning_flags == 0
@@ -63,6 +72,9 @@ test "what is not a good Roman image is refused with a reason" {
         }
         assert refusal(d, "engineering_quality", "OK", "NO")? == "the exposure's quality is NO, not OK"
         assert refusal(d, "start_time", "2026-11", "2026-13")? == "2026-13-17T16:13:25.276 is not a time"
+        for (from, to) in [("POLYGON", "ELLIPSE"), ("ICRS", "FK5 "), ("80.664446041", "380.66444604"), ("-69.434162509", "-99.434162509"), (" -69.434162509", "0-69.434162509"), ("80.664446041", "eighty point")] {
+            assert refusal(d, "s_region", from, to)?.ends_with(" is not the outline of a detector")
+        }
         assert refusal(d, "roman.meta.telescope", "telescope", "telescape")? == "no roman.meta.telescope in the file"
         assert refusal(d, "schema", "psf_flux_err", "psf_flux_bad")? == "no column psf_flux_err"
         let groups = std.sys.Fs.read("parquet/testdata/synthetic_plain.parquet")?
@@ -90,8 +102,8 @@ test "parts that do not fit the file are refused" {
         // Only what is needed: not the columns that lie between.
         let total: u64 = 0
         for p in parts { total += p.len() }
-        assert parts.len() == 3 && total < d.len() / 2
-        assert refused(f, parts.slice(0, 2))? == "2 parts instead of 3"
+        assert parts.len() == 4 && total < d.len() / 2
+        assert refused(f, parts.slice(0, 2))? == "2 parts instead of 4"
         let _ = parts[1].pop()?
         assert refused(f, parts)?.starts_with("a part of ")
     }
@@ -177,8 +189,11 @@ priv fn exposure(at: f64, stars: Vec<(f64, f64, f64)>) -> Exposure {
     for (ra, dec, flux) in stars {
         seen.push(Seen { ra, dec, flux: flux.to_f32(), err: (flux / 1000.0).to_f32(), image_flags: 4, psf_flags: 1, warning_flags: 0 })
     }
-    Exposure { at, program: "1018", detector: "WFI01", filter: "F146", seen, left_out: LeftOut { nowhere: 0, dark: 0, unsure: 0 } }
+    Exposure { at, program: "1018", detector: "WFI01", filter: "F146", seen, left_out: [], outline: AROUND }
 }
+
+/// A quarter of a degree around RA 10, Dec 0.
+const AROUND: Vec<(f64, f64)> = [(9.75, -0.25), (10.25, -0.25), (10.25, 0.25), (9.75, 0.25)]
 
 test "detections of one source are joined, across 0h and at high declination too" {
     let f = Field.new("F146", 50.0)
@@ -208,7 +223,7 @@ test "detections of one source are joined, across 0h and at high declination too
     f.add(exposure(3.0, [(49.036 / MAS, 0.0, 102.0)]))?
     assert f.curves.len() == 1 && f.curves[0].points.len() == 3
     f.add(exposure(4.0, [(51.036 / MAS, 0.0, 103.0), (360.0 - 50.964 / MAS, 0.0, 104.0)]))?
-    assert f.curves.len() == 3 && f.curves[0].points.len() == 3 && f.frames[3].crowded == 0
+    assert f.curves.len() == 3 && f.curves[0].points.len() == 3 && f.frames[3].crowded.is_empty()
 }
 
 test "the nearest detection wins a source, and the other one is counted" {
@@ -216,10 +231,10 @@ test "the nearest detection wins a source, and the other one is counted" {
     f.add(exposure(1.0, [(10.0, 0.0, 100.0), (10.0, 80.0 / MAS, 500.0)]))?
     // 30 and 45 mas north of the first source, and 50 and 35 mas south of the second.
     f.add(exposure(2.0, [(10.0, 30.0 / MAS, 101.0), (10.0, 45.0 / MAS, 501.0)]))?
-    assert f.curves[0].points[1].flux == 101.0 && f.curves[1].points[1].flux == 501.0 && f.frames[1].crowded == 0
+    assert f.curves[0].points[1].flux == 101.0 && f.curves[1].points[1].flux == 501.0 && f.frames[1].crowded.is_empty()
     f.add(exposure(3.0, [(10.0, 20.0 / MAS, 102.0), (10.0, -5.0 / MAS, 103.0), (10.0, 10.0 / MAS, 104.0)]))?
     assert f.curves[0].points[2].flux == 103.0 && f.curves[0].points.len() == 3 && f.curves[1].points.len() == 2
-    assert f.frames[2].crowded == 2 && f.frames[2].seen == 3 && f.curves.len() == 2
+    assert f.frames[2].crowded.len() == 2 && f.frames[2].seen == 3 && f.curves.len() == 2
     // The closer one may also come second.
     f.add(exposure(4.0, [(10.0, -20.0 / MAS, 105.0), (10.0, 5.0 / MAS, 106.0)]))?
     assert f.curves[0].points[3].flux == 106.0
@@ -414,4 +429,102 @@ test "no period without variation, time or points, and none from times that cann
     // Once a day, a period of one day looks constant, and the sines add nothing.
     let p = period(at, at, 0.99999, 1.0) ?? Period { days: 0.0, left: 0.0 }
     assert p.left > 0.0 && p.left <= 1.000001
+}
+
+/// A row without a usable fit, some mas east and north of RA 10, Dec 0.
+priv fn row(east: f64, north: f64, why: Missing) -> LeftOut { LeftOut { ra: 10.0 + east / MAS, dec: north / MAS, why } }
+
+/// SYNTHETIC: why a star at RA 10, Dec 0 has no point in an exposure that holds only this. It has one in the exposure before.
+priv fn told(e: Exposure) -> Missing fails { Bad } {
+    let f = Field.new("F146", 50.0)
+    f.add(exposure(1.0, [(10.0, 0.0, 100.0)]))?
+    f.add(e)?
+    let all = f.missing(0, [.Some(1.0), .Some(1.0)])
+    assert all.len() == 1 && all[0].0 == 1
+    all[0].1
+}
+
+test "a star that was seen and not measured is told from one that is not listed" {
+    let empty = exposure(2.0, [])
+    assert told(empty)? == .NotListed
+    for why in [Missing.NoPosition, .NoLight, .NoError] {
+        for (east, north) in [(199.0f64, 0.0f64), (0.0, -199.0), (-140.0, 140.0)] { assert told(Exposure { left_out: [row(east, north, why)], ..exposure(2.0, []) })? == why }
+        // Too far off to be the star's.
+        for (east, north) in [(201.0f64, 0.0f64), (0.0, -201.0), (-150.0, 150.0)] { assert told(Exposure { left_out: [row(east, north, why)], ..exposure(2.0, []) })? == .NotListed }
+    }
+    // The nearest one counts, wherever it stands.
+    let rows: Vec<LeftOut> = [row(150.0, 0.0, .NoLight), row(0.0, 120.0, .NoError), row(-160.0, 0.0, .NoPosition)]
+    assert told(Exposure { left_out: rows, ..exposure(2.0, []) })? == .NoError
+    // A row without a place could be any star's, but it does not hide one that is there.
+    let lost = LeftOut { ra: std.f64.NAN, dec: 0.0, why: .NoPosition }
+    assert told(Exposure { left_out: [lost], ..exposure(2.0, []) })? == .NotKnown
+    assert told(Exposure { left_out: [row(9.0, 0.0, .NoLight), lost], ..exposure(2.0, []) })? == .NoLight
+}
+
+test "a star that may have been taken for another source is not called unlisted" {
+    // Measured 190 and 210 mas away.
+    assert told(exposure(2.0, [(10.0, 190.0 / MAS, 100.0)]))? == .Other && told(exposure(2.0, [(10.0, 210.0 / MAS, 100.0)]))? == .NotListed
+    // A row without a fit says more, even if it is further off.
+    assert told(Exposure { left_out: [row(0.0, 190.0, .NoPosition)], ..exposure(2.0, [(10.0, 60.0 / MAS, 100.0)]) })? == .NoPosition
+    // Known from elsewhere, 240 mas away, and measured at 235. Something at 195 mas was dropped for it, whichever came first.
+    for side in [1.0f64, -1.0] {
+        let f = Field.new("F146", 50.0)
+        f.add(exposure(1.0, [(10.0, 0.0, 100.0), (10.0, side * 240.0 / MAS, 100.0)]))?
+        f.add(exposure(2.0, [(10.0, side * 195.0 / MAS, 100.0), (10.0, side * 235.0 / MAS, 100.0)]))?
+        f.add(exposure(3.0, [(10.0, side * 235.0 / MAS, 100.0)]))?
+        // That source moves 45 mas towards the star.
+        f.add(exposure(4.0, [(10.0, side * 195.0 / MAS, 100.0)]))?
+        let first = f.curves.find_index { c => c.dec == 0.0 } ?? 9
+        assert f.missing(first, Vec.filled(4, .Some(1.0))) == [(1, Missing.Other), (2, .NotListed), (3, .Other)]
+    }
+}
+
+test "an exposure that did not cover a star does not call it unlisted" {
+    // One side is a meridian, 501 or 499 mas from the star, or 1 mas on the wrong side of it.
+    for (away, want) in [(501.0f64, Missing.NotListed), (499.0, .NotCovered), (-1.0, .NotCovered)] {
+        for side in [1.0f64, -1.0] {
+            let (near, far) = (10.0 + side * away / MAS, 10.0 - side * 0.5)
+            assert told(Exposure { outline: [(near, -0.25), (far, -0.25), (far, 0.25), (near, 0.25)], ..exposure(2.0, []) })? == want
+        }
+    }
+    // What is listed there comes first.
+    let away: Vec<(f64, f64)> = [(20.0, 0.0), (20.1, 0.0), (20.1, 0.1), (20.0, 0.1)]
+    assert told(Exposure { outline: away.clone(), ..exposure(2.0, []) })? == .NotCovered
+    assert told(Exposure { outline: away, left_out: [row(9.0, 0.0, .NoError)], ..exposure(2.0, []) })? == .NoError
+
+    // By hand: in the middle between two corners at Dec 70 and RA 9.5 and 10.5, the side runs atan(tan 70 / cos 0.5) - 70
+    // = 2.524 arcseconds further north. So 2 arcseconds north of 70 is 524 mas inside, and 2.1 is too near the edge. The
+    // same holds across 0h, and with the corners the other way round.
+    for ra in [10.0f64, 0.0] {
+        let (west, east) = ((ra + 359.5) % 360.0, ra + 0.5)
+        for (north, want) in [(2.0f64, Missing.NotListed), (2.1, .NotCovered)] {
+            for (first, last) in [(70.0f64, 69.0f64), (69.0, 70.0)] {
+                let f = Field.new("F146", 50.0)
+                f.add(exposure(1.0, [(ra, 70.0 + north / 3600.0, 100.0)]))?
+                f.add(Exposure { outline: [(west, first), (east, first), (east, last), (west, last)], ..exposure(2.0, []) })?
+                assert f.missing(0, [.Some(1.0), .Some(1.0)]) == [(1, want)]
+            }
+        }
+    }
+    // The pole is inside an outline around it.
+    let f = Field.new("F146", 50.0)
+    f.add(exposure(1.0, [(33.0, 90.0, 100.0)]))?
+    f.add(Exposure { outline: [(0.0, 89.9), (90.0, 89.9), (180.0, 89.9), (270.0, 89.9)], ..exposure(2.0, []) })?
+    assert f.missing(0, [.Some(1.0), .Some(1.0)]) == [(1, Missing.NotListed)]
+}
+
+test "only the exposures without a point are named, also those before the first one" {
+    let f = Field.new("F146", 50.0)
+    // Across 0h, and at Dec 60, where 300 mas of right ascension are 150 on the sky and 420 are 210.
+    let around: Vec<(f64, f64)> = [(359.5, 59.75), (0.5, 59.75), (0.5, 60.25), (359.5, 60.25)]
+    let there: Vec<(f64, f64, f64)> = [(0.00001, 60.0, 100.0)]
+    f.add(Exposure { outline: around.clone(), ..exposure(1.0, []) })?
+    f.add(exposure(2.0, there))?
+    for east in [-300.0f64, -420.0] {
+        f.add(Exposure { outline: around.clone(), left_out: [LeftOut { ra: 360.00001 + east / MAS, dec: 60.0, why: .NoLight }], ..exposure(3.0, []) })?
+    }
+    f.add(exposure(5.0, there))?
+    f.add(Exposure { outline: around, ..exposure(6.0, []) })?
+    let levels: Vec<Option<f64>> = [.Some(1.0), .Some(1.0), .Some(1.0), .Some(1.0), .Some(1.0), .None]
+    assert f.missing(0, levels) == [(0, Missing.NotListed), (2, .NoLight), (3, .NotListed), (5, .NotKnown)]
 }

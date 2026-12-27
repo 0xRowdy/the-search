@@ -237,7 +237,7 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
 `the-search roman`)
 
 - 1018 has 865 exposures in two runs, of 7 and 21 hours, with 12 days between them. Each lists about 100,000
-  sources. Light curves need 4 of each file's 44 MB.
+  sources. Light curves need 6 of each file's 44 MB.
 - 70 of the 865 are on none of STScI's [visit lists](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets).
   STScI [says](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/commissioning-data-considerations)
   that such data "are not recommended for use, as the observatory configuration or data characteristics may
@@ -268,6 +268,27 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
 - STScI adjusted the focus on October 3, 8 and 12, 2026 and calls what is older than the last one "before final
   focus". Measured in the same way, September 20 and 21 differ by 13 to 31% from later dates of 1043, although
   those exposures are on a list. The command says how many of the exposures it used are from before October 12.
+- **A star without a point in an exposure need not be gone.** Measured with pyarrow on the 36 exposures of
+  `the-search verify roman`, for the 105,000 light curves with 15 or more points and a steady position. They lack
+  330,000 points:
+
+  | What the exposure has there | Brighter than AB 21 | Fainter |
+  |---|---|---|
+  | a row without a usable fit within 0.2″: seen, not measured | 323 | 26 |
+  | another source measured within 0.2″ | 5,224 | 42,269 |
+  | nothing: the place is outside the detector or at its edge | 21,962 | 59,939 |
+  | nothing: not listed | 6,951 | 192,828 |
+
+  Of 608 of those not listed and brighter than AB 21, 557 lie in the bounding box of a listed source, where 19% of the
+  detector lies in one. So a neighbour's row probably took their light. `tools/check/roman_missing.py` says for any place
+  what a catalogue has there, and checks the reasons that the command gives.
+- **How a row without a fit finds its star.** `ra` and `dec` are the middle of the light (`ra_centroid`, `dec_centroid`),
+  finite in all 1,858 such rows. For stars that are measured well this is 21 mas from the usual fitted place in the
+  middle case, below 84 mas for 95 in 100, and below 180 mas for 9 in 10 of those brighter than AB 16. Of the 1,858, 349
+  lie within 200 mas of a star that lacks a point there. Moved by 1.5 to 3″ they do so 5 or 6 times on average, and 8 are
+  expected from how many there are further out. Between 300 and 500 mas there are 24, and 31 after moving them.
+- **The outline of an exposure** (`s_region`) is good to 0.3″: measured sources lie up to 0.32″ outside it. From 0.25″
+  inside it on, stars brighter than AB 21 are measured nearly as often as elsewhere (96 to 99%).
 - An image flag only says that one of the source's pixels has a remark. Nearly every star brighter than AB 18
   has one, so flagged points are counted and shown, not left out. A flag on the fit is on 1 star in 10.
 - **STScI publishes no such numbers for catalogues.** The nearest is how still the telescope holds: about

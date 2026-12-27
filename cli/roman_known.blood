@@ -61,7 +61,7 @@ const OGLE_RR_LYRAE: Vec<(u64, f64, f64, f64)> = [
 ]
 
 /// Detector 1, F146, every 24th visit of the two runs on this field, from the eleventh. All 36 are on
-/// STScI's list for its dataset M. About 150 MB.
+/// STScI's list for its dataset M. About 200 MB.
 priv fn lmc_visits() -> Vec<str> {
     let runs = ["0101801003001001", "0101802001001001", "0101802001001002", "0101802001001003"]
     let out: Vec<str> = []
@@ -75,7 +75,20 @@ priv fn lmc_visits() -> Vec<str> {
 }
 
 /// SHA-256 over the digests of every part read, one per line, on 2026-12-27.
-const LMC_SHA: str = "f9e8fa2fa561fa95d1bf2d965ccc3bdfb2ee9a964d754db2065d24e131849f38"
+const LMC_SHA: str = "04150b74497e8ded3ff5cddc4aedf1041189ed86bb4c7d3d02a2c247250e4471"
+
+/// Stars that are measured in most of these exposures and not in one of them: the place, which exposure, and why, as
+/// `tools/check/roman_missing.py` tells from the same files. Its own words for each:
+///   AB 14.3, a row 33 mas away whose fit gave neither a position nor a flux
+///   AB 14.4, a row 44 mas away with a flux and no error
+///   AB 15.1, and the nearest row of any kind is 932 mas away. The exposure before lists it 4 mas from here
+///   AB 18.0, 4.5 arcseconds outside the detector
+const ROMAN_MISSING: Vec<(f64, f64, u64, roman.Missing)> = [
+    (80.49970, -69.52280, 0, .NoPosition)
+    (80.56042, -69.51746, 2, .NoError)
+    (80.55196, -69.45574, 6, .NotListed)
+    (80.31768, -69.51704, 0, .NotCovered)
+]
 
 /// Finds the periods of the known RR Lyrae stars in a field from Roman's light curves alone, searching
 /// from 0.2 to 1 day, and compares them with OGLE's, which come from years of data on another telescope.
@@ -83,7 +96,9 @@ const LMC_SHA: str = "f9e8fa2fa561fa95d1bf2d965ccc3bdfb2ee9a964d754db2065d24e131
 /// published periods of the other stars. On these 36 exposures 36 stars do. Of the others, 5 have no clean
 /// source at their place, 7 are off by one or two whole cycles over the 12 days between the two runs, and
 /// 2 come out doubled. Three times as many exposures find 39. Two fewer than 36 are allowed.
-priv fn roman_periods() -> Known
+///
+/// Then says why the stars of `ROMAN_MISSING` have no point where they have none.
+priv fn roman_answers() -> Vec<Known>
     needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, RomanFailure }
 {
@@ -108,5 +123,16 @@ priv fn roman_periods() -> Known
     std.enc.push_hex(mut sha, std.crypto.sha256(digests), 32)
     let detail = "\n    $good of ${OGLE_RR_LYRAE.len()} published periods found again within 1%"
     if sha != LMC_SHA { detail.push("\n    the archive has changed these files since 2026-12-27; their digest is now $sha") }
-    Known { name: "RR Lyrae stars in the Large Magellanic Cloud (Roman, 2026)", ok: good >= 34, detail }
+    let told: u64 = 0
+    for (ra, dec, frame, why) in ROMAN_MISSING {
+        let .Some(c) = f.nearest(ra, dec, 50.0, min_points, 14.0, 23.0) else { continue }
+        if f.missing(c, levels).contains((frame, why)) { told += 1 }
+    }
+    [
+        Known { name: "RR Lyrae stars in the Large Magellanic Cloud (Roman, 2026)", ok: good >= 34, detail }
+        Known {
+            name: "Stars without a measurement in one exposure (Roman, 2026)", ok: told == ROMAN_MISSING.len()
+            detail: "\n    $told of ${ROMAN_MISSING.len()} told apart: seen and not measured (2), not listed, not covered"
+        }
+    ]
 }

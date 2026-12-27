@@ -39,7 +39,9 @@ test "roman: the exposures read are spread evenly over those that fit" {
 /// SYNTHETIC: 51 stars of AB 19.65 a tenth of a degree apart, and 60 of AB 23.9 on another meridian. A fifth of
 /// them is steady, the others wobble by 1% or 2%, and star 7 by 30%. Positions wobble by 3 mas, or 9 mas for the
 /// faint ones. Star 50 is seen in the first 9 exposures only. In the second, star 3 has two neighbours, 20 and
-/// 75 mas away, and star 5 is 48 mas to the east. From the middle on, everything is `brighter` times as bright.
+/// 75 mas away, and star 5 is 48 mas to the east. From the middle on, everything is `brighter` times as bright. Of the
+/// three exposures without star 50, the first has a row without a fitted position 100 mas from it, the second ends south
+/// of it, and the third has nothing there.
 priv fn field(exposures: u64, brighter: f64) -> RomanRun fails { roman.Bad } {
     let run = RomanRun { field: roman.Field.new("F146", ROMAN_RADIUS_MAS), sources: [], skipped: ["somewhere: no quality"] }
     for k in 0..exposures {
@@ -57,7 +59,13 @@ priv fn field(exposures: u64, brighter: f64) -> RomanRun fails { roman.Bad } {
             })
         }
         if k == 1 { for (ra, dec) in [(80.0f64, 0.3f64 + 20.0 / 3.6e6), (80.0 + 75.0 / 3.6e6, 0.3)] { seen.push(roman.Seen { ra, dec, ..seen[3] }) } }
-        run.field.add(roman.Exposure { at: 61320.0 + k.to_f64(), program: "1018", detector: "WFI01", filter: "F146", seen, left_out: roman.LeftOut { nowhere: k, dark: if k == 1 { 5 } else { 0 }, unsure: if k == 2 { 3 } else { 0 } } })?
+        // One row without a fitted position more in each exposure, 5 with no flux above zero in the second, 3 without an error in the third.
+        let whys: Vec<roman.Missing> = Vec.filled(k, .NoPosition)
+        for (at, n, why) in [(1u64, 5u64, roman.Missing.NoLight), (2, 3, .NoError)] { if k == at { for _ in 0..n { whys.push(why) } } }
+        let left_out: Vec<roman.LeftOut> = [roman.LeftOut { ra: 80.5, dec: 2.0, why } for why in whys]
+        if k == 9 { left_out[4].ra = 80.0; left_out[4].dec = 5.0 + 100.0 / 3.6e6 }
+        let north: f64 = if k == 10 { 4.9 } else { 6.0 }
+        run.field.add(roman.Exposure { at: 61320.0 + k.to_f64(), program: "1018", detector: "WFI01", filter: "F146", seen, left_out, outline: [(79.9, -0.1), (81.1, -0.1), (81.1, north), (79.9, north)] })?
     }
     run
 }
@@ -72,7 +80,6 @@ test "roman: the summary counts what was joined and ranks it" {
     assert [s.measurements, s.sources, s.light_curves, s.min_points, s.crowded] == [1330, 112, 110, 10, 1]
     // The days before October 12, 2026, which is MJD 61325 (astropy 7).
     assert s.unfocused == 5
-    // One row without a fitted position more in each exposure, 5 with no flux above zero in the second, 3 without an error in the third.
     let rows = [[x.mjd_utc.to_u64(), x.measured, x.no_fitted_position, x.fitted_flux_not_above_zero, x.no_usable_error] for x in s.exposures]
     assert rows.len() == 12 && rows[1] == [61321, 113, 1, 5, 0] && rows[2] == [61322, 111, 2, 0, 3]
     // Star 50 is not in the last three exposures.
@@ -80,7 +87,9 @@ test "roman: the summary counts what was joined and ranks it" {
     let levels = f.levels(10)
     let ranked = f.steadiness(levels, 9, ROMAN_WANDER_MAS)
     let late = ranked[ranked.find_index { r => (f.curves[r.curve].dec - 5.0).abs() < 0.001 && f.curves[r.curve].ra < 80.5 } ?? 999]
-    assert roman_curve(f, levels, late).missing_mjd_utc == [61329.0, 61330.0, 61331.0] && s.least_steady[0].missing_mjd_utc.is_empty()
+    let late = roman_curve(f, levels, late)
+    assert late.missing_mjd_utc == [61329.0, 61330.0, 61331.0] && s.least_steady[0].missing_mjd_utc.is_empty() && s.least_steady[0].missing_why.is_empty()
+    assert late.missing_why == ["seen, not measured: no fitted position", "not covered: outside the exposure or at its edge", "not listed"]
     // At least 50 make a line of the table.
     assert [(b.ab_mag, b.light_curves) for b in s.brightness] == [(19, 50), (23, 60)]
     let top = s.least_steady[0]
@@ -102,7 +111,11 @@ test "roman: the summary counts what was joined and ranks it" {
     // Two fifths of 30 and of 31, rounded up.
     for (n, least) in [(30u64, 12u64), (31, 13)] { assert roman_summary(field(n, 1.0)?, 1018, 3, 40, .None).min_points == least }
 
+    // Below the star's row, which ends with its 4 warnings in 9 points. A star with all its points has no such line.
+    let gone = roman_text(RomanSummary { least_steady: [RomanCurve { missing_why: ["not listed", "seen, not measured: no usable flux or error", "not listed"], ..late }], ..s.clone() })
+    assert gone.contains("44%\n            no point in 3: 2 not listed; 1 seen, not measured: no usable flux or error\n\nMost steady")
     let text = roman_text(s)
+    assert !text.contains("no point in")
     assert text.contains("Roman programme 1018, detector 3, filter F146. Real data.\n12 of 40 exposures, MJD 61320.000 to 61331.000\n30 of the 40 are on STScI's lists of recommended visits; only those are read\n1 more could not be used")
     assert text.contains("1330 measurements of 112 sources\n74 more rows have no usable fit and are left out: 66 without a fitted position, 5 with a fitted flux of zero or below, 3 without a usable flux or error\n110 light curves with at least 10 points and a steady position\n")
     assert !roman_text(RomanSummary { exposures: [], ..s.clone() }).contains("left out")
@@ -115,7 +128,7 @@ test "roman: the summary counts what was joined and ranks it" {
     assert !roman_text(RomanSummary { unfocused: 0, ..s.clone() }).contains("final focus")
     assert text.contains("repeat to 3.1 mas per axis") && !text.contains("point elsewhere")
     // What the reader has to know comes with both forms.
-    for says in ["not detections", "None has been checked", "does not show short dips", "at most as a missing point", "1018 (filter F146, two runs 12 days apart)", "up to about 1%", "4% to 7% through F062"] {
+    for says in ["not detections", "None has been checked", "does not show short dips", "at most as a missing point", "Not listed does not mean gone", "did not cover the place says nothing about the star", "1018 (filter F146, two runs 12 days apart)", "up to about 1%", "4% to 7% through F062"] {
         assert text.contains(says) && s.note.contains(says)
     }
     // STScI, "Roman Acknowledgements and Citation Guidelines", as read on 2026-12-27.
@@ -123,6 +136,15 @@ test "roman: the summary counts what was joined and ranks it" {
     assert text.contains("\nAB mag  light curves  typical scatter\n19                50            1.48%\n23                60            1.48%\n")
     let head = "\nLeast steady, against sources of the same brightness\n        RA        Dec  AB mag  points  scatter  times typical  image flag  fit flag  warning\n"
     assert text.contains("$head  80.00000    0.70000   19.65      12    44.5%           30.0         75%      100%      50%\n")
+}
+
+test "roman: the reasons for a missing point cannot be taken for one another" {
+    let seen: Vec<str> = [roman_why(w) for w in [roman.Missing.NoPosition, .NoLight, .NoError]]
+    let not: Vec<str> = [roman_why(w) for w in [roman.Missing.Other, .NotCovered, .NotKnown, .NotListed]]
+    for w in seen { assert w.starts_with("seen, not measured: ") }
+    for w in not { assert !w.contains("seen") && !w.contains("measured:") }
+    assert seen[0].contains("position") && seen[1].contains("zero or below") && seen[2].contains("error")
+    assert not[0].contains("another source") && not[1].starts_with("not covered") && not[2].starts_with("not known") && not[3] == "not listed"
 }
 
 test "roman: exposures that are brighter as a whole do not add to the scatter" {
@@ -135,7 +157,7 @@ test "roman: exposures that are brighter as a whole do not add to the scatter" {
 
 test "roman: too few exposures leave nothing to rank, and say so" {
     let run = RomanRun { field: roman.Field.new("F146", ROMAN_RADIUS_MAS), sources: [], skipped: [] }
-    run.field.add(roman.Exposure { at: 61000.0, program: "1018", detector: "WFI01", filter: "F146", seen: [], left_out: roman.LeftOut { nowhere: 0, dark: 0, unsure: 0 } })?
+    run.field.add(roman.Exposure { at: 61000.0, program: "1018", detector: "WFI01", filter: "F146", seen: [], left_out: [], outline: [] })?
     let s = roman_summary(run, 1018, 1, 1, .Some(0))
     assert s.unlevelled == 1 && s.light_curves == 0 && s.position_scatter_mas is .None && s.brightness.is_empty() && s.least_steady.is_empty()
     let text = roman_text(s)
@@ -237,8 +259,8 @@ test "roman: the command, from the lists on the web to what it prints" {
         assert (s.listed, s.recommended, s.used, s.unlevelled) == (6, .Some(5), 3, 3)
         assert s.skipped.len() == 2 && s.skipped[1].ends_with("0101801003001001006_0001_wfi01_f146_cat.parquet: empty") && s.skipped[0].contains("0101801003001001002_") && s.skipped[0].ends_with(": it holds no sources")
         assert (s.measurements, s.sources) == (9, 3) && s.note == ROMAN_NOTE
-        // The list, the end of four files, and three parts of each of the three that hold something.
-        assert s.read.len() == 14 && s.read.find_index { x => x.url == LIST }.is_some()
+        // The list, the end of four files, and four parts of each of the three that hold something.
+        assert s.read.len() == 17 && s.read.find_index { x => x.url == LIST }.is_some()
         assert s.read.find_index { x => x.url.contains("0101801004001001001") } is .None
         for x in s.read { assert archive.digest_file("data/${x.sha256}")? == (x.sha256.clone(), x.bytes) }
 
