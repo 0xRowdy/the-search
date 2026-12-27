@@ -1,25 +1,5 @@
 namespace cli
 
-/// As `the-search page` reads a saved report.
-@derive(std.Json)
-struct Reread {
-    report: evidence.Report
-}
-
-test "the JSON holds the report under its own name, with a status for each detection" {
-    let r = evidence.Report {
-        channel: .Heat, origin: .Real, searched: "one star", targets: 1, controls: [], recovered: [], terms: [], sources: [],
-        detections: [evidence.Detection {
-            id: "heat-1", channel: .Heat, origin: .Real, target: evidence.Target { name: "a star", ra: 1.0, dec: 2.0 },
-            summary: "", ln_p_local: .None, trials: 1.0, refute: "a sharper picture", sources: [],
-            checks: [evidence.Check { name: "nebula", outcome: .Explained, detail: "" }],
-        }],
-    }
-    let text = heat_json(r)
-    assert std.json.decode<Reread>(text)?.report == r
-    assert text.ends_with("\"statuses\":[\"Rejected\"]}")
-}
-
 const VIZIER: str = "heat/testdata/vizier_made_up.tsv"
 
 /// What the viewer of the DESI Legacy Surveys says about a place without pictures.
@@ -181,7 +161,7 @@ test "how far off centre the open stars are as a group is always said, with how 
 
 priv fn detection(name: str, outcome: evidence.Outcome) -> evidence.Detection {
     evidence.Detection {
-        id: "heat-1", channel: .Heat, origin: .Real, target: evidence.Target { name: "a star", ra: 1.0, dec: 2.0 }, summary: "",
+        id: "heat-1", channel: .Heat, origin: .Real, target: evidence.Target { name: "a star", ra: .Some(1.0), dec: .Some(2.0) }, summary: "",
         ln_p_local: .None, trials: 1.0, refute: "", sources: [], checks: [evidence.Check { name: name.clone(), outcome: outcome.clone(), detail: "" }],
     }
 }
@@ -194,8 +174,22 @@ test "the control is compared with stars where little dust glows, by where their
         // Of the heat that is beside the star, the control only knows what is within one W3 beam: 6.5 arcseconds.
         (detection("heat beside the star", .Explained), close), (detection("heat beside the star", .Explained), Option.Some((6.6f64, 1.0f64))),
         (detection("heat beside the star", .Explained), Option.None),
+        // An archive that does not answer says nothing about where the heat is.
+        (detection("nebula", .NotRun("no answer")), close), (detection("heat beside the star", .NotRun("no answer")), Option.None),
+        (detection("published follow-up", .NotRun("no answer")), close),
     ]
-    assert by_place(looks) == (3, 1)
+    // Behind bright dust nothing else matters.
+    let dusty = detection("heat beside the star", .NotRun("no answer"))
+    dusty.checks.push(detection("nebula", .Explained).checks[0].clone())
+    looks.push((dusty, close))
+    assert by_place(looks) == Places { hidden: 4, beside: 1, unknown: 2 }
+}
+
+test "there are never fewer stars than were detected" {
+    // 8 of 2 million random sources, among 1,811,709,771. Within 10 pc there is none of the random ones.
+    let (many, few) = (how_many(8, 7), how_many(0, 95))
+    assert many.0 == 7_247.0 && many.1 == "About 7247 stars, estimated from 2000000 random Gaia sources"
+    assert few.0 == 95.0 && few.1.starts_with("At least 95 stars, the ones that WISE detected")
 }
 
 test "a recorded answer names the release it was fetched from" {
@@ -343,9 +337,11 @@ test "the control for chance alignments scales what it tried to the stars search
         sky.push(("locstr=30.0", NEBULA.clone()))
         let sources: Vec<evidence.Source> = []
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(sky) } {
-            let .Some(control) = chance_control(stars, tools, usual, 1.0e9, (100_000, 4), mut sources)? else { assert false }
+            let .Some(control) = chance_control(stars, tools, usual, 1.0e9, Places { hidden: 100_000, beside: 4, unknown: 0 }, mut sources)? else { assert false }
             assert control.what.contains("20 real sources from 10 places, put beside 15 real stars") && control.what.contains("glows, 50% of the sky")
-            assert control.what.contains("Ours has 100000, before") && control.what.contains("Ours has 4, and")
+            assert control.what.contains("Ours has 100000, before") && control.what.contains("Ours has 4, and") && !control.what.contains("could not be placed")
+            let blind = chance_control(stars, tools, usual, 1.0e9, Places { hidden: 100_000, beside: 4, unknown: 7 }, mut [])?
+            assert blind is .Some(c) && c.what.contains("% of searches. 7 more could not be placed, so either number may be too low. The control")
             // Two sources in a circle of 1800 arcseconds are 2.6080e-5 within 6.5 of a star. Half of 1e9 stars is 5e8.
             let hidden = between(control.what, "at random. ", " of 300000") * 5.0e8 * 2.6080e-5 / 300_000.0
             let beside = between(control.what, "As a test, ", " more pairs") * 5.0e8 * 2.6080e-5 / 300_000.0
@@ -360,8 +356,8 @@ test "the control for chance alignments scales what it tried to the stars search
             assert between(control.what, "be a swarm. Chance alone gives that many or more in ", "%") == 100.0
             assert sources.len() == 12
         }
-        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(and([("nph-dust", NEBULA.clone())], gaia("$PLACES\n", "never"))) } { assert chance_control(stars, tools, usual, 1.0e9, (3, 4), mut sources)? is .None }
-        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(gaia("$PLACES\n", "never")) } { assert chance_control(stars, tools, usual, 1.0e9, (3, 4), mut sources)? is .None }
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(and([("nph-dust", NEBULA.clone())], gaia("$PLACES\n", "never"))) } { assert chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7 }, mut sources)? is .None }
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(gaia("$PLACES\n", "never")) } { assert chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7 }, mut sources)? is .None }
     }
 }
 
@@ -445,8 +441,8 @@ test "the whole search, from the archives' answers to what it reports" {
             assert r.recovered.len() == 17
             let first = r.recovered[0]
             let middle = r.recovered[9]
-            assert first.signal == "swarm at 100 K taking 3% of the light" && first.rate.hits == 0 && first.rate.n == 8
-            assert middle.signal == "swarm at 200 K taking 50% of the light" && middle.rate.hits == 8 && middle.rate.n == 8
+            assert first.signal == "swarm at 100 K taking 3% of the light, through the cuts" && first.rate.hits == 0 && first.rate.n == 8
+            assert middle.signal == "swarm at 200 K taking 50% of the light, through the cuts" && middle.rate.hits == 8 && middle.rate.n == 8
             assert r.recovered[16].signal.contains("through the checks too") && r.recovered[16].rate.hits == 4 && r.recovered[16].rate.n == 8
 
             // The tools, the random stars, two pieces of the sample, one question about what was left, two for the places
@@ -455,9 +451,9 @@ test "the whole search, from the archives' answers to what it reports" {
             for owner in ["Gaia", "AllWISE", "Legacy Surveys"] { assert std.slice.any(r.terms) { t => t.contains(owner) } }
             assert (std.slice.any(r.detections[0].sources) { s => s.url.contains("center=10.0") })
 
-            assert show_heat(r, false)? == 0
+            assert show(r, false)? == 0
             let out = std.sys.Fs.read_text("out")?
-            assert out.contains("4 detections. 2 have an ordinary explanation") && out.contains("2 are not explained yet. None of them is a finding. The controls above say")
+            assert out.contains("\n2 Unvetted: not explained, but not fully checked\n") && out.contains("\n2 Rejected: explained by something ordinary\n")
         }
         // Without the dust map there is no saying which stars the control is for.
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl([w.clone() for w in web if w.1 != DUST && w.1 != NEBULA]) } {
@@ -521,7 +517,7 @@ test "the parts of verify that ask an archive ask it every time" {
 /// What the survey lists if its galaxy is some arcseconds east of JWST's place, and the star 0.81 west of that.
 priv fn beside_d(east: f64, extended: bool) -> Option<heat.Survey> {
     let scale = 3600.0 * 0.996030
-    .Some(.Seen { ra: 351.9638365 - 0.81 / scale, dec: 5.1074600, saturated: false, others: [heat.Listed { ra: 351.9638365 + east / scale, dec: 5.1074600, extended, mag_z: 20.1, dark: false }] })
+    .Some(.Seen { ra: 351.9638365 - 0.81 / scale, dec: 5.1074600, saturated: false, others: [heat.Listed { ra: 351.9638365 + east / scale, dec: 5.1074600, extended, mag_z: 20.1, unmeasured: false }] })
 }
 
 // JWST's place for the galaxy is 351.9638365, 5.1074600. The cosine of 5.10746 degrees is 0.996030.

@@ -28,8 +28,20 @@ pub struct Exposure {
     pub detector: str
     pub filter: str
     pub seen: Vec<Seen>
-    /// Rows without a usable position, flux or error. They are left out of `seen`.
-    pub unmeasured: u64
+    /// The rows that are not in `seen`.
+    pub left_out: LeftOut
+}
+
+/// Rows of a catalogue without a usable fit of a point source, by the first thing that is wrong with it. That says
+/// nothing about the star: most of the rows with a flux below zero in programme 1018 are of stars of about AB 19.
+@derive(Copy)
+pub struct LeftOut {
+    /// No usable position from the fit. The row has another one, which is not read here.
+    pub nowhere: u64
+    /// A fitted position, and a fitted flux of zero or below.
+    pub dark: u64
+    /// A fitted position, and no usable flux, error or flags.
+    pub unsure: u64
 }
 
 /// Columns that lie next to each other in the files are fetched as one range.
@@ -99,25 +111,31 @@ pub fn Exposure.read(f: parquet.File, parts: Vec<Vec<u8>>) -> Exposure fails { B
         detector: note(f, "roman.meta.instrument.detector")?
         filter: note(f, "roman.meta.instrument.optical_element")?
         seen: []
-        unmeasured: 0
+        left_out: LeftOut { nowhere: 0, dark: 0, unsure: 0 }
     }
     for row in 0..cols[0].rows {
         match seen(cols, row) {
-            .Some(s) => e.seen.push(s)
-            .None => e.unmeasured += 1
+            .Good(s) => e.seen.push(s)
+            .Nowhere => e.left_out.nowhere += 1
+            .Dark => e.left_out.dark += 1
+            .Unsure => e.left_out.unsure += 1
         }
     }
     e
 }
 
+enum Row { Good(Seen), Nowhere, Dark, Unsure }
+
 /// One row, if it has a position, a flux above zero, an error and its flags. The pipeline writes NaN for a fit that failed.
-priv fn seen(cols: Vec<parquet.Column>, row: u64) -> Option<Seen> {
-    let (.Some(ra), .Some(dec)) = (cols[0].float(row), cols[1].float(row)) else { return .None }
-    let (.Some(flux), .Some(err)) = (cols[2].float(row), cols[3].float(row)) else { return .None }
-    let ok = ra >= 0.0 && ra < 360.0 && dec.abs() <= 90.0 && flux > 0.0 && flux.is_finite() && err > 0.0 && err.is_finite()
-    if !ok { return .None }
-    let (.Some(warning), .Some(image), .Some(psf)) = (cols[4].int(row), cols[5].int(row), cols[6].int(row)) else { return .None }
-    .Some(Seen {
+priv fn seen(cols: Vec<parquet.Column>, row: u64) -> Row {
+    let (.Some(ra), .Some(dec)) = (cols[0].float(row), cols[1].float(row)) else { return .Nowhere }
+    if !(ra >= 0.0 && ra < 360.0 && dec.abs() <= 90.0) { return .Nowhere }
+    let .Some(flux) = cols[2].float(row) else { return .Unsure }
+    if flux <= 0.0 { return .Dark }
+    let .Some(err) = cols[3].float(row) else { return .Unsure }
+    if !(flux.is_finite() && err > 0.0 && err.is_finite()) { return .Unsure }
+    let (.Some(warning), .Some(image), .Some(psf)) = (cols[4].int(row), cols[5].int(row), cols[6].int(row)) else { return .Unsure }
+    .Good(Seen {
         ra, dec, flux: flux.to_f32(), err: err.to_f32()
         image_flags: image.to_i32(), psf_flags: psf.to_i32(), warning_flags: warning.to_i32()
     })

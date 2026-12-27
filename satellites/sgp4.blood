@@ -1,0 +1,257 @@
+namespace satellites
+
+// The Earth of WGS-72, which the published elements are fitted to: Vallado et al. 2006, AIAA 2006-6753,
+// appendix B, `getgravconst`. km, seconds; J2 to J4 have no unit.
+const MU: f64 = 398_600.8
+const EARTH_KM: f64 = 6378.135
+const J2: f64 = 0.001_082_616
+const J3: f64 = -0.000_002_538_81
+const J4: f64 = -0.000_001_655_97
+
+const TURN: f64 = 2.0 * std.f64.PI
+
+/// Why an orbit has no place at some time: SGP4's own reasons.
+@derive(Copy, Eq, Show)
+pub enum Lost {
+    /// The eccentricity or the size of the orbit has left the range the model holds for.
+    Unphysical
+    /// It is below the ground, so it has come down.
+    Decayed
+}
+
+/// Where a satellite is and how it moves, km and km/s from the centre of the Earth, in the frame of SGP4: the true
+/// equator and mean equinox of the day (TEME).
+@derive(Copy, Eq, Show)
+pub struct State {
+    pub at: [f64; 3]
+    pub moving: [f64; 3]
+}
+
+/// An orbit made ready: everything that does not change with time. Lengths in Earth radii, times in minutes.
+pub struct Orbit {
+    pub elements: Elements
+    /// Square root of the Earth's pull (`xke`).
+    pull: f64
+    /// Mean motion without Kozai's correction (`no_unkozai`).
+    motion: f64
+    /// Rates of the anomaly, perigee and node that the Earth's shape causes, per minute.
+    anomaly_rate: f64
+    perigee_rate: f64
+    node_rate: f64
+    /// Drag, by the names of the paper.
+    cc1: f64
+    cc4: f64
+    cc5: f64
+    eta: f64
+    t2cof: f64
+    node_drag: f64
+    /// Finer drag terms. `.None` for satellites that dip below 220 km and for deep space, as in the paper.
+    fine: Option<Fine>
+    /// The pull of the Sun and the Moon, for orbits of 225 minutes or longer.
+    deep: Option<Deep>
+}
+
+priv struct Fine {
+    omgcof: f64
+    xmcof: f64
+    delmo: f64
+    sinmao: f64
+    d2: f64
+    d3: f64
+    d4: f64
+    t3cof: f64
+    t4cof: f64
+    t5cof: f64
+}
+
+/// What the periodic terms need of the inclination, which the Sun and the Moon change.
+@derive(Copy)
+priv struct Tilt { sin: f64, cos: f64, con41: f64, x1mth2: f64, x7thm1: f64, xlcof: f64, aycof: f64 }
+
+/// The parts of an orbit that drift: radians, and minutes for the mean motion.
+@derive(Copy)
+priv struct Mean { e: f64, i: f64, node: f64, perigee: f64, anomaly: f64, motion: f64 }
+
+/// The rest of a division by one turn, with the sign of `x`, as C's `fmod`.
+priv fn turn(x: f64) -> f64 { x - TURN * std.f64.trunc(x / TURN) }
+
+priv fn cube(x: f64) -> f64 { x * x * x }
+
+priv fn tilt(sin: f64, cos: f64) -> Tilt {
+    let c2 = cos * cos
+    // An orbit that runs exactly backwards would divide by zero.
+    let below = if (cos + 1.0).abs() > 1.5e-12 { 1.0 + cos } else { 1.5e-12 }
+    Tilt {
+        sin, cos, con41: 3.0 * c2 - 1.0, x1mth2: 1.0 - c2, x7thm1: 7.0 * c2 - 1.0,
+        xlcof: -0.25 * J3 / J2 * sin * (3.0 + 5.0 * cos) / below, aycof: -0.5 * J3 / J2 * sin,
+    }
+}
+
+/// SGP4 as published by Vallado et al. 2006, `sgp4init`. Works for near and for deep space.
+pub fn Orbit.new(e: Elements) -> Orbit {
+    let pull = 60.0 / std.f64.sqrt(cube(EARTH_KM) / MU)
+    let ecc = e.eccentricity
+    let (sini, cosi) = std.f64.sin_cos(e.inclination)
+    let c2 = cosi * cosi
+    let c4 = c2 * c2
+    let left = 1.0 - ecc * ecc
+    let root = std.f64.sqrt(left)
+    // Undo Kozai's correction of the mean motion (`initl`).
+    let ak = std.f64.pow(pull / e.motion, 2.0 / 3.0)
+    let d1 = 0.75 * J2 * (3.0 * c2 - 1.0) / (root * left)
+    let del0 = d1 / (ak * ak)
+    let adel = ak * (1.0 - del0 * del0 - del0 * (1.0 / 3.0 + 134.0 * del0 * del0 / 81.0))
+    let motion = e.motion / (1.0 + d1 / (adel * adel))
+    let ao = std.f64.pow(pull / motion, 2.0 / 3.0)
+    let con42 = 1.0 - 5.0 * c2
+    let con41 = 3.0 * c2 - 1.0
+    let x1mth2 = 1.0 - c2
+    let inverse = 1.0 / (ao * left * ao * left)
+    let lowest = ao * (1.0 - ecc)
+
+    // The air's density law starts lower for orbits that dip below 156 km.
+    let low_km = (lowest - 1.0) * EARTH_KM
+    let start_km = if low_km >= 156.0 { 78.0 } else if low_km < 98.0 { 20.0 } else { low_km - 78.0 }
+    let s4 = start_km / EARTH_KM + 1.0
+    let q4 = std.f64.pow((120.0 - start_km) / EARTH_KM, 4.0)
+    let tsi = 1.0 / (ao - s4)
+    let eta = ao * ecc * tsi
+    let eta2 = eta * eta
+    let eeta = ecc * eta
+    let psi2 = (1.0 - eta2).abs()
+    let coef = q4 * std.f64.pow(tsi, 4.0)
+    let coef1 = coef / std.f64.pow(psi2, 3.5)
+    let cc2 = coef1 * motion * (ao * (1.0 + 1.5 * eta2 + eeta * (4.0 + eta2)) + 0.375 * J2 * tsi / psi2 * con41 * (8.0 + 3.0 * eta2 * (8.0 + eta2)))
+    let cc1 = e.drag * cc2
+    let cc3 = if ecc > 1.0e-4 { -2.0 * coef * tsi * J3 / J2 * motion * sini / ecc } else { 0.0 }
+    let cc4 = 2.0 * motion * coef1 * ao * left * (eta * (2.0 + 0.5 * eta2) + ecc * (0.5 + 2.0 * eta2)
+        - J2 * tsi / (ao * psi2) * (-3.0 * con41 * (1.0 - 2.0 * eeta + eta2 * (1.5 - 0.5 * eeta))
+            + 0.75 * x1mth2 * (2.0 * eta2 - eeta * (1.0 + eta2)) * std.f64.cos(2.0 * e.perigee)))
+    let cc5 = 2.0 * coef1 * ao * left * (1.0 + 2.75 * (eta2 + eeta) + eeta * eta2)
+
+    let temp1 = 1.5 * J2 * inverse * motion
+    let temp2 = 0.5 * temp1 * J2 * inverse
+    let temp3 = -0.46875 * J4 * inverse * inverse * motion
+    let anomaly_rate = motion + 0.5 * temp1 * root * con41 + 0.0625 * temp2 * root * (13.0 - 78.0 * c2 + 137.0 * c4)
+    let perigee_rate = -0.5 * temp1 * con42 + 0.0625 * temp2 * (7.0 - 114.0 * c2 + 395.0 * c4) + temp3 * (3.0 - 36.0 * c2 + 49.0 * c4)
+    let node_rate = -temp1 * cosi + (0.5 * temp2 * (4.0 - 19.0 * c2) + 2.0 * temp3 * (3.0 - 7.0 * c2)) * cosi
+
+    let is_deep = TURN / motion >= 225.0
+    let fine: Option<Fine> = .None
+    if !is_deep && lowest >= 220.0 / EARTH_KM + 1.0 {
+        let cc1sq = cc1 * cc1
+        let d2 = 4.0 * ao * tsi * cc1sq
+        let temp = d2 * tsi * cc1 / 3.0
+        let d3 = (17.0 * ao + s4) * temp
+        let d4 = 0.5 * temp * ao * tsi * (221.0 * ao + 31.0 * s4) * cc1
+        fine = .Some(Fine {
+            omgcof: e.drag * cc3 * std.f64.cos(e.perigee),
+            xmcof: if ecc > 1.0e-4 { -2.0 / 3.0 * coef * e.drag / eeta } else { 0.0 },
+            delmo: cube(1.0 + eta * std.f64.cos(e.anomaly)),
+            sinmao: std.f64.sin(e.anomaly),
+            d2, d3, d4,
+            t3cof: d2 + 2.0 * cc1sq,
+            t4cof: 0.25 * (3.0 * d3 + cc1 * (12.0 * d2 + 10.0 * cc1sq)),
+            t5cof: 0.2 * (3.0 * d4 + 12.0 * cc1 * d3 + 6.0 * d2 * d2 + 15.0 * cc1sq * (2.0 * d2 + cc1sq)),
+        })
+    }
+    Orbit {
+        elements: e.clone(), pull, motion, anomaly_rate, perigee_rate, node_rate, cc1, cc4, cc5, eta,
+        t2cof: 1.5 * cc1, node_drag: -3.5 * left * temp1 * cosi * cc1, fine,
+        deep: if is_deep { .Some(deepened(e, pull, motion, anomaly_rate, perigee_rate, node_rate)) } else { .None },
+    }
+}
+
+/// The satellite's place `minutes` after its epoch. Vallado et al. 2006, `sgp4`.
+pub fn Orbit.after(o: Orbit, minutes: f64) -> State fails { Lost } {
+    let t = minutes
+    let t2 = t * t
+    let anomaly = o.elements.anomaly + o.anomaly_rate * t
+    let perigee = o.elements.perigee + o.perigee_rate * t
+    let m = Mean { e: o.elements.eccentricity, i: o.elements.inclination, node: o.elements.node + o.node_rate * t + o.node_drag * t2, perigee, anomaly, motion: o.motion }
+    let tempa = 1.0 - o.cc1 * t
+    let tempe = o.elements.drag * o.cc4 * t
+    let templ = o.t2cof * t2
+    if o.fine is .Some(f) {
+        let more = f.omgcof * t + f.xmcof * (cube(1.0 + o.eta * std.f64.cos(anomaly)) - f.delmo)
+        m.anomaly = anomaly + more
+        m.perigee = perigee - more
+        tempa -= t2 * (f.d2 + t * (f.d3 + t * f.d4))
+        tempe += o.elements.drag * o.cc5 * (std.f64.sin(m.anomaly) - f.sinmao)
+        templ += t2 * t * (f.t3cof + t * (f.t4cof + t * f.t5cof))
+    }
+    if o.deep is .Some(d) { m = drifted(d, m, t) }
+    if !(m.motion > 0.0) { fail Lost.Unphysical }
+    let am = std.f64.pow(o.pull / m.motion, 2.0 / 3.0) * tempa * tempa
+    let nm = o.pull / std.f64.pow(am, 1.5)
+    let em = m.e - tempe
+    if !(em < 1.0 && em >= -0.001) { fail Lost.Unphysical }
+    m.e = std.f64.max(em, 1.0e-6)
+    let whole = turn(m.anomaly + o.motion * templ + m.perigee + m.node)
+    m.node = turn(m.node)
+    m.perigee = turn(m.perigee)
+    m.anomaly = turn(whole - m.perigee - m.node)
+    if o.deep is .Some(d) {
+        m = swung(d, m, t)
+        if m.i < 0.0 {
+            m.i = -m.i
+            m.node += std.f64.PI
+            m.perigee -= std.f64.PI
+        }
+        if !(m.e >= 0.0 && m.e <= 1.0) { fail Lost.Unphysical }
+    }
+    place(m, am, nm, o.pull)?
+}
+
+/// From mean elements to a place: the long-period terms, Kepler's equation and the short-period terms.
+priv fn place(m: Mean, am: f64, nm: f64, pull: f64) -> State fails { Lost } {
+    let (sini, cosi) = std.f64.sin_cos(m.i)
+    let k = tilt(sini, cosi)
+    let (sinw, cosw) = std.f64.sin_cos(m.perigee)
+    let axn = m.e * cosw
+    let long = 1.0 / (am * (1.0 - m.e * m.e))
+    let ayn = m.e * sinw + long * k.aycof
+    let u = turn(m.anomaly + m.perigee + long * k.xlcof * axn)
+    let eo = u
+    let sine = std.f64.sin(eo)
+    let cose = std.f64.cos(eo)
+    for _ in 0..10 {
+        sine = std.f64.sin(eo)
+        cose = std.f64.cos(eo)
+        let step = std.f64.clamp((u - ayn * cose + axn * sine - eo) / (1.0 - cose * axn - sine * ayn), -0.95, 0.95)
+        eo += step
+        if step.abs() < 1.0e-12 { break }
+    }
+    let ecose = axn * cose + ayn * sine
+    let esine = axn * sine - ayn * cose
+    let el2 = axn * axn + ayn * ayn
+    let pl = am * (1.0 - el2)
+    if !(pl >= 0.0) { fail Lost.Unphysical }
+    let rl = am * (1.0 - ecose)
+    let betal = std.f64.sqrt(1.0 - el2)
+    let part = esine / (1.0 + betal)
+    let sinu = am / rl * (sine - ayn - axn * part)
+    let cosu = am / rl * (cose - axn + ayn * part)
+    let sin2u = 2.0 * cosu * sinu
+    let cos2u = 1.0 - 2.0 * sinu * sinu
+    let short1 = 0.5 * J2 / pl
+    let short2 = short1 / pl
+    let r = rl * (1.0 - 1.5 * short2 * betal * k.con41) + 0.5 * short1 * k.x1mth2 * cos2u
+    if r < 1.0 { fail Lost.Decayed }
+    let su = std.f64.atan2(sinu, cosu) - 0.25 * short2 * k.x7thm1 * sin2u
+    let node = m.node + 1.5 * short2 * cosi * sin2u
+    let inc = m.i + 1.5 * short2 * cosi * sini * cos2u
+    let out = std.f64.sqrt(am) * esine / rl - nm * short1 * k.x1mth2 * sin2u / pull
+    let along = std.f64.sqrt(pl) / rl + nm * short1 * (k.x1mth2 * cos2u + 1.5 * k.con41) / pull
+    let (sins, coss) = std.f64.sin_cos(su)
+    let (sinn, cosn) = std.f64.sin_cos(node)
+    let (sinc, cosc) = std.f64.sin_cos(inc)
+    let (xmx, xmy) = (-sinn * cosc, cosn * cosc)
+    let up = [xmx * sins + cosn * coss, xmy * sins + sinn * coss, sinc * sins]
+    let on = [xmx * coss - cosn * sins, xmy * coss - sinn * sins, sinc * coss]
+    let speed = EARTH_KM * pull / 60.0
+    State {
+        at: [r * up[0] * EARTH_KM, r * up[1] * EARTH_KM, r * up[2] * EARTH_KM],
+        moving: [(out * up[0] + along * on[0]) * speed, (out * up[1] + along * on[1]) * speed, (out * up[2] + along * on[2]) * speed],
+    }
+}

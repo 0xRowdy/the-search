@@ -155,7 +155,7 @@ test "a track that is loud only where other signals cross it is neither quiet no
             let found = six(heard)
             assert found.len() == 1 && !found[0].also_elsewhere()
             assert found[0].off.all { h => h.ln_p.is_none() } && found[0].together.is_none()
-            assert off_source(found[0]).outcome is .NotRun(_)
+            assert off_source(found[0], std.slice.to_vec(TURNS), even()).outcome is .NotRun(_)
         }
     }
 }
@@ -276,7 +276,7 @@ test "a small error in the noise's level does not make a very broad track loud" 
     let s = Spectra { rows: 16, width: WIDE, power }
     let noise = Noise { span: WIDE, mid: [16_000.0 - 0.08 * 120.0], sigma: [120.0], lost: [] }
     let g = Signal { line: Hit { chan: 4000, steps: 12, wide: 1, snr: 30.0 }, from: 3000, to: 5012, low: 3000, high: 5000 }
-    let (heard, _) = loudest_on(g, 320.0, Look { on: false, start: 320.0, s, noise }, [], axis())
+    let (heard, _) = loudest_on(g, s, 320.0, Look { on: false, start: 320.0, s, noise }, [], axis())
     assert !loud(heard)
 }
 
@@ -343,4 +343,153 @@ test "a line sums to the same whether its samples are added one by one or as run
         assert (x.snr - y.snr).abs() < 1.0e-9 && (x.shape / y.shape - 1.0).abs() < 1.0e-9
         assert x.usable == y.usable && x.robbed == y.robbed
     }
+}
+
+/// What is followed through six scans of `rows` spectra each, 1000 s apart, in turn on and off the target. All hold
+/// the same tone, with 1 / 30 of `on` as its S/N in one sample, or of `off` in the scans of other places.
+priv fn uneven(rows: [u64; 6], rate: f64, on: f64, off: f64) -> Vec<Track> needs { std.tasks.Tasks } {
+    let looks: Vec<Look> = []
+    let kept = [spectra_with(rows[i], 1000.0 * i.to_f64(), rate, if i % 2 == 0 { on } else { off }, 70 + i) for i in 0..6]
+    for i in 0..6 {
+        let s = Spectra { rows: rows[i], width: WIDE, power: kept[i], over: counted_over(std.slice.to_vec(rows)) }
+        looks.push(Look { on: i % 2 == 0, start: 1000.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+    }
+    follow(looks, listen_to_all(looks, LIMITS), axis(), LIMITS)
+}
+
+/// A scan of `rows` spectra with a tone at channel 4000 when the cadence begins, `rate` channels per second.
+priv fn spectra_with(rows: u64, start: f64, rate: f64, each: f64, seed: u64) -> Vec<f32> {
+    let rng = std.rand.seeded(seed)
+    let power: Vec<f32> = Vec.from_fn(rows * WIDE) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+    for t in 0..rows {
+        let c = std.f64.round(4000.0 + rate * (start + t.to_f64() * axis().tsamp)).to_u64()
+        power[t * WIDE + c] = power[t * WIDE + c] + each.to_f32()
+    }
+    power
+}
+
+const LONG: [u64; 6] = [50, 9, 50, 9, 50, 9]
+
+test "a tone is followed through scans of different lengths, whichever way it drifts" {
+    provide { std.tasks.PoolTasks } {
+        // Also if the scans of the target are not equally long, or the shorter ones.
+        for (rows, rate) in [(LONG, 0.04f64), ([9u64, 50, 9, 50, 9, 50], 0.04), ([50u64, 9, 20, 9, 9, 50], -0.04)] {
+            let found = uneven(rows, rate, 200.0, 0.0)
+            assert found.len() == 1 && !found[0].also_elsewhere()
+            for i in 0..3 {
+                let line = found[0].on[i].line
+                assert (line.chan.to_f64() - 4000.0 - rate * 2000.0 * i.to_f64()).abs() <= 2.0
+                // Steps are counted over 63 spectra in every scan, and known to a channel at the scan's end.
+                let known = 63.0 / (rows[2 * i] - 1).to_f64()
+                assert (line.steps.to_f64() - rate * 63.0 * axis().tsamp).abs() <= 1.5 * known + 0.5
+            }
+        }
+    }
+}
+
+test "a tone that is also there in a short scan of another place is heard, though it is weaker there" {
+    provide { std.tasks.PoolTasks } {
+        // S/N 6 in each sample is 18 in a scan of 9 spectra. S/N 2 is 14 in one of 50, but only 6 in one of 9: too
+        // weak for the search, which needs 10.
+        for each in [180.0f64, 60.0] {
+            let found = uneven(LONG, 0.04, each, each)
+            assert found.len() == 1 && found[0].also_elsewhere()
+        }
+    }
+}
+
+test "scans of different lengths add up as if all their spectra were one scan" {
+    // The same power in each sample, S/N 2: 14.14 in 50 spectra, 6 in 9 and 15.36 in all 59.
+    let (snr, shape) = added([(14.1421, 500.0, 50), (6.0, 90.0, 9)])
+    assert (snr - 15.3623).abs() < 1.0e-4 && shape == 590.0
+}
+
+/// Whether a line in a scan of `a` spectra is taken for the same tone as one in a scan of `b` spectra 2000 s later, if
+/// that one starts `off` channels from where the first one points and drifts by `turned` steps more. Steps are
+/// counted over 63 spectra. At 1 MHz the turning Earth changes nothing.
+priv fn same_tone(a: u64, b: u64, off: u64, turned: i64) -> bool {
+    let looks: Vec<Look> = []
+    let seen: Vec<Found> = []
+    // 30 steps in 63 spectra are 52 channels in 2000 s.
+    let lines = [Hit { chan: 4000, steps: 30, wide: 1, snr: 20.0 }, Hit { chan: 4052 + off, steps: 30 + turned, wide: 1, snr: 20.0 }]
+    let power = [spectra_with(a, 0.0, 0.0, 0.0, 90), spectra_with(b, 0.0, 0.0, 0.0, 91)]
+    for i in 0..2 {
+        let rows = if i == 0 { a } else { b }
+        let s = Spectra { rows, width: WIDE, power: power[i], over: 63 }
+        looks.push(Look { on: true, start: 2000.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+        seen.push(Found { lines: [lines[i]], signals: group([lines[i]], rows, 63) })
+    }
+    follow(looks, seen, Axis { freq: 1.0e6, ..axis() }, LIMITS).len() == 1
+}
+
+test "a short scan tells less of a drift, so it leaves more room for the next scan" {
+    // One channel in a scan of 9 spectra, 146 s, is 13.7 channels after 2000 s, and 8 steps.
+    assert same_tone(9, 50, 13, 8) && same_tone(50, 9, 0, 8) && same_tone(9, 9, 13, 8)
+    // In a scan of 50 spectra, 894 s, it is 2.2 channels and 1.3 steps. Twice that is allowed, for a line is one channel
+    // wide, and no more.
+    assert same_tone(50, 50, 6, 0) && !same_tone(50, 50, 13, 0) && !same_tone(50, 9, 13, 0)
+    assert same_tone(50, 50, 0, 2) && !same_tone(50, 50, 0, 8)
+    assert !same_tone(9, 50, 40, 0) && !same_tone(9, 50, 0, 20)
+}
+
+test "a long scan of another place counts for more than short ones when a faint copy is added up" {
+    provide { std.tasks.PoolTasks } {
+        // S/N 1.2 in each sample is 8.5 in the long scan of another place, 2.1 in each short one, and 9.0 in all of
+        // their 56 spectra. If each scan counted alike it would be 7.3, less than in the long one alone.
+        let found = uneven([50, 50, 50, 3, 50, 3], 0.04, 180.0, 36.0)
+        assert found.len() == 1
+        assert (found[0].together ?? 0.0) < (found[0].off[0].ln_p ?? 0.0) && found[0].off[0].snr < 10.0
+    }
+}
+
+test "a short scan sounds as loud whether the longest scan of its cadence is long or very long" {
+    // Lines whose ends are less than a channel apart in the short scan are one try and not many.
+    let tone = Hit { chan: 4000, steps: 0, wide: 1, snr: 20.0 }
+    let power = [spectra_with(50, 0.0, 0.0, 180.0, 70), spectra_with(9, 1000.0, 0.0, 80.0, 71)]
+    let heard: Vec<f64> = []
+    for over in [63u64, 511] {
+        let looks: Vec<Look> = []
+        for i in 0..2 {
+            let s = Spectra { rows: if i == 0 { 50 } else { 9 }, width: WIDE, power: power[i], over }
+            looks.push(Look { on: i == 0, start: 1000.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+        }
+        let seen: Vec<Found> = [Found { lines: [tone], signals: group([tone], 50, over) }, Found { lines: [], signals: [] }]
+        let k = follow(looks, seen, Axis { freq: 1.0e6, ..axis() }, LIMITS)[0].clone()
+        heard.push(k.off[0].ln_p ?? 0.0)
+    }
+    // S/N 8 has a chance of e^-33 or so. Eight times the tries would add ln 8 = 2.1.
+    assert heard[0] < -15.0 && (heard[0] - heard[1]).abs() < 1.0
+}
+
+/// The S/N that a tone of S/N 45 in the 50 spectra of the only scan of the target is expected to have in a scan of `rows`
+/// spectra of another place, whose noise has a spread of `noise` and not 30, and which lost its first `gone` spectra.
+priv fn expected_there(rows: u64, noise: f64, gone: u64) -> f64 {
+    let rng = std.rand.seeded(91)
+    let other: Vec<f32> = Vec.from_fn(rows * WIDE) { i => if i / WIDE < gone { 0.0f32 } else { (1000.0 + noise * rng.normal()).to_f32() } }
+    let g = Grid { rows, width: WIDE, power: other }
+    let lost = clean(mut g, 0, 1 << 20, 1024)
+    let mine = spectra_with(50, 0.0, 0.0, 191.0, 90)
+    let looks: Vec<Look> = []
+    for (n, power) in [(50u64, mine.view_of()), (rows, g.power.view_of())] {
+        let s = Spectra { rows: n, width: WIDE, power, over: 63 }
+        let on = looks.is_empty()
+        let l = local_noise(total_power(s), 1024)
+        looks.push(Look { on, start: if on { 0.0 } else { 1000.0 }, s, noise: if on { l } else { l.without(lost) } })
+    }
+    let tone = Hit { chan: 4000, steps: 1, wide: 1, snr: 45.0 }
+    let seen: Vec<Found> = [Found { lines: [tone], signals: group([tone], 50, 63) }, Found { lines: [], signals: [] }]
+    follow(looks, seen, Axis { freq: 1.0e6, ..axis() }, LIMITS)[0].off[0].expected
+}
+
+priv fn alike(x: f64, y: f64) -> bool { (x / y - 1.0).abs() < 0.07 }
+
+test "what a tone would have elsewhere follows from the length, the noise and the losses of that scan" {
+    // The noise of either scan is measured in 1024 channels, to 1 in sqrt(2 * 1024), or 2.2%.
+    // S/N grows with the square root of the number of spectra.
+    assert alike(expected_there(50, 30.0, 0), 45.0) && alike(expected_there(8, 30.0, 0), 45.0 * std.f64.sqrt(8.0 / 50.0))
+    // Three times the noise, as beside a bright source, leaves a third. Less noise may be a receiver turned down.
+    assert alike(expected_there(50, 90.0, 0), 15.0) && alike(expected_there(50, 10.0, 0), 45.0)
+    assert alike(expected_there(8, 90.0, 0), 15.0 * std.f64.sqrt(8.0 / 50.0))
+    // 38 of 50 spectra are left.
+    assert alike(expected_there(50, 30.0, 12), 45.0 * std.f64.sqrt(0.76))
 }

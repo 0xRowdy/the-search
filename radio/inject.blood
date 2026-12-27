@@ -1,8 +1,8 @@
 namespace radio
 
-/// Strengths of the injected tones: the S/N one scan would give if all the tone's power fell in one
-/// channel at each spectrum. That never happens: a tone leaks into neighbouring channels, and a drifting
-/// one is spread out more, so it scores lower.
+/// Strengths of the injected tones: the S/N the longest ON scan would give if all the tone's power fell in one
+/// channel at each spectrum. That never happens: a tone leaks into neighbouring channels, and a drifting one is
+/// spread out more, so it scores lower. In a shorter scan the same tone scores lower too.
 const LEVELS: [f64; 7] = [8.0, 11.0, 15.0, 20.0, 30.0, 45.0, 70.0]
 
 @derive(Copy)
@@ -24,32 +24,49 @@ pub fn completeness(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limi
     needs { std.tasks.Tasks }
     requires looks.len() > 0 && seen.len() == looks.len() && limits.max_steps > 0
 {
-    let rows = looks[0].s.rows
-    let last = padded_rows(rows) - 1
-    let slow = last.to_f64() * axis.width / span(axis, rows)
-    let fast = limits.max_steps.to_f64() * axis.width / span(axis, rows)
+    // One channel per spectrum, and the fastest drift searched.
+    let slow = axis.width / axis.tsamp
+    let fast = limits.max_steps.to_f64() * axis.width / span(axis, looks[0].s)
     let rng = std.rand.seeded(seed)
     let real = follow(looks, seen, axis, limits)
     let out: Vec<evidence.Recovery> = []
     for level in LEVELS {
-        let (a, b) = recovered(looks, seen, real, axis, limits, level, mut rng)
-        out.push(evidence.Recovery { signal: "${slow_tones(level)} ${fixed(slow, 2)} Hz/s", rate: a })
-        out.push(evidence.Recovery { signal: "steady tone, S/N ${fixed(level, 0)} per scan, drift ${fixed(slow, 2)} to ${fixed(fast, 1)} Hz/s", rate: b })
+        let rates = recovered(looks, seen, real, axis, limits, level, mut rng)
+        let tone = "${steady(level)}, drift"
+        let kinds = ["${slowest_tones(level)} ${fixed(slow / 4.0, 2)}", "$tone ${fixed(slow / 4.0, 2)} to ${fixed(slow, 2)}", "$tone ${fixed(slow, 2)} to ${fixed(fast, 1)}"]
+        for i in 0..KINDS { out.push(evidence.Recovery { signal: "${kinds[i]} Hz/s", rate: rates[i] }) }
     }
     out
 }
 
-/// How the entries for tones that move at most one channel per spectrum begin.
-pub fn slow_tones(level: f64) -> str { "steady tone, S/N ${fixed(level, 0)} per scan, drift up to" }
+/// How the entries for the slowest tones begin.
+pub fn slowest_tones(level: f64) -> str { "${steady(level)}, drift up to" }
 
-/// Injects one tone per stretch of band at one strength. Returns the rates for tones that move at most
-/// one channel per spectrum, and for faster ones.
+/// What was added, and when it counts as found.
+priv fn steady(level: f64) -> str { "steady tone followed and not heard elsewhere, S/N ${fixed(level, 0)} in the longest scan" }
+
+/// What the rates leave out: a high one does not mean that a tone would reach `FollowUp`.
+const CHECKS_LEFT_OUT: str = " A simulated tone counts as found if it is followed through every scan of the target and not heard elsewhere, whatever the checks would say of it. Where lookalikes or another check cannot run, no tone reaches FollowUp."
+
+/// Kinds of tones, by their drift: up to a quarter of a channel per spectrum, up to one channel, and faster. The slowest
+/// are counted by themselves because a short scan cannot tell them from the many lines that stand still.
+const KINDS: u64 = 3
+
+/// Injects one tone per stretch of band at one strength. Returns the rates for each kind.
 priv fn recovered(
     looks: Vec<Look>, seen: Vec<Found>, real: Vec<Track>, axis: Axis, limits: Limits, level: f64, mut rng: std.rand.Rng,
-) -> (evidence.Rate, evidence.Rate) needs { std.tasks.Tasks } {
+) -> Vec<evidence.Rate> needs { std.tasks.Tasks } {
     let s = looks[0].s
-    let last = padded_rows(s.rows) - 1
-    let t = span(axis, s.rows)
+    let last = s.last()
+    let t = span(axis, s)
+    let longest: u64 = 0
+    // The steps in one channel at the end of the first scan of the target.
+    let known: f64 = 0.0
+    for l in looks {
+        if !l.on { continue }
+        longest = std.num.max(longest, l.s.rows)
+        if known == 0.0 { known = last.to_f64() / (l.s.rows - 1).to_f64() }
+    }
     // Channels a tone can cross from the first scan to the end of the last.
     let sweep = (limits.max_steps.to_f64() * (looks[looks.len() - 1].start + t) / t).to_u64() + 1
     // At most one tone for each stretch the noise is measured in: like a real one, it raises only its own.
@@ -59,10 +76,11 @@ priv fn recovered(
     let tones: Vec<Tone> = []
     for k in 0..s.width / slot {
         let least = std.num.min(last, limits.max_steps).to_f64()
-        // From half a step: a slower one cannot be told from a transmitter on the ground.
-        let steps = 0.5 + (least - 0.5) * rng.unit()
-        // Every other tone is a fast one, if the search goes that far.
-        if k % 2 == 1 && limits.max_steps > last { steps = least + (limits.max_steps.to_f64() - least) * rng.unit() }
+        let quarter = std.f64.min(last.to_f64() / 4.0, least)
+        // Every other tone is a fast one, if the search goes that far, and every fourth one of the slowest. Those begin at
+        // half a step: a slower one cannot be told from a transmitter on the ground.
+        let (from, to) = if k % 2 == 1 && limits.max_steps > last { (least, limits.max_steps.to_f64()) } else if k % 4 == 0 { (0.5f64, quarter) } else { (quarter, least) }
+        let steps = from + (to - from) * rng.unit()
         if rng.below(2) == 1 { steps = -steps }
         let tone = Tone { chan: (k * slot + sweep).to_f64() + (2 * limits.max_steps).to_f64() * rng.unit(), steps }
         tones.push(tone)
@@ -72,7 +90,7 @@ priv fn recovered(
             let start = place(tone, l, t)
             let sigma = l.noise.sigma[start.to_u64() / l.noise.span]
             if sigma.is_infinite() { continue }
-            add_tone(mut power[i], l.s, l.noise, start, tone.steps / last.to_f64(), level * sigma / s.rows.to_f64(), mut rng)
+            add_tone(mut power[i], l.s, l.noise, start, tone.steps / last.to_f64(), level * sigma / std.f64.sqrt((l.s.rows * longest).to_f64()), mut rng)
         }
     }
     // A tone adds to the noise around it, so that is measured again, as it is for a real one.
@@ -86,30 +104,80 @@ priv fn recovered(
     let all = [f.clone() for f in seen]
     for i in 0..ons.len() { all[ons[i]] = heard[i].clone() }
     let tracks = follow(with, all, axis, limits)
-    let found: [u64; 2] = [0, 0]
-    let n: [u64; 2] = [0, 0]
+    let found: Vec<u64> = Vec.filled(KINDS, 0)
+    let n: Vec<u64> = Vec.filled(KINDS, 0)
     for tone in tones {
-        let kind: u64 = if tone.steps.abs() <= last.to_f64() { 0 } else { 1 }
+        let each = tone.steps.abs() / last.to_f64()
+        let kind: u64 = if each <= 0.25 { 0 } else if each <= 1.0 { 1 } else { 2 }
         n[kind] = n[kind] + 1
-        if is_found(tone, tracks, real) { found[kind] = found[kind] + 1 }
+        if is_found(tone, tracks, real, known) { found[kind] = found[kind] + 1 }
     }
-    (evidence.Rate.of(found[0], n[0]), evidence.Rate.of(found[1], n[1]))
+    [evidence.Rate.of(found[i], n[i]) for i in 0..KINDS]
+}
+
+/// The same measurements made at several places in the band, as one. Interference differs from place to place, so tones
+/// at one place come back or are lost together, and count for less than as many tones scattered all over the band.
+priv fn over_places(places: Vec<Vec<evidence.Recovery>>) -> Vec<evidence.Recovery> {
+    if places.is_empty() { return [] }
+    Vec.from_fn(places[0].len()) { i => evidence.Recovery { signal: places[0][i].signal.clone(), rate: clustered([p[i].rate for p in places]) } }
+}
+
+/// Student's t that is exceeded once in 40 times with 1, 2, ... 15 degrees of freedom (Abramowitz and Stegun, table 26.10).
+const T_975: [f64; 15] = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131]
+
+/// A rate over several places, with its 95% interval. The interval is Wilson's for the number of independent tones that
+/// would scatter as much as the rates of the places do (Korn and Graubard 1998, Survey Methodology 24, 193; written out at
+/// https://wwwn.cdc.gov/nchs/nhanes/tutorials/reliabilityofestimates.aspx). If the places agree better than that, or
+/// there is only one, or all tones or none came back, every tone counts.
+priv fn clustered(places: Vec<evidence.Rate>) -> evidence.Rate {
+    let (hits, n, k) = (0u64, 0u64, 0u64)
+    for r in places { hits += r.hits; n += r.n; if r.n > 0 { k += 1 } }
+    let all = evidence.Rate.of(hits, n)
+    if k < 2 || hits == 0 || hits == n { return all }
+    let p = hits.to_f64() / n.to_f64()
+    let squares = 0.0
+    for r in places { squares += (r.hits.to_f64() - p * r.n.to_f64()) * (r.hits.to_f64() - p * r.n.to_f64()) }
+    let variance = k.to_f64() / (k - 1).to_f64() * squares / (n.to_f64() * n.to_f64())
+    let z = 1.959963984540054
+    let t = T_975[std.num.min(k - 1, T_975.len()) - 1]
+    let m = p * (1.0 - p) / variance * (z / t) * (z / t)
+    if !(m < n.to_f64()) { return all }
+    let denom = 1.0 + z * z / m
+    let mid = (p + z * z / (2.0 * m)) / denom
+    let half = z * std.f64.sqrt(p * (1.0 - p) / m + z * z / (4.0 * m * m)) / denom
+    evidence.Rate { hits, n, lo: std.f64.max(mid - half, 0.0), hi: std.f64.min(mid + half, 1.0) }
+}
+
+/// A sentence on how much the rates differ from place to place, for tones of one strength that move at most one channel per
+/// spectrum: those that interference hides most.
+priv fn by_place(places: Vec<Vec<evidence.Recovery>>) -> str {
+    let level: u64 = 4
+    let shares: Vec<f64> = []
+    for p in places {
+        let (hits, n) = (0u64, 0u64)
+        for x in p[level * KINDS..level * KINDS + 2] { hits += x.rate.hits; n += x.rate.n }
+        if n > 0 { shares.push(100.0 * hits.to_f64() / n.to_f64()) }
+    }
+    if shares.len() < 2 { return "" }
+    let (worst, best) = (shares[0], shares[0])
+    for x in shares { worst = std.f64.min(worst, x); best = std.f64.max(best, x) }
+    " Simulated tones were added at ${shares.len()} places in the band: of those with S/N ${fixed(LEVELS[level], 0)} that move at most one channel per spectrum, ${fixed(worst, 0)}% came back at the worst place and ${fixed(best, 0)}% at the best."
 }
 
 /// Whether a tone is among the tracks found with it, and was not there without it: a real signal in the
-/// same place is not the tone.
-priv fn is_found(tone: Tone, with: Vec<Track>, without: Vec<Track>) -> bool {
-    is_among(with, tone) && !is_among(without, tone)
+/// same place is not the tone. A drift is `known` to so many steps for each channel.
+priv fn is_found(tone: Tone, with: Vec<Track>, without: Vec<Track>, known: f64) -> bool {
+    is_among(with, tone, known) && !is_among(without, tone, known)
 }
 
 /// Whether one of the tracks has the tone's place and drift, within the width of its line, and is quiet
 /// elsewhere.
-priv fn is_among(tracks: Vec<Track>, tone: Tone) -> bool {
+priv fn is_among(tracks: Vec<Track>, tone: Tone, known: f64) -> bool {
     tracks.any { k =>
         let h = k.on[0].line
         // A weak line may tilt: a step or two too many, and a channel or two too early.
         let far = (h.wide + 2).to_f64()
-        (h.chan.to_f64() - tone.chan).abs() <= far && (h.steps.to_f64() - tone.steps).abs() <= far && !k.also_elsewhere()
+        (h.chan.to_f64() - tone.chan).abs() <= far && (h.steps.to_f64() - tone.steps).abs() <= far * known && !k.also_elsewhere()
     }
 }
 

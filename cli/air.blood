@@ -77,8 +77,8 @@ priv fn load_file(path: str) -> air.Subject needs { std.sys.Fs } fails { std.sys
     let bins = air.read_spectrum(std.sys.Fs.read(path)?)?
     let (sha256, bytes) = archive.digest_file(path)?
     // No position: a made-up one would be worse than none.
-    let target = evidence.Target { name: "unknown planet", ra: std.f64.NAN, dec: std.f64.NAN }
-    let source = evidence.Source { url: "file:$path", sha256, bytes }
+    let target = evidence.Target { name: "unknown planet", ra: .None, dec: .None }
+    let source = evidence.Source { url: address(path, .None), sha256, bytes }
     let version = air.Version { name: "the given file", transits: "the given file", bins, detectors: .Unknown, sources: [source], caution: "" }
     air.Subject { planet: air.Planet { target, hydrogen: .None, body: .None }, versions: [version] }
 }
@@ -98,27 +98,29 @@ priv fn air_command(files: Vec<str>, json: bool) -> u8
     let (report, measured) = air.screen(subjects)
     let fitted: Vec<air.Fitted> = []
     if files.is_empty() { report.terms = air_terms() }
-    if !json { std.sys.Stdio.write_out("${show_measured(measured)}${show_report(report)}\n")? }
+    if !json { std.sys.Stdio.write_out("${show_measured(measured)}${text_of(report)}\n")? }
     if files.is_empty() {
         std.sys.Stdio.eprintln("Now fitting models of the air. This takes minutes, most of them on WASP-39 b.")
         let (lib, sources) = load_library()?
         let (gases, looks) = air.name_gases(subjects, lib)
         gases.terms = air_terms()
         for s in sources { gases.sources.push(s.clone()) }
-        if !json { std.sys.Stdio.write_out("${show_fitted(looks)}${show_report(gases)}")? }
+        if !json { std.sys.Stdio.write_out("${show_fitted(looks)}${text_of(gases)}")? }
         report = both(report, gases)
         fitted = looks
     } else if !json {
         std.sys.Stdio.write_out("No gas was looked for by fitting: a file does not say how large, heavy and warm its planet is.\n")?
     }
-    if json { std.sys.Stdio.write_out("${std.json.encode(AirOutput { report, measured, fitted })}\n")? }
-    0
+    let code = ended(report)
+    if json { std.sys.Stdio.write_out("${std.json.encode(AirOutput { statuses: statuses_of(report), report, measured, fitted })}\n")? }
+    code
 }
 
-/// What `--json` prints. Every channel has a `report`.
+/// What `--json` prints: `Judged`, and the numbers behind the two tables.
 @derive(std.Json)
 struct AirOutput {
     report: evidence.Report
+    statuses: Vec<evidence.Status>
     measured: Vec<air.Measured>
     /// Empty for a file from the user.
     fitted: Vec<air.Fitted>

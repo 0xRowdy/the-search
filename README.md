@@ -11,14 +11,15 @@ look, and so far none does.
 ## What it has searched
 
 Real data, December 2026. The [full reports](https://github.com/0xRowdy/the-search/releases/tag/results-1)
-list every detection, every check, and the address and SHA-256 of every file.
+list the detections with every check, and the address and SHA-256 of every file. Of the radio tones that were there
+wherever the telescope pointed, they list only the 100 loudest.
 
-| Channel | Searched | Detections | Explained | Not fully checked | A person should look |
+| Channel and what it looks for | Searched | Detections | Explained | Not fully checked | A person should look |
 |---|---|---:|---:|---:|---:|
-| Radio | the star Ross 128 (GJ 447): six Green Bank scans, 1.0 to 1.9 GHz | 61,985 | 61,967 | 16 | 0 |
-| Heat | about 4.9 million stars within 300 parsecs: Gaia, 2MASS, WISE | 1,808 | 1,792 | 16 | 0 |
-| Air | published JWST spectra of 10 planets | 9 | 7 | 2 | 0 |
-| Sky | Rubin alerts of one night: 267 stars | 18 | 18 | 0 | 0 |
+| Radio: narrow tones that drift | the star Ross 128 (GJ 447): six Green Bank scans, 1.0 to 1.9 GHz | 61,985 | 61,972 | 11 | 0 |
+| Heat: starlight turned into heat | about 4.9 million stars within 300 parsecs: Gaia, 2MASS, WISE | 1,808 | 1,792 | 16 | 0 |
+| Air: gases on other planets | published JWST spectra of 10 planets | 9 | 7 | 2 | 0 |
+| Sky: stars that dim or vanish | Rubin alerts of one night: 267 stars | 18 | 18 | 0 | 0 |
 
 Two more radio detections are no stronger than noise in a search this size.
 
@@ -37,7 +38,7 @@ And what would have been missed, from signals added to the same data:
 | Channel | Signal | Found again |
 |---|---|---:|
 | Radio | steady tone, S/N 20 in each scan, drifting up to 0.16 Hz/s | 93% |
-| Radio | the same, drifting 0.16 to 4.1 Hz/s | 11% |
+| Radio | the same, drifting 0.16 to 4.1 Hz/s | 13% |
 | Heat | swarm at 200 K that takes half of the star's light | 22% |
 | Air | methane on K2-18 b, 120 ppm high | 25% |
 | Sky | star that loses 40% of its light for 50 days | 18% |
@@ -45,8 +46,9 @@ And what would have been missed, from signals added to the same data:
 ## Why believe any of it
 
 - **Known answers first.** `the-search verify` reproduces published results from real data: Voyager 1's radio
-  signal, the ten stars of Project Hephaistos, CO2 on WASP-39 b, dippers seen by ZTF, pulsating stars in the first
-  Roman catalogues. It runs on every change.
+  signal, Iridium 39 passing overhead, the ten stars of Project Hephaistos, CO2 on WASP-39 b, dippers seen by ZTF,
+  pulsating stars in the first Roman catalogues. It explains blc1 as its discoverers did, when it looks
+  [where they found its copies](docs/research/06-blc1.md). All of this runs on every change.
 - **It tries to explain everything away.** Each channel ships the ordinary explanations it tests. A check that could
   not run is shown as not run, never as passed.
 - **It searches where nothing can be**, to count its own false alarms.
@@ -59,7 +61,7 @@ And what would have been missed, from signals added to the same data:
     export PATH="$(tools/install-blood.sh):$PATH"
     blood pkg fetch && blood build cli.main -o bin/the-search
     bin/the-search verify                    # a few minutes, downloads the data it needs
-    bin/the-search air                       # JWST spectra: minutes
+    bin/the-search air                       # JWST spectra: half an hour
     bin/the-search sky                       # tonight's part of Rubin's deep fields
     bin/the-search heat 100                  # stars within 100 parsecs
     bin/the-search radio on1.h5 off1.h5 on2.h5 off2.h5 on3.h5 off3.h5
