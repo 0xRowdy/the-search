@@ -1,0 +1,462 @@
+namespace radio
+
+/// A public list of satellites' orbits.
+pub struct Orbits {
+    /// Whose list it is and from when, for the report.
+    pub what: str
+    /// Two-line elements with a name above each pair, and where they are from. `None` if the list could not be fetched.
+    pub got: Option<(str, evidence.Source)>
+}
+
+/// Satellites that send in one band and are in the public lists by these names.
+priv struct Fleet {
+    who: str
+    lo: f64
+    hi: f64
+    names: Vec<str>
+    /// Whether they send in Iridium's way. Where each of the others sends is not known well enough to test.
+    iridium: bool
+}
+
+/// The bands in which tones stayed unexplained, MHz.
+///
+/// - Geostationary phones: 1525 to 1559, FCC table (see `bands`).
+/// - Iridium: from 1617.775 (ECC Report 171, section 4.2) to 1626.5.
+/// - GOES: 1675 to 1695, NTIA Federal Spectrum Use Summary 1675-1695 MHz (December 2015), section 4a.
+priv fn fleets() -> Vec<Fleet> {
+    [
+        Fleet { who: "geostationary phone satellites", lo: 1525.0, hi: 1559.0, names: ["INMARSAT", "MSAT", "SKYTERRA"], iridium: false },
+        Fleet { who: "Iridium satellites", lo: 1617.775, hi: 1626.5, names: ["IRIDIUM"], iridium: true },
+        Fleet { who: "GOES weather satellites", lo: 1675.0, hi: 1695.0, names: ["GOES"], iridium: false },
+    ]
+}
+
+// How Iridium sends, from the ICAO manual on it (AMS(R)S Manual, Part II, version 4.0, section 2): channels side by side
+// from 1616 MHz, of 41.667 kHz (2.4.2 and 2.4.4), 25,000 symbols a second through a filter with a roll-off of 40% (2.5.1).
+// So the power of a burst is flat to 7.5 kHz from its centre and gone at 17.5 kHz.
+const PLAN_HZ: f64 = 1616.0e6
+const CHANNEL_HZ: f64 = 1.0e6 / 24.0
+const FLAT_HZ: f64 = 7500.0
+const END_HZ: f64 = 17500.0
+
+/// Orbits older or newer than this are not used, in days.
+const STALE: f64 = 20.0
+/// How far from where a channel of a satellite was the centre of a burst may be, Hz. Between lists 17 days before and 14 days after
+/// the scans of GJ 447 the Doppler shifts of Iridium at 1622 MHz differ by 291 Hz in the median and by less than
+/// 677 Hz in nine of ten (docs/research/07-satellites-overhead.md).
+pub const TOLERANCE_HZ: f64 = 1000.0
+/// The least height of a burst in the middle over its edges, as the log of the power.
+const LEAST_CONTRAST: f64 = 0.1
+/// Channels are averaged over about this width to see the shape of a burst.
+const COARSE_HZ: f64 = 181.0
+/// Channels this far from a tone, Hz, tell how much power there is without it: beyond its spill, and within a burst.
+const BESIDE_HZ: (f64, f64) = (57.0, 940.0)
+/// S/N by which a narrow line is told from none.
+const LEFT_OVER: f64 = 3.0
+/// Seconds by which the satellites are moved to see how often they fit by chance: 10 to 67 minutes before and after.
+pub fn wrong_times() -> Vec<f64> { Vec.from_fn(40) { i => (if i % 2 == 0 { 60.0 } else { -60.0 }) * (10 + i / 2 * 3).to_f64() } }
+/// The most of these that may fit.
+const BY_CHANCE: u64 = 2
+
+/// What one spectrum holds where a tone passes.
+@derive(Copy)
+priv struct Spot {
+    /// Power on the tone above the quiet part of the band around it, broad power too, and above the channels right beside
+    /// it, as S/N.
+    above: f64
+    beside: f64
+    /// Centre of the burst that the tone is in, Hz, if there is one.
+    burst: Option<f64>
+}
+
+/// A satellite above the horizon while a spectrum was taken: its place in the list, what its motion multiplies a frequency by
+/// in the middle of that time, and how far that is from the same at either end. A burst can come at any moment of a
+/// spectrum, and in the 18 seconds of one the channels of a satellite high in the sky move by up to 6 kHz.
+@derive(Copy)
+priv struct Up { which: u64, shift: f64, swing: f64 }
+
+/// The files with one band of each scan of the target.
+priv struct BandFiles {
+    /// The number of its first channel. Channels are counted through all bands and the gaps between them.
+    first: u64
+    files: Vec<File>
+    heads: Vec<Header>
+}
+
+/// Asks of each tone that nobody else explains whether a satellite sent it, and says which were up.
+///
+/// A satellite explains a tone only if no scan of the target would have shown it without the spectra where it lies in a
+/// burst centred on a channel of a satellite that was up, moved as its motion moves it, and only if satellites at wrong
+/// times hardly ever do as well. The answer is never `Survived`: a satellite that our list lacks
+/// must not make a tone look better.
+///
+/// Every band has the same scans. The steps of a tone are counted over `last` spectra after the first (see `Hit.steps`).
+priv fn with_satellites(move r: evidence.Report, tracks: Vec<Track>, bands: Vec<BandFiles>, last: u64, min_snr: f64, lists: Vec<Orbits>) -> evidence.Report
+    needs { std.tasks.Tasks }
+    fails { Bad }
+    requires tracks.len() == r.detections.len() && !bands.is_empty()
+{
+    if lists.is_empty() { return r }
+    let lost = could_not_fetch(lists)
+    if !lost.is_empty() { r.searched.push(" Satellites may be missing, because a list of their orbits could not be fetched: $lost.") }
+    let sources = [x.1.clone() for l in lists if l.got is .Some(x)]
+    let heads = bands[0].heads.clone()
+    for x in sources { r.sources.push(x.clone()) }
+    if !sources.is_empty() { r.terms.push("Orbits: US Space Command, which lets anyone pass them on if it is named, through CelesTrak and the Internet Archive.") }
+    r.searched.push(" Nor does completeness tell how often satellites explain a steady tone by mistake.")
+    for f in fleets() {
+        let open: Vec<u64> = []
+        for i in 0..tracks.len() {
+            let mhz = heads[0].freq(tracks[i].on[0].line.chan)
+            if mhz < f.lo || mhz >= f.hi { continue }
+            if r.detections[i].checks.any({ c => c.outcome is .Explained }) {
+                r.detections[i] = answered(r.detections[i], .NotRun("another check explains the tone, so nobody asked which of them were overhead"), "")
+            } else { open.push(i) }
+        }
+        if open.is_empty() { continue }
+        let sky = Sky.over(f, heads, lists)
+        let said = std.tasks.par_map_dynamic(open, 1) { i => try sky.explains(tracks[i], files_around(bands, tracks[i]), last, min_snr) }
+        for k in 0..open.len() {
+            let (outcome, detail) = match said[k] { .Ok(x) => x.clone(), .Err(e) => { fail e.clone() } }
+            let d = answered(r.detections[open[k]], outcome, detail)
+            for x in sources { d.sources.push(x.clone()) }
+            r.detections[open[k]] = d
+        }
+    }
+    r
+}
+
+/// The band a tone is in. It does not leave it (see `follow`).
+priv fn files_around(bands: Vec<BandFiles>, k: Track) -> BandFiles {
+    let b: u64 = 0
+    while b + 1 < bands.len() && bands[b + 1].first <= k.on[0].line.chan { b += 1 }
+    bands[b].clone()
+}
+
+/// The same detection with another answer to who else may have sent it.
+priv fn answered(d: evidence.Detection, outcome: evidence.Outcome, detail: str) -> evidence.Detection {
+    let out = d.clone()
+    for j in 0..out.checks.len() {
+        if out.checks[j].name != "known-transmitters" { continue }
+        out.checks[j].outcome = outcome.clone()
+        out.checks[j].detail = "${out.checks[j].detail} $detail".trim()
+    }
+    out
+}
+
+/// The satellites of a fleet that were up during the scans of the target.
+priv struct Sky {
+    fleet: Fleet
+    /// Why nothing is known about them, or nothing.
+    why: str
+    names: Vec<str>
+    /// Who was up during each spectrum of each scan, and at each wrong time.
+    up: Vec<Vec<Vec<Up>>>
+    wrong: Vec<Vec<Vec<Vec<Up>>>>
+    /// Who was up, and which lists say so, for the report.
+    seen: str
+}
+
+priv fn Sky.over(f: Fleet, heads: Vec<Header>, lists: Vec<Orbits>) -> Sky {
+    let sky = Sky { fleet: f.clone(), why: "", names: [], up: [], wrong: [], seen: "" }
+    let .Some(place) = satellites.Telescope.numbered(heads[0].telescope) else {
+        sky.why = "the file does not say which telescope this is, or we do not know where it stands"
+        return sky
+    }
+    let orbits: Vec<satellites.Orbit> = []
+    for l in lists {
+        let .Some((text, _)) = l.got else { continue }
+        let all = match try satellites.read_list(text) {
+            .Ok(x) => x.clone()
+            .Err(e) => {
+                sky.why = "${l.what} cannot be read: line ${e.line}, ${e.why}"
+                return sky
+            }
+        }
+        let days: Vec<f64> = []
+        for e in all {
+            // CelesTrak marks satellites that no longer work with [-].
+            let ours = f.names.any { n => e.name.starts_with(n) } && !e.name.ends_with("[-]")
+            if !ours || (e.epoch - heads[0].tstart).abs() > STALE { continue }
+            days.push(e.epoch - heads[0].tstart)
+            orbits.push(satellites.Orbit.new(e))
+        }
+        if days.is_empty() { continue }
+        std.slice.sort_f64(mut days.items.slice_mut(0, days.len()))
+        let mid = days[days.len() / 2]
+        sky.seen.push("${if sky.seen.is_empty() { "Orbits from " } else { " and " }}${l.what}, ${fixed(mid.abs(), 0)} days ${if mid < 0.0 { "before" } else { "after" }} the scans")
+    }
+    if orbits.is_empty() {
+        let lost = could_not_fetch(lists)
+        sky.why = "no list of the ${f.who} from within ${fixed(STALE, 0)} days${if lost.is_empty() { "" } else { ", but these could not be fetched: $lost" }}"
+        return sky
+    }
+    sky.seen.push(".")
+    sky.names = [o.elements.name.clone() for o in orbits]
+    sky.up = passes(orbits, place, heads, 0.0)
+    if f.iridium { sky.wrong = [passes(orbits, place, heads, s) for s in wrong_times()] }
+    for i in 0..heads.len() { sky.seen.push(" ${who_was_up(orbits, place, heads[i], "scan ${i + 1} of the target")}") }
+    sky
+}
+
+priv fn could_not_fetch(lists: Vec<Orbits>) -> str { std.text.join([l.what.clone() for l in lists if l.got is .None], ", ") }
+
+/// Who is up during each spectrum, had it been taken `later` seconds later.
+priv fn passes(orbits: Vec<satellites.Orbit>, place: satellites.Telescope, heads: Vec<Header>, later: f64) -> Vec<Vec<Vec<Up>>> {
+    [[who_is_up(orbits, place, h.tstart + (h.tsamp * (row.to_f64() + 0.5) + later) / 86400.0, h.tsamp / 86400.0) for row in 0..h.nsamples] for h in heads]
+}
+
+priv fn who_is_up(orbits: Vec<satellites.Orbit>, place: satellites.Telescope, mjd: f64, days: f64) -> Vec<Up> {
+    let out: Vec<Up> = []
+    for i in 0..orbits.len() {
+        // One that the propagator says has come down is not up.
+        let .Ok(v) = try place.sees(orbits[i], mjd) else { continue }
+        if v.height <= 0.0 { continue }
+        let .Ok(a) = try place.sees(orbits[i], mjd - days / 2.0) else { continue }
+        let .Ok(b) = try place.sees(orbits[i], mjd + days / 2.0) else { continue }
+        out.push(Up { which: i, shift: v.factor(), swing: (b.factor() - a.factor()).abs() / 2.0 })
+    }
+    out
+}
+
+/// How many satellites were up in the middle of a scan, and the one nearest to where the telescope pointed, if the file
+/// says where that was.
+priv fn who_was_up(orbits: Vec<satellites.Orbit>, place: satellites.Telescope, h: Header, when: str) -> str {
+    let mjd = h.tstart + h.tsamp * h.nsamples.to_f64() / 2.0 / 86400.0
+    let seen: std.Set<str> = std.Set.new()
+    let nearest = 360.0
+    let who = ""
+    for o in orbits {
+        let .Ok(v) = try place.sees(o, mjd) else { continue }
+        if v.height <= 0.0 { continue }
+        let _ = seen.insert(o.elements.number.clone())
+        let (.Some(ra), .Some(dec)) = (h.ra_deg, h.dec_deg) else { continue }
+        let apart = v.from(ra, dec, mjd)
+        if apart < nearest {
+            nearest = apart
+            who = ", the nearest ${o.elements.name}, ${fixed(v.height, 0)} degrees high and ${fixed(apart, 0)} from where it pointed"
+        }
+    }
+    "In $when ${if seen.is_empty() { "none" } else { "${seen.len()}" }} were up$who."
+}
+
+/// The outcome for one tone in a band, and what there is to say about it.
+priv fn Sky.explains(sky: Sky, k: Track, band: BandFiles, last: u64, min_snr: f64) -> (evidence.Outcome, str)
+    needs { std.tasks.Tasks }
+    fails { Bad }
+{
+    if sky.why != "" { return (.NotRun(sky.why.clone()), "") }
+    if !sky.fleet.iridium {
+        return (.NotRun("we do not know at which frequencies the ${sky.fleet.who} sent, and that they were up fits any tone here"), sky.seen.clone())
+    }
+    let spots: Vec<Vec<Option<Spot>>> = []
+    for i in 0..band.files.len() {
+        let line = Hit { chan: k.on[i].line.chan - band.first, ..k.on[i].line }
+        let .Some(s) = look_at(band.files[i], band.heads[i], line, last)? else {
+            return (.NotRun("the tone is too near the edge of the band to see the shape of a burst around it"), sky.seen.clone())
+        }
+        spots.push(s)
+    }
+    let found = [g.line.snr for g in k.on]
+    let who: std.Set<str> = std.Set.new()
+    for i in 0..spots.len() {
+        let part = shared(spots[i], sky.up[i])
+        if !part.all(found[i], min_snr) {
+            let rest = "${part.left} of ${part.of} spectra without a burst of a satellite that was up"
+            let why = if nothing_left(part, min_snr) { "in scan ${i + 1} of the target the $rest are too few to tell whether the tone is steady" }
+                else { "in scan ${i + 1} of the target the power on its line has S/N ${fixed(part.whole, 1)}, and in the $rest it has ${fixed(part.above, 1)}, of which ${fixed(part.beside, 1)} in a narrow line" }
+            return (.NotRun(why), sky.seen.clone())
+        }
+        for w in part.who { let _ = who.insert(sky.names[w].clone()) }
+    }
+    let chance: u64 = 0
+    for w in sky.wrong {
+        let all = true
+        for i in 0..spots.len() { if !shared(spots[i], w[i]).all(found[i], min_snr) { all = false } }
+        if all { chance += 1 }
+    }
+    let times = "satellites at ${sky.wrong.len()} wrong times, of which $chance do as well"
+    if chance > BY_CHANCE { return (.NotRun("the satellites that were up account for it, but that says little: $times"), sky.seen.clone()) }
+    let names = [n.clone() for n in who.items_view()]
+    names.sort()
+    let detail = "No scan of the target would have shown it without the spectra where it lies in a burst 35 kHz wide, centred to within ${fixed(TOLERANCE_HZ, 0)} Hz of where the motion of a satellite that was up puts one of its channels: ${std.text.join(names, ", ")}. Compared with $times. ${sky.seen}"
+    (.Explained, detail)
+}
+
+/// What satellites account for in one scan, and what is left of the tone without those spectra.
+priv struct Share {
+    who: Vec<u64>
+    /// Spectra that are not theirs, of those with data.
+    left: u64
+    of: u64
+    /// S/N on the tone's line above the quiet part of the band, in all spectra and in those that are left.
+    whole: f64
+    above: f64
+    /// The same in those that are left, above the channels right beside it.
+    beside: f64
+}
+
+priv fn shared(spots: Vec<Option<Spot>>, up: Vec<Vec<Up>>) -> Share {
+    let out = Share { who: [], left: 0, of: 0, whole: 0.0, above: 0.0, beside: 0.0 }
+    for row in 0..spots.len() {
+        let .Some(s) = spots[row] else { continue }
+        out.of += 1
+        out.whole += s.above
+        let theirs = false
+        if s.burst is .Some(hz) {
+            for u in up[row] {
+                if off_channel(hz / u.shift).abs() > TOLERANCE_HZ + hz * u.swing { continue }
+                theirs = true
+                if !out.who.contains(u.which) { out.who.push(u.which) }
+            }
+        }
+        if theirs { continue }
+        out.left += 1
+        out.above += s.above
+        out.beside += s.beside
+    }
+    let n = std.f64.sqrt(std.num.max(out.left, 1).to_f64())
+    out.whole /= std.f64.sqrt(std.num.max(out.of, 1).to_f64())
+    out.above /= n
+    out.beside /= n
+    out
+}
+
+/// Whether nothing is left without the satellites' spectra: not the S/N that the search asks for, even with the broad power
+/// that the search takes out, and no narrow line.
+priv fn nothing_left(s: Share, min_snr: f64) -> bool { !s.who.is_empty() && s.above < min_snr && s.beside < LEFT_OVER }
+
+/// Whether satellites account for a tone that was found with S/N `found`: nothing is left without their spectra, and a
+/// steady tone as strong as the one found would have left something.
+priv fn Share.all(s: Share, found: f64, min_snr: f64) -> bool {
+    let steady = found * std.f64.sqrt(s.left.to_f64() / std.num.max(s.of, 1).to_f64())
+    nothing_left(s, min_snr) && steady - s.beside >= LEFT_OVER
+}
+
+/// Hertz from the centre of the nearest channel of Iridium's.
+pub fn off_channel(hz: f64) -> f64 {
+    let x = (hz - PLAN_HZ) / CHANNEL_HZ
+    (x - std.f64.floor(x) - 0.5) * CHANNEL_HZ
+}
+
+/// What is where the tone passes in each spectrum of a scan; `None` for a spectrum without data there, and for the whole
+/// scan if the band ends too close to it. The line's channel is counted from the first of the file, and its steps over `last`
+/// spectra after the first.
+priv fn look_at(file: File, h: Header, line: Hit, last: u64) -> Option<Vec<Option<Spot>>> needs { std.tasks.Tasks } fails { Bad } {
+    let width = h.foff.abs() * 1.0e6
+    let bin = bin_of(width)
+    let shape = burst_shape(bin.to_f64() * width)
+    let reach = (END_HZ / width).to_u64() / bin
+    // Bins on each side of the tone.
+    let half = shape.len() / 2 + reach
+    let (a, b) = span_at(line, 0, last)
+    let (c, d) = span_at(line, h.nsamples - 1, last)
+    let margin = ((half + 1) * bin).to_i64()
+    let lo = std.num.min(a, c) - margin
+    let hi = std.num.max(b, d) + margin
+    if lo < 0 || hi >= h.nchans.to_i64() { return .None }
+    let g = file.read(lo.to_u64(), hi.to_u64() + 1)?
+    let out: Vec<Option<Spot>> = []
+    for row in 0..g.rows {
+        let (from, to) = span_at(line, row, last)
+        let power = g.power.view_of()[row * g.width..(row + 1) * g.width]
+        out.push(spot(power, (from - lo).to_u64(), (to - lo).to_u64(), bin, half, shape, h, lo.to_u64()))
+    }
+    .Some(out)
+}
+
+/// The power of a burst across its channel in steps of `step` Hz, less its mean, so that comparing it with a spectrum
+/// measures only how much higher the middle is than the edges. Scaled to give 1 for itself.
+priv fn burst_shape(step: f64) -> Vec<f64> {
+    let half = (CHANNEL_HZ / 2.0 / step).to_i64()
+    let shape: Vec<f64> = []
+    for i in -half..half + 1 {
+        let x = std.f64.clamp(((i.to_f64() * step).abs() - FLAT_HZ) / (END_HZ - FLAT_HZ), 0.0, 1.0)
+        shape.push(0.5 * (1.0 + std.f64.cos(std.f64.PI * x)))
+    }
+    let mean: f64 = 0.0
+    for x in shape { mean += x / shape.len().to_f64() }
+    let size: f64 = 0.0
+    for x in shape { size += (x - mean) * (x - mean) }
+    [(x - mean) / size for x in shape]
+}
+
+/// Mean power in each bin of `bin` channels from channel `from` on, or `None` if there is no usable data in one: dropped
+/// samples, or a NaN.
+priv fn binned(power: [f32], from: u64, bin: u64, count: u64) -> Option<Vec<f64>> {
+    let bins: Vec<f64> = []
+    for i in 0..count {
+        let sum = 0.0
+        for c in from + i * bin..from + (i + 1) * bin { sum += power[c].to_f64() }
+        if !(sum > 0.0 && sum.is_finite()) { return .None }
+        bins.push(sum / bin.to_f64())
+    }
+    .Some(bins)
+}
+
+/// The bin in which a burst has its centre, if the bins look like one: where the shape fits best. A best fit at either end
+/// is the flank of something further out.
+priv fn centre(bins: Vec<f64>, shape: Vec<f64>) -> Option<u64> {
+    let logs = [std.f64.ln(x) for x in bins]
+    let best = -std.f64.INFINITY
+    let at: u64 = 0
+    let places = logs.len() - shape.len() + 1
+    for i in 0..places {
+        let fit = 0.0
+        for j in 0..shape.len() { fit += shape[j] * logs[i + j] }
+        if fit > best {
+            best = fit
+            at = i
+        }
+    }
+    if best < LEAST_CONTRAST || at == 0 || at + 1 == places { .None } else { .Some(at + shape.len() / 2) }
+}
+
+/// The centres, in Hz, of the bursts shaped as Iridium's in one spectrum, at most one in 35 kHz. `power` starts at channel
+/// `first` of the file. The same measurement that `with_satellites` makes around a tone, made everywhere.
+pub fn bursts(power: [f32], h: Header, first: u64) -> Vec<f64> {
+    let width = h.foff.abs() * 1.0e6
+    let bin = bin_of(width)
+    let shape = burst_shape(bin.to_f64() * width)
+    let reach = (END_HZ / width).to_u64() / bin
+    let count = shape.len() + 2 * reach
+    let out: Vec<f64> = []
+    let from: u64 = 0
+    while from + count * bin <= power.len() {
+        if binned(power, from, bin, count) is .Some(bins) {
+            if centre(bins, shape) is .Some(i) { out.push(h.freq(first + from + i * bin + bin / 2) * 1.0e6) }
+        }
+        from += (2 * reach + 1) * bin
+    }
+    out
+}
+
+/// Channels in a bin.
+priv fn bin_of(width: f64) -> u64 { std.num.max(std.f64.round(COARSE_HZ / width).to_u64(), 1) }
+
+/// One spectrum around a tone that covers channels `from..=to` of `power`, whose first channel is number `first`.
+priv fn spot(power: [f32], from: u64, to: u64, bin: u64, half: u64, shape: Vec<f64>, h: Header, first: u64) -> Option<Spot> {
+    // The bin `half` has the tone in its middle.
+    let start = (from + to) / 2 - half * bin - bin / 2
+    let bins = binned(power, start, bin, 2 * half + 1)?
+    let burst: Option<f64> = if centre(bins, shape) is .Some(i) { .Some(h.freq(first + start + i * bin + bin / 2) * 1.0e6) } else { .None }
+
+    let width = h.foff.abs() * 1.0e6
+    let near = (BESIDE_HZ.0 / width).to_u64() + 1
+    let far = near + (BESIDE_HZ.1 / width).to_u64()
+    let sides: Vec<f32> = []
+    for i in near..far + 1 {
+        if from >= i { sides.push(power[from - i]) }
+        if to + i < power.len() { sides.push(power[to + i]) }
+    }
+    std.slice.sort_f32(mut sides.items.slice_mut(0, sides.len()))
+    let floor = percentile(sides, 0.5)
+    std.slice.sort_f64(mut bins.items.slice_mut(0, bins.len()))
+    let quiet = bins[bins.len() / 10]
+    let line = 0.0
+    for c in from..to + 1 { line += power[c].to_f64() }
+    let n = (to - from + 1).to_f64()
+    // The power in a channel of noise scatters by 1 / sqrt(time * width) of itself.
+    let samples = std.f64.sqrt(h.tsamp * width * n)
+    .Some(Spot { above: (line / n / quiet - 1.0) * samples, beside: (line / n / floor - 1.0) * samples, burst })
+}

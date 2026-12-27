@@ -9,7 +9,7 @@ wrong. Written in [Blood](https://blood-lang.org).
 
 | Channel | Looks for | Known answer | State |
 |---|---|---|---|
-| Radio | narrow, drifting radio tones | Voyager 1; blc1, looked for [where the paper has it](docs/research/06-blc1.md) | `the-search radio FILE...` |
+| Radio | narrow, drifting radio tones | Voyager 1; Iridium 39 passing overhead; blc1, looked for [where the paper has it](docs/research/06-blc1.md) | `the-search radio FILE...` |
 | Heat | stars with too much infrared light | Project Hephaistos | `the-search heat` |
 | Sky | stars that dim or vanish in odd ways | ZTF dippers | `the-search sky` searches live Rubin alerts, and runs every night |
 | Air | gases in the air of other planets | CO2 on WASP-39 b | `the-search air` fits models of the air, says which gases they need and what else would fit |
