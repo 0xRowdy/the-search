@@ -49,7 +49,13 @@ priv fn recovered(
     let last = s.last()
     let t = span(axis, s)
     let longest: u64 = 0
-    for l in looks { if l.on { longest = std.num.max(longest, l.s.rows) } }
+    // The steps in one channel at the end of the first scan of the target.
+    let known: f64 = 0.0
+    for l in looks {
+        if !l.on { continue }
+        longest = std.num.max(longest, l.s.rows)
+        if known == 0.0 { known = last.to_f64() / (l.s.rows - 1).to_f64() }
+    }
     // Channels a tone can cross from the first scan to the end of the last.
     let sweep = (limits.max_steps.to_f64() * (looks[looks.len() - 1].start + t) / t).to_u64() + 1
     let slot = 2 * sweep + 2 * limits.max_steps
@@ -80,25 +86,25 @@ priv fn recovered(
     for tone in tones {
         let kind: u64 = if tone.steps.abs() <= last.to_f64() { 0 } else { 1 }
         n[kind] = n[kind] + 1
-        if is_found(tone, tracks, real) { found[kind] = found[kind] + 1 }
+        if is_found(tone, tracks, real, known) { found[kind] = found[kind] + 1 }
     }
     (evidence.Rate.of(found[0], n[0]), evidence.Rate.of(found[1], n[1]))
 }
 
 /// Whether a tone is among the tracks found with it, and was not there without it: a real signal in the
-/// same place is not the tone.
-priv fn is_found(tone: Tone, with: Vec<Track>, without: Vec<Track>) -> bool {
-    is_among(with, tone) && !is_among(without, tone)
+/// same place is not the tone. A drift is `known` to so many steps for each channel.
+priv fn is_found(tone: Tone, with: Vec<Track>, without: Vec<Track>, known: f64) -> bool {
+    is_among(with, tone, known) && !is_among(without, tone, known)
 }
 
 /// Whether one of the tracks has the tone's place and drift, within the width of its line, and is quiet
 /// elsewhere.
-priv fn is_among(tracks: Vec<Track>, tone: Tone) -> bool {
+priv fn is_among(tracks: Vec<Track>, tone: Tone, known: f64) -> bool {
     tracks.any { k =>
         let h = k.on[0].line
         // A weak line may tilt: a step or two too many, and a channel or two too early.
         let far = (h.wide + 2).to_f64()
-        (h.chan.to_f64() - tone.chan).abs() <= far && (h.steps.to_f64() - tone.steps).abs() <= far && !k.also_elsewhere()
+        (h.chan.to_f64() - tone.chan).abs() <= far && (h.steps.to_f64() - tone.steps).abs() <= far * known && !k.also_elsewhere()
     }
 }
 

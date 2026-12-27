@@ -111,12 +111,35 @@ test "a tone counts as found only if the scans that point elsewhere are quiet" {
 
 test "a tone is found if a track has its place and drift, is quiet elsewhere, and is not a real signal" {
     let tone = Tone { chan: 5.0e6, steps: 9.0 }
-    assert is_found(tone, [track(9.0)], [])
-    assert !is_found(tone, [], [])
-    assert !is_found(tone, [track(9.0)], [track(9.0)])
+    assert is_found(tone, [track(9.0)], [], 1.0)
+    assert !is_found(tone, [], [], 1.0)
+    assert !is_found(tone, [track(9.0)], [track(9.0)], 1.0)
     // Three steps or channels off is within the width of a line, four is not.
-    assert is_found(tone, [track(12.0)], []) && !is_found(tone, [track(13.0)], [])
-    assert is_found(Tone { chan: 5.0e6 + 3.0, ..tone }, [track(9.0)], []) && !is_found(Tone { chan: 5.0e6 + 4.0, ..tone }, [track(9.0)], [])
+    assert is_found(tone, [track(12.0)], [], 1.0) && !is_found(tone, [track(13.0)], [], 1.0)
+    assert is_found(Tone { chan: 5.0e6 + 3.0, ..tone }, [track(9.0)], [], 1.0) && !is_found(Tone { chan: 5.0e6 + 4.0, ..tone }, [track(9.0)], [], 1.0)
     let loud = Heard { snr: 30.0, ln_p: .Some(-400.0) }
-    assert !is_found(tone, [Track { off: [loud], ..track(9.0) }], [])
+    assert !is_found(tone, [Track { off: [loud], ..track(9.0) }], [], 1.0)
+    // In a scan of 18 spectra whose steps are counted over 127, a channel is 7.5 steps.
+    assert is_found(tone, [track(31.0)], [], 127.0 / 17.0) && !is_found(tone, [track(32.0)], [], 127.0 / 17.0)
+}
+
+test "a tone is weaker in a short scan of the target, and its drift is known less well there" {
+    provide { std.tasks.PoolTasks } {
+        // S/N 45 in 50 spectra is 45 * sqrt(9 / 50) = 19.1 in 9, above the threshold of 10 whatever is lost between
+        // channels. S/N 20 is 8.5, below it.
+        let n: u64 = 60_000
+        let rng = std.rand.seeded(7)
+        for (first, second) in [(50u64, 9u64), (9, 50)] {
+            let power: Vec<Vec<f32>> = [Vec.from_fn(rows * n) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() } for rows in [first, second]]
+            let looks: Vec<Look> = []
+            for i in 0..2 {
+                let s = Spectra { rows: if i == 0 { first } else { second }, width: n, power: power[i], over: 63 }
+                looks.push(Look { on: true, start: 1000.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+            }
+            let axis = Axis { freq: 1.42e9, width: 2.7939677, tsamp: 18.253611, channels: n.to_f64() }
+            let limits = Limits { max_steps: 60, min_snr: 10.0, method: .Full }
+            let r = completeness(looks, listen_to_all(looks, limits), axis, limits, 9)
+            assert r[10].rate.n > 50 && r[10].rate.lo > 0.8 && r[6].rate.hi < 0.3
+        }
+    }
 }

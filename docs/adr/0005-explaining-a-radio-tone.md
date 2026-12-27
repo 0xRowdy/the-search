@@ -32,6 +32,16 @@ frequency count in a tone's favour. In a band used by satellites, aircraft or th
 `NotRun`, because we have no list of who was there. In the bands for deep space a tone is explained by a
 spacecraft: the ON-OFF test cannot tell one from a star.
 
+**Scans need not be alike.** The scans of Proxima Centauri with blc1 last 30 minutes and those of other places 5.
+Two other places come in a row, and each band is a file of its own ([Sheikh et al.
+2021](https://arxiv.org/abs/2111.06350)). So:
+
+- Drifts are counted over the same time in every scan of a cadence. How well a scan knows a drift, or a place to
+  look in next, follows from its own length.
+- When scans are added up, each counts by the square root of its length, as if all their spectra were one scan.
+- Which scans point at the target comes from the name of the source in the files, not from every other file.
+- A tone is followed inside its band. Copies are looked for in every band given, and the report names the bands.
+
 Consequences:
 
 - `FollowUp` is hard to reach on purpose: three or more scans of the target, scans of other places, at least
@@ -41,6 +51,12 @@ Consequences:
 - Injected tones leak into neighbouring channels and beat against the noise, as real ones do. In
   Voyager 1's cadence a slow one needs an S/N of about 15 in each of the three scans to be found nine times
   in ten. `tools/check/recovery.py` simulates the same thing wave by wave, as an independent check.
+
+- A tone has to be there in **every** scan of the target. One that comes and goes is not followed, and the report
+  only says how many signals were heard and how many were followed. blc1 is missing from two of that day's seven
+  scans, so it is followed through the first four but not through the whole day.
+- The search tries 392 steps of drift. That is 4 Hz/s in Green Bank's scans of 5 minutes but 0.7 Hz/s in Parkes'
+  scans of 30. The report gives the number.
 
 Limits, all measured on simulated tones by an independent reviewer or by us:
 
