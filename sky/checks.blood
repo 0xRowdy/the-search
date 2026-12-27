@@ -14,7 +14,7 @@ pub fn checks(s: Star, e: Event, field: [Star]) -> Vec<evidence.Check> {
     [
         in_both("camera or calibration fault", "neighbours that lost at least half as much light on those nights", bands, { b => camera(s, b, e, field) }),
         in_both("satellite glint or streak", "a satellite crosses in seconds, and this was seen on", bands, { b => satellite(b) }),
-        in_both("bad subtraction", "nights with badly aligned images, of those that say so", bands, { b => subtraction(b) }),
+        in_both("bad subtraction", "nights whose difference image looks like a bright spot next to a dark one, of those that say so", bands, { b => subtraction(b) }),
         in_both("too few points", "clearly faint on", bands, { b => few_points(b) }),
         in_both("gap in the data", "longest wait for data from just before to just after", bands, { b => gap(b, e) }),
         check("seeing or crowding", not_run("the seeing of each exposure is not in this data"),
@@ -24,9 +24,10 @@ pub fn checks(s: Star, e: Event, field: [Star]) -> Vec<evidence.Check> {
         dust(s, e),
         in_catalogue("known young star", s.catalogue.young),
         outburst(s, bands, e),
-        moving(s, bands),
+        moving(bands),
         in_both("saturation", "nights too bright for the camera, of those that say so", bands, { b => saturation(b) }),
         in_both("high proper motion or off-centre measurement", "distance from its place at other times", bands, { b => off_centre(b) }),
+        in_both("no change on the difference image", "light lost by the measured brightness, and by the difference image", bands, { b => unchanged(b, e) }),
         in_catalogue("known galaxy or active nucleus", s.catalogue.galaxy),
     ]
 }
@@ -161,10 +162,15 @@ priv fn in_catalogue(name: str, answer: Listing) -> evidence.Check {
     }
 }
 
-/// Rubin measures brightness at a set place, in pixels of 0.2 arcsec. One pixel off centre loses light
-/// from a star, and more from a galaxy. Each band has its own usual place.
-const PIXEL_ARCSEC: f64 = 0.2
+/// The sharpest of Rubin's expected median seeings, FWHM: Ivezic et al. 2019 (arXiv:0805.2366), Table 2.
+/// The sharper the image, the more it costs to miss the centre.
+const SEEING_ARCSEC: f64 = 0.68
 
+/// The share of a star's light that is lost by measuring it this far from its centre. Fitting a Gaussian
+/// image of width s to another at distance d gives exp(-d^2 / 4 s^2) of its light, and FWHM^2 = 8 ln(2) s^2.
+fn missed(arcsec: f64) -> f64 { 1.0 - std.f64.pow(2.0, -2.0 * (arcsec / SEEING_ARCSEC) * (arcsec / SEEING_ARCSEC)) }
+
+/// Rubin measures brightness at a set place. Each band has its own usual place.
 priv fn off_centre(b: Side) -> (evidence.Outcome, str) {
     let during = places_of(b.during)
     let other = places_of(b.before)
@@ -175,9 +181,40 @@ priv fn off_centre(b: Side) -> (evidence.Outcome, str) {
     let (now, usual) = (middle(during), middle(other))
     let moved = arcsec_between(now.0, now.1, usual.0, usual.1)
     let jumps = std.f64.max(typical_distance(during, now), typical_distance(other, usual))
-    let detail = "${places(moved, 2)} arcsec, and it jumps about by ${places(jumps, 2)}"
-    if moved > PIXEL_ARCSEC { return (.Explained, detail) }
-    (if jumps > PIXEL_ARCSEC { not_run("the measured place jumps about too much to compare") } else { .Survived }, detail)
+    let own = b.lost() ?? 0.0
+    let detail = "${places(moved, 2)} arcsec, which costs up to ${places(100.0 * missed(moved), 0)}% of the light, and it lost ${places(100.0 * own, 0)}%; the place jumps about by ${places(jumps, 2)}"
+    if own <= 0.0 { return (not_run("the star itself lost too little to compare"), detail) }
+    if missed(moved) >= 0.5 * own { return (.Explained, detail) }
+    (if missed(moved + jumps) >= 0.5 * own { not_run("the measured place jumps about too much to compare") } else { .Survived }, detail)
+}
+
+/// A star measured off its centre seems to lose light, but so does the reference image at that place, and
+/// the difference image shows nothing. So this asks how bright the star was as a share of the reference
+/// image at the same place. A real dimming shows on the very nights of the change, so one night is enough.
+priv fn unchanged(b: Side, e: Event) -> (evidence.Outcome, str) {
+    let during = shares(b.during)
+    let other = shares(b.before)
+    other.append_copy(shares(b.after))
+    if b.usual is .None || during.is_empty() || (e.kind != .Fade && other.len() < MIN_NIGHTS) {
+        return (not_run("no difference images of the change and of other times to compare"), "unknown with ${during.len()} night(s) during the change and ${other.len()} at other times")
+    }
+    // A fade is a change since the reference image.
+    let usual = if e.kind is .Fade { 1.0 } else { median([n.0 for n in other]) }
+    let own = 1.0 - median([n.flux for n in b.during]) / (b.usual ?? 1.0)
+    let seen = 1.0 - median([n.0 for n in during]) / usual
+    let detail = "${places(100.0 * own, 0)}% and ${places(100.0 * seen, 0)}%"
+    if own < 2.0 * depth_of(FLOOR_MAG) { return (not_run("the star itself lost too little to compare"), detail) }
+    // Half of the loss has to stand out from the noise as clearly as a star from the sky.
+    let noise = median([n.1 for n in during]) / std.f64.sqrt(during.len().to_f64())
+    if DETECTED * noise > 0.5 * own { return (not_run("the difference images are too noisy to show it"), detail) }
+    (if seen < 0.5 * own { .Explained } else { .Survived }, detail)
+}
+
+/// Each night's brightness as a share of the reference image at the same place, and its error.
+priv fn shares(nights: Vec<Night>) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for n in nights { if n.reference is .Some(r) && r > 0.0 { out.push((n.flux / r, n.err / r)) } }
+    out
 }
 
 priv fn places_of(nights: Vec<Night>) -> Vec<(f64, f64)> {
@@ -212,10 +249,10 @@ priv fn outburst(s: Star, bands: [Side; 2], e: Event) -> evidence.Check {
     })
 }
 
-priv fn moving(s: Star, bands: [Side; 2]) -> evidence.Check {
-    let name = "moving object"
-    if s.catalogue.moving { return check(name, .Explained, "the survey linked it to a known asteroid or comet") }
-    in_both(name, "nights on which it was seen before the change", bands, { b =>
+/// Nothing can say yes here. An alert that Rubin links to an asteroid belongs to no object and so is
+/// not in this data.
+priv fn moving(bands: [Side; 2]) -> evidence.Check {
+    in_both("moving object", "nights on which it was seen at this place before the change", bands, { b =>
         let before = b.before.count { n => n.seen() }
         (if before < MIN_NIGHTS { not_run("too few nights before the change show it at this place") } else { .Survived }, "$before")
     })

@@ -28,14 +28,17 @@ const FIELD_RADIUS: f64 = 2.5
 /// The widest circle a person can ask for, so that one question stays small.
 const WIDEST_ARCSEC: f64 = 3600.0
 
-/// Stars without an alert in the last month are not looked at.
-const RECENT_DAYS: u64 = 30
+/// Stars without an alert in this many days are not looked at. A strip comes back every 16 nights, and this
+/// is longer than two of its turns.
+const RECENT_DAYS: u64 = 35
 /// Most light curves in one run.
 const MOST_STARS: u64 = 400
 /// Light curves in one question.
 const PAGE: u64 = 25
-/// Most questions in one run: one for the list, two for each page, and some to ask again.
+/// Most questions in one run, failed ones included: one for the list, two for each page, and some to ask again.
 const MOST_QUESTIONS: u64 = 50
+/// No page is asked for after this many minutes. The nightly job is stopped after 45, report and all.
+const MOST_MINUTES: u64 = 30
 /// Seconds between two questions.
 const PAUSE: i64 = 3
 const MAX_ANSWER: u64 = 100_000_000
@@ -61,6 +64,21 @@ priv fn sweep_of(args: Vec<str>) -> Option<Sweep> {
     .Some(Sweep { fields: [Field { name: "RA ${args[0]}, Dec ${args[1]}", ra, dec }], radius: arcsec / 3600.0, by_night: false, most })
 }
 
+/// What one run has asked of the brokers.
+@derive(Copy)
+struct Asked {
+    questions: u64
+    /// When it began, on the clock that is never set back.
+    since: u64
+}
+
+/// Why no other page can be asked for, or "".
+priv fn stop_after(a: Asked) -> str needs { std.sys.Clock } {
+    if a.questions + 2 > MOST_QUESTIONS { return "not asked for: one run asks no more than $MOST_QUESTIONS questions" }
+    if std.sys.Clock.now() - a.since >= MOST_MINUTES * 60_000_000_000 { return "not asked for: one run asks for no more than $MOST_MINUTES minutes" }
+    ""
+}
+
 /// Searches the light curves of recent public Rubin alerts. ALeRCE says which stars there are, and Fink
 /// sends their light curves with what the catalogues say about them. False if Fink failed on some of them.
 priv fn rubin_report(sweep: Sweep) -> (evidence.Report, bool)
@@ -71,7 +89,7 @@ priv fn rubin_report(sweep: Sweep) -> (evidence.Report, bool)
     // Answers are kept for the day, so a second run asks nobody.
     let cache = std.path.join(CACHE, "rubin-$night")
     let limits = sky.Limits.rubin()
-    let asked: u64 = 0
+    let asked = Asked { questions: 0, since: std.sys.Clock.now() }
     let (found, list) = star_list(sweep, night, limits.min_nights, cache, mut asked)?
     let ready = [f for f in found if f.nights >= limits.min_nights]
     let chosen = choose(ready, sweep, night)
@@ -85,11 +103,13 @@ priv fn rubin_report(sweep: Sweep) -> (evidence.Report, bool)
     while next < chosen.len() {
         let page = [f.id for f in chosen[next..std.num.min(next + PAGE, chosen.len())]]
         next += PAGE
-        let why = if failures == MAX_FAILURES { "not asked for, after $failures failures in a row" } else { "" }
-        // A broker can send an error page as if it were data, so an answer that cannot be used is asked for once more.
-        for reuse in [true, false] {
-            if failures == MAX_FAILURES { break }
-            let answered = true
+        let why = stop_after(asked)
+        if failures == MAX_FAILURES { why = "not asked for, after $failures failures in a row" }
+        let ask = why.is_empty()
+        // A broker can send an error page as if it were data. Such an answer is not used again.
+        let reuse = true
+        for again in [false, true] {
+            if !ask || (again && (why.is_empty() || !stop_after(asked).is_empty())) { break }
             why = try {
                 let (got, by) = fink_page(cache, std.text.join(["$id" for id in page], ","), reuse, mut asked)?
                 let absent = ["LSST $id" for id in page if !got.any({ s => s.id == "LSST $id" })]
@@ -98,21 +118,19 @@ priv fn rubin_report(sweep: Sweep) -> (evidence.Report, bool)
                 sources.append_move(move by)
                 ""
             } catch {
-                sky.Bad { why } => why
-                archive.Error.Transfer { detail, .. } => { answered = false; last_line(detail) }
+                sky.Bad { why } => { reuse = false; why.clone() }
+                archive.Error.Transfer { detail, .. } => detail.clone()
                 _ => ?
             }
-            failures = if answered { 0 } else { failures + 1 }
-            // curl has already tried again.
-            if why.is_empty() || !answered { break }
         }
+        if ask { failures = if why.is_empty() { 0 } else { failures + 1 } }
         if !why.is_empty() {
             complete = false
             not_run.push("${std.text.join(["LSST $id" for id in page], ", ")} ($why)")
         }
     }
     let r = sky.report(stars, limits, sky.About {
-        searched: "${searched(sweep, night, found, ready)} ${received(chosen, ready.len(), sweep.by_night, stars.len(), not_run)} Searched for dips, lasting fades and vanished stars where two bands have at least ${limits.min_nights} nights. Rubin only sends alerts for things that changed, so these are not typical stars.",
+        searched: "${searched(sweep, night, found, ready)} ${received(chosen.len(), ready.len(), sweep, stars, not_run)} Searched for dips, lasting fades and vanished stars where two bands have at least ${limits.min_nights} nights. Rubin only sends alerts for things that changed, so these are not typical stars.",
         terms: [
             "Rubin alerts are public: acknowledge the NSF-DOE Vera C. Rubin Observatory",
             "Fink broker: cite Moller et al. 2021 (arXiv:2009.10185)",
@@ -129,20 +147,19 @@ priv fn rubin_report(sweep: Sweep) -> (evidence.Report, bool)
 /// The date as a whole number, the MJD, which changes at midnight UTC: evening in Chile.
 priv fn tonight() -> u64 needs { std.sys.Clock } { 40587 + std.sys.Clock.wall().ns.to_u64() / 86_400_000_000_000 }
 
-/// Asks a broker one question, unless its answer is kept. There is a pause between two questions.
-priv fn ask_broker(cache: str, url: str, reuse: bool, mut asked: u64) -> archive.Fetched
+/// Asks a broker one question, once, unless its answer is kept. There is a pause between two questions.
+priv fn ask_broker(cache: str, url: str, reuse: bool, mut asked: Asked) -> archive.Fetched
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
     fails { archive.Error, std.sys.IoError }
 {
     if !reuse || !archive.has_answer(cache, url)? {
-        if asked == MOST_QUESTIONS { fail archive.Error.Transfer { url: url.clone(), detail: "not asked for: one run asks no more than $asked questions" } }
-        if asked > 0 { std.time.sleep(std.time.seconds(PAUSE)) }
-        asked += 1
+        if asked.questions > 0 { std.time.sleep(std.time.seconds(PAUSE)) }
+        asked.questions += 1
     }
-    archive.fetch_live(cache, url, MAX_ANSWER, reuse, BROKER_SECONDS, AGENT)?
+    archive.fetch_live(cache, url, MAX_ANSWER, reuse, BROKER_SECONDS, AGENT, 0)?
 }
 
-priv fn star_list(sweep: Sweep, night: u64, min_nights: u64, cache: str, mut asked: u64) -> (Vec<sky.Found>, evidence.Source)
+priv fn star_list(sweep: Sweep, night: u64, min_nights: u64, cache: str, mut asked: Asked) -> (Vec<sky.Found>, evidence.Source)
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
     fails { archive.Error, std.sys.IoError, sky.Bad }
 {
@@ -150,19 +167,26 @@ priv fn star_list(sweep: Sweep, night: u64, min_nights: u64, cache: str, mut ask
     let strip: Option<u64> = if sweep.by_night { .Some(night % sky.STRIPS) } else { .None }
     let url = "$ALERCE$QUESTION"
     std.enc.push_percent(mut url, sky.star_query(circles, strip, (night - RECENT_DAYS).to_f64(), min_nights), .Component)
-    let got = ask_broker(cache, url, true, mut asked)?
-    let found = try { sky.read_found(std.sys.Fs.read_text(got.path) ?? "")? } catch {
-        // As for a page of light curves.
-        sky.Bad { .. } => {
-            got = ask_broker(cache, url, false, mut asked)?
-            sky.read_found(std.sys.Fs.read_text(got.path) ?? "")?
-        }
+    // As for a page of light curves.
+    try { list_at(cache, url, true, mut asked)? } catch {
+        sky.Bad { .. } => list_at(cache, url, false, mut asked)?
+        archive.Error.Transfer { .. } => list_at(cache, url, true, mut asked)?
+        _ => ?
     }
-    (found, got.source.clone())
+}
+
+priv fn list_at(cache: str, url: str, reuse: bool, mut asked: Asked) -> (Vec<sky.Found>, evidence.Source)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    fails { archive.Error, std.sys.IoError, sky.Bad }
+{
+    let got = ask_broker(cache, url, reuse, mut asked)?
+    (sky.read_found(std.sys.Fs.read_text(got.path) ?? "")?, got.source.clone())
 }
 
 /// The stars to look at in this run, neighbours together. Around a place those are the nearest. By night,
-/// if a strip has more than one run may take, it is cut into parts that take turns.
+/// if a strip has more than one run may take, it is cut into halves, quarters and so on that take turns.
+/// A quarter's turn is always a turn of the half it is in, so that none is passed over when the number of
+/// parts changes from one turn to the next.
 priv fn choose(ready: Vec<sky.Found>, sweep: Sweep, night: u64) -> Vec<sky.Found> {
     let out = ready.clone()
     let n = out.len()
@@ -173,9 +197,21 @@ priv fn choose(ready: Vec<sky.Found>, sweep: Sweep, night: u64) -> Vec<sky.Found
         return out
     }
     out.sort_by { a, b => a.ra.cmp(b.ra) }
-    let parts = std.num.max(1, (n + sweep.most - 1) / sweep.most)
-    let part = night / sky.STRIPS % parts
+    let turn = night / sky.STRIPS
+    let part: u64 = 0
+    let parts = parts_of(n, sweep.most)
+    for _ in 0..parts.trailing_zeros() {
+        part = 2 * part + turn % 2
+        turn /= 2
+    }
     out.slice(n * part / parts, n * (part + 1) / parts)
+}
+
+/// The smallest of 1, 2, 4, 8 and so on that leaves at most `most` in each part of `n`.
+priv fn parts_of(n: u64, most: u64) -> u64 {
+    let parts: u64 = 1
+    while parts * most < n { parts *= 2 }
+    parts
 }
 
 /// Where the list comes from and what it holds in each field.
@@ -199,22 +235,20 @@ priv fn nearest(fields: Vec<Field>, f: sky.Found) -> u64 {
 }
 
 /// How many light curves came, and what became of the other stars with enough nights.
-priv fn received(chosen: Vec<sky.Found>, ready: u64, by_night: bool, stars: u64, not_run: Vec<str>) -> str {
+priv fn received(chosen: u64, ready: u64, sweep: Sweep, stars: Vec<sky.Star>, not_run: Vec<str>) -> str {
     let newest: f64 = 0.0
-    for f in chosen { newest = std.f64.max(newest, f.last) }
-    let out = "Fink sent light curves of $stars of the ${chosen.len()} stars asked for, up to MJD ${fixed(newest, 1)} (TAI)."
-    if ready > chosen.len() { out.push(" ${ready - chosen.len()} more ${if by_night { "in this strip wait for its next turn" } else { "farther from the centre were left out" }}.") }
+    for s in stars { newest = std.f64.max(newest, s.last()) }
+    let until = if newest > 0.0 { ", measured up to MJD ${fixed(newest, 1)} (TAI)" } else { "" }
+    let out = "Fink sent light curves of ${stars.len()} of the $chosen stars asked for$until."
+    if ready > chosen {
+        let why = if sweep.by_night { "in this strip wait for one of its next ${parts_of(ready, sweep.most) - 1} turn(s), 16 nights apart" } else { "farther from the centre were left out" }
+        out.push(" ${ready - chosen} more $why.")
+    }
     if !not_run.is_empty() { out.push(" No search or check was run on the others: ${std.text.join(not_run, "; ")}.") }
     out
 }
 
-/// curl says what went wrong once for each try.
-priv fn last_line(s: str) -> str {
-    let lines = s.split("\n")
-    lines[lines.len() - 1].clone()
-}
-
-priv fn fink_page(cache: str, ids: str, reuse: bool, mut asked: u64) -> (Vec<sky.Star>, Vec<evidence.Source>)
+priv fn fink_page(cache: str, ids: str, reuse: bool, mut asked: Asked) -> (Vec<sky.Star>, Vec<evidence.Source>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
     fails { archive.Error, std.sys.IoError, sky.Bad }
 {

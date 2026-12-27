@@ -1,8 +1,8 @@
 name: search
 
 # Searches the newest public Rubin alerts for stars that dim, fade or vanish, another part of the sky each
-# night (docs/research/05-sky-channel.md). A red run means that a broker did not answer, so not everything
-# was searched. The report is kept either way.
+# night (docs/research/05-sky-channel.md). A red run means that a broker did not answer or that nothing was
+# searched. If some was, the report is kept.
 on:
   schedule:
     # The middle of the day in Chile, when the night's alerts are out.
@@ -17,6 +17,7 @@ concurrency:
 jobs:
   sky:
     runs-on: ubuntu-24.04
+    # The search itself stops asking after 30, so that there is time left for its report.
     timeout-minutes: 45
     permissions:
       contents: read
@@ -40,7 +41,21 @@ jobs:
           code=0
           ./bin/the-search sky --json > sky.json || code=$?
           if [ -s sky.json ]; then
-            jq -r '.report | .searched, "", "\(.targets) searched. \(.detections | length) change(s) passed the cuts."' sky.json >> "$GITHUB_STEP_SUMMARY"
+            # What was found means little without what the checks explain, what passes by mistake and what is missed.
+            jq -r '
+              .statuses as $statuses | .report
+              | .searched, "",
+                "**\(.targets) searched. \(.detections | length) change(s) passed the cuts, before any check.**", "",
+                (["Rejected", "Noise", "Unvetted", "FollowUp"][] | . as $s | "- \([$statuses[] | select(. == $s)] | length) \($s)"), "",
+                "Changes that passed the same cuts where nothing can have dimmed:", "",
+                (.controls[] | "- \(.passed) \(.what)"), "",
+                "Made-up signals found, of 100 of each kind, and the range that fits so few light curves:", "",
+                if .recovered == [] then "- not measured" else
+                  (.recovered[] | select(.signal | test("^even dip, 40%|fade of 40%|gone"))
+                    | "- \(.rate.hits) (\(.rate.lo * 100 | round) to \(.rate.hi * 100 | round)%) \(.signal)") end, "",
+                ([$statuses, .detections] | transpose[]
+                  | "- \(.[0]): \(.[1].target.name) \(.[1].summary). Explained by: \([.[1].checks[] | select(.outcome == "Explained") | .name] | join(", ") | if . == "" then "nothing yet" else . end)")
+            ' sky.json >> "$GITHUB_STEP_SUMMARY"
             stars=$(jq -r '[[.statuses, .report.detections] | transpose[] | select(.[0] == "FollowUp") | .[1].target.name] | unique | join(",")' sky.json)
             echo "follow_up=$stars" >> "$GITHUB_OUTPUT"
           else
@@ -72,8 +87,8 @@ jobs:
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           STARS: ${{ needs.sky.outputs.follow_up }}
         run: |
-          body="The nightly search found that this star got fainter, and none of its checks explains why. That is a
-          reason to look at the data, and nothing more. Expect an ordinary cause that the checks missed, such as a
+          body="In the nightly search this star was measured fainter than before, and none of the checks explains why. That is
+          a reason to look at the data, and nothing more. Expect an ordinary cause that the checks missed, such as a
           fault in the data, dust or a companion star. Nothing here says that life was found.
 
           The report is the artifact of $RUN, kept for 90 days. The skill \`verify-detection\` says how to check

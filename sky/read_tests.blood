@@ -49,12 +49,12 @@ test "readers: rubbish is an error, not a crash or an empty sky" {
 // Shaped like answers from api.lsst.fink-portal.org. The id is above 2^53 = 9007199254740992 and odd,
 // so a float cannot hold it.
 const ALERT: str = """
-    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6, "r:scienceFlux": 900.0, "r:scienceFluxErr": 10.0, "r:templateFlux": 1000.0, "r:isDipole": false, "r:glint_trail": false, "r:pixelFlags_streak": false, "r:pixelFlags_saturated": false, "r:extendedness": 0.1, "r:ssObjectId": 0, "f:xm_simbad_otype": "Fail"},
+    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6, "r:scienceFlux": 900.0, "r:scienceFluxErr": 10.0, "r:templateFlux": 1000.0, "r:isDipole": false, "r:glint_trail": false, "r:pixelFlags_streak": false, "r:pixelFlags_saturated": false, "r:extendedness": 0.1, "f:xm_simbad_otype": "Fail"},
      {"r:diaObjectId": 313761042408669249, "r:visit": 2026122600307, "r:midpointMjdTai": 61401.20, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6, "r:scienceFlux": null, "r:scienceFluxErr": null, "r:templateFlux": 1010.0}]
     """
 const FORCED: str = """
-    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6, "r:scienceFlux": 901.0, "r:scienceFluxErr": 10.0},
-     {"r:diaObjectId": 313761042408669249, "r:visit": 2026122000001, "r:midpointMjdTai": 61395.10, "r:band": "g", "r:ra": 62.5001, "r:dec": -46.6, "r:scienceFlux": -3.0, "r:scienceFluxErr": 10.0}]
+    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:ra": 62.5002, "r:dec": -46.6, "r:scienceFlux": 990.0, "r:scienceFluxErr": 11.0, "r:psfFlux": -20.0},
+     {"r:diaObjectId": 313761042408669249, "r:visit": 2026122000001, "r:midpointMjdTai": 61395.10, "r:band": "g", "r:ra": 62.5001, "r:dec": -46.6, "r:scienceFlux": -3.0, "r:scienceFluxErr": 10.0, "r:psfFlux": -703.0}]
     """
 
 /// The star in `ALERT` and `FORCED` after one change to the alert's text.
@@ -63,24 +63,43 @@ priv fn alert(old: str, new: str) -> Star fails { Bad } {
 }
 
 /// The same with columns added.
-priv fn with(columns: str) -> Star fails { Bad } { alert("\"r:ssObjectId\": 0", "\"r:ssObjectId\": 0, $columns")? }
+priv fn with(columns: str) -> Star fails { Bad } { alert("\"r:extendedness\": 0.1", "\"r:extendedness\": 0.1, $columns")? }
 
 test "fink: alerts and forced photometry are joined, once per visit" {
     let stars = read_fink(b(ALERT), b(FORCED))?
     assert stars.len() == 1
     let s = stars[0].clone()
-    assert s.id == "LSST 313761042408669249" && s.ra == 62.5 && s.dec == -46.6
+    // It is where forced photometry was measured last, and not where its first alert was.
+    assert s.id == "LSST 313761042408669249" && s.ra == 62.5002 && s.dec == -46.6
     assert s.forced
-    // The alert wins over the forced row of the same visit, because it has the flags.
     assert s.points.len() == 2
+    // The brightness of forced photometry, which is measured at the star, and the warnings of the alert.
     let p = s.points[0]
-    assert p.flux == 900.0 && p.err == 10.0 && p.mjd == 61401.19 && p.band == .I
-    assert p.place == .Some((62.5, -46.6))
+    assert p.flux == 990.0 && p.err == 11.0 && p.mjd == 61401.19 && p.band == .I && p.place == .Some((62.5002, -46.6))
+    assert p.dipole == .Some(false) && p.streak == .Some(false) && p.saturated == .Some(false)
+    // The difference image is the visit image minus the reference image: 990 - 1010 = -20.
+    assert p.reference == .Some(1010.0)
     // A missing star is a measurement too.
-    assert s.points[1].flux == -3.0 && s.points[1].band == .G
-    // The place of forced photometry is its own, and not that of the alerts.
+    assert s.points[1].flux == -3.0 && s.points[1].band == .G && s.points[1].reference == .Some(700.0)
     assert s.points[1].place == .Some((62.5001, -46.6))
-    assert s.references == [Reference { band: .I, flux: 1005.0 }]
+}
+
+// The review of eab37fb: averaged over all alerts, stars seemed brighter now than in the reference image,
+// because alerts beside the star measure less of it there.
+test "fink: the reference image is read at the star, and not beside it" {
+    // A place 0.0001 degrees of right ascension off is 0.247 arcsec away here: 0.36 cos(46.6). More than a pixel.
+    let s = read_fink(b(ALERT), b(FORCED))?[0].clone()
+    assert s.references == [Reference { band: .I, flux: 1010.0 }]
+    // At 0.00007 degrees it is 0.173 arcsec.
+    let near = read_fink(b(ALERT), b(FORCED.replace("62.5001", "62.50013")))?[0].clone()
+    assert near.references == [Reference { band: .G, flux: 700.0 }, Reference { band: .I, flux: 1010.0 }]
+}
+
+test "fink: an alert that forced photometry does not have yet is used as it is" {
+    let s = read_fink(b(ALERT.replace("2026122600306", "2026122600999")), b(FORCED))?[0].clone()
+    assert s.points.len() == 3
+    let p = s.points[0]
+    assert p.flux == 900.0 && p.place == .Some((62.5, -46.6)) && p.reference == .Some(1000.0)
 }
 
 test "fink: every flag is read, and a missing or odd one is unknown" {
@@ -150,7 +169,7 @@ test "fink: no kind of variable, young star or galaxy is forgotten" {
 
 /// The star in `ALERT` when its two alerts carry these values of one column.
 priv fn two_alerts(column: str, first: str, second: str) -> Star fails { Bad } {
-    let one = ALERT.replace("\"r:ssObjectId\": 0, \"f:xm_simbad_otype\": \"Fail\"", "\"$column\": $first")
+    let one = ALERT.replace("\"f:xm_simbad_otype\": \"Fail\"", "\"$column\": $first")
     read_fink(b(one.replace("\"r:templateFlux\": 1010.0", "\"r:templateFlux\": 1010.0, \"$column\": $second")), b(FORCED))?[0].clone()
 }
 
@@ -205,17 +224,12 @@ test "fink: the shape on the difference image does not make a star a galaxy" {
     assert alert("\"r:extendedness\": 0.1", "\"r:extendedness\": 1.0")?.catalogue.galaxy == .NoAnswer
 }
 
-test "fink: a solar system object is marked" {
-    assert !alert("", "")?.catalogue.moving
-    assert alert("\"r:ssObjectId\": 0", "\"r:ssObjectId\": 5")?.catalogue.moving
-}
-
 test "fink: one bad row does not cost the rest" {
     // The alert of the first visit is not complete, so its forced photometry is used. The second is.
     let both = ALERT.replace("null, \"r:scienceFluxErr\": null", "5.0, \"r:scienceFluxErr\": 1.0")
     for lost in ["900.0", "10.0", "61401.19", "2026122600306"] {
         let s = read_fink(b(both.replace(": $lost", ": null")), b(FORCED))?[0].clone()
-        assert s.points.len() == 3 && s.points.any({ p => p.flux == 901.0 }) && s.points.any({ p => p.flux == 5.0 })
+        assert s.points.len() == 3 && s.points.any({ p => p.flux == 990.0 }) && s.points.any({ p => p.flux == 5.0 })
     }
     for (old, new) in [("61395.10", "null"), ("\"g\"", "null"), ("\"g\"", "\"new\""), ("2026122000001", "null"), ("-3.0", "null")] {
         assert read_fink(b(ALERT), b(FORCED.replace(old, new)))?[0].points.len() == 1
@@ -226,10 +240,10 @@ test "fink: one bad row does not cost the rest" {
 }
 
 test "fink: an answer without a column it needs is an error, not a quiet sky" {
-    for column in ["diaObjectId", "visit", "midpointMjdTai", "band", "scienceFlux", "scienceFluxErr", "templateFlux", "ra", "dec"] {
+    for column in ["diaObjectId", "visit", "midpointMjdTai", "band", "scienceFlux", "scienceFluxErr", "ra", "dec"] {
         assert (try read_fink(b(ALERT.replace("\"r:$column\"", "\"r:new\"")), b(FORCED))) is .Err(_)
     }
-    for column in ["diaObjectId", "visit", "midpointMjdTai", "band", "scienceFlux", "scienceFluxErr", "ra", "dec"] {
+    for column in ["diaObjectId", "visit", "midpointMjdTai", "band", "scienceFlux", "scienceFluxErr", "psfFlux", "ra", "dec"] {
         assert (try read_fink(b(ALERT), b(FORCED.replace("\"r:$column\"", "\"r:new\"")))) is .Err(_)
     }
     assert (try read_fink(b("[]"), b(FORCED))) is .Err(_)
