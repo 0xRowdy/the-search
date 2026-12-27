@@ -5,7 +5,7 @@ What the `heat` channel reproduces from [Hephaistos II](https://arxiv.org/abs/24
 and why. Numbers are from real data fetched on 2026-12-27. `the-search verify` repeats the first table from
 [recorded answers](https://github.com/0xRowdy/the-search/releases/tag/data-heat-1) of the archives, and
 `the-search verify --live` asks the archives again. The radio sources come from VizieR, whose terms for
-copies we could not find, so only `--live` checks those.
+copies we could not find, so only `--live` checks those. The same goes for the DESI Legacy Surveys.
 
 ## What agrees
 
@@ -19,6 +19,7 @@ copies we could not find, so only `--live` checks those.
 | How much A to G vary | within 17% |
 | W3 light of A to F sits 0.70 to 3.77″ from the star ([Ren et al. 2026](https://arxiv.org/abs/2607.03619)) | within 1.1 combined errors, all six |
 | Radio source beside A, B and G, none beside C to F ([Ren et al. 2024](https://arxiv.org/abs/2405.14921)) | the same |
+| JWST's place for the galaxy behind D ([Hephaistos IV](https://arxiv.org/abs/2607.09460), last table) | the DESI Legacy Surveys list one 0.40″ from it |
 | The three ids Hephaistos III prints rounded | Gaia knows none of them |
 
 The two star counts are estimates from 2 million random Gaia sources, so they carry counting errors.
@@ -37,7 +38,7 @@ One full run of `the-search heat`:
 | S/N at least 3.5 in W3 and W4 | 368 | 1,895 |
 | H-alpha in emission | counted above | 1,808 |
 | Little glow from cold dust | the classifier's work | 282 |
-| By eye; ours by the checks | 7 | 20 |
+| By eye; ours by the checks | 7 | 16 |
 
 - 7% more stars pass our fit. The number depends on the template stars: with a quarter of ours, between
   7,371 and 8,761 pass.
@@ -46,40 +47,72 @@ One full run of `the-search heat`:
 - The paper called 328 of its last 368 stars blends, 89%. Our picture check finds the heat beside the star
   for 252 of the last 282, also 89%.
 - All seven candidates are among our 1,808. The checks explain B, C, D, E and G, and A by the radio source
-  3.6″ from it, which the literature calls suggestive and not settled. F is one of the 20 left.
+  3.6″ from it, which the literature calls suggestive and not settled. F is one of the 16 left.
 
-### The 20 that no check explains
+### The 16 that no check explains
 
-They are not findings, and several must be galaxies.
+They are not findings. Chance alone accounts for about as many stars as we have, see the next section.
 
-- As a group their heat is beside them. No single shift in W3 reaches three errors, but together they give
-  chi-square 60 for 40 degrees of freedom, and chance gives that much in 2.1% of cases.
-- By chance, very roughly 49 of the stars searched have a dusty galaxy within 3″, too close for WISE to
-  tell. D and E were such galaxies. The number is worth little: Hephaistos IV (section 5.1) says this
-  calculation "does not represent a reasonable estimate of the actual contamination rate". It counts galaxies
-  that the other cuts would remove, and only those with W3−W4 between 2.84 and 3.25, a colour that 6 of the
-  20 have.
-- `1424177207932416384` is most likely one. The [review](https://github.com/0xRowdy/the-search/pull/12#issuecomment-8117308335)
-  found an extended object 1.9″ east of it in the DESI Legacy Surveys, on the side where the W3 light sits.
-- `2631872774062629120` is most likely a blend. The [second review](https://github.com/0xRowdy/the-search/pull/12#issuecomment-8118249852)
-  found a source 6.9″ south-west of it in the DESI Legacy Surveys, which measure 208 ± 41 nanomaggies in W3
-  there and 62 ± 40 at the star, in DR9. We read the same numbers there, and DR10 agrees. The W3 light is
-  off centre to that side, though by less than one error. Gaia does not list the source.
-- The search does not ask that survey yet, and nobody has looked there at the other 18.
-- Three were published before: F, and `1424177207932416384` and `3839298551822333568` among the stars with
-  extreme infrared light of [Theissen & West 2017](https://arxiv.org/abs/1702.08465), who suggest dust from
-  colliding planets. The report names the paper.
+There were 20 until the search asked the [DESI Legacy Surveys](https://www.legacysurvey.org/dr11/), whose
+pictures are about five times as sharp as WISE's. The
+[first review](https://github.com/0xRowdy/the-search/pull/12#issuecomment-8117308335) had found galaxies there
+beside two of our stars, and the [second](https://github.com/0xRowdy/the-search/pull/12#issuecomment-8118249852)
+a likely blend. A star is now explained if the surveys list an extended object brighter than 21 in z, at least 1″
+from it now and less than 3″ from where it was when WISE looked.
 
-### What the control measures, and what not
+| Now explained | Galaxy in z | Distance when WISE looked |
+|---|---|---|
+| `1424177207932416384` | 19.7 | 1.9″ |
+| `6575714845663713920` | 20.3 | 1.4″ |
+| `2631872774062629120` | 20.5 | 2.7″ |
+| `3091475510718083584` | 20.8 | 2.4″ |
 
-The control turns each star's infrared surprise around, so that too faint becomes too bright. None passes, but
-that was close to certain, as the review pointed out. To pass, a star must be about 2.5 magnitudes too faint
-in W4 and still have S/N 3.5 there. Only 4,100 of the 326,455 stars are bright enough for that at all, noise
-would have to take away 32 standard deviations, and the faintest real case is 1.7 magnitudes. So it only shows
-that WISE lists no wildly wrong W4 magnitudes.
+- **We set all three limits after seeing what lies beside the 20.** The rate says more, though the limits flatter
+  it too: 4 of the 18 stars with pictures have such a galaxy, against 10 of 442 random stars (2.3%), which would
+  make 0.4 of 18.
+- A galaxy beside a star is not proof that the heat is its. Only for `1424177207932416384` does the surveys' own
+  reading of WISE's W3 pictures clearly give the light to the neighbours, by 10 errors. For
+  `2631872774062629120` it cannot tell: 79 ± 55 nanomaggies beside the star and 62 ± 68 at it, once the errors
+  include that the sources overlap. The second review and we had quoted smaller errors that leave this out.
+- Of the 16, 13 have no such galaxy, 2 are outside the pictures, and `3842760462966350080` has something extended
+  0.9″ away that may be light of the star itself.
+- Two of the 13 are borderline. `2146092735729226112` has a faint extended object at 1.6″, magnitude 22.7 in r.
+  `1473407875425581312` has a faint neighbour at 3.4″ that may carry its W3 light, at 3.5 errors.
+- The check misses galaxies. It finds the one behind D, but only just: that lies at the 1″ limit. It does not find
+  the one JWST saw behind E, nor anything at the radio sources beside B and G.
+- The W3 light of the 16 is off centre by chi-square 46 for 32 degrees of freedom. Chance gives that much in 5.2%
+  of cases. For the 20 it was 60 for 40, or 2.1%.
+- Two were published before: F, and `3839298551822333568` among the stars with extreme infrared light of
+  [Theissen & West 2017](https://arxiv.org/abs/1702.08465), who suggest dust from colliding planets. So was
+  `1424177207932416384`. The report names the paper.
 
-It does not measure how often a galaxy lies behind a star by chance, the false alarm that matters most here.
-Nothing in the search measures that yet.
+### What the two controls measure, and what not
+
+**Light from elsewhere.** The false alarm that matters most is a galaxy that happens to lie behind a star. We took
+the 10,296 sources that AllWISE sees in W3 and W4 around 40 random places, and put them beside 5,443 real stars at
+random, up to one W3 beam (6.5″) away. Of 300,000 such pairs, 1,229 look like a swarm and show no sign that the
+heat is beside the star. For all stars searched, and the 52% of the sky with little dust, that makes **35 by
+chance. The search has 30**: the 16, and 14 that other checks explain. So nothing is left over that needs a swarm.
+
+- Counting errors are 11%, and 95% of the results lie between 28 and 42. We measured this by drawing the places,
+  the stars and the test for dust anew 4,000 times, from ten times as many pairs, which give 34. The largest part
+  comes from the places: the best of them has 13 times the hits of the poorest.
+- AllWISE takes such a pair for the star only if the light of the two is centred near it. We allow 0.5″ in W1,
+  because the farthest match among our 282 is at 0.53″. We added this limit after comparing with the search.
+  Without it the control gives 14% more.
+- Out to 10″ instead of 6.5″, it gives 2 more.
+- The control is not perfect. It predicts 2 to 4 times too many stars whose heat visibly sits 2 to 7″ beside them,
+  and brighter W3 light than we find. Those stars are not in the 35, but we do not know the reason.
+- Hephaistos IV (section 5.1) says that the usual estimate, from the number of dusty galaxies in the sky, "does not
+  represent a reasonable estimate of the actual contamination rate". That estimate gives very roughly 49 here. It
+  counts galaxies that the other cuts would remove, and only those with W3−W4 between 2.84 and 3.25, a colour
+  that 5 of the 16 have.
+
+**Surprises turned around.** This one turns each star's infrared surprise around, so that too faint becomes too
+bright. None passes, but that was close to certain, as the first review pointed out. To pass, a star must be about
+2.5 magnitudes too faint in W4 and still have S/N 3.5 there. Only 4,100 of the 326,455 stars are bright enough for
+that at all, noise would have to take away 32 standard deviations, and the faintest real case is 1.7 magnitudes.
+So it only shows that WISE lists no wildly wrong W4 magnitudes.
 
 ## What differs
 
@@ -118,7 +151,8 @@ costs up to 0.2 mag in W2 and less elsewhere.
   much.
 - **Looking at the pictures.** The paper dropped 361 of its last 368 stars by eye, 328 of them as blends.
   We ask instead whether the W3 or W4 light is centred on the star, whether Gaia sees a second source
-  within the W3 beam of 6.5″, and whether a radio survey sees anything within 10″.
+  within the W3 beam of 6.5″, whether the DESI Legacy Surveys list a galaxy within 3″, and whether a radio survey
+  sees anything within 10″.
 
 ### WISE's magnitude system
 
@@ -140,6 +174,8 @@ C still passes, by 0.07. That is no evidence for the limit. 8 more stars are now
 
 - **Heat beside the star.** Tried on ordinary stars without any excess. Of the 124 with S/N 3.5 in both W3
   and W4, 2 (1.6%) would be explained away wrongly. A true swarm could be lost the same way.
+- **Galaxy in sharper pictures.** 10 of 442 random stars (2.3%) would be explained away wrongly, and for 8 more
+  the check cannot tell. These stars have G from 14.5 to 19.5 and lie more than 25° from the Milky Way's plane.
 - **Background galaxy.** WISE cannot rule this out for any star. Within 1″ about 6 of 5 million stars have
   a dusty galaxy behind them by chance ([Hephaistos IV](https://arxiv.org/abs/2607.09460)). The check is
   always `NotRun`, and no star can get past `Unvetted` on WISE data alone.
@@ -168,11 +204,11 @@ counted at all: Gaia measures the distance of a fainter star less well.
 paper's first grid has no model. At 5% only 170 stars (3%) come through, and at 3% almost none. Candidate
 F, at 3 to 6%, is one of the few that do.
 
-The checks cost more. Of 300 random stars given a swarm at 200 K hiding 50%, 69 (23%, 95% range 19 to 28%)
-come through the cuts and then the checks. Another 70 pass the cuts and are then explained away wrongly: 61
+The checks cost more. Of 300 random stars given a swarm at 200 K hiding 50%, 67 (22%, 95% range 18 to 27%)
+come through the cuts and then the checks. Another 72 pass the cuts and are then explained away wrongly: 61
 by the limit on glowing dust, which closes off the sky near the Milky Way's plane, 8 by a second source in
-the beam and 1 by a radio source. The pictures are not part of this number, because a made-up swarm is in no
-picture: the 1.6% above comes on top.
+the beam, 2 by a galaxy in sharper pictures and 1 by a radio source. WISE's pictures are not part of this number,
+because a made-up swarm is in no picture: the 1.6% above comes on top.
 
 ## Limits of the archive
 
@@ -184,3 +220,8 @@ A copy of VizieR in trouble leaves catalogues out of its answer, or lists them w
 says it examined them all. On 2026-12-27 the copy at CfA did this in 203 of 394 answers and the one at IDIA in
 none of 386. Every star we ask about is in Gaia, so the search refuses an answer that does not list the star
 itself, takes from the other copy what one leaves out, and reports a check as not run if both leave it out.
+
+The DESI Legacy Surveys are asked through their [sky viewer](https://www.legacysurvey.org/viewer/urls), one box of
+30″ for each star. It finds the star by its Gaia id. Of the 282 stars with little dust it has pictures of 272. Next
+to something very bright it lists everything as a point, so a galaxy there would not show, and the check is
+`NotRun`. We found no terms for passing on its answers, so none is in this repository.

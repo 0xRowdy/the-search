@@ -1,0 +1,90 @@
+namespace heat
+
+/// What AllWISE lists at some place: apparent magnitudes in W1 to W4, and signal-to-noise in W3 and W4.
+@derive(Copy)
+pub struct Stray {
+    mag: [f64; 4]
+    snr3: f64
+    snr4: f64
+}
+
+/// Radius of the circle `query_strays` asks about, degrees.
+const FIELD: f64 = 0.5
+
+const STRAYS: str = "w1mpro,w2mpro,w3mpro,w4mpro,w3mpro_error,w4mpro_error"
+
+/// Asks for everything that AllWISE sees in both W3 and W4 around a place.
+pub fn query_strays(ra: f64, dec: f64) -> str {
+    "select $STRAYS from gaiadr1.allwise_original_valid where 1=contains(point('ICRS',ra,dec),circle('ICRS',${show(ra, 6)},${show(dec, 6)},$FIELD)) and w3mpro_error is not null and w4mpro_error is not null and cc_flags='0000'"
+}
+
+pub fn read_strays(csv: str) -> Vec<Stray> fails { Bad } {
+    let lines = csv.lines()
+    if lines.is_empty() || lines[0].trim() != STRAYS { fail Bad.Column { name: STRAYS.clone() } }
+    let out: Vec<Stray> = []
+    for i in 1..lines.len() {
+        let v = [std.num.parse_f64(cell.trim()) ?? std.f64.NAN for cell in lines[i].split(",")]
+        if v.len() != 6 || (std.slice.any(v) { x => !x.is_finite() }) { fail Bad.Row { line: i + 1, why: "not a source with four magnitudes" } }
+        out.push(Stray { mag: [v[0], v[1], v[2], v[3]], snr3: snr(v[4]), snr4: snr(v[5]) })
+    }
+    out
+}
+
+/// How far from a star we put a stray source at most, arcseconds: one W3 beam. Out to 10 gives 2 stars more.
+const REACH: f64 = 6.5
+
+/// Farther from the star than this, arcseconds, AllWISE's place for the two together is no longer matched with
+/// the star. The farthest match among the 282 stars where little dust glows is at 0.53.
+const MATCHED: f64 = 0.5
+
+/// How many strays one star has within `REACH`, if `count` of them were found in `fields` circles.
+pub fn strays_per_star(count: u64, fields: u64) -> f64 requires fields > 0 {
+    let r = REACH / (FIELD * 3600.0)
+    count.to_f64() / fields.to_f64() * r * r
+}
+
+/// The false alarm that matters most: puts a real stray source beside a real star `tries` times, both and the
+/// distance drawn at random, and counts how often the pair looks like a swarm, with no sign that the heat sits
+/// beside the star.
+pub fn chance_alignments(stars: [Star], templates: [Star], strays: [Stray], models: Models, usual: Usual, tries: u64, seed: u64) -> u64
+    needs { std.tasks.Tasks }
+    requires stars.len() > 0 && strays.len() > 0
+{
+    let back = std.tasks.par_map_dynamic(Vec.from_fn(tries) { i => i }, 256) { i =>
+        let rng = std.rand.seeded(std.rand.splitmix_word(seed, i))
+        let s = stars[rng.below(stars.len())]
+        let stray = strays[rng.below(strays.len())]
+        looks_like_a_swarm(s, bare(s, templates).0, stray, REACH * std.f64.sqrt(rng.unit()), models, usual, mut rng)
+    }
+    let hits: u64 = 0
+    for b in back { if b { hits += 1 } }
+    hits
+}
+
+/// Whether the search would keep a star with a stray source `arcsec` beside it. AllWISE would list the two as
+/// one point at the star's place, holding what of the stray light falls under it there. In W3 and W4 the star
+/// is as bright as a bare one of its kind, because WISE does not see most stars there.
+priv fn looks_like_a_swarm(s: Star, plain: [f64; 10], stray: Stray, arcsec: f64, models: Models, usual: Usual, mut rng: std.rand.Rng) -> bool {
+    let far = modulus(s)
+    let both = s.clone()
+    // Where the light of the two is centred, from the star.
+    let centre = [0.0f64; 4]
+    let gain = [0.0f64; 4]
+    for b in 0..4 {
+        let sigma = FWHM[b] / 2.3548
+        let own = to_flux((if b < 2 { s.mag[W1 + b] } else { plain[W1 + b] }) + far)
+        let sum = own + to_flux(stray.mag[b]) * std.f64.exp(-0.25 * (arcsec / sigma) * (arcsec / sigma))
+        both.mag[W1 + b] = to_mag(sum) - far
+        centre[b] = arcsec * (1.0 - own / sum)
+        gain[b] = sum / to_flux(stray.mag[b])
+    }
+    // The noise is that of the stray's place.
+    both.snr3 = stray.snr3 * gain[2]
+    both.snr4 = stray.snr4 * gain[3]
+    if centre[0] > MATCHED || judge(both, models, usual) is .Err(_) { return false }
+    for band in 2..4 {
+        let error = offset_error(band, if band == 2 { both.snr3 } else { both.snr4 })
+        if std.f64.hypot(centre[band] + error * rng.normal(), error * rng.normal()) > SHIFTED * error { return false }
+    }
+    true
+}

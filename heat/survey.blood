@@ -1,0 +1,113 @@
+namespace heat
+
+/// Something the DESI Legacy Surveys list close to a star.
+@derive(Copy)
+pub struct Listed {
+    /// Degrees.
+    pub ra: f64
+    pub dec: f64
+    /// Not a point: a galaxy, or light of the star that the survey's model of it leaves over.
+    pub extended: bool
+    /// Magnitude at 0.9 micrometres (AB), or infinity if it shows nothing there.
+    pub mag_z: f64
+}
+
+/// What the DESI Legacy Surveys (Dey et al. 2019, AJ 157, 168) show around a star.
+pub enum Survey {
+    /// The surveys took no pictures there at 0.9 micrometres.
+    NotCovered
+    /// Beside a bright star, a large galaxy or a globular cluster, everything is listed as a point.
+    PointsOnly
+    /// The star's own place in the survey, for 2016.0, and what else there is.
+    Seen { ra: f64, dec: f64, others: Vec<Listed> }
+}
+
+/// Bits of `maskbits` that make everything a point: BRIGHT, GALAXY and CLUSTER
+/// (https://www.legacysurvey.org/dr11/bitmasks/, and "bright stars" in /dr11/description/).
+const POINTS: i64 = 2 + 4096 + 8192
+
+/// Reads the survey viewer's answer about the place of a Gaia star: a FITS file (Pence et al. 2010, A&A 524,
+/// A42) with one binary table.
+pub fn read_survey(file: [u8], id: i64) -> Survey fails { Bad } {
+    if std.text.from_utf8_lossy(file).starts_with("No catalog sources in layer and RA,Dec box") { return .NotCovered }
+    let (_, first) = header(file, 0)?
+    let (keys, at) = header(file, first)?
+    if (keys.get("XTENSION") ?? "") != "'BINTABLE'" { fail table("no table") }
+    let row = count_of(keys, "NAXIS1")?
+    let rows = count_of(keys, "NAXIS2")?
+    if row == 0 || rows > 100_000 || at + row * rows > file.len() { fail table("the file ends too early") }
+    let place: std.Map<str, (u64, str)> = std.Map.new()
+    let offset: u64 = 0
+    for i in 1..count_of(keys, "TFIELDS")? + 1 {
+        let form = unquoted(keys.get("TFORM$i") ?? "")
+        place.insert(unquoted(keys.get("TTYPE$i") ?? ""), (offset, form.clone()))
+        offset += width(form)?
+    }
+    if offset != row { fail table("the columns do not fill a row") }
+    let (id_at, main, mask, kind) = (column(place, "ref_id", "K")?, column(place, "brick_primary", "L")?, column(place, "maskbits", "J")?, column(place, "type", "3A")?)
+    let (ra, dec, flux, weight) = (column(place, "ra", "D")?, column(place, "dec", "D")?, column(place, "flux_z", "E")?, column(place, "flux_ivar_z", "E")?)
+    let star: Option<(f64, f64)> = .None
+    let others: Vec<Listed> = []
+    for i in 0..rows {
+        let r = file[at + i * row..at + (i + 1) * row]
+        // Where two pictures overlap, everything is listed twice. "DUP" is a Gaia star inside something larger.
+        let is = std.text.from_utf8_lossy(r[kind..kind + 3])
+        if r[main] != 84 || is == "DUP" { continue }
+        let (x, y) = (double(r, ra), double(r, dec))
+        let light = std.f32.from_bits(std.bytes.load_u32_be(r, flux)).to_f64()
+        if std.bytes.load_u64_be(r, id_at).to_i64() == id {
+            if std.bytes.load_u32_be(r, mask).to_i64() & POINTS != 0 { return .PointsOnly }
+            if !(std.f32.from_bits(std.bytes.load_u32_be(r, weight)) > 0.0) { return .NotCovered }
+            star = .Some((x, y))
+            continue
+        }
+        others.push(Listed { ra: x, dec: y, extended: is != "PSF", mag_z: if light > 0.0 { 22.5 - 2.5 * std.f64.log10(light) } else { std.f64.INFINITY } })
+    }
+    let .Some((x, y)) = star else { fail table("the star itself is missing") }
+    .Seen { ra: x, dec: y, others: move others }
+}
+
+/// The keywords of the header that starts at `at`, and where the next block of the file starts.
+priv fn header(file: [u8], at: u64) -> (std.Map<str, str>, u64) fails { Bad } {
+    let keys: std.Map<str, str> = std.Map.new()
+    let next = at
+    loop {
+        if next + CARD > file.len() { fail table("a header has no end") }
+        let c = std.text.from_utf8_lossy(file[next..next + CARD])
+        next += CARD
+        if c.trim() == "END" { return (move keys, at + (next - at + BLOCK - 1) / BLOCK * BLOCK) }
+        if c.len() == CARD && c[8..10] == "= " { keys.insert(c[0..8].trim().clone(), c[10..c.find_from("/", 10) ?? CARD].trim().clone()) }
+    }
+}
+
+priv fn count_of(keys: std.Map<str, str>, key: str) -> u64 fails { Bad } {
+    std.num.parse_u64(keys.get(key) ?? "") ?? fail table("no usable $key")
+}
+
+priv fn unquoted(value: str) -> str { value.replace("'", "").trim().clone() }
+
+/// Where a column starts within a row. It has to have the format we read it as.
+priv fn column(place: std.Map<str, (u64, str)>, name: str, form: str) -> u64 fails { Bad } {
+    let (offset, is) = place.get(name) ?? fail Bad.Column { name: name.clone() }
+    if is != form { fail table("$name is $is and not $form") }
+    offset
+}
+
+/// Bytes one column takes: a count, 1 if left out, and a letter for the type (table 18 of the FITS standard).
+priv fn width(form: str) -> u64 fails { Bad } {
+    let n = form.len()
+    if n == 0 { fail table("a column without a format") }
+    let count = if n == 1 { 1 } else { std.num.parse_u64(form[0..n - 1]) ?? fail table("format $form") }
+    let size: u64 = match form[n - 1..n] {
+        "L" | "B" | "A" => 1
+        "I" => 2
+        "J" | "E" => 4
+        "K" | "D" => 8
+        _ => fail table("format $form")
+    }
+    count * size
+}
+
+priv fn double(row: [u8], at: u64) -> f64 { std.f64.from_bits(std.bytes.load_u64_be(row, at)) }
+
+priv fn table(why: str) -> Bad { Bad.Row { line: 0, why: why.clone() } }

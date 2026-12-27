@@ -143,17 +143,33 @@ priv fn look_around(s: heat.Star, tiles: Vec<heat.Tile>, pictures: bool) -> (hea
     let signed = if s.dec < 0.0 { dec.clone() } else { "%2B$dec" }
     let question = "/viz-bin/asu-tsv?-source=${std.text.join(heat.near_catalogues(), ",")}&-c=$ra%20$signed&-c.rs=${fixed(heat.NEAR_ARCSEC, 0)}&-out.add=_r&-sort=_r&-out.max=20"
     let sources: Vec<evidence.Source> = []
-    let haze = ask("https://irsa.ipac.caltech.edu/cgi-bin/DUST/nph-dust?locstr=$ra+$signed+equ+j2000&regSize=2", mut sources) { file =>
-        try heat.read_haze(std.text.from_utf8_lossy(file))
-    }
-    if heat.too_hazy(haze) { return (heat.Surroundings { w3: .None, w4: .None, near: heat.nothing_searched(), haze }, move sources) }
+    let haze = ask_haze(s, mut sources)
+    if heat.too_hazy(haze) { return (heat.Surroundings { w3: .None, w4: .None, near: heat.nothing_searched(), haze, survey: .None }, move sources) }
     let around = heat.Surroundings {
         haze,
         w3: if pictures { ask(picture_url(s, tiles, "w3"), mut sources) { file => try heat.read_image(file) } } else { .None },
         w4: if pictures { ask(picture_url(s, tiles, "w4"), mut sources) { file => try heat.read_image(file) } } else { .None },
         near: ask_vizier(question, mut sources),
+        survey: ask_survey(s, mut sources),
     }
     (move around, move sources)
+}
+
+priv fn ask_haze(s: heat.Star, mut sources: Vec<evidence.Source>) -> Option<f64> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let dec = fixed(s.dec, 6)
+    let signed = if s.dec < 0.0 { dec.clone() } else { "%2B$dec" }
+    ask("https://irsa.ipac.caltech.edu/cgi-bin/DUST/nph-dust?locstr=${fixed(s.ra, 6)}+$signed+equ+j2000&regSize=2", mut sources) { file =>
+        try heat.read_haze(std.text.from_utf8_lossy(file))
+    }
+}
+
+/// Asks the sky viewer of the DESI Legacy Surveys for everything in data release 11 within 15 arcseconds or so.
+priv fn ask_survey(s: heat.Star, mut sources: Vec<evidence.Source>) -> Option<heat.Survey> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let up = 15.0 / 3600.0
+    let across = up / std.f64.cos(s.dec * std.f64.PI / 180.0)
+    ask("https://www.legacysurvey.org/viewer/ls-dr11/cat.fits?ralo=${fixed(s.ra - across, 6)}&rahi=${fixed(s.ra + across, 6)}&declo=${fixed(s.dec - up, 6)}&dechi=${fixed(s.dec + up, 6)}", mut sources) { file =>
+        try heat.read_survey(file, s.id)
+    }
 }
 
 priv fn picture_url(s: heat.Star, tiles: Vec<heat.Tile>, band: str) -> str requires tiles.len() > 0 {
@@ -205,7 +221,7 @@ priv fn ask_vizier(question: str, mut sources: Vec<evidence.Source>) -> heat.Nea
 const FAKE_COVERS: [f64; 4] = [0.03, 0.1, 0.5, 0.9]
 const FAKE_KELVINS: [f64; 4] = [100.0, 200.0, 300.0, 600.0]
 
-/// How many stars get a made-up swarm that must come through the checks too. Each costs two requests.
+/// How many stars get a made-up swarm that must come through the checks too. Each costs three requests.
 const CHECKED: u64 = 300
 
 /// Completeness through the cuts and then the checks, for one kind of swarm. A true swarm behind bright dust
@@ -219,13 +235,58 @@ priv fn through_checks(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
         let s = random[i * random.len() / n].clone()
         let .Some(c) = heat.found(s, tools.templates, tools.coarse, usual, 0.5, 200.0, 2024) else { return .Some(false) }
         let (around, _) = look_around(s, tiles, false)
-        if around.haze is .None || !(heat.too_hazy(around.haze) || around.near.missing().is_empty()) { return .None }
+        if around.haze is .None || !(heat.too_hazy(around.haze) || (around.near.missing().is_empty() && around.survey is .Some(_))) { return .None }
         .Some(!(std.slice.any(heat.checks(c, around, usual, searched)) { k => k.outcome is .Explained }))
     }
     let hits: u64 = 0
     let asked: u64 = 0
     for b in back { if b is .Some(through) { asked += 1; if through { hits += 1 } } }
     evidence.Recovery { signal: "swarm at 200 K taking 50% of the light, through the checks too, except the pictures", rate: evidence.Rate.of(hits, asked) }
+}
+
+/// Around how many places we ask for everything WISE sees, to put it beside stars, and how many pairs we try.
+const FIELDS: u64 = 40
+const PAIRS: u64 = 300_000
+
+/// How many detections lie where little dust glows and show no sign that the heat is beside the star.
+priv fn in_place(detections: Vec<evidence.Detection>) -> u64 {
+    [1u64 for d in detections if !(std.slice.any(d.checks) { k => (k.name == "nebula" || k.name == "heat beside the star") && k.outcome is .Explained })].len()
+}
+
+/// The control for chance alignments: how many of the stars searched would look like a swarm because of light
+/// that AllWISE lists elsewhere, put beside them at random. Only where little dust glows, and with no shift that
+/// the pictures would show; `found` is how many the search has of those. `None` if there is nothing to measure
+/// it with.
+priv fn chance_control(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, found: u64, mut sources: Vec<evidence.Source>) -> Option<evidence.Control>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { archive.Error, heat.Bad }
+{
+    let n = std.num.min(CHECKED, random.len())
+    let hazes = std.tasks.for_n_bounded(n, 5) { i =>
+        let ignored: Vec<evidence.Source> = []
+        ask_haze(random[i * random.len() / n], mut ignored)
+    }
+    let answered: u64 = 0
+    let clear: Vec<heat.Star> = []
+    for i in 0..n {
+        if hazes[i] is .None { continue }
+        answered += 1
+        if !heat.too_hazy(hazes[i]) { clear.push(random[i * random.len() / n].clone()) }
+    }
+    let fields = std.num.min(FIELDS, clear.len())
+    let strays: Vec<heat.Stray> = []
+    for a in ask_all([heat.query_strays(s.ra, s.dec) for s in clear.slice(0, fields)])? {
+        for s in heat.read_strays(std.sys.Fs.read_text(a.path) ?? "")? { strays.push(s) }
+        sources.push(a.source.clone())
+    }
+    if strays.is_empty() { return .None }
+    let hits = heat.chance_alignments(random, tools.templates, strays, tools.coarse, usual, PAIRS, 2024)
+    let share = clear.len().to_f64() / answered.to_f64()
+    let expected = searched * share * heat.strays_per_star(strays.len(), fields) * hits.to_f64() / PAIRS.to_f64()
+    .Some(evidence.Control {
+        what: "the stars searched, with nothing beside them but light that AllWISE lists in other places: ${strays.len()} real sources from $fields places, put beside ${random.len()} real stars at random. $hits of $PAIRS such pairs look like a swarm and show no sign that the heat is beside the star. This is how many to expect by chance where little dust glows, ${fixed(100.0 * share, 0)}% of the sky; docs/research/05-reproducing-hephaistos.md says how good the number is. The search found $found, before the other checks",
+        passed: std.f64.round(expected).to_u64(),
+    })
 }
 
 /// Searches every star closer than `max_pc`: download, cuts, control, completeness, checks.
@@ -287,6 +348,8 @@ priv fn heat_search(max_pc: f64) -> evidence.Report
     }
     let detections: Vec<evidence.Detection> = []
     for (d, _) in looks { detections.push(d.clone()) }
+    let controls: Vec<evidence.Control> = [evidence.Control { what: CONTROL.clone(), passed: fooled }]
+    if chance_control(random, tools, usual, searched, in_place(detections), mut sources)? is .Some(c) { controls.push(c) }
 
     let steps = "${stars.len()} are detected cleanly in W3 and W4. Dropped:"
     for (why, count) in first.dropped { if count > 0 { steps.push(" $count ${why.words()},") } }
@@ -294,13 +357,14 @@ priv fn heat_search(max_pc: f64) -> evidence.Report
     let terms: Vec<str> = []
     for t in GAIA_TERMS { terms.push(t.clone()) }
     terms.push("2MASS and AllWISE: NASA/IPAC, cite the surveys")
+    terms.push("DESI Legacy Surveys: use the acknowledgment at https://www.legacysurvey.org/acknowledgment/ and cite Dey et al. 2019")
     evidence.Report {
         channel: .Heat,
         origin: .Real,
         searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. About ${fixed(searched, 0)} stars, estimated from ${fixed(RANDOM_ROWS, 0)} random Gaia sources. Of these $steps. $gaps rows of Gaia's answers lack a value we need and were left out.${as_a_group(looks)}",
         targets: searched.to_u64(),
         detections: move detections,
-        controls: [evidence.Control { what: CONTROL.clone(), passed: fooled }],
+        controls: move controls,
         recovered: move recovered,
         terms: move terms,
         sources: move sources,
@@ -319,7 +383,7 @@ priv fn as_a_group(looks: Vec<(evidence.Detection, Option<(f64, f64)>)>) -> str 
     said
 }
 
-const CONTROL: str = "the same stars with their surprise in W1 to W4 turned around, so that too faint becomes too bright. This finds only wildly wrong magnitudes: to pass, a star must be about 2.5 magnitudes too faint in W4, which noise alone does not do. It does not measure how often a galaxy lies behind a star by chance, the false alarm that matters most here"
+const CONTROL: str = "the same stars with their surprise in W1 to W4 turned around, so that too faint becomes too bright. This finds only wildly wrong magnitudes: to pass, a star must be about 2.5 magnitudes too faint in W4, which noise alone does not do. It does not measure how often a galaxy lies behind a star by chance: the other control does"
 
 /// `query_ids` for many stars, as few questions as fit in a URL.
 priv fn id_questions(ids: Vec<i64>) -> Vec<str> {
@@ -369,7 +433,7 @@ priv fn show_heat(r: evidence.Report, json: bool) -> u8 needs { std.sys.Stdio } 
             for d in r.detections { if d.checks[i].outcome is .Explained { count += 1 } }
             if count > 0 { out.push("  $count  ${r.detections[0].checks[i].name}\n") }
         }
-        out.push("\n${open.len()} are not explained yet. None of them is a finding: by chance, very roughly ${fixed(heat.chance_galaxies(3.0, r.targets.to_f64()), 0)} of the stars searched have a dusty galaxy within 3 arcseconds, too close for WISE to tell. (Very roughly: the number behind this counts galaxies that our cuts remove, and only those of some colours.)\n--json gives the numbers behind each check.\n")
+        out.push("\n${open.len()} are not explained yet. None of them is a finding${if r.controls.len() > 1 { ": about ${r.controls[1].passed} stars would look like this by chance alone, because of a galaxy close behind them" } else { "" }}.\n--json gives the numbers behind each check.\n")
     }
     for d in open {
         out.push("\n${d.target.name}  ${"${r.status(d)}".replace("Status.", "")}  at ${fixed(d.target.ra, 5)}, ${fixed(d.target.dec, 5)}\n  ${d.summary}\n")

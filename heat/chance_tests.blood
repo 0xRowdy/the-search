@@ -1,0 +1,53 @@
+namespace heat
+
+/// A red dwarf 100 pc away.
+priv fn dwarf() -> Star { two_templates()[1].clone() }
+
+/// How many of 20,000 pairs of that star and one source look like a swarm.
+priv fn pairs(mag: [f64; 4], snr3: f64, snr4: f64) -> f64 needs { std.tasks.Tasks } {
+    // Brighter stars of the same colours, so that one with a tenth to half of its light hidden is as bright as ours.
+    let kinds: Vec<Star> = []
+    for hidden in [0.1f64, 0.2, 0.3, 0.4, 0.5] {
+        let s = dwarf()
+        for b in 0..10 { s.mag[b] += to_mag(1.0 / (1.0 - hidden)) }
+        s.lum = .Some(0.02 / (1.0 - hidden))
+        kinds.push(s)
+    }
+    chance_alignments([dwarf()], [dwarf()], [Stray { mag, snr3, snr4 }], build(kinds, coarse_grid()), usual_flicker([]), 20_000, 5).to_f64()
+}
+
+// numpy, in heat/testdata/chance.py: 2.82%, and 7.95% with the W1 light of the pair near enough to the star.
+test "a source counts as long as no picture would show it beside the star" {
+    provide { std.tasks.PoolTasks } {
+        assert near(pairs([20.0, 20.0, 7.33, 4.83], 1.0e6, 1.0e6), 564.0, 60.0)
+        assert near(pairs([12.7, 20.0, 7.33, 4.83], 6.0, 6.0), 1590.0, 160.0)
+        // A source as bright in W1 as the star spoils the star's colours, and a blue one gives no heat.
+        assert pairs([11.7, 11.55, 7.33, 4.83], 6.0, 6.0) == 0.0
+        assert pairs([20.0, 20.0, 11.45, 11.35], 6.0, 6.0) == 0.0
+    }
+}
+
+// The source's flux in W3 is 44.5 times the star's: together they have 1.022 times its signal-to-noise.
+test "a pair needs as much signal as any star" {
+    provide { std.tasks.PoolTasks } {
+        assert pairs([20.0, 20.0, 7.33, 4.83], 3.40, 6.0) == 0.0 && pairs([20.0, 20.0, 7.33, 4.83], 3.45, 6.0) > 50.0
+        assert pairs([20.0, 20.0, 7.33, 4.83], 6.0, 3.45) == 0.0 && pairs([20.0, 20.0, 7.33, 4.83], 6.0, 3.6) > 50.0
+    }
+}
+
+// By hand: 25 sources in each circle of 1800 arcseconds, and (6.5 / 1800)^2 of that area around a star.
+test "sources around a star are as dense as in the circles" {
+    assert near(strays_per_star(1000, 40), 3.2600e-4, 1.0e-8)
+}
+
+test "AllWISE's sources are read, and an error page or a gap is refused" {
+    let csv = "w1mpro,w2mpro,w3mpro,w4mpro,w3mpro_error,w4mpro_error\n14.97,14.535,10.643,8.339,0.094,0.318\n"
+    let got = read_strays(csv)?
+    // 1.0857 / error.
+    assert got.len() == 1 && got[0].mag == [14.97, 14.535, 10.643, 8.339] && near(got[0].snr3, 11.55, 0.01) && near(got[0].snr4, 3.414, 0.001)
+    for bad in ["", "<html>503</html>", csv.replace("w1mpro,w2mpro", "w2mpro,w1mpro"), csv.replace("0.318", ""), csv.replace(",0.318", "")] {
+        assert (try read_strays(bad)) is .Err(_)
+    }
+    let asked = query_strays(10.5, -20.25)
+    assert asked.contains("circle('ICRS',10.500000,-20.250000,0.5)") && asked.contains("cc_flags='0000'")
+}

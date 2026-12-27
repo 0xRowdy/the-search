@@ -124,7 +124,7 @@ priv fn heat_places(live: bool) -> Known
         let around = if live { look_around(s, tiles, true).0 } else {
             let (name, sha256) = PICTURES[i]
             let file = std.sys.Fs.read(archive.fetch_pinned(CACHE, "$RECORDED/$name", sha256, 100_000)?.path)?
-            heat.Surroundings { w3: .Some(heat.read_image(file)?), w4: .None, near: heat.nothing_searched(), haze: .None }
+            heat.Surroundings { w3: .Some(heat.read_image(file)?), w4: .None, near: heat.nothing_searched(), haze: .None, survey: .None }
         }
         let (offset, error) = want[i]
         out.detail.push("\n    ${rows[i].letter}: ")
@@ -161,6 +161,32 @@ priv fn radio_sources() -> Known
         let heard = heat.radio_source(around)
         out.detail.push(if heard is .Some(n) { "radio source ${fixed(n.arcsec, 1)} arcseconds away" } else { "no radio source" })
         if (heard is .None) == "ABG".contains(rows[i].letter) { out.ok = false }
+    }
+    out
+}
+
+/// The galaxy that JWST found behind candidate D, where the DESI Legacy Surveys see it. Its place is from
+/// Hephaistos IV (arXiv:2607.09460, last table, fit "D, F560W (with BF)"). JWST's error is 2 milliarcseconds;
+/// half an arcsecond is our limit for the same galaxy in pictures from the ground. The survey does not say
+/// whether its answers may be passed on, so this always asks.
+priv fn galaxy_of_d() -> Known
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { archive.Error, std.sys.IoError, heat.Bad }
+{
+    let out = Known { name: "Hephaistos IV: where the galaxy behind candidate D is", ok: false, detail: "" }
+    let (stars, _) = heat.read_stars(std.sys.Fs.read_text(reference(false)?.path) ?? "")?
+    let d = star_named(stars, printed_candidates()[3].id)
+    let ignored: Vec<evidence.Source> = []
+    match ask_survey(d, mut ignored) {
+        .Some(.Seen { others, .. }) => for o in others {
+            let r = 3600.0 * std.f64.hypot((o.ra - 351.9638365) * std.f64.cos(d.dec * std.f64.PI / 180.0), o.dec - 5.1074600)
+            if o.extended && r < 0.5 {
+                out.ok = true
+                out.detail = "\n    the DESI Legacy Surveys list a galaxy of magnitude ${fixed(o.mag_z, 1)} in z, ${fixed(r, 2)} arcseconds from JWST's place; allowed 0.50"
+            }
+        }
+        .Some(_) => out.detail = "\n    the DESI Legacy Surveys have no use for this place"
+        .None => out.detail = "\n    not known, because the DESI Legacy Surveys did not answer"
     }
     out
 }
