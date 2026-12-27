@@ -202,7 +202,7 @@ JPL's Fair Use Policy allows **one request at a time** and asks automated client
 |---|---|---|---|
 | L2 calibrated image | `*_cal.asdf` | ASDF | 207 MB |
 | L3 coadd | `*_coadd.asdf` | ASDF | 3 to 10 MB |
-| **L4 source catalog** | `*_cat.parquet` | **Parquet, uncompressed** | 2 to 9 MB |
+| **L4 source catalog** | `*_cat.parquet` | **Parquet, uncompressed** | 2 to 9 MB; 44 MB in crowded fields |
 | L4 segmentation | `*_segm.asdf` | ASDF | 69 MB |
 | Preview | `*_preview.png` | PNG | 2.4 MB |
 | Association | `*_asn.json` | JSON | 1.2 KB |
@@ -231,6 +231,47 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
 | J: Galactic Bulge time series | 1054 | Sep 15 to 30 | All before final focus; some unguided |
 | L: M13 time series | 1055 | Oct 2 to Nov 5 | Some before final focus |
 | M: LMC crowded-field time series | 1018 | Nov 17 to 30 | Neither problem |
+
+**What the catalogues of 1018 and 1055 hold** (detector 1, filter F146, measured on 2026-12-27 with
+`the-search roman`)
+
+- 1018 has 865 exposures in two runs, of 7 and 21 hours, with 12 days between them. Each lists about 100,000
+  sources. Light curves need 4 of each file's 44 MB.
+- 70 of the 865 are on none of STScI's [visit lists](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets).
+  STScI [says](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/commissioning-data-considerations)
+  that such data "are not recommended for use, as the observatory configuration or data characteristics may
+  be highly non-standard". One of them, visit `0101801004001001001`, points at Beta Carinae, 20 degrees away;
+  the other 69 show the same field as the rest. The command reads only what is on a list.
+- 1055 has 1,468 exposures of two different fields, half of them each. All are on a list. Being on a list does
+  not make an exposure good: the positions in the catalogue of visit `0105501001001010001`, exposure 5, are 22″
+  off (11.8″ in right ascension, 18.5″ in declination, against exposure 4 of the same visit).
+- Positions of stars of AB magnitude 18 to 20 repeat to 1.0 mas per axis in 1018 and 1.3 mas in 1055.
+- Brightness repeats to 0.67% to 0.78% at AB 17 to 19 in 1018, 1.0% at 20 and 1.9% at 22. The errors in the
+  catalogues are smaller: 3.3 to 3.6 times at AB 17 to 18, 2 to 2.5 times at 19 to 20 and 1.4 times at 22. So
+  those errors alone cannot tell whether a star varies.
+- **Changes near 1% between the two runs of 1018 cannot be trusted.** From the first run to the second, stars in
+  one place on the detector lose up to 0.6% against the average and stars in another gain as much. STScI says
+  that ice on the detectors dims some places more than others, and that the telescope was dried from November
+  20, between the runs. We correct each exposure only as a whole.
+- **In other data the false changes are larger.** STScI
+  [says](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/commissioning-data-considerations)
+  that ice changes the throughput by a few percent in about a month, and by 10 to 15% in F062 and F087. What is
+  left of that after levelling, in programme 1043 (detector 1, listed visits, stars with errors below 1%), is
+  the difference between two dates that one star in ten exceeds:
+
+  | Time between | F146 | F087 | F062 |
+  |---|---|---|---|
+  | 3 to 4 days | 1.2% | 1.6% | 1.9% |
+  | 28 to 32 days | 1.6 to 2.2% | 2.2 to 3.5% | 4.1 to 7.0% |
+
+- STScI adjusted the focus on October 3, 8 and 12, 2026 and calls what is older than the last one "before final
+  focus". Measured in the same way, September 20 and 21 differ by 13 to 31% from later dates of 1043, although
+  those exposures are on a list. The command says how many of the exposures it used are from before October 12.
+- An image flag only says that one of the source's pixels has a remark. Nearly every star brighter than AB 18
+  has one, so flagged points are counted and shown, not left out. A flag on the fit is on 1 star in 10.
+- **STScI publishes no such numbers for catalogues.** The nearest is how still the telescope holds: about
+  [3 mas per axis](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/commissioning-data-considerations)
+  by December, against a requirement of 8.
 
 **Derived products from real Roman data**
 

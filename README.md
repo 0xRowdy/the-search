@@ -10,12 +10,15 @@ wrong. Written in [Blood](https://blood-lang.org).
 | Channel | Looks for | Known answer | State |
 |---|---|---|---|
 | Radio | narrow, drifting radio tones | Voyager 1 | being built |
-| Heat | stars with too much infrared light | Project Hephaistos | planned |
+| Heat | stars with too much infrared light | Project Hephaistos | `the-search heat` |
 | Sky | stars that dim or vanish in odd ways | ZTF dippers | planned |
-| Air | gases in the air of other planets | CO2 on WASP-39 b | works: `the-search air` fits models of the air, says which gases they need and what else would fit |
+| Air | gases in the air of other planets | CO2 on WASP-39 b | `the-search air` fits models of the air, says which gases they need and what else would fit |
 
 `the-search targets` says where to look first: known planets and nearby stars, grouped by which telescope
 could study them. It ranks how well we could look, not how likely life is.
+
+`the-search roman 1018` joins the first public catalogues of the Roman Space Telescope into light curves of
+about 100,000 stars.
 
 See [AGENTS.md](AGENTS.md) to work on it and [docs/research](docs/research) for what exists already.
 

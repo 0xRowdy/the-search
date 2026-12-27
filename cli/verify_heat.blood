@@ -1,0 +1,170 @@
+namespace cli
+
+/// What the papers print about one candidate: T_DS and gamma from Contardo et al. (Hephaistos III,
+/// arXiv:2607.25701, Table 1), S/N from there, G_var from Hephaistos II, Table 4 (0 where not given).
+struct PrintedCandidate {
+    letter: str
+    id: i64
+    kelvin: f64
+    kelvin_error: f64
+    cover: f64
+    cover_error: f64
+    variability: f64
+}
+
+priv fn printed_candidates() -> Vec<PrintedCandidate> {
+    let rows: [(str, f64, f64, f64, f64, f64); 10] = [
+        ("A", 138.0, 6.0, 0.080, 0.009, 1.03), ("B", 275.0, 40.0, 0.068, 0.008, 0.94), ("C", 187.0, 16.0, 0.143, 0.016, 0.90),
+        ("D", 178.0, 20.0, 0.163, 0.028, 0.97), ("E", 180.0, 26.0, 0.081, 0.020, 0.90), ("F", 137.0, 16.0, 0.030, 0.008, 0.93),
+        ("G", 100.0, 9.0, 0.131, 0.028, 0.99), ("H", 130.0, 21.0, 0.103, 0.027, 0.0), ("I", 99.0, 20.0, 0.147, 0.046, 0.0),
+        ("J", 114.0, 28.0, 0.058, 0.048, 0.0),
+    ]
+    Vec.from_fn(10) { i =>
+        let (letter, kelvin, kelvin_error, cover, cover_error, variability) = rows[i]
+        PrintedCandidate { letter: letter.clone(), id: CANDIDATES[i], kelvin, kelvin_error, cover, cover_error, variability }
+    }
+}
+
+priv fn fixed(x: f64, places: u64) -> str { std.text.fmt_f64_fixed(x, places) }
+
+/// How far from the printed value a temperature or a cover may be, in combined errors. The papers do not
+/// list their template stars, so ours differ and the answers cannot be the same.
+const MAX_APART: f64 = 1.2
+
+/// How many combined errors two measurements are apart.
+priv fn apart(a: f64, a_error: f64, b: f64, b_error: f64) -> f64 { (a - b) / std.f64.hypot(a_error, b_error) }
+
+/// Reproduces what Hephaistos II and III say about their ten candidates, from recorded answers or, with `live`,
+/// from new ones.
+priv fn heat_answers(live: bool) -> Vec<Known>
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, heat.Bad }
+{
+    let tools = heat_tools(live)?
+    let (random, _) = stars_within(random_answers(live)?, heat.MAX_PC)?
+    let usual = heat.usual_flicker(random)
+
+    let fits = Known { name: "Hephaistos II and III: temperature and cover of the ten candidates", ok: true, detail: "" }
+    let cuts = Known { name: "Hephaistos II and III: A to G pass every cut; H, I and J have too little signal", ok: true, detail: "" }
+    let steady = Known { name: "Hephaistos II: how much A to G vary, within 20%", ok: true, detail: "" }
+    for p in printed_candidates() {
+        let s = star_named(tools.known, p.id)
+        let .Some(f) = tools.fine.fit(s.mag) else { fits.ok = false; continue }
+        let dt = apart(f.mean_kelvin, f.sd_kelvin, p.kelvin, p.kelvin_error)
+        let dc = apart(f.mean_cover, f.sd_cover, p.cover, p.cover_error)
+        fits.detail.push("\n    ${p.letter}: ${fixed(f.mean_kelvin, 0)} +- ${fixed(f.sd_kelvin, 0)} K, cover ${fixed(f.mean_cover, 3)} +- ${fixed(f.sd_cover, 3)}; printed ${fixed(p.kelvin, 0)} +- ${fixed(p.kelvin_error, 0)}, ${fixed(p.cover, 3)} +- ${fixed(p.cover_error, 3)}; apart ${fixed(dt, 1)} and ${fixed(dc, 1)} errors")
+        if p.letter == "G" {
+            // The printed cover needs the coarse grid, which holds nothing between 1 and 10%: see
+            // docs/research/05-reproducing-hephaistos.md.
+            let .Some(c) = tools.coarse.fit(s.mag) else { fits.ok = false; continue }
+            dt = apart(c.mean_kelvin, c.sd_kelvin, p.kelvin, p.kelvin_error)
+            dc = apart(c.mean_cover, c.sd_cover, p.cover, p.cover_error)
+            fits.detail.push("; on the coarse grid ${fixed(c.mean_kelvin, 0)} +- ${fixed(c.sd_kelvin, 0)} K, ${fixed(c.mean_cover, 3)} +- ${fixed(c.sd_cover, 3)}, apart ${fixed(dt, 1)} and ${fixed(dc, 1)}")
+        }
+        if dt.abs() > MAX_APART || dc.abs() > MAX_APART { fits.ok = false }
+        let why = match heat.judge(s, tools.coarse, usual) { .Ok(_) => "kept", .Err(e) => "dropped ${e.words()}" }
+        cuts.detail.push("\n    ${p.letter}: $why, S/N ${fixed(s.snr3, 1)} and ${fixed(s.snr4, 1)}")
+        if p.variability > 0.0 {
+            let v = usual.variability(s) ?? 0.0
+            steady.detail.push("\n    ${p.letter}: ${fixed(v, 2)}; printed ${fixed(p.variability, 2)}")
+            if (v / p.variability - 1.0).abs() > 0.2 { steady.ok = false }
+        }
+    }
+    let sizes = [tools.coarse.size(), tools.fine.size()]
+    let models = Known {
+        name: "Hephaistos II: number of models, coarse and fine, and what hiding 10, 50 and 90% costs", ok: sizes[0] == 220_745 && sizes[1] == 6_216_900,
+        detail: "\n    ${sizes[0]} and ${sizes[1]} models; ${fixed(heat.dimming(0.1), 4)}, ${fixed(heat.dimming(0.5), 4)} and ${fixed(heat.dimming(0.9), 4)} mag",
+    }
+    [move models, move fits, move cuts, move steady, rounded_ids(tools), funnel(random)]
+}
+
+/// Gaia has no star with an id that went through a 64-bit float: 278 asked, 275 answered.
+priv fn rounded_ids(tools: HeatTools) -> Known {
+    let ok = tools.known.len() == CANDIDATES.len() && tools.templates.len() == heat.TEMPLATE_IDS.len()
+    let detail = "\n    asked for ${heat.TEMPLATE_IDS.len() + CANDIDATES.len() + ROUNDED.len()} stars, 3 with rounded ids; Gaia knows ${tools.known.len() + tools.templates.len()}"
+    Known { name: "The three ids Hephaistos III prints rounded match no star", ok, detail }
+}
+
+/// Hephaistos II, Table 2: about 5 million stars within 300 pc, about 320,000 with W3 and W4 detected and
+/// no image fault. Both are printed to two digits at best.
+priv fn funnel(random: Vec<heat.Star>) -> Known {
+    let seen: u64 = 0
+    for s in random { if s.clean && s.snr3 > 0.0 && s.snr4 > 0.0 { seen += 1 } }
+    let scale = heat.GAIA_ROWS / RANDOM_ROWS
+    let all = random.len().to_f64() * scale
+    let hot = seen.to_f64() * scale
+    let hot_error = std.f64.sqrt(seen.to_f64()) * scale
+    let detail = "\n    ${fixed(all / 1.0e6, 2)} million stars within 300 pc; printed about 5\n    ${fixed(hot / 1000.0, 0)} +- ${fixed(hot_error / 1000.0, 0)} thousand with clean W3 and W4 detections; printed about 320"
+    Known { name: "Hephaistos II: size of the sample, from 2 million random Gaia sources", ok: (all / 5.0e6 - 1.0).abs() < 0.05 && (hot - 3.2e5).abs() < 2.0 * hot_error, detail }
+}
+
+/// Recorded W3 pictures around candidates A to F, and their SHA-256.
+const PICTURES: [(str, str); 6] = [
+    ("a-w3.fits", "a4b611bdfadb625e909a57ee1b90db43893583a0ab98d0801092c1823c87dd00"),
+    ("b-w3.fits", "2bc2855c5fea047716c1aa3d0fa34a593b0eaadc14fa3c3ae952d969cd681c1d"),
+    ("c-w3.fits", "5684ef065ca72ad263bf76528b04131cb1d92e390d9c2e8d403127255666b208"),
+    ("d-w3.fits", "fb8ec81d6126313c99a0730aeb8e4e5db4e4ea620fb79720ba3777cf373deb47"),
+    ("e-w3.fits", "a1c3014ac1438b3f1f4aba63f2209fdcc9f92ba7ca68c7d81b0e48e829bf69a6"),
+    ("f-w3.fits", "24cac3566bc3707f349d3f62c7803cdfa46a2a9064b646a8be2e9654af2f4d9f"),
+]
+
+/// Where the heat of candidates A to F sits in W3 (Ren et al. 2026, arXiv:2607.03619, Tables 3 to 5).
+priv fn heat_places(live: bool) -> Known
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { archive.Error, std.sys.IoError, heat.Bad }
+{
+    let out = Known { name: "Ren et al. 2026: where the heat of A to F sits", ok: true, detail: "" }
+    // Offset and error, arcseconds.
+    let want: [(f64, f64); 6] = [(0.81, 0.17), (2.68, 0.25), (3.77, 0.27), (1.31, 0.22), (1.15, 0.24), (0.70, 0.34)]
+    let (stars, _) = heat.read_stars(std.sys.Fs.read_text(reference(false)?.path) ?? "")?
+    let rows = printed_candidates()
+    let tiles: Vec<heat.Tile> = if live { all_tiles()? } else { [] }
+    for i in 0..6 {
+        let s = star_named(stars, rows[i].id)
+        let around = if live { look_around(s, tiles, true).0 } else {
+            let (name, sha256) = PICTURES[i]
+            let file = std.sys.Fs.read(archive.fetch_pinned(CACHE, "$RECORDED/$name", sha256, 100_000)?.path)?
+            heat.Surroundings { w3: .Some(heat.read_image(file)?), w4: .None, near: heat.nothing_searched(), haze: .None }
+        }
+        let (offset, error) = want[i]
+        out.detail.push("\n    ${rows[i].letter}: ")
+        if heat.heat_offset(s, around) is .Some((r, e)) {
+            out.detail.push("${fixed(r, 2)} +- ${fixed(e, 2)} arcseconds off, printed ${fixed(offset, 2)} +- ${fixed(error, 2)}")
+            if apart(r, e, offset, error).abs() > 2.0 { out.ok = false }
+        } else {
+            out.detail.push("no W3 picture")
+            out.ok = false
+        }
+    }
+    out
+}
+
+/// Which candidates have a radio source beside them (Ren et al. 2024, arXiv:2405.14921, Table 1). VizieR does
+/// not say whether its answers may be passed on, so there are no recorded ones and this always asks.
+priv fn radio_sources() -> Known
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { archive.Error, std.sys.IoError, heat.Bad }
+{
+    let out = Known { name: "Ren et al. 2024: radio sources beside A, B and G only", ok: true, detail: "" }
+    let (stars, _) = heat.read_stars(std.sys.Fs.read_text(reference(false)?.path) ?? "")?
+    let rows = printed_candidates()
+    for i in 0..7 {
+        let (around, _) = look_around(star_named(stars, rows[i].id), [], false)
+        out.detail.push("\n    ${rows[i].letter}: ")
+        // No answer is not the same as no source.
+        let gaps = around.near.missing()
+        if !gaps.is_empty() {
+            out.detail.push("not known, because VizieR did not search ${std.text.join(gaps, ", ")}")
+            out.ok = false
+            continue
+        }
+        let heard = heat.radio_source(around)
+        out.detail.push(if heard is .Some(n) { "radio source ${fixed(n.arcsec, 1)} arcseconds away" } else { "no radio source" })
+        if (heard is .None) == "ABG".contains(rows[i].letter) { out.ok = false }
+    }
+    out
+}
+
+priv fn star_named(stars: Vec<heat.Star>, id: i64) -> heat.Star {
+    stars[std.slice.find_index(stars) { s => s.id == id } ?? 0].clone()
+}

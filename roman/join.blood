@@ -1,0 +1,117 @@
+namespace roman
+
+/// One measurement of a light curve.
+@derive(Copy)
+pub struct Point {
+    /// Which of `Field.frames` it comes from. That holds the time.
+    pub frame: u32
+    /// As published. Divide by the frame's `Field.levels` to compare with other frames.
+    pub flux: f32
+    pub err: f32
+    /// Milliarcseconds from the curve's position.
+    pub east: f32
+    pub north: f32
+    pub image_flags: i32
+    pub psf_flags: i32
+    pub warning_flags: i32
+}
+
+/// Every measurement of one source, in the order the exposures were added.
+pub struct LightCurve {
+    /// Where the first exposure that saw it put it. Degrees, ICRS.
+    pub ra: f64
+    pub dec: f64
+    pub points: Vec<Point>
+}
+
+/// One exposure of a field.
+@derive(Copy)
+pub struct Frame {
+    pub at: f64
+    /// Sources measured, and how many of them were left out because a closer one had the same match.
+    pub seen: u64
+    pub crowded: u64
+}
+
+/// Exposures of one part of the sky through one filter, with the detections of each source joined.
+pub struct Field {
+    pub filter: str
+    pub frames: Vec<Frame>
+    pub curves: Vec<LightCurve>
+    /// Detections closer than this are the same source.
+    pub radius_mas: f64
+    /// Curve numbers by declination.
+    by_dec: Vec<u32>
+}
+
+const MAS: f64 = 3_600_000.0
+
+pub fn Field.new(filter: str, radius_mas: f64) -> Field requires radius_mas > 0.0 {
+    Field { filter: filter.clone(), frames: [], curves: [], radius_mas, by_dec: [] }
+}
+
+/// Joins one more exposure: each detection goes to the nearest known source within the radius, or
+/// starts a new one. If two want the same source, the closer one gets it and the other is dropped,
+/// because the telescope cannot tell such a pair apart. Memory is 32 bytes per detection.
+pub fn Field.add(mut f: Field, e: Exposure) fails { Bad } {
+    if e.filter != f.filter { fail Bad.Catalogue("filter ${e.filter} in a field of ${f.filter}") }
+    let order = Vec.from_fn(e.seen.len()) { i => i.to_u32() }
+    order.sort_unstable_by { (a: u32, b: u32) -> std.Ordering => e.seen[a.to_u64()].dec.cmp(e.seen[b.to_u64()].dec) }
+
+    // Both lists are sorted, so the sources near in declination form a window that only moves up.
+    let known = f.curves.len()
+    let best: Vec<Option<(f64, Seen)>> = Vec.filled(known, .None)
+    let fresh: Vec<Seen> = []
+    let crowded: u64 = 0
+    let low: u64 = 0
+    for i in order {
+        let s = e.seen[i.to_u64()]
+        while low < known && (s.dec - f.curves[f.by_dec[low].to_u64()].dec) * MAS > f.radius_mas { low += 1 }
+        let nearest: Option<(f64, u64)> = .None
+        let k = low
+        while k < known {
+            let c = f.by_dec[k].to_u64()
+            let (east, north) = offset(f.curves[c], s.ra, s.dec)
+            if north < -f.radius_mas { break }
+            let apart = std.f64.hypot(east, north)
+            if apart <= f.radius_mas && (nearest is .None || apart < nearest.unwrap_or((0.0, 0)).0) { nearest = .Some((apart, c)) }
+            k += 1
+        }
+        let .Some((apart, c)) = nearest else { fresh.push(s); continue }
+        if best[c] is .Some((had, _)) {
+            crowded += 1
+            if had <= apart { continue }
+        }
+        best[c] = .Some((apart, s))
+    }
+
+    let frame = f.frames.len().to_u32()
+    f.frames.push(Frame { at: e.at, seen: e.seen.len(), crowded })
+    for c in 0..known {
+        if best[c] is .Some((_, s)) { f.curves[c].points.push(point(f.curves[c], frame, s)) }
+    }
+    for s in fresh {
+        let c = LightCurve { ra: s.ra, dec: s.dec, points: [] }
+        c.points.push(point(c, frame, s))
+        f.by_dec.push(f.curves.len().to_u32())
+        f.curves.push(move c)
+    }
+    let curves = f.curves.view_of()
+    f.by_dec.sort_unstable_by { (a: u32, b: u32) -> std.Ordering => curves[a.to_u64()].dec.cmp(curves[b.to_u64()].dec) }
+}
+
+/// Milliarcseconds east and north of a curve's position. Good for the small angles used here.
+priv fn offset(c: LightCurve, ra: f64, dec: f64) -> (f64, f64) {
+    let east = ra - c.ra
+    if east > 180.0 { east -= 360.0 }
+    if east < -180.0 { east += 360.0 }
+    (east * std.f64.cos(c.dec * std.f64.PI / 180.0) * MAS, (dec - c.dec) * MAS)
+}
+
+priv fn point(c: LightCurve, frame: u32, s: Seen) -> Point {
+    let (east, north) = offset(c, s.ra, s.dec)
+    Point {
+        frame, flux: s.flux, err: s.err, east: east.to_f32(), north: north.to_f32()
+        image_flags: s.image_flags, psf_flags: s.psf_flags, warning_flags: s.warning_flags
+    }
+}
