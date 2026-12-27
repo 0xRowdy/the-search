@@ -1,0 +1,67 @@
+namespace archive
+
+/// Stands in for curl: writes `body` to whatever `--output` names, or fails like a dead host.
+layer FakeCurl(move body: str, up: bool): std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if !up {
+            return std.sys.Output { status: .Code(6), stdout: "", stderr: "curl: (6) Could not resolve host\n" }
+        }
+        for i in 0..cmd.args.len() {
+            if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], body)? }
+        }
+        std.sys.Output { status: .Code(0), stdout: "", stderr: "" }
+    }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+// SHA-256 of "abc": FIPS 180-2, appendix B.1.
+const ABC: str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+const URL: str = "https://example.org/x"
+
+test "a pinned file is stored under its digest and then needs no network" {
+    provide { std.sys.MemFs, FakeCurl("abc", true) } {
+        let got = fetch_pinned("c", URL, ABC, 100)?
+        assert got.path == "c/$ABC"
+        assert got.source == evidence.Source { url: URL, sha256: ABC, bytes: 3 }
+        provide { FakeCurl("", false) } {
+            assert fetch_pinned("c", URL, ABC, 100)? == got
+        }
+    }
+}
+
+test "changed bytes are refused and not kept" {
+    provide { std.sys.MemFs, FakeCurl("abd", true) } {
+        let refused = try { let _ = fetch_pinned("c", URL, ABC, 100)?; false } catch {
+            Error.Digest { want, .. } => want == ABC
+            _ => ?
+        }
+        assert refused
+        assert std.sys.Fs.list("c")?.is_empty()
+    }
+}
+
+test "a damaged cached copy is fetched again" {
+    provide { std.sys.MemFs, FakeCurl("abc", true) } {
+        std.sys.Fs.make_dir_all("c")?
+        std.sys.write_text("c/$ABC", "rot")?
+        assert fetch_pinned("c", URL, ABC, 100)?.source.bytes == 3
+    }
+}
+
+test "a live answer can be replayed offline, and a dead host is an error that says why" {
+    provide { std.sys.MemFs, FakeCurl("abc", true) } {
+        let got = fetch_live("c", URL, 100, false)?
+        provide { FakeCurl("", false) } {
+            assert fetch_live("c", URL, 100, true)? == got
+            let msg = try { let _ = fetch_live("c", URL, 100, false)?; "" } catch {
+                Error.Transfer { detail, .. } => detail.clone()
+                _ => ?
+            }
+            assert msg == "curl: (6) Could not resolve host"
+        }
+    }
+}

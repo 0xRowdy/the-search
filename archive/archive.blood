@@ -1,0 +1,114 @@
+namespace archive
+
+/// Why a file could not be had.
+@derive(Eq, Show)
+pub enum Error {
+    /// curl could not get it. `detail` is what curl said.
+    Transfer { url: str, detail: str }
+    /// The bytes are not the ones that were pinned: the archive changed or the copy is damaged.
+    Digest { url: str, want: str, got: str }
+}
+
+/// A file on disk whose bytes hash to `source.sha256`.
+@derive(Eq, Show)
+pub struct Fetched {
+    pub path: str
+    pub source: evidence.Source
+}
+
+const CHUNK: u64 = 1_048_576
+
+/// The lowercase hex SHA-256 of a file, read a piece at a time.
+pub fn digest_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let size = std.sys.Fs.stat(path)?.len
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let h = std.crypto.Sha256.new()
+    let at: u64 = 0
+    while at < size {
+        let n = std.num.min(CHUNK, size - at)
+        h.update(std.sys.Fs.read_exact_at(fd, at, n)?)
+        at += n
+    }
+    hex(h.finish())
+}
+
+priv fn hex(d: [u8; 32]) -> str {
+    let s = ""
+    std.enc.push_hex(mut s, d, 32)
+    s
+}
+
+/// Gets a file whose exact contents are known. A good copy in `cache` is used without the
+/// network; a damaged one is fetched again.
+pub fn fetch_pinned(cache: str, url: str, sha256: str, max_bytes: u64) -> Fetched
+    needs { std.sys.Fs, std.sys.Process }
+    fails { Error, std.sys.IoError }
+{
+    let path = std.path.join(cache, sha256)
+    if std.sys.Fs.exists(path)? && digest_file(path)? == sha256 { return kept(path, url, sha256)? }
+    let got = download(cache, url, max_bytes)?
+    if got.source.sha256 != sha256 {
+        std.sys.Fs.remove(got.path)?
+        fail Error.Digest { url: url.clone(), want: sha256.clone(), got: got.source.sha256.clone() }
+    }
+    got
+}
+
+/// Asks a live service, whose answer may differ each time. With `reuse`, an answer already in
+/// `cache` is returned instead, so a run can be repeated offline.
+pub fn fetch_live(cache: str, url: str, max_bytes: u64, reuse: bool) -> Fetched
+    needs { std.sys.Fs, std.sys.Process }
+    fails { Error, std.sys.IoError }
+{
+    let index = std.path.join(cache, "url-${hex(std.crypto.sha256(url))}")
+    if reuse && std.sys.Fs.exists(index)? {
+        let sha = std.sys.Fs.read_text(index) ?? ""
+        let path = std.path.join(cache, sha)
+        if sha.len() == 64 && std.sys.Fs.exists(path)? && digest_file(path)? == sha {
+            return kept(path, url, sha)?
+        }
+    }
+    let got = download(cache, url, max_bytes)?
+    std.sys.Fs.write_atomic(index, got.source.sha256)?
+    got
+}
+
+priv fn kept(path: str, url: str, sha256: str) -> Fetched needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.stat(path)?.len
+    Fetched { path: path.clone(), source: evidence.Source { url: url.clone(), sha256: sha256.clone(), bytes } }
+}
+
+/// Downloads to a temporary name, then moves the file to the name of its own digest.
+priv fn download(cache: str, url: str, max_bytes: u64) -> Fetched
+    needs { std.sys.Fs, std.sys.Process }
+    fails { Error, std.sys.IoError }
+{
+    std.sys.Fs.make_dir_all(cache)?
+    let part = std.path.join(cache, "part-${hex(std.crypto.sha256(url))}-${std.sys.Process.pid()}")
+    let cmd = std.sys.command("curl")
+    cmd.args = curl_args(url, part, max_bytes)
+    let out = std.sys.Process.run_status(cmd)?
+    if !(out.status is .Code(0)) {
+        if std.sys.Fs.exists(part)? { std.sys.Fs.remove(part)? }
+        fail Error.Transfer { url: url.clone(), detail: out.stderr.trim() }
+    }
+    let sha = digest_file(part)?
+    let path = std.path.join(cache, sha)
+    std.sys.Fs.rename(part, path)?
+    kept(path, url, sha)?
+}
+
+/// HTTPS only, including after redirects. `--` keeps a URL from being read as an option, and
+/// `--globoff` keeps its brackets literal.
+priv fn curl_args(url: str, to: str, max_bytes: u64) -> Vec<str> {
+    [
+        "--fail", "--silent", "--show-error", "--location", "--globoff",
+        "--proto", "=https", "--proto-redir", "=https",
+        "--connect-timeout", "20", "--max-time", "1800",
+        "--retry", "4", "--retry-connrefused",
+        "--max-filesize", "$max_bytes",
+        "--output", to.clone(),
+        "--", url.clone(),
+    ]
+}
