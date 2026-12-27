@@ -154,13 +154,21 @@ test "a list that is not one, or of something else, is refused" {
 
 test "STScI's lists of recommended visits are found and read" {
     // From STScI's page and the start of its list for dataset M, as sent on 2026-12-27.
-    let page = "<a href=\"/files/278176851/278176858/1/1796739026355/visits_M.csv\">visits_M.csv</a> <a href=\"/roman-news-hub/visits_M.csv\">"
-    assert visit_lists(page)? == ["https://roman-docs.stsci.edu/files/278176851/278176858/1/1796739026355/visits_M.csv"]
+    let (a, b) = ("/files/278176851/278176870/1/1796739026714/visits_A.csv", "/files/278176851/278176869/1/1796739026683/visits_B.csv")
+    let page = "<a href=\"$b\">visits_B.csv</a> <a href=\"$a\">visits_A.csv</a> <a href=\"/roman-news-hub/visits_C.csv\">"
+    assert visit_lists(page)? == ["https://roman-docs.stsci.edu$b", "https://roman-docs.stsci.edu$a"]
+    // Dataset A's list is gone, or has another name.
+    for other in ["", "/files/278176851/278176870/1/1796739026714/visits_A2.csv"] { assert (try visit_lists(page.replace(a, other))).is_err() }
     assert (try visit_lists("<html>down for maintenance</html>")).is_err()
     let head = "visit_id,car_execution,start_utc,filters,exposure_type,wfi_cen_ra,wfi_cen_dec,pa_v3"
     let rows = "0101801003001001001,CAR-166.0,2026-11-17 16:13:25.276000+00:00,F146×1,WFI_IMAGE,80.390241,-69.566636,152.165\n0101801003001001002,CAR-166.0,2026-11-17 16:15:18.952000+00:00,F146×1,WFI_IMAGE,80.390197,-69.566742,152.172\n"
     assert visits("$head\n$rows")? == ["0101801003001001001", "0101801003001001002"]
-    assert (try visits(rows)).is_err() && (try visits("")).is_err()
+    assert visits("$head\n$rows".replace("\n", "\r\n"))?.len() == 2
+    assert (try visits(rows)).is_err() && (try visits("")).is_err() && (try visits("$head\n")).is_err()
+    // In any of these forms no visit would match the name of a file.
+    for id in ["101801003001001002", "\"0101801003001001002\"", " 0101801003001001002", "0101801003001001002 ", "010180100300100100X", "00101801003001001002", ""] {
+        assert (try visits("$head\n${rows.replace("0101801003001001002", id)}")).is_err()
+    }
 }
 
 /// SYNTHETIC exposures.
@@ -196,9 +204,11 @@ test "detections of one source are joined, across 0h and at high declination too
     f.add(exposure(1.0, [(0.00000001, 0.0, 100.0)]))?
     f.add(exposure(2.0, [(360.0 - 36.0 / MAS, 0.0, 101.0)]))?
     assert f.curves.len() == 1 && (f.curves[0].points[1].east + 36.036).abs() < 0.001
-    // 51 mas to the east is another source, and so is 51 mas to the west.
-    f.add(exposure(3.0, [(51.036 / MAS, 0.0, 102.0), (360.0 - 50.964 / MAS, 0.0, 103.0)]))?
-    assert f.curves.len() == 3 && f.curves[0].points.len() == 2 && f.frames[2].crowded == 0
+    // 49 mas to the east is the same source. 51 mas is another one, and so is 51 mas to the west.
+    f.add(exposure(3.0, [(49.036 / MAS, 0.0, 102.0)]))?
+    assert f.curves.len() == 1 && f.curves[0].points.len() == 3
+    f.add(exposure(4.0, [(51.036 / MAS, 0.0, 103.0), (360.0 - 50.964 / MAS, 0.0, 104.0)]))?
+    assert f.curves.len() == 3 && f.curves[0].points.len() == 3 && f.frames[3].crowded == 0
 }
 
 test "the nearest detection wins a source, and the other one is counted" {

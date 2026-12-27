@@ -38,8 +38,8 @@ test "roman: the exposures read are spread evenly over those that fit" {
 
 /// SYNTHETIC: 51 stars of AB 19.65 a tenth of a degree apart, and 60 of AB 23.9 on another meridian. A fifth of
 /// them is steady, the others wobble by 1% or 2%, and star 7 by 30%. Positions wobble by 3 mas, or 9 mas for the
-/// faint ones. Star 50 is seen in the first 5 exposures only, and star 3 has two neighbours in the second,
-/// 20 and 75 mas away. From the middle on, everything is `brighter` times as bright.
+/// faint ones. Star 50 is seen in the first 9 exposures only. In the second, star 3 has two neighbours, 20 and
+/// 75 mas away, and star 5 is 48 mas to the east. From the middle on, everything is `brighter` times as bright.
 priv fn field(exposures: u64, brighter: f64) -> RomanRun fails { roman.Bad } {
     let run = RomanRun { field: roman.Field.new("F146", ROMAN_RADIUS_MAS), sources: [], skipped: ["somewhere: no quality"] }
     for k in 0..exposures {
@@ -47,16 +47,17 @@ priv fn field(exposures: u64, brighter: f64) -> RomanRun fails { roman.Bad } {
         let level = if k * 2 < exposures { 1.0 } else { brighter }
         let seen: Vec<roman.Seen> = []
         for i in 0..111 {
-            if i == 50 && k >= 5 { continue }
+            if i == 50 && k >= 9 { continue }
             let (ra, dec, flux, wobble) = if i < 51 { (80.0f64, i, 50000.0f64, 3.0f64) } else { (81.0f64, i - 51, 1000.0f64, 9.0f64) }
             let part = if i == 7 { 0.3 } else { [0.0f64, 0.01, -0.01, 0.02, -0.02][i % 5] }
+            let east = if i == 5 && k == 1 { 48.0 / 3.6e6 } else { 0.0 }
             seen.push(roman.Seen {
-                ra, dec: dec.to_f64() / 10.0 + sign * wobble / 3.6e6, flux: (flux * level * (1.0 + sign * part)).to_f32(), err: (flux / 500.0).to_f32()
+                ra: ra + east, dec: dec.to_f64() / 10.0 + sign * wobble / 3.6e6, flux: (flux * level * (1.0 + sign * part)).to_f32(), err: (flux / 500.0).to_f32()
                 image_flags: (k % 4).to_i32(), psf_flags: i.to_i32(), warning_flags: if k % 2 == 1 { 4 } else { 0 }
             })
         }
         if k == 1 { for (ra, dec) in [(80.0f64, 0.3f64 + 20.0 / 3.6e6), (80.0 + 75.0 / 3.6e6, 0.3)] { seen.push(roman.Seen { ra, dec, ..seen[3] }) } }
-        run.field.add(roman.Exposure { at: 61000.0 + k.to_f64(), program: "1018", detector: "WFI01", filter: "F146", seen, unmeasured: 0 })?
+        run.field.add(roman.Exposure { at: 61320.0 + k.to_f64(), program: "1018", detector: "WFI01", filter: "F146", seen, unmeasured: 0 })?
     }
     run
 }
@@ -65,21 +66,25 @@ test "roman: the summary counts what was joined and ranks it" {
     let s = roman_summary(field(12, 1.0)?, 1018, 3, 40, .Some(30))
     assert s.recommended == .Some(30) && s.unlevelled == 0
     assert (s.programme, s.detector, s.listed, s.used) == (1018, 3, 40, 12) && s.origin == .Real && s.skipped.len() == 1
-    assert (s.first_mjd_utc, s.last_mjd_utc) == (61000.0, 61011.0)
-    // 111 stars 12 times and a neighbour once, less the 7 times that star 50 is not seen. Those two have too few
+    assert (s.first_mjd_utc, s.last_mjd_utc) == (61320.0, 61331.0)
+    // 111 stars 12 times and a neighbour once, less the 3 times that star 50 is not seen. Those two have too few
     // points to be ranked. The neighbour 75 mas away is a source of its own, the one 20 mas away is not.
-    assert [s.measurements, s.sources, s.light_curves, s.min_points, s.crowded] == [1326, 112, 110, 10, 1]
+    assert [s.measurements, s.sources, s.light_curves, s.min_points, s.crowded] == [1330, 112, 110, 10, 1]
+    // The days before October 12, 2026, which is MJD 61325 (astropy 7).
+    assert s.unfocused == 5
     // At least 50 make a line of the table.
     assert [(b.ab_mag, b.light_curves) for b in s.brightness] == [(19, 50), (23, 60)]
     let top = s.least_steady[0]
     // 1.4826 times 30%, where the middle one of the others has 1.4826 times 1%.
     assert s.least_steady.len() == 10 && (top.dec - 0.7).abs() < 1.0e-5
     assert (top.scatter - 0.44478).abs() < 1.0e-4 && (top.ratio - 30.0).abs() < 0.01
-    assert top.points.len() == 12 && top.points[3].mjd_utc == 61003.0 && top.points[3].psf_flags == 7 && top.points[3].warning_flags == 4
+    assert top.points.len() == 12 && top.points[3].mjd_utc == 61323.0 && top.points[3].psf_flags == 7 && top.points[3].warning_flags == 4
     assert (top.points[0].flux_njy - 65000.0).abs() < 0.01 && top.points[0].err_njy == 100.0
     // Every fourth exposure has no image flag and every second one no warning. Star 0 is the only one without a
     // flag from the fit.
-    assert (top.image_flagged - 0.75).abs() < 1.0e-9 && (top.psf_flagged - 1.0).abs() < 1.0e-9 && (top.warning_flagged - 0.5).abs() < 1.0e-9
+    assert (top.image_flagged, top.psf_flagged, top.warning_flagged) == (0.75, 1.0, 0.5)
+    // Eleven times an eleventh is more than 1 in floating point.
+    assert roman_summary(field(11, 1.0)?, 1018, 3, 40, .None).least_steady[0].psf_flagged == 1.0
     let first = s.most_steady[s.most_steady.find_index { c => c.dec.abs() < 0.001 && c.ra < 80.5 } ?? 99]
     assert first.psf_flagged == 0.0
     assert s.most_steady[0].scatter == 0.0
@@ -89,11 +94,13 @@ test "roman: the summary counts what was joined and ranks it" {
     for (n, least) in [(30u64, 12u64), (31, 13)] { assert roman_summary(field(n, 1.0)?, 1018, 3, 40, .None).min_points == least }
 
     let text = roman_text(s)
-    assert text.contains("Roman programme 1018, detector 3, filter F146. Real data.\n12 of 40 exposures, MJD 61000.000 to 61011.000\n30 of the 40 are on STScI's lists of recommended visits; only those are read\n1 more could not be used")
-    assert text.contains("1326 measurements of 112 sources\n110 light curves with at least 10 points and a steady position\n")
+    assert text.contains("Roman programme 1018, detector 3, filter F146. Real data.\n12 of 40 exposures, MJD 61320.000 to 61331.000\n30 of the 40 are on STScI's lists of recommended visits; only those are read\n1 more could not be used")
+    assert text.contains("1330 measurements of 112 sources\n110 light curves with at least 10 points and a steady position\n")
+    assert text.contains("\n5 of those used are from before the telescope's final focus on October 12, 2026: ")
+    assert !roman_text(RomanSummary { unfocused: 0, ..s.clone() }).contains("final focus")
     assert text.contains("repeat to 3.1 mas per axis") && !text.contains("point elsewhere")
     // What the reader has to know comes with both forms.
-    for says in ["not detections", "None has been checked", "does not show short dips", "Changes of about 1% can come from the telescope"] {
+    for says in ["not detections", "None has been checked", "does not show short dips", "1018 (filter F146, two runs 12 days apart)", "up to about 1%", "4% to 7% through F062"] {
         assert text.contains(says) && s.note.contains(says)
     }
     // STScI, "Roman Acknowledgements and Citation Guidelines", as read on 2026-12-27.
@@ -118,7 +125,7 @@ test "roman: too few exposures leave nothing to rank, and say so" {
     assert s.unlevelled == 1 && s.light_curves == 0 && s.position_scatter_mas is .None && s.brightness.is_empty() && s.least_steady.is_empty()
     let text = roman_text(s)
     assert text.contains("0 light curves with at least 10 points") && !text.contains("could not be used")
-    assert text.contains("None of the 1 is on STScI's lists") && text.contains("1 of those used share too few stars with the others")
+    assert text.contains("None of the 1 is on STScI's lists of recommended visits, and STScI advises against using such data\n") && text.contains("1 of those used share too few stars with the others")
     assert roman_text(RomanSummary { recommended: .None, ..s }).contains("lists of recommended visits could not be read, so some of these may be unfit for use")
 }
 
@@ -171,7 +178,7 @@ layer Printed: std.sys.Stdio needs { std.sys.Fs } {
 /// catalogue has no sources, the last one's has no bytes, and the fourth is not on the list of recommended visits.
 priv fn stsci() -> Vec<(str, Vec<u8>)> needs { std.sys.Fs } fails { std.sys.IoError } {
     let visits = ["0101801003001001001", "0101801003001001002", "0101801003001001003", "0101801004001001001", "0101801003001001005", "0101801003001001006"]
-    let out: Vec<(str, Vec<u8>)> = [(roman.DATASETS, std.bytes.of_str("<a href=\"/files/1/2/1/3/visits_M.csv\">"))]
+    let out: Vec<(str, Vec<u8>)> = [(roman.DATASETS, std.bytes.of_str("<a href=\"/files/1/2/1/3/visits_A.csv\">"))]
     let list = "visit_id,car_execution\n"
     let pages = ["", ""]
     for i in 0..6 {
@@ -189,7 +196,7 @@ priv fn stsci() -> Vec<(str, Vec<u8>)> needs { std.sys.Fs } fails { std.sys.IoEr
     out
 }
 
-const LIST: str = "https://roman-docs.stsci.edu/files/1/2/1/3/visits_M.csv"
+const LIST: str = "https://roman-docs.stsci.edu/files/1/2/1/3/visits_A.csv"
 
 /// Runs a command that has to end well, and returns what it printed.
 priv fn printed(line: str) -> str
@@ -198,6 +205,13 @@ priv fn printed(line: str) -> str
 {
     provide { Printed } { assert run([w.clone() for w in line.split(" ")])? == 0 }
     std.sys.Fs.read_text("out")?
+}
+
+/// `web`, except that `at` answers with `body`, or not at all if that is empty.
+priv fn spoiled(web: Vec<(str, Vec<u8>)>, at: str, body: str) -> Vec<(str, Vec<u8>)> {
+    let out = [a.clone() for a in web if a.0 != at]
+    if !body.is_empty() { out.push((at.clone(), std.bytes.of_str(body))) }
+    out
 }
 
 test "roman: the command, from the lists on the web to what it prints" {
@@ -221,13 +235,30 @@ test "roman: the command, from the lists on the web to what it prints" {
         let said = std.sys.Fs.read_text("err")?
         assert said.contains("programme 1018 has no catalogues of detector 2 through f146") && said.contains("usage: the-search roman PROGRAMME")
     }
-    // Without the list everything is read, and that is said.
-    for gone in [LIST, roman.DATASETS] {
-        let rest = [a.clone() for a in web if a.0 != gone]
-        provide { std.sys.MemFs, FakeStsci(rest), std.tasks.Tasks.Deterministic } {
-            let s: RomanSummary = std.json.decode(printed("roman 1018 --json")?)?
-            assert s.recommended is .None && (s.listed, s.used) == (6, 4)
-            assert std.sys.Fs.read_text("err")?.contains("cannot read STScI's lists of recommended visits: $gone: curl: (22)")
+}
+
+test "roman: lists that cannot be trusted are refused, said, and asked for again" {
+    let web = provide { std.sys.Host } { stsci()? }
+    let cases = [
+        (LIST, "", "$LIST: curl: (22)"),
+        (roman.DATASETS, "", "${roman.DATASETS}: curl: (22)"),
+        (roman.DATASETS, "<html>", "no lists of visits on"),
+        (LIST, "visit_id,car_execution\n", "a list of visits without visits"),
+        (LIST, "visit_id,car_execution\n101801003001001001,CAR-166\n", "101801003001001001 on a list"),
+    ]
+    for (at, body, why) in cases {
+        provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
+            // Everything is read, and that is said: not that no visit is on a list.
+            provide { FakeStsci(spoiled(web, at, body)) } {
+                let s: RomanSummary = std.json.decode(printed("roman 1018 --json")?)?
+                assert s.recommended is .None && (s.listed, s.used) == (6, 4)
+                assert std.sys.Fs.read_text("err")?.contains("cannot read STScI's lists of recommended visits: $why")
+            }
+            // Everything is in order again, so the bad answer must not have been kept.
+            provide { FakeStsci(spoiled(web, "", "")) } {
+                let s: RomanSummary = std.json.decode(printed("roman 1018 --json")?)?
+                assert (s.recommended, s.used) == (.Some(5), 3)
+            }
         }
     }
 }

@@ -106,8 +106,10 @@ struct RomanSummary {
     used: u64
     skipped: Vec<str>
     /// How many of those used have too few stars in common with the others to be levelled, because they
-    /// point elsewhere or saw little. They count below, but no scatter is taken from them.
+    /// point elsewhere, saw little or have wrong positions. They count below, but no scatter is taken from them.
     unlevelled: u64
+    /// How many of those used are from before the telescope's final focus.
+    unfocused: u64
     first_mjd_utc: f64
     last_mjd_utc: f64
     measurements: u64
@@ -159,7 +161,7 @@ struct RomanPoint {
 }
 
 /// Printed with every result, as text and as JSON.
-const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. Changes of about 1% can come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole."
+const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. Some changes come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole. In programme 1018 (filter F146, two runs 12 days apart) that leaves false steps of up to about 1%. It can be more: in programme 1043, over about a month, one well measured star in ten differs by more than 2% through F146, 3% through F087 and 4% to 7% through F062."
 
 /// The text STScI asks for (roman-docs.stsci.edu, "Roman Acknowledgements and Citation Guidelines").
 priv fn roman_citation(programme: u64) -> str {
@@ -224,8 +226,8 @@ priv fn roman_visits() -> Result<(Vec<str>, Vec<evidence.Source>), str>
         let visits: Vec<str> = []
         let sources: Vec<evidence.Source> = []
         for url in roman.visit_lists(std.sys.Fs.read_text(page.path) ?? "")? {
-            // The address of a list names its version, so a copy stays good.
-            let list = archive.fetch_live(CACHE, url, 10_000_000, true)?
+            // Asked for anew each time, so that one bad answer is not kept.
+            let list = archive.fetch_live(CACHE, url, 10_000_000, false)?
             for v in roman.visits(std.sys.Fs.read_text(list.path) ?? "")? { visits.push(v.clone()) }
             sources.push(list.source.clone())
         }
@@ -293,6 +295,10 @@ priv fn roman_list(programme: u64) -> Vec<roman.Listed>
     files
 }
 
+/// The start of October 12, 2026, the day the telescope's focus was adjusted for the last time. STScI calls
+/// earlier observations "before final focus" (roman-docs.stsci.edu, "Commissioning Data Considerations").
+const ROMAN_FOCUSED: f64 = 61325.0
+
 /// Curves shown at each end of the ranking.
 const ROMAN_SHOWN: u64 = 10
 
@@ -323,13 +329,15 @@ priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64,
     for mag in 0..40 {
         if bins[mag].len() >= 50 { brightness.push(RomanBin { ab_mag: mag, light_curves: bins[mag].len(), scatter: roman.median(bins[mag].clone()) }) }
     }
+    let unfocused: u64 = 0
+    for x in f.frames { if x.at < ROMAN_FOCUSED { unfocused += 1 } }
     let unlevelled: u64 = 0
     for x in levels { if x is .None { unlevelled += 1 } }
     let shown = std.num.min(ROMAN_SHOWN, ranked.len())
     RomanSummary {
         note: ROMAN_NOTE
         programme, detector, filter: f.filter.clone(), origin: .Real
-        listed, recommended, used, skipped: run.skipped.clone(), unlevelled
+        listed, recommended, used, skipped: run.skipped.clone(), unlevelled, unfocused
         first_mjd_utc: first, last_mjd_utc: last
         measurements, sources: f.curves.len(), light_curves: ranked.len(), min_points, crowded
         position_scatter_mas: if wander.is_empty() { .None } else { .Some(roman.median(wander)) }
@@ -343,14 +351,15 @@ priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64,
 
 priv fn roman_curve(f: roman.Field, levels: Vec<Option<f64>>, s: roman.Steadiness) -> RomanCurve {
     let c = f.curves[s.curve]
-    let flagged: Vec<f64> = [0.0, 0.0, 0.0]
+    let flagged: Vec<u64> = [0, 0, 0]
     for p in c.points {
         let flags = [p.image_flags, p.psf_flags, p.warning_flags]
-        for k in 0..3 { if flags[k] != 0 { flagged[k] += 1.0 / c.points.len().to_f64() } }
+        for k in 0..3 { if flags[k] != 0 { flagged[k] += 1 } }
     }
+    let n = c.points.len().to_f64()
     RomanCurve {
         ra: c.ra, dec: c.dec, ab_mag: roman.ab_mag(s.flux), scatter: s.scatter, ratio: s.ratio
-        image_flagged: flagged[0], psf_flagged: flagged[1], warning_flagged: flagged[2]
+        image_flagged: flagged[0].to_f64() / n, psf_flagged: flagged[1].to_f64() / n, warning_flagged: flagged[2].to_f64() / n
         points: Vec.from_fn(c.points.len()) { i =>
             let p = c.points[i]
             let frame = p.frame.to_u64()
@@ -367,11 +376,12 @@ priv fn roman_text(s: RomanSummary) -> str {
     out.push("${s.used} of ${s.listed} exposures, MJD ${num(s.first_mjd_utc, 3)} to ${num(s.last_mjd_utc, 3)}\n")
     out.push(match s.recommended {
         .None => "STScI's lists of recommended visits could not be read, so some of these may be unfit for use\n"
-        .Some(0) => "None of the ${s.listed} is on STScI's lists of recommended visits\n"
+        .Some(0) => "None of the ${s.listed} is on STScI's lists of recommended visits, and STScI advises against using such data\n"
         .Some(n) => "$n of the ${s.listed} are on STScI's lists of recommended visits; only those are read\n"
     })
     if !s.skipped.is_empty() { out.push("${s.skipped.len()} more could not be used; --json says why\n") }
-    if s.unlevelled > 0 { out.push("${s.unlevelled} of those used share too few stars with the others: they point elsewhere or saw little\n") }
+    if s.unlevelled > 0 { out.push("${s.unlevelled} of those used share too few stars with the others: they point elsewhere, saw little or have wrong positions\n") }
+    if s.unfocused > 0 { out.push("${s.unfocused} of those used are from before the telescope's final focus on October 12, 2026: stars in them can be blurred and come out too faint\n") }
     out.push("${s.measurements} measurements of ${s.sources} sources\n")
     out.push("${s.light_curves} light curves with at least ${s.min_points} points and a steady position\n")
     if s.position_scatter_mas is .Some(x) { out.push("positions of stars of magnitude 18 to 20 repeat to ${num(x, 1)} mas per axis\n") }
