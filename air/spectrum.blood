@@ -31,6 +31,8 @@ pub fn read_spectrum(file: [u8]) -> Vec<Bin> fails { Bad } {
     let bins = if file[0] == 0x5c || file[0] == PIPE { read_ipac(file)? } else { read_csv(file)? }
     if bins.len() < 2 { fail Bad.Format("only ${bins.len()} usable points") }
     bins.sort_by { (a: Bin, b: Bin) -> Ordering => if a.wave < b.wave { .Less } else if a.wave > b.wave { .Greater } else { .Equal } }
+    // The same point twice would count its light twice and make a bump look surer than it is.
+    for i in 1..bins.len() { if bins[i].wave == bins[i - 1].wave { fail Bad.Format("${bins[i].wave} µm is there twice") } }
     fill_widths(mut bins)
     bins
 }
@@ -53,9 +55,18 @@ priv fn number(cell: [u8], line: u64) -> f64 fails { Bad } {
     x
 }
 
-/// A point that could be real: positive wavelength and error.
+/// The mean of an upper and a lower error, which must both be there.
+priv fn both(up: f64, down: f64, line: u64) -> f64 fails { Bad } {
+    if !(up > 0.0 && down > 0.0) { fail Bad.Format("line $line: an error is zero or has the wrong sign") }
+    (up + down) / 2.0
+}
+
+/// A point that could be real. A planet covers between a millionth and all of its star, and no transit is measured to 1 ppm:
+/// the best published error here is 22.
 priv fn checked(b: Bin, line: u64) -> Bin fails { Bad } {
-    if !(b.wave > 0.0 && b.wave < 1000.0 && b.err > 0.0 && b.width >= 0.0) { fail Bad.Format("line $line: impossible point") }
+    if !(b.wave > 0.0 && b.wave < 1000.0 && b.width >= 0.0) { fail Bad.Format("line $line: impossible wavelength") }
+    if !(b.depth >= 1.0 && b.depth <= 1.0e6) { fail Bad.Format("line $line: ${b.depth} ppm is no transit depth. Wrong unit?") }
+    if !(b.err >= 1.0 && b.err <= 1.0e6) { fail Bad.Format("line $line: ${b.err} ppm is no believable error. Wrong unit?") }
     b
 }
 
@@ -98,7 +109,7 @@ priv fn read_ipac(file: [u8]) -> Vec<Bin> fails { Bad } {
             wave: number(cell(row, wave), n + 1)?,
             width: if is_null(row, width) { 0.0 } else { number(cell(row, width), n + 1)? },
             depth: number(cell(row, depth), n + 1)? * 1.0e4,
-            err: (number(cell(row, up), n + 1)?.abs() + number(cell(row, down), n + 1)?.abs()) / 2.0 * 1.0e4,
+            err: both(number(cell(row, up), n + 1)?, -number(cell(row, down), n + 1)?, n + 1)? * 1.0e4,
         }
         bins.push(checked(b, n + 1)?)
     }
@@ -168,7 +179,7 @@ priv fn read_csv(file: [u8]) -> Vec<Bin> fails { Bad } {
     for n in 1..rows.len() {
         if rows[n].is_empty() { continue }
         let c = cells(rows[n], n + 1)?
-        let err = (at_cell(c, l.errs.0, n + 1)?.abs() + at_cell(c, l.errs.1, n + 1)?.abs()) / 2.0
+        let err = both(at_cell(c, l.errs.1, n + 1)?, at_cell(c, l.errs.0, n + 1)?, n + 1)?
         let value = at_cell(c, l.depth, n + 1)?
         let width = if l.half is .Some(h) { 2.0 * at_cell(c, h, n + 1)? }
             else if l.edges is .Some(e) { at_cell(c, e.1, n + 1)? - at_cell(c, e.0, n + 1)? }

@@ -1,42 +1,49 @@
 namespace air
 
-priv fn planet(name: str, hydrogen_rich: bool) -> Planet {
-    Planet { target: evidence.Target { name: name.clone(), ra: 0.0, dec: 0.0 }, hydrogen_rich }
+priv fn planet(name: str) -> Planet {
+    Planet { target: evidence.Target { name: name.clone(), ra: 0.0, dec: 0.0 }, hydrogen: .None, body: .None }
 }
 
 priv fn version(name: str, transits: str, bins: Vec<Bin>) -> Version {
     let source = evidence.Source { url: "https://zenodo.org/x", sha256: "0".repeat(64), bytes: 1 }
-    Version { name: name.clone(), transits: transits.clone(), bins: bins.clone(), detectors: .One, sources: [source] }
+    Version { name: name.clone(), transits: transits.clone(), bins: bins.clone(), detectors: .One, sources: [source], caution: "" }
 }
 
 priv fn one(name: str, versions: Vec<Version>) -> evidence.Report {
-    screen([Subject { planet: planet(name, true), versions: versions.clone() }]).0
+    screen([Subject { planet: planet(name), versions: versions.clone() }]).0
 }
 
-priv fn outcome(d: evidence.Detection, name: str) -> evidence.Outcome {
-    for c in d.checks { if c.name == name { return c.outcome.clone() } }
-    .NotRun("no check called $name")
+/// Every check of a detection and what it said, in order.
+priv fn outcomes(d: evidence.Detection) -> Vec<str> {
+    d.checks.map { c => "${c.name}: ${match c.outcome { .Survived => "survived", .Explained => "explained", .NotRun(_) => "not run" }}" }
 }
 
-/// A flat spectrum from 2.9 to 5.2 µm with equal errors and a bump in the CO2 band.
-priv fn made_up(bump: f64, err: f64) -> Vec<Bin> {
+/// What one check said. Fails the test if there is no such check.
+priv fn said(d: evidence.Detection, name: str) -> str needs { std.test.Asserts } {
+    for line in outcomes(d) { if line.starts_with("$name: ") { return line[name.len() + 2..].clone() } }
+    std.test.fail_msg("no check called $name")
+    ""
+}
+
+/// A flat spectrum from 2.9 to 5.2 µm with equal errors and a bump in one band.
+priv fn made_up_in(band: Band, bump: f64, err: f64) -> Vec<Bin> {
     let flat = Vec.from_fn(116) { i => Bin { wave: 2.9 + 0.02 * i.to_f64(), width: 0.02, depth: 1000.0, err } }
-    with_bump(flat, bands()[0], bump)
+    with_bump(flat, band, bump)
 }
 
-test "WASP-39 b: the CO2 bump is found and is no sign of life" {
+/// The same with the bump in the CO2 band. Its contrast has an error of 0.44 times `err`.
+priv fn made_up(bump: f64, err: f64) -> Vec<Bin> { made_up_in(bands()[0], bump, err) }
+
+test "WASP-39 b: the CO2 bump is found, and an ordinary explanation fits" {
     provide { std.sys.SystemFs } {
         let r = one("WASP-39 b", [version("PRISM", "2022", stored("wasp-39b-prism.csv")?)])
         assert r.detections[0].id == "air/WASP-39-b/2022/CO2-band"
-        // 1134.62 / 46.2557 = 24.53 sigma, one-sided (section 4.4 and scipy's norm.logsf).
-        assert_near(r.detections[0].ln_p_local ?? 0.0, -304.96693, 1.0e-3)
+        // 1128.948 / 55.3192 = 20.41 sigma, one-sided: numpy on the same file and scipy's norm.logsf.
+        assert_near(r.detections[0].ln_p_local ?? 0.0, -212.1783922, 1.0e-5)
         assert r.detections[0].trials == 3.0
-        assert outcome(r.detections[0], "CO2 without life") is .Explained
-        assert r.status(r.detections[0]) == .Rejected
-        // Water makes most of the bump in the CH4 band, so nothing may rule on it yet.
-        assert r.detections[1].id == "air/WASP-39-b/2022/CH4-band"
-        assert outcome(r.detections[1], "Another gas") is .NotRun(_)
-        assert r.status(r.detections[1]) == .Unvetted
+        // CH4 at 3.25 sigma is above the line for three tests, SO2 at 2.16 is not.
+        assert r.detections.len() == 2 && r.detections[1].id == "air/WASP-39-b/2022/CH4-band"
+        assert_near(r.detections[1].ln_p_local ?? 0.0, -7.4602042, 1.0e-6)
     }
 }
 
@@ -47,42 +54,135 @@ test "L 98-59 c: nothing is found in either visit, and we know what we would hav
             version("Eureka 2", "visit 2", stored("l-98-59c-visit2.csv")?),
         ])
         assert r.detections.is_empty() && r.targets == 1 && r.controls[0].passed == 0
-        // The error on the CO2 contrast is 16 ppm (section 4.4) and 6 tests put the line at 2.9 sigma, or 47 ppm.
-        // So 60 ppm is found with a chance of 80% and 120 ppm always.
-        let rate = Vec.from_fn(r.recovered.len()) { i => r.recovered[i].rate }
-        assert rate[0].hits == 0 && rate[0].n == 14
-        assert rate[1].hits >= 7 && rate[1].hits < 14 && rate[2].hits == 14 && rate[3].hits == 14
-        // False alarms on simulated noise: 1% of searches of 6 tests is 0.17% of tests, or 0.7 in 400.
-        assert rate.len() == 5 && rate[4].n == 400 && rate[4].hits <= 4
+        // If the errors are right and normal, scipy's norm.sf(norm.isf(0.01 / 6) - height / error) with the errors 19.05,
+        // 24.13 and 17.95 ppm of visit 2 gives these chances. The real scatter need not be normal, so 15% either way.
+        let want: Vec<(str, f64)> = [
+            ("CO2 band of L 98-59 c, no bump", 0.0017), ("CO2 band of L 98-59 c, 60 ppm", 0.585),
+            ("CO2 band of L 98-59 c, 120 ppm", 0.9996), ("CO2 band of L 98-59 c, 240 ppm", 1.0),
+            ("CH4 band of L 98-59 c, no bump", 0.0017), ("CH4 band of L 98-59 c, 60 ppm", 0.327),
+            ("CH4 band of L 98-59 c, 120 ppm", 0.979), ("CH4 band of L 98-59 c, 240 ppm", 1.0),
+            ("SO2 band of L 98-59 c, no bump", 0.0017), ("SO2 band of L 98-59 c, 60 ppm", 0.658),
+            ("SO2 band of L 98-59 c, 120 ppm", 0.9999), ("SO2 band of L 98-59 c, 240 ppm", 1.0),
+        ]
+        assert r.recovered.len() == want.len()
+        for i in 0..want.len() {
+            let got = r.recovered[i]
+            assert got.signal == want[i].0 && got.rate.n == 400
+            assert_near(got.rate.hits.to_f64() / 400.0, want[i].1, if got.signal.ends_with("no bump") { 0.01 } else { 0.15 })
+        }
     }
 }
 
-test "a bump that another reduction of the same transits does not show is explained" {
+test "every check says what it did, and none claims to have survived a test it did not make" {
+    let hot = Body { star_radius: 6.53e8, star_temp: 5485.0, radius: 9.14e7, mass: 5.33e26, temp: 1166.0 }
+    let known = Planet { hydrogen: .Some("a paper"), body: .Some(hot), ..planet("p") }
+    let always = ["Binning: not run", "Star: not run", "Cloud or haze: not run", "Another gas: not run"]
+    let last: Vec<Vec<str>> = [
+        ["CO2 from heat: explained"], ["CH4 from heat: not run", "CH4 from volcanoes or rock: not run"], ["SO2 from starlight: explained"],
+    ]
+    for i in 0..3 {
+        let bins = made_up_in(bands()[i], 200.0, 30.0)
+        let r = screen([Subject { planet: known.clone(), versions: [version("a", "t", bins)] }]).0
+        let d = r.detections[0]
+        let want: Vec<str> = [
+            "Flat line: survived", "Another reduction: not run", "Another transit: not run", "One odd point: survived", "Detector offset: not run",
+        ]
+        for w in always { want.push(w.clone()) }
+        for w in last[i] { want.push(w.clone()) }
+        assert outcomes(d) == want
+        // Any band can hold water, so nobody may read the gas off the band's name.
+        for c in d.checks { if c.name == "Another gas" { assert c.outcome is .NotRun(why) && why.contains("water") } }
+    }
+}
+
+test "a gas counts as ordinary only if this planet was shown to be the kind that makes it" {
+    // Jupiter's size and mass before a Sun-like star. By hand: H = 1.380649e-23 * 1100 / (2.3 * 1.66054e-27 * 25.92)
+    // = 153.4 km, and 2 * 7.1492e7 * 1.534e5 / 6.957e8^2 = 45.3 ppm.
+    let b = Body { star_radius: 6.957e8, star_temp: 5772.0, radius: 7.1492e7, mass: 1.8982e27, temp: 1100.0 }
+    assert_near(scale_height(Body { mass: 1.985e27, ..b }), 45.3, 0.1)
+    let known = Planet { hydrogen: .Some("a paper"), body: .Some(b), ..planet("p") }
+    let cool = Planet { body: .Some(Body { temp: 600.0, ..b }), ..known.clone() }
+    let ppm: f64 = 100.0
+    let cases: Vec<(Planet, str, f64, bool, str)> = [
+        (known.clone(), "CO2", ppm, true, "without life"),
+        (known.clone(), "SO2", ppm, true, "without life"),
+        (known.clone(), "CH4", ppm, false, "at 1100 K"),
+        (cool.clone(), "CO2", ppm, false, "at 600 K"),
+        (cool.clone(), "SO2", ppm, false, "at 600 K"),
+        (cool.clone(), "CH4", ppm, true, "without life"),
+        // Six scale heights are more than a gas can block.
+        (known.clone(), "CO2", 300.0, false, "more than such air can make"),
+        (Planet { hydrogen: .None, ..known.clone() }, "CO2", ppm, false, "no spectrum shows"),
+        (Planet { body: .None, ..known.clone() }, "CO2", ppm, false, "are not known"),
+    ]
+    for (p, gas, height, explained, why) in cases {
+        let c = without_life(p, gas, height)[0]
+        assert c.outcome is .Explained == explained
+        let text = if c.outcome is .NotRun(w) { w.clone() } else { c.detail.clone() }
+        if !text.contains(why) { std.test.fail_msg("$gas at $height ppm: $text") }
+    }
+    // Volcanoes and rock can always make methane, and nothing here tests that.
+    assert without_life(cool, "CH4", ppm)[1].outcome is .NotRun(_)
+}
+
+test "a second look explains a bump away only if it contradicts it" {
+    // (what the second version shows, its error per point, what the check says)
+    let cases: Vec<(f64, f64, str)> = [
+        (200.0, 30.0, "survived"), (0.0, 30.0, "explained"),
+        // Less than half the bump, yet a bump by itself: 3 sigma.
+        (60.0, 45.0, "survived"),
+        // Too noisy to have seen it, or a little low as TOI-270 d's CO2 is in one version (83 ± 17 and 41 ± 22 ppm).
+        (0.0, 900.0, "not run"), (90.0, 110.0, "not run"),
+    ]
+    for (bump, err, want) in cases {
+        for (transits, check) in [("t", "Another reduction"), ("other", "Another transit")] {
+            let r = one("p", [version("a", "t", made_up(200.0, 30.0)), version("b", transits, made_up(bump, err))])
+            assert r.detections[0].trials == 6.0
+            assert said(r.detections[0], check) == want
+        }
+    }
+    // One contradiction outweighs any number of versions that agree.
     let r = one("p", [
-        version("a", "t", made_up(200.0, 30.0)), version("b", "t", made_up(0.0, 30.0)),
-        version("c", "other", made_up(200.0, 30.0)),
+        version("a", "t", made_up(200.0, 30.0)), version("b", "t", made_up(210.0, 30.0)), version("c", "t", made_up(0.0, 30.0)),
     ])
-    assert r.detections.len() == 2 && r.detections[0].trials == 6.0
-    assert outcome(r.detections[0], "Another reduction") is .Explained
-    assert outcome(r.detections[0], "Another transit") is .Survived
-    assert outcome(r.detections[1], "Another reduction") is .NotRun(_)
+    assert said(r.detections[0], "Another reduction") == "explained"
 }
 
-test "every band test of every planet counts as a trial" {
-    let a = Subject { planet: planet("a", false), versions: [version("a", "t", made_up(200.0, 30.0))] }
-    let b = Subject { planet: planet("b", false), versions: [version("b", "t", made_up(0.0, 30.0))] }
-    let (r, measured) = screen([a, b])
-    assert r.targets == 2 && measured.len() == 2 && r.detections.len() == 1 && r.detections[0].trials == 6.0
+test "the order of the versions does not decide what is found" {
+    let versions: Vec<Version> = [
+        version("faint", "t", made_up(150.0, 60.0)), version("clear", "t", made_up(150.0, 40.0)), version("later", "u", made_up(150.0, 50.0)),
+    ]
+    let back: Vec<Version> = [versions[2].clone(), versions[1].clone(), versions[0].clone()]
+    let r = one("p", versions)
+    let s = one("p", back)
+    // Completeness is that of the clearest version, whichever comes first.
+    assert r.recovered == s.recovered
+    let a = r.detections
+    let b = s.detections
+    assert a.len() == 2 && b.len() == 2 && a[0].trials == 9.0
+    assert a[0].summary.contains("(clear)") && a[0].summary == b[1].summary && a[1].summary == b[0].summary
 }
 
-test "a dip as deep as a bump is a false alarm, not a detection" {
+test "a planet no spectrum of which reaches a band was not searched" {
+    let blind = made_up(0.0, 30.0).filter { b => b.wave < 3.2 }
+    let a = Subject { planet: planet("a"), versions: [version("a", "t", made_up(200.0, 30.0))] }
+    let b = Subject { planet: planet("b"), versions: [version("b", "t", made_up(0.0, 30.0))] }
+    let c = Subject { planet: planet("c"), versions: [version("c", "t", blind)] }
+    let (r, measured) = screen([a, b, c.clone()])
+    assert r.targets == 2 && measured.len() == 3 && r.detections.len() == 1 && r.detections[0].trials == 6.0
+    assert r.searched.contains("Not searched, because no spectrum reaches a band: c.")
+    for x in r.recovered { assert !x.signal.contains("of c") }
+    let none = screen([c]).0
+    assert none.targets == 0 && none.recovered.is_empty() && none.controls.is_empty()
+}
+
+test "a dip is a false alarm and not a detection" {
+    // A gas that absorbs beside the CO2 band makes the same dip, and in the SO2 band, which has the same surroundings.
     let r = one("p", [version("a", "t", made_up(-200.0, 30.0))])
     assert r.detections.is_empty() && r.controls[0].passed == 1
-}
-
-test "a version too noisy to have seen the bump does not explain it" {
-    let r = one("p", [version("a", "t", made_up(200.0, 30.0)), version("b", "t", made_up(0.0, 900.0))])
-    assert outcome(r.detections[0], "Another reduction") is .NotRun(_)
+    let beside = made_up(0.0, 30.0).map { b => if beside_band(bands()[0], b.wave) { Bin { depth: 1200.0, ..b } } else { b } }
+    let s = one("p", [version("a", "t", beside)])
+    assert s.detections.is_empty() && s.controls[0].passed == 2
 }
 
 test "a bump that is one odd point is explained" {
@@ -90,46 +190,121 @@ test "a bump that is one odd point is explained" {
     // The point at 4.3 µm.
     bins[70].depth += 900.0
     let r = one("p", [version("a", "t", bins)])
-    assert r.detections.len() == 1 && outcome(r.detections[0], "One odd point") is .Explained
-    let whole = one("p", [version("a", "t", made_up(200.0, 30.0))])
-    assert outcome(whole.detections[0], "One odd point") is .Survived
+    assert r.detections.len() == 1 && said(r.detections[0], "One odd point") == "explained"
+    // With one point beside the band there is nothing to compare it with.
+    let lone = made_up(200.0, 30.0).filter { b => !beside_band(bands()[0], b.wave) || (b.wave - 3.80).abs() < 0.01 }
+    assert said(one("p", [version("a", "t", lone)]).detections[0], "One odd point") == "not run"
+}
+
+test "a wide bump in thousands of fine points is not called flat" {
+    // As many points as K2-18 b's G395H spectrum has, each this noisy. A bump of six times the band's error.
+    let rng = std.rand.seeded(2)
+    let band = bands()[1]
+    let survived: u64 = 0
+    let whole_passes: u64 = 0
+    for _ in 0..40 {
+        let bins = Vec.from_fn(3400) { i => Bin { wave: 2.87 + 0.00068 * i.to_f64(), width: 0.00068, depth: 1000.0 + 300.0 * rng.normal(), err: 300.0 } }
+        let err = (contrast(bins, band) ?? Contrast { ppm: 0.0, err: 0.0 }).err
+        let with = with_bump(bins, band, 6.0 * err)
+        if flat_nearby(with, band).outcome is .Survived { survived += 1 }
+        if is_unlikely(flat_line(with).ln_p) { whole_passes += 1 }
+    }
+    assert survived >= 39
+    // The whole spectrum hides such a bump, which is why it is not what the check looks at.
+    assert whole_passes < 20
+}
+
+test "a flat band is explained by a flat line" {
+    assert flat_nearby(made_up(0.0, 30.0), bands()[0]).outcome is .Explained
 }
 
 test "a detector edge between band and surroundings leaves the bump untested" {
-    let known: Vec<(Detectors, bool)> = [(.MeetAt(4.6), false), (.MeetAt(3.7), true), (.One, false), (.Unknown, false)]
-    for (detectors, tested) in known {
+    let known: Vec<(Detectors, str)> = [(.MeetAt(4.6), "survived"), (.MeetAt(4.0), "not run"), (.One, "not run"), (.Unknown, "not run")]
+    for (detectors, want) in known {
         let v = Version { detectors, ..version("a", "t", made_up(200.0, 30.0)) }
-        assert outcome(one("p", [v]).detections[0], "Detector offset") is .Survived == tested
+        assert said(one("p", [v]).detections[0], "Detector offset") == want
     }
 }
 
-test "NIRSpec's detectors part the CH4 band from its surroundings, but not the CO2 band" {
+test "no band is parted from its surroundings by NIRSpec's two detectors" {
     provide { std.sys.SystemFs } {
         let bins = stored("k2-18b-nrs1.csv")?
+        let seam = bins[bins.len() - 1].wave
         bins.append_move(stored("k2-18b-nrs2.csv")?)
+        assert G395H is .MeetAt(at) && at > seam
         let v = Version { detectors: G395H, ..version("a", "t", bins) }
-        assert offset(v, bands()[0]).outcome is .Survived
-        assert offset(v, bands()[1]).outcome is .NotRun(_)
+        for band in bands() { assert offset(v, band).outcome is .Survived }
     }
 }
 
-test "real scatter is not used as noise once a bump was found in it" {
-    provide { std.sys.SystemFs } {
-        let r = one("WASP-39 b", [version("PRISM", "2022", stored("wasp-39b-prism.csv")?)])
-        for x in r.recovered { assert x.signal.ends_with("simulated noise") }
+test "scatter far from the bands does not count as noise in them" {
+    // Three times too much scatter below 2.8 µm, as in TRAPPIST-1 c's spectrum, and none beyond it.
+    let rng = std.rand.seeded(3)
+    let bins = Vec.from_fn(230) { i =>
+        let wave = 0.6 + 0.02 * i.to_f64()
+        Bin { wave, width: 0.02, depth: 1000.0 + 30.0 * rng.normal() * (if wave < 2.8 { 3.0 } else { 1.0 }), err: 30.0 }
     }
+    let sum: f64 = 0.0
+    let near = scatter(bins)
+    for x in near { sum += x * x }
+    let spread = std.f64.sqrt(sum / near.len().to_f64())
+    assert spread > 0.8 && spread < 1.2
 }
 
 test "noise alone passes the threshold about once in a hundred searches" {
     let rng = std.rand.seeded(1)
     let found: u64 = 0
     for _ in 0..4000 {
-        let bins = made_up(0.0, 30.0).map { b => b }
+        let bins = made_up(0.0, 30.0)
         for i in 0..bins.len() { bins[i].depth += 30.0 * rng.normal() }
         for band in bands() { if contrast(bins, band) is .Some(c) && is_bump(c, 3) { found += 1 } }
     }
-    // NOISE_P is 1%. Three tests share a reference window, so a little under 40, give or take 6.
+    // NOISE_P is 1%. Two tests share their surroundings, so a little under 40, give or take 6.
     assert found >= 20 && found <= 60
+}
+
+test "the catalogue: which spectra share a transit, and which need a warning" {
+    let want: Vec<(str, str, bool)> = [
+        ("WASP-39 b", "PRISM PRISM G395H MIRI", true),
+        ("K2-18 b", "G395H G395H NIRISS NIRISS MIRI MIRI MIRI MIRI MIRI", true),
+        ("TOI-270 d", "G395H G395H", true),
+        ("LHS 1140 b", "NIRISS G235H G395H", false),
+        // Two transits, each reduced by two pipelines (Scarsdale et al. 2024, arXiv:2409.07552).
+        ("L 98-59 c", "visit 1 visit 2 visit 1 visit 2", false),
+        ("TRAPPIST-1 b", "PRISM", false),
+        ("TRAPPIST-1 c", "PRISM", false),
+        ("TRAPPIST-1 d", "visit 1 visit 2", false),
+        ("TRAPPIST-1 e", "visit 1 visit 2 visit 3 visit 4", false),
+        ("TRAPPIST-1 f", "NIRISS", false),
+    ]
+    let got = catalog()
+    assert got.len() == want.len()
+    let warned: u64 = 0
+    for i in 0..got.len() {
+        assert got[i].planet.target.name == want[i].0
+        assert std.text.join(got[i].versions.map { v => v.transits.clone() }, " ") == want[i].1
+        assert got[i].planet.hydrogen.is_some() == want[i].2
+        for v in got[i].versions {
+            // Red noise makes the features of K2-18 b's MIRI spectra (arXiv:2508.05961).
+            let doubtful = want[i].0 == "K2-18 b" && v.transits == "MIRI"
+            assert v.caution.contains("arXiv:2508.05961") == doubtful
+            if doubtful { warned += 1 }
+        }
+    }
+    assert warned == 5
+}
+
+test "p without the most helpful point, on real spectra" {
+    provide { std.sys.SystemFs } {
+        // numpy and scipy, leaving out each point in turn. docs/research/02, section 2.1 quotes a value near the second.
+        let want: Vec<(str, f64, f64)> = [("sparta", 1.4e-6, 4.9e-3), ("exotedrf", 2.3e-6, 1.6e-3), ("eureka", 3.7e-7, 9.7e-4)]
+        for (name, all, without) in want {
+            let bins = stored("k2-18b-miri-$name.csv")?
+            let (_, m) = screen([Subject { planet: planet("p"), versions: [version("a", "t", bins)] }])
+            assert_near(std.f64.exp(m[0].flat.ln_p) / all, 1.0, 0.03)
+            assert_near(std.f64.exp(m[0].ln_p_without_one) / without, 1.0, 0.03)
+        }
+    }
 }
 
 test "p_text stays readable where the probability underflows" {

@@ -14,7 +14,7 @@ transmission spectra. What this channel can do well is measure molecular bands, 
 was, and show which claims depend on analysis choices.
 
 1. **Build it in two stages.** Stage A needs no opacities: a flat-line chi-squared test plus band
-   contrasts on published spectra. It already separates WASP-39 b (CO2 band +1135 ± 46 ppm) from
+   contrasts on published spectra. It already separates WASP-39 b (CO2 band +1129 ± 55 ppm) from
    nulls (section 4.4). Stage B adds the forward model and nested sampling.
 2. **Known answers, in order of trust:**
    - *Must find:* CO2 at 4.3 µm in WASP-39 b, NIRSpec PRISM
@@ -273,6 +273,14 @@ the non-living baseline.
 | N2O | 30 ppm needs 10 Tmol/yr on TRAPPIST-1 e. False positives: chemodenitrification, stellar activity | [Schwieterman 2022](https://arxiv.org/abs/2210.01669) | Rocky planets |
 | PH3 | Needs 1e10 to 1e14 molecules/cm²/s. No known non-living source reaches that on rocky planets | [Sousa-Silva 2020](https://arxiv.org/abs/1910.05224) | Not hydrogen-rich planets |
 | DMS | Never sufficient by itself. Non-living routes are known | section 2.1 | All |
+| CO2 | Explained in a hydrogen-rich planet near 1100 K, where heat alone makes it | [JWST ERS 2022](https://arxiv.org/abs/2208.11692) | 825 to 1375 K |
+| SO2 | Explained in the same kind of planet, where starlight makes it from H2S | [Tsai 2022](https://arxiv.org/abs/2211.10490) | 825 to 1375 K |
+| CH4 | Explained in a hydrogen-rich planet cooler than 700 K, where heat alone makes it | [Fortney 2020](https://arxiv.org/abs/2010.00146) | up to 700 K |
+
+**What `Explained` takes.** Something measured on this very planet: a published spectrum that shows its air is mostly
+hydrogen, a temperature in the range above, and a bump no higher than 5 scale heights of hydrogen. Without all three the
+check is `NotRun` with the reason. The papers for CO2 and SO2 model WASP-39 b only, so a quarter either way of 1100 K is
+our own choice, and so is the limit of 5 scale heights.
 
 **First rule to run:** if the planet is hydrogen-rich (K2-18 b, TOI-270 d), none of the CH4, PH3 or
 N2O rules apply. Return `NotRun` with that reason. No rocky planet has a confirmed gas
@@ -379,39 +387,47 @@ not peer review: check that a record belongs to a published paper.
 Weighted-mean flat line, symmetric errors (mean of upper and lower), degrees of freedom N - 1. Band
 contrast is the weighted mean inside the band minus the weighted mean of the reference windows.
 
-- CO2: 4.2-4.5 µm, against 3.75-3.95 and 4.8-5.2.
-- CH4: 3.15-3.45 µm, against 3.75-3.95.
-- SO2: 3.98-4.10 µm, against 3.75-3.95. It includes some CO2 wing, so it is only a rough guide.
+- CO2: 4.18-4.39 µm, against 3.75-3.94.
+- CH4: 3.30-3.49 µm, against 3.67-3.75.
+- SO2: 3.94-4.13 µm, against 3.75-3.94. Water and hot CO2 absorb there too, so it is only a rough guide.
+
+**Where the windows come from.** They follow a rule applied to the ExoMolOP k-tables of section 5.2 at 600 K and
+0.01 bar, averaged over 11 bins (R = 90). A band is where the gas absorbs at least a tenth as much as at its strongest
+wavelength near 4.23 µm (CO2), 3.33 µm (CH4) or 3.99 µm (SO2). The wavelengths beside it are where none of H2O,
+CO2, CH4, CO and SO2 reaches a tenth of the weakest of those peaks, SO2's: 3.67 to 3.94 µm. That stretch is cut at
+3.75 µm, inside the gap between NIRSpec's two detectors, so that a band and its surroundings are always on one detector.
+
+An earlier version of this section used 4.2-4.5, 3.15-3.45 and 3.98-4.10 µm. Those were set by hand with no source, the
+CO2 one matched WASP-39 b's own bump, and one CO2 reference, 4.8-5.2 µm, lies where CO absorbs. The rule above does not
+use any planet, but whoever wrote it had seen the earlier table. The change matters: K2-18 b's CH4 contrast went from
++78 ± 26 ppm to -4 ± 38, because the old reference was on the other detector.
 
 | Spectrum | Reduced chi-squared | p | CO2 (ppm) | CH4 (ppm) | SO2 (ppm) |
 |---|---|---|---|---|---|
-| WASP-39 b PRISM, Carter | 33.50 | 0 | **+1135 ± 46** | +259 ± 43 | +242 ± 62 |
-| WASP-39 b PRISM, Rustamkulov | 20.02 | 0 | **+1148 ± 50** | +252 ± 48 | +293 ± 69 |
-| WASP-39 b G395H, Alderson | 4.95 | 7e-178 | **+1062 ± 43** | +363 ± 44 | +293 ± 57 |
-| K2-18 b NIRSpec, M23 | 1.07 | 2.5e-3 | +42 ± 26 | +78 ± 26 | +3 ± 34 |
+| WASP-39 b PRISM, Carter | 33.50 | 0 | +1128.8 ± 55.3 | +216.7 ± 66.7 | +115.2 ± 53.4 |
+| WASP-39 b PRISM, Rustamkulov | 20.02 | 0 | +1207.3 ± 60.9 | +135.3 ± 65.3 | +168.6 ± 59.5 |
+| WASP-39 b G395H, Alderson | 4.95 | 7e-178 | +1125.0 ± 55.2 | +253.3 ± 62.0 | +275.5 ± 52.6 |
+| K2-18 b NIRSpec, M23 | 1.07 | 2.5e-3 | +60.8 ± 32.4 | -4.2 ± 38.3 | +0.7 ± 30.7 |
 | K2-18 b MIRI JExoRES | 1.06 | 0.38 | n/a | n/a | n/a |
 | K2-18 b MIRI JexoPipe | 1.16 | 0.26 | n/a | n/a | n/a |
-| TOI-270 d, Holmberg | 3.90 | 3e-13 | +41 ± 22 | +113 ± 21 | -30 ± 31 |
-| TOI-270 d, Felix | 1.10 | 3.3e-5 | +83 ± 17 | +101 ± 18 | -34 ± 24 |
-| L 98-59 c, version 1 | 0.96 | 0.60 | +7 ± 16 | +14 ± 15 | -14 ± 20 |
-| L 98-59 c, version 2 | 1.19 | 0.09 | +17 ± 16 | -4 ± 15 | -2 ± 20 |
-| L 98-59 c, version 3 | 1.23 | 0.055 | +2 ± 15 | +32 ± 15 | -14 ± 19 |
-| L 98-59 c, version 4 | 1.19 | 0.082 | +13 ± 15 | +1 ± 14 | +9 ± 19 |
-| LHS 1140 b G395H | 0.92 | 0.60 | +21 ± 24 | +14 ± 24 | +41 ± 31 |
+| TOI-270 d, Holmberg | 3.90 | 3e-13 | +34.0 ± 24.2 | +123.0 ± 29.5 | -22.4 ± 23.0 |
+| TOI-270 d, Felix | 1.10 | 3.3e-5 | +77.4 ± 22.0 | +86.3 ± 27.9 | -8.8 ± 21.5 |
+| L 98-59 c, version 1 | 0.96 | 0.60 | -18.7 ± 19.2 | +18.6 ± 24.3 | -12.0 ± 18.2 |
+| L 98-59 c, version 2 | 1.19 | 0.09 | +25.5 ± 19.1 | -36.0 ± 24.1 | -0.6 ± 17.9 |
+| L 98-59 c, version 3 | 1.23 | 0.055 | -14.3 ± 18.6 | +25.8 ± 23.5 | -2.2 ± 17.6 |
+| L 98-59 c, version 4 | 1.19 | 0.082 | +24.3 ± 18.5 | -19.0 ± 23.2 | +5.4 ± 17.5 |
+| LHS 1140 b G395H | 0.92 | 0.60 | -15.8 ± 30.3 | -31.8 ± 37.1 | +18.7 ± 28.0 |
 | LHS 1140 b NIRISS | 1.96 | 7e-11 | n/a | n/a | n/a |
-| TRAPPIST-1 b PRISM | 1.34 | 1.4e-5 | -7 ± 72 | -154 ± 70 | -176 ± 94 |
-| TRAPPIST-1 c PRISM | 1.38 | 2.5e-6 | +1 ± 69 | +3 ± 68 | +117 ± 91 |
-| TRAPPIST-1 e, visit 1 | 0.99 | 0.49 | -138 ± 86 | +87 ± 83 | +101 ± 102 |
-| TRAPPIST-1 e, visit 3 | 2.37 | 2.7e-9 | -136 ± 77 | -30 ± 65 | +9 ± 87 |
+| TRAPPIST-1 b PRISM | 1.34 | 1.4e-5 | +42.3 ± 86.5 | -100.6 ± 102.1 | -90.1 ± 81.4 |
+| TRAPPIST-1 c PRISM | 1.38 | 2.5e-6 | -137.5 ± 84.1 | +4.5 ± 98.3 | +46.3 ± 79.1 |
+| TRAPPIST-1 e, visit 1 | 0.99 | 0.49 | -106.1 ± 111.5 | n/a | +101.3 ± 102.2 |
+| TRAPPIST-1 e, visit 3 | 2.37 | 2.7e-9 | -149.7 ± 102.1 | n/a | +8.9 ± 86.7 |
 
 - The two K2-18 b MIRI rows match the values Welbanks et al. published, including the 2848 ppm mean
   depth for JexoPipe. That checks our reader against an independent source.
 - The four L 98-59 c versions are two transits, each reduced by two pipelines (Eureka! for 1 and 2, ExoTiC-JEDI for 3
   and 4). So they are two independent looks, not four.
-- Across TRAPPIST-1 b to e, L 98-59 b to d and LHS 1140 b (41 band tests), none exceeds 2.2 sigma.
-  They are not independent: several share data.
-- On G395H, the CH4 band is on detector NRS1 and its reference window on NRS2, so a detector offset
-  goes straight into the CH4 number. PRISM has one detector and no such problem.
+- Among the rocky planets in this table (L 98-59 c, LHS 1140 b and TRAPPIST-1), no contrast is above 1.4 sigma.
 - WASP-39 b's CH4 contrast is not evidence for CH4. Water absorbs there too. Band contrasts flag a
   bump; only Stage B can name the gas.
 
@@ -659,8 +675,8 @@ Unocculted spots and faculae multiply the whole spectrum
 
 | Check | `Explained` when | `NotRun` when |
 |---|---|---|
-| Flat line | Flat-line p-value is above threshold | never |
-| Reduction | Detection disappears in any published reduction | Fewer than two reductions exist |
+| Flat line | A flat line fits the band and the wavelengths beside it, in points half as wide as the band | never |
+| Reduction or transit | Another one contradicts it (the difference has p < 0.01) | None reaches the band, or it is too noisy to tell |
 | Detector offset | Detection disappears with free offsets | One detector |
 | Binning | Detection disappears under another binning | Only one binning published |
 | Star | A contamination-only model fits as well | No stellar parameters |
