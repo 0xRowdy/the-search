@@ -123,43 +123,8 @@ priv fn sky_now(sweep: Sweep, json: bool) -> u8
     fails { archive.Error, std.sys.IoError, sky.Bad }
 {
     let (r, complete) = rubin_report(sweep)?
-    if json { std.sys.Stdio.write_out("${std.json.encode(Answer { statuses: [r.status(d) for d in r.detections], report: r.clone() })}\n")? } else { print_report(r)? }
+    let _ = show(r, json)?
     if !complete { std.sys.Stdio.eprintln("Fink did not answer for every star. The report names those that were not searched, and why.") }
     if r.targets == 0 { std.sys.Stdio.eprintln("No star was searched.") }
     if complete && r.targets > 0 { 0 } else { 1 }
-}
-
-/// What `--json` prints. `statuses` are those of `report.detections`, in order.
-@derive(std.Json)
-struct Answer {
-    statuses: Vec<evidence.Status>
-    report: evidence.Report
-}
-
-priv fn print_report(r: evidence.Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let t = "${r.searched}\n\n${r.targets} had enough data to search. ${r.detections.len()} change(s) passed the cuts: ${std.text.join(["${r.detections.count { d => d.id.ends_with(" ${kind.name()}") }} ${kind.plural()}" for kind in [sky.Kind.Dip, .Fade, .Vanished]], ", ")}.\n"
-    if r.targets == 0 { t.push("Nothing was searched, so this says nothing about these objects.\n") }
-    for d in r.detections {
-        t.push("\n${status_name(r.status(d))}  ${d.target.name}  RA ${fixed(d.target.ra, 5)}  Dec ${fixed(d.target.dec, 5)}\n  ${d.summary}\n")
-        for c in d.checks {
-            let line = match c.outcome {
-                .Survived => "    passed     ${c.name}: ${c.detail}"
-                .Explained => "    FITS       ${c.name}: ${c.detail}"
-                .NotRun(why) => "    not run    ${c.name}: $why. ${c.detail}"
-            }
-            t.push("${line.trim_end()}\n")
-        }
-        t.push("  Would refute it: ${d.refute}\n")
-    }
-    t.push("\nWhat passes the same cuts where nothing can have dimmed:\n")
-    for c in r.controls { t.push("  ${c.passed} ${c.what}.\n") }
-    t.push(if r.recovered.is_empty() { "\nHow much is missed was not measured.\n" } else { "\nHow many made-up signals are found, out of 100 hidden in these light curves, and the range that fits so few:\n" })
-    for c in r.recovered { t.push("  ${c.rate.hits}/${c.rate.n}  ${fixed(100.0 * c.rate.lo, 0)} to ${fixed(100.0 * c.rate.hi, 0)}%  ${c.signal}\n") }
-    t.push("\nThe strongest status is FollowUp: a person should look. Nothing here says that life was found.\n")
-    for term in r.terms { t.push("$term\n") }
-    std.sys.Stdio.write_out(t)?
-}
-
-priv fn status_name(s: evidence.Status) -> str {
-    match s { .Rejected => "Rejected", .Noise => "Noise", .Unvetted => "Unvetted", .FollowUp => "FollowUp" }
 }
