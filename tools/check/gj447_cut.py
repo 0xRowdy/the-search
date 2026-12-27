@@ -1,7 +1,8 @@
-"""Cuts some coarse channels out of the six scans of GJ 447 in docs/research/07-satellites-overhead.md and writes them as
-filterbank files, scan0.fil to scan5.fil. Asks the archive for those parts of the 15 GB files only, one after the other:
-2 GB for channels 99 to 103, which are 1617.05 to 1631.92 MHz. The search looks a little above each coarse channel. So the first
-one of a cut can come out differently than in the whole files, and the tones in question begin in channel 100.
+"""Cuts some pieces of 1,048,576 channels out of the six scans of GJ 447 in docs/research/07-satellites-overhead.md and writes them
+as filterbank files, scan0.fil to scan5.fil. Asks the archive for those parts of the 15 GB files only, one after the other: 2 GB for
+pieces 99 to 103, which are 1617.05 to 1631.92 MHz. The tones in question begin in piece 100, but the search counts its blocks of
+noise from a little above what it reads. In the first piece of a cut nothing is there, so its blocks lie elsewhere than in the whole
+files. The pieces are not the coarse channels of these files, which have 1,033,216 channels, so the receiver's spikes stay in (issue 71).
 
     pip install h5py==3.16.0 hdf5plugin==7.1.0
     python3 -I gj447_cut.py OUTDIR [FIRST LAST]

@@ -245,10 +245,10 @@ with the satellites 30 seconds off, nothing is explained there either.
 
 The program ran on a cut of the six files, 1617.05 to 1631.92 MHz. It finds the same five tones there as the full
 search did, with the same S/N, and as many in the control. None of the five lies above 1626.5 MHz, but the cut has
-to reach higher. The search reads the band in windows of 1,048,576 channels. It measures noise in blocks of 1024,
-and counts these from a little above each window. In a cut nothing is above the first window, so its blocks lie
-elsewhere. If the cut ends at 1628.95 MHz, the three tones at 1626.4 MHz are explained: they seem to be there when
-the telescope points elsewhere.
+to reach higher. The search reads the band in windows. It measures noise in blocks of 1024 channels, and counts
+these from a little above each window. In a cut nothing is above the first window, so its blocks lie elsewhere.
+If the cut ends at 1628.95 MHz, the three tones at 1626.4 MHz are explained: they seem to be there when the
+telescope points elsewhere.
 
 | Tone, MHz | Hz/s | Result | Why |
 |---|---|---|---|
@@ -267,7 +267,9 @@ program names.
 - **Which tones are left is partly luck.** The [review of the repaired
   search](https://github.com/0xRowdy/the-search/pull/68) let the blocks for the noise begin 256 and 512 channels
   earlier, and most tones were others. We asked this check about those too. It leaves all 11 and all 3 open. One of
-  them, at 1622.911 MHz, fails at step 4.
+  them, at 1622.911 MHz, fails at step 4. Decision 0005 has 10 and 3, and 10 in the control where we have 13 below.
+  It gives what `false-alarms-nearby` counts, and that leaves out tones for which `off-source` could not run: one on
+  the target and three in the control. We count every tone that nothing else explains.
 - **The 5 tones are 4 signals.** Lines closer than 1.5 kHz count as one signal here, as in [decision
   0005](../adr/0005-explaining-a-radio-tone.md), and two are 210 Hz apart.
 - "Not run" says nothing in favour of a tone. In each of the 5, in at least two of the three scans, most of the
@@ -276,7 +278,7 @@ program names.
   curve through the tone in the three scans of the target alone runs through the same line in all three others, at
   35, 5 and 16 times the scatter of the 760 paths beside it, counting only spectra without bursts. So it does not
   come from the star. In the full search the program's own check of this did not run, because bursts cross the
-  track. On a cut of this one coarse channel it does run, and explains the tone.
+  track. On a cut of the 3 MHz around it, it does run, and explains the tone.
 
 **The control.** With the roles swapped, the search looks for tones that are heard only when the telescope points
 elsewhere. It counts 10 in the whole band and 9 in this cut. Nothing else explains these 9, and satellites explain 4
