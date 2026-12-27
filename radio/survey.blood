@@ -1,0 +1,239 @@
+namespace radio
+
+/// Channels held in memory at once when the coarse channels are not known.
+const WINDOW: u64 = 1_048_576
+/// Noise is measured in blocks of this many channels: about 3 kHz, narrow enough to follow the
+/// receiver's bandpass and wide enough to give the spread to 4%.
+const BLOCK_CHANNELS: u64 = 1024
+
+/// Searches one scan, or a cadence of ON and OFF scans, for narrow drifting tones, and tries to explain
+/// each one away. `scans` are whole files in time order; `on` says which of them pointed at the target.
+pub fn survey(scans: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, origin: evidence.Origin, limits: Limits) -> evidence.Report
+    needs { std.tasks.Tasks }
+    fails { Bad }
+    requires on.len() == scans.len() && sources.len() == scans.len()
+{
+    if scans.is_empty() { fail Bad.Unsupported("no scans") }
+    let head = [File.open(s)?.header() for s in scans]
+    let h = head[0]
+    check_alike(head)?
+    let ons = targets(on)
+    if ons == 0 { fail Bad.Unsupported("no scan of the target itself") }
+    let coarse = h.coarse()
+    let window = if coarse <= h.nchans { coarse } else { WINDOW }
+    let axis = Axis {
+        freq: h.freq(h.nchans / 2) * 1.0e6, width: h.foff.abs() * 1.0e6, tsamp: h.tsamp, channels: h.nchans.to_f64(),
+    }
+    let starts = [(x.tstart - h.tstart) * 86400.0 for x in head]
+    let t = span(axis, h.nsamples)
+    // Every channel a tone that starts in the window can reach before the last scan ends.
+    let margin = (limits.max_steps.to_f64() * (starts[starts.len() - 1] + 2.0 * t) / t).to_u64() + BLOCK_CHANNELS
+
+    let tracks: Vec<Track> = []
+    let counted: u64 = 0
+    let dead: u64 = 0
+    let swapped: u64 = 0
+    let recovered: Vec<evidence.Recovery> = []
+    let from: u64 = 0
+    while from < h.nchans {
+        let to = std.num.min(from + window, h.nchans)
+        let lo = from.saturating_sub(margin)
+        let hi = std.num.min(to + margin, h.nchans)
+        let grids: Vec<Grid> = []
+        for s in scans { grids.push(File.open(s)?.read(lo, hi)?) }
+        let looks: Vec<Look> = []
+        for i in 0..scans.len() {
+            let s = Spectra { rows: h.nsamples, width: hi - lo, first: lo, coarse, power: grids[i].power }
+            looks.push(Look { on: on[i], start: starts[i], s, noise: local_noise(total_power(s), BLOCK_CHANNELS) })
+        }
+        let seen = listen_to_all(looks, limits)
+        for i in 0..looks.len() {
+            if on[i] { for g in seen[i] { if within(g, from - lo, to - lo) { counted += 1 } } }
+        }
+        dead += unusable(looks, from - lo, to - lo)
+        for k in follow(looks, seen, axis, limits) {
+            if within(k.on[0], from - lo, to - lo) { tracks.push(shifted(k, lo)) }
+        }
+        if ons > 1 && scans.len() > ons {
+            let other = [Look { on: !l.on, ..l.clone() } for l in looks]
+            for k in follow(other, seen, axis, limits) {
+                let alone = k.off.all { q => q.noise }
+                if alone && within(k.on[0], from - lo, to - lo) { swapped += 1 }
+            }
+        }
+        // One window is enough to measure completeness: the middle one, clear of the band edges.
+        if from <= h.nchans / 2 && h.nchans / 2 < to { recovered = completeness(looks, seen, axis, limits, 1) }
+        from = to
+    }
+    let controls: Vec<evidence.Control> = []
+    if ons > 1 && scans.len() > ons {
+        controls.push(evidence.Control {
+            what: "The same scans with the roles swapped: signals heard every time the telescope pointed elsewhere and never when it pointed at the target",
+            passed: swapped,
+        })
+    }
+    evidence.Report {
+        channel: .Radio,
+        origin,
+        searched: describe(h, on, limits, axis, counted, tracks.len(), dead),
+        targets: 1,
+        detections: detections(tracks, sources, origin, head, axis),
+        controls,
+        recovered,
+        terms: ["Breakthrough Listen states no data licence: link to the data, do not copy it."],
+        sources: sources.clone(),
+    }
+}
+
+/// How many scans pointed at the target.
+priv fn targets(on: Vec<bool>) -> u64 {
+    let n: u64 = 0
+    for yes in on { if yes { n += 1 } }
+    n
+}
+
+/// Scans can only be compared channel by channel if they were recorded alike.
+priv fn check_alike(head: Vec<Header>) fails { Bad } {
+    let a = head[0]
+    if a.nsamples < 2 { fail Bad.Unsupported("a single spectrum: nothing can be seen to drift") }
+    for i in 1..head.len() {
+        let b = head[i]
+        if a.nchans != b.nchans || a.nsamples != b.nsamples || a.fch1 != b.fch1 || a.foff != b.foff || a.tsamp != b.tsamp {
+            fail Bad.Unsupported("scan ${i + 1} was recorded with different settings from scan 1")
+        }
+        if !(b.tstart > head[i - 1].tstart) { fail Bad.Unsupported("scan ${i + 1} does not start after scan $i") }
+    }
+}
+
+priv fn describe(h: Header, on: Vec<bool>, limits: Limits, axis: Axis, seen: u64, kept: u64, dead: u64) -> str {
+    let ons = targets(on)
+    let a = h.freq(0)
+    let b = h.freq(h.nchans - 1)
+    let hz = limits.max_steps.to_f64() * axis.width / span(axis, h.nsamples)
+    let s = "Narrow tones drifting up to ${fixed(hz, 1)} Hz/s between ${fixed(std.f64.min(a, b), 3)} and ${fixed(std.f64.max(a, b), 3)} MHz"
+    s.push(", in $ons scans of ${h.source_name} and ${on.len() - ons} scans of other places.")
+    s.push(" $seen signals above S/N ${fixed(limits.min_snr, 1)} in the scans of the target; $kept followed through all of them.")
+    if dead > 0 {
+        s.push(" ${fixed(100.0 * dead.to_f64() / h.nchans.to_f64(), 1)}% of the band had no usable data in at least one scan and was not searched.")
+    }
+    s
+}
+
+/// Whether a signal's brightest line starts in `from..to`, so that windows which overlap count it once.
+priv fn within(g: Signal, from: u64, to: u64) -> bool { g.line.chan >= from && g.line.chan < to }
+
+/// Channels in `from..to` that hold no usable data in some scan.
+priv fn unusable(looks: Vec<Look>, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    let c = from
+    while c < to {
+        let b = c / BLOCK_CHANNELS
+        let end = std.num.min((b + 1) * BLOCK_CHANNELS, to)
+        let bad = looks.any { l => l.noise.sigma[b].is_infinite() }
+        if bad { n += end - c }
+        c = end
+    }
+    n
+}
+
+priv fn moved(g: Signal, by: u64) -> Signal {
+    Signal {
+        line: Hit { chan: g.line.chan + by, ..g.line },
+        from: g.from + by, to: g.to + by, low: g.low + by, high: g.high + by,
+    }
+}
+
+priv fn shifted(k: Track, by: u64) -> Track { Track { on: [moved(g, by) for g in k.on], ..k.clone() } }
+
+priv fn fixed(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed(x, decimals) }
+
+priv fn detections(tracks: Vec<Track>, sources: Vec<evidence.Source>, origin: evidence.Origin, head: Vec<Header>, axis: Axis) -> Vec<evidence.Detection> {
+    let h = head[0]
+    let t = span(axis, h.nsamples)
+    let sign = if h.foff < 0.0 { -1.0 } else { 1.0 }
+    let out: Vec<evidence.Detection> = []
+    for k in tracks {
+        let g = k.on[0]
+        let mhz = h.freq(g.line.chan)
+        let total: f64 = 0.0
+        for x in k.on { total += x.line.snr }
+        let snr = total / std.f64.sqrt(k.on.len().to_f64())
+        let summary = "A tone at ${fixed(mhz, 6)} MHz drifting by ${fixed(sign * g.line.steps.to_f64() * axis.width / t, 3)} Hz/s, S/N ${fixed(snr, 1)}"
+        if g.high > g.low { summary.push(", part of a signal ${fixed((g.to - g.from).to_f64() * axis.width, 0)} Hz wide") }
+        out.push(evidence.Detection {
+            id: "radio-${fixed(h.tstart, 5)}-${fixed(mhz, 6)}",
+            channel: .Radio,
+            origin,
+            target: evidence.Target { name: h.source_name.clone(), ra: h.ra_deg, dec: h.dec_deg },
+            summary,
+            ln_p_local: .Some(std.f64.min(k.ln_p, 0.0)),
+            trials: std.f64.max(k.looks, 1.0),
+            checks: [repeats(k), off_source(k), known_transmitters(mhz), lookalikes(k, tracks, axis)],
+            refute: "It is heard when the telescope points elsewhere, or not heard when the target is observed again with another telescope.",
+            sources: sources.clone(),
+        })
+    }
+    out
+}
+
+priv fn repeats(k: Track) -> evidence.Check {
+    let name = "seen-every-time"
+    if k.on.len() < 2 {
+        return evidence.Check { name, outcome: .NotRun("only one scan of the target"), detail: "" }
+    }
+    evidence.Check { name, outcome: .Survived, detail: "Present in all ${k.on.len()} scans of the target, on one track." }
+}
+
+priv fn off_source(k: Track) -> evidence.Check {
+    let name = "off-source"
+    if k.off.is_empty() {
+        return evidence.Check { name, outcome: .NotRun("no scan of a place away from the target"), detail: "" }
+    }
+    let worst = std.f64.NEG_INFINITY
+    let heard: u64 = 0
+    for q in k.off {
+        worst = std.f64.max(worst, q.snr)
+        if !q.noise { heard += 1 }
+    }
+    if heard > 0 {
+        return evidence.Check {
+            name, outcome: .Explained,
+            detail: "Also there in $heard of ${k.off.len()} scans that point elsewhere, up to S/N ${fixed(worst, 1)}.",
+        }
+    }
+    evidence.Check {
+        name, outcome: .Survived,
+        detail: "Nothing above noise on the same track in ${k.off.len()} scans that point elsewhere (at most S/N ${fixed(worst, 1)}).",
+    }
+}
+
+/// Interference made inside one device often shows up at many frequencies with the same drift. Seeing
+/// any of those copies when pointing elsewhere unmasked blc1 (Sheikh et al. 2021, arXiv:2111.06350).
+priv fn lookalikes(k: Track, all: Vec<Track>, axis: Axis) -> evidence.Check {
+    let name = "lookalikes"
+    let mhz = axis.channels * axis.width / 1.0e6
+    if k.off.is_empty() {
+        return evidence.Check { name, outcome: .NotRun("no scan of a place away from the target"), detail: "" }
+    }
+    let same: u64 = 0
+    let heard: u64 = 0
+    for o in all {
+        if o.on[0].line.chan == k.on[0].line.chan || !same_drift(k, o) { continue }
+        same += 1
+        if !(o.off.all { q => q.noise }) { heard += 1 }
+    }
+    let detail = "Other tones that drift the same way in the ${fixed(mhz, 1)} MHz searched: $same, and $heard of those are also there when pointing elsewhere."
+    if heard > 0 { return evidence.Check { name, outcome: .Explained, detail } }
+    // blc1's copies sat megahertz apart, so a narrow band cannot rule them out.
+    if mhz < 100.0 {
+        return evidence.Check { name, outcome: .NotRun("only ${fixed(mhz, 1)} MHz of the band was searched"), detail }
+    }
+    evidence.Check { name, outcome: .Survived, detail }
+}
+
+priv fn same_drift(a: Track, b: Track) -> bool {
+    for i in 0..a.on.len() {
+        if (a.on[i].line.steps - b.on[i].line.steps).abs() > 1 { return false }
+    }
+    true
+}

@@ -1,0 +1,63 @@
+namespace radio
+
+test "an injected tone keeps its power however fast it drifts" {
+    let s = Spectra { rows: 16, width: 2000, first: 0, coarse: 4000, power: [] }
+    for per_row in [0.0f64, 0.3, 1.0, 7.4, -7.4] {
+        let into: Vec<f32> = Vec.filled(16 * 2000, 0.0)
+        add_tone(mut into, s, 1000.2, per_row, 5.0)
+        for t in 0..16 {
+            let sum: f64 = 0.0
+            let touched: u64 = 0
+            for c in 0..2000 {
+                let x = into[t * 2000 + c].to_f64()
+                sum += x
+                if x > 0.0 { touched += 1 }
+            }
+            assert (sum - 5.0).abs() < 1.0e-4
+            // It crosses this many channels while one spectrum is taken, give or take the edges.
+            assert touched.to_f64() >= per_row.abs() && touched.to_f64() <= per_row.abs() + 2.0
+        }
+    }
+}
+
+test "completeness in clean noise is nothing far below the threshold and everything far above, and repeats" {
+    provide { std.tasks.PoolTasks } {
+        let rng = std.rand.seeded(5)
+        let n: u64 = 200_000
+        let power: Vec<f32> = Vec.from_fn(16 * n) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+        let s = Spectra { rows: 16, width: n, first: 0, coarse: 2 * n, power }
+        let looks: Vec<Look> = [Look { on: true, start: 0.0, s, noise: local_noise(total_power(s), 1024) }]
+        let axis = Axis { freq: 8.42e9, width: 2.7939677, tsamp: 18.253611, channels: n.to_f64() }
+        let limits = Limits { max_steps: 60, min_snr: 14.0, method: .Full }
+        let seen = listen_to_all(looks, limits)
+        let r = completeness(looks, seen, axis, limits, 9)
+        assert r.len() == 14
+        // S/N 8 against a threshold of 14, then S/N 70: slow ones, then fast ones smeared over up to 5 channels.
+        assert r[0].rate.hits == 0 && r[1].rate.hits == 0 && r[0].rate.n > 100 && r[1].rate.n > 100
+        assert r[12].rate.lo > 0.95 && r[13].rate.lo > 0.95
+        assert completeness(looks, seen, axis, limits, 9) == r
+    }
+}
+
+test "a tone counts as found only if the scans that point elsewhere are quiet" {
+    provide { std.tasks.PoolTasks } {
+        let rng = std.rand.seeded(6)
+        let n: u64 = 40_000
+        let power: Vec<f32> = Vec.from_fn(16 * n) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+        let s = Spectra { rows: 16, width: n, first: 0, coarse: 2 * n, power }
+        let noise = local_noise(total_power(s), 1024)
+        // Pretend the noise is a third of what it is, so that the empty scan sounds loud everywhere.
+        let loud = Noise { span: 1024, mid: noise.mid.clone(), sigma: [x / 3.0 for x in noise.sigma] }
+        let axis = Axis { freq: 8.42e9, width: 2.7939677, tsamp: 18.253611, channels: n.to_f64() }
+        let limits = Limits { max_steps: 60, min_snr: 14.0, method: .Full }
+        for (second, all) in [(noise.clone(), true), (loud, false)] {
+            let looks: Vec<Look> = [
+                Look { on: true, start: 0.0, s, noise: noise.clone() },
+                Look { on: false, start: 320.0, s, noise: second.clone() },
+            ]
+            let strong = completeness(looks, [[], []], axis, limits, 9)[12].rate
+            assert strong.n > 20
+            if all { assert strong.lo > 0.8 } else { assert strong.hits == 0 }
+        }
+    }
+}

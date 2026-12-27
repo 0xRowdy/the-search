@@ -1,0 +1,212 @@
+namespace radio
+
+/// One scan of a cadence, for the channels now in memory.
+pub struct Look {
+    /// Whether the telescope pointed at the target.
+    pub on: bool
+    /// Seconds from the start of the first scan to the start of this one.
+    pub start: f64
+    pub s: Spectra
+    pub noise: Noise
+}
+
+/// What turns channels and spectra into hertz and seconds.
+@derive(Copy)
+pub struct Axis {
+    /// Middle of the band, Hz.
+    pub freq: f64
+    /// Channel width, Hz, without its sign.
+    pub width: f64
+    /// Seconds per spectrum.
+    pub tsamp: f64
+    /// Channels in the whole search, not only in memory: more places for noise to look like a tone.
+    pub channels: f64
+}
+
+/// A tone followed through every scan aimed at the target.
+@derive(Eq, Show)
+pub struct Track {
+    /// What was seen in each ON scan, in time order.
+    pub on: Vec<Signal>
+    /// The loudest thing along the same track in each OFF scan, in time order.
+    pub off: Vec<Quiet>
+    /// ln of the chance that noise alone does this well at one place.
+    pub ln_p: f64
+    /// Places noise had to do it: start channels, drifts, and choices of partner in later scans.
+    pub looks: f64
+}
+
+/// The best S/N found while listening along a predicted track, and whether noise explains it.
+@derive(Copy, Eq, Show)
+pub struct Quiet {
+    pub snr: f64
+    pub noise: bool
+}
+
+/// Earth's rotation, rad/s, and equatorial radius, m (IERS Conventions 2010, table 1.1), and the
+/// speed of light, m/s.
+const SPIN: f64 = 7.292115e-5
+const RADIUS: f64 = 6378136.6
+const LIGHT: f64 = 299792458.0
+
+/// Seconds between the first and last line of the drift search.
+priv fn span(axis: Axis, rows: u64) -> f64 { (padded_rows(rows) - 1).to_f64() * axis.tsamp }
+
+/// How far a tone may stray, in channels, from a straight line continued for `dt` seconds, and how
+/// many steps its drift may change.
+///
+/// The turning Earth changes a drift by at most SPIN^3 * RADIUS * f / c each second. The drift itself
+/// is only known to within a step or its own width.
+priv fn slack(axis: Axis, rows: u64, dt: f64, wide: u64) -> (f64, f64) {
+    let bend = SPIN * SPIN * SPIN * RADIUS / LIGHT * axis.freq / axis.width
+    let unsure = 1.0 + wide.to_f64()
+    let t = span(axis, rows)
+    (unsure * (1.0 + dt / t) + 0.5 * bend * dt * dt, unsure + bend * dt * t)
+}
+
+/// The signals in each scan.
+pub fn listen_to_all(looks: Vec<Look>, limits: Limits) -> Vec<Vec<Signal>> needs { std.tasks.Tasks } {
+    [group(search(l.s, l.noise, limits), l.s.rows) for l in looks]
+}
+
+/// Finds signals that are present each time the telescope points at the target, and listens for them
+/// each time it does not. Scans must be in time order and cover the same channels. `seen` holds the
+/// signals in each scan.
+pub fn follow(looks: Vec<Look>, seen: Vec<Vec<Signal>>, axis: Axis, limits: Limits) -> Vec<Track>
+    requires seen.len() == looks.len()
+{
+    let ons = scans_where(looks, true)
+    let offs = scans_where(looks, false)
+    let tracks: Vec<Track> = []
+    if ons.is_empty() { return tracks }
+    for first in seen[ons[0]] {
+        let on: Vec<Signal> = [first]
+        let choices = axis.channels * 2.0 * limits.max_steps.to_f64()
+        for k in 1..ons.len() {
+            let a = on[k - 1]
+            let dt = looks[ons[k]].start - looks[ons[k - 1]].start
+            let (far, turn) = slack(axis, looks[ons[k]].s.rows, dt, breadth(a))
+            choices *= (2.0 * far + 1.0) * (2.0 * turn + 1.0)
+            if nearest(seen[ons[k]], a, dt / span(axis, looks[ons[k]].s.rows), far, turn) is .Some(next) { on.push(next) } else { break }
+        }
+        if on.len() < ons.len() { continue }
+        tracks.push(judge(on, looks, seen, ons, offs, axis, choices))
+    }
+    tracks
+}
+
+/// Channels a signal fills at one time. Any line through a broad signal stays inside it, so its
+/// brightest line gives its place and drift no better than this.
+priv fn breadth(g: Signal) -> u64 { g.high - g.low + g.line.wide }
+
+/// Which scans pointed at the target, or away from it.
+priv fn scans_where(looks: Vec<Look>, on: bool) -> Vec<u64> {
+    let which: Vec<u64> = []
+    for i in 0..looks.len() { if looks[i].on == on { which.push(i) } }
+    which
+}
+
+/// The signal closest to where `a` would be `scans` scan lengths later, if one is within `far` channels
+/// and `turn` steps. Broad signals are compared edge to edge.
+priv fn nearest(seen: Vec<Signal>, a: Signal, scans: f64, far: f64, turn: f64) -> Option<Signal> {
+    let best: Option<Signal> = .None
+    let least = std.f64.INFINITY
+    let moved = a.line.steps.to_f64() * scans
+    let widest: u64 = 0
+    for g in seen { widest = std.num.max(widest, g.high - g.low) }
+    let reach = far + widest.to_f64()
+    // `seen` is in the order of its brightest lines.
+    let lo: u64 = 0
+    let hi = seen.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if seen[mid].line.chan.to_f64() < a.low.to_f64() + moved - reach { lo = mid + 1 } else { hi = mid }
+    }
+    while lo < seen.len() && seen[lo].line.chan.to_f64() <= a.high.to_f64() + moved + reach {
+        let g = seen[lo]
+        lo += 1
+        let gap = std.f64.max(g.low.to_f64() - a.high.to_f64() - moved, a.low.to_f64() + moved - g.high.to_f64())
+        let off = std.f64.max(gap, 0.0) / far
+        let bent = (g.line.steps - a.line.steps).abs().to_f64() / turn
+        if off > 1.0 || bent > 1.0 || off + bent >= least { continue }
+        least = off + bent
+        best = .Some(g)
+    }
+    best
+}
+
+priv fn judge(on: Vec<Signal>, looks: Vec<Look>, seen: Vec<Vec<Signal>>, ons: Vec<u64>, offs: Vec<u64>, axis: Axis, choices: f64) -> Track {
+    // Scans are independent, so their S/N values add like noise does.
+    let snr = 0.0
+    let shape = 0.0
+    for k in 0..on.len() {
+        snr += on[k].line.snr
+        shape += shape_at(looks[ons[k]].noise, on[k].line)
+    }
+    let ln_p = evidence.ln_power_sf(snr / std.f64.sqrt(on.len().to_f64()), shape)
+    let off: Vec<Quiet> = [listen(on, looks, ons, looks[i], seen[i], axis) for i in offs]
+    Track { on: on.clone(), off, ln_p, looks: choices }
+}
+
+/// (mean / standard deviation)^2 of the power summed along a line.
+priv fn shape_at(noise: Noise, h: Hit) -> f64 {
+    let b = h.chan / noise.span
+    let r = noise.mid[b] / noise.sigma[b]
+    r * r * h.wide.to_f64()
+}
+
+/// The loudest line near where the signal would be in a scan that points elsewhere: anything found
+/// there by the search, or else a weaker line on the track itself.
+priv fn listen(on: Vec<Signal>, looks: Vec<Look>, ons: Vec<u64>, off: Look, seen: Vec<Signal>, axis: Axis) -> Quiet {
+    let t = span(axis, off.s.rows)
+    // The last ON scan before this one, or the first if there is none before.
+    let k: u64 = 0
+    for i in 1..ons.len() { if looks[ons[i]].start < off.start { k = i } }
+    let a = on[k].line
+    let dt = off.start - looks[ons[k]].start
+    let (wide_far, wide_turn) = slack(axis, off.s.rows, dt.abs(), breadth(on[k]))
+    if nearest(seen, on[k], dt / t, wide_far, wide_turn) is .Some(g) { return Quiet { snr: g.line.snr, noise: false } }
+    let rate = a.steps.to_f64() / t
+    let (far, turn) = slack(axis, off.s.rows, dt.abs(), a.wide)
+    if k + 1 < ons.len() && dt > 0.0 {
+        // Between two sightings the track is known at both ends.
+        let b = on[k + 1].line
+        let gap = looks[ons[k + 1]].start - looks[ons[k]].start
+        rate = (b.chan.to_f64() - a.chan.to_f64()) / gap
+        far = std.f64.min(far, 0.5 * slack(axis, off.s.rows, gap, a.wide).0)
+    }
+    let at = a.chan.to_f64() + rate * dt
+    let steps = rate * t
+    let loudest = std.f64.NEG_INFINITY
+    let tries: f64 = 0.0
+    let shape = 0.0
+    for start in std.f64.floor(at - far).to_i64()..=std.f64.ceil(at + far).to_i64() {
+        if start < 0 || start >= off.s.width.to_i64() { continue }
+        for d in std.f64.floor(steps - turn).to_i64()..=std.f64.ceil(steps + turn).to_i64() {
+            let line = Hit { chan: start.to_u64(), steps: d, wide: a.wide, snr: 0.0 }
+            let snr = snr_along(line, off.s, off.noise)
+            tries = tries + 1.0
+            if snr > loudest { loudest = snr; shape = shape_at(off.noise, line) }
+        }
+    }
+    // Nothing could be heard: the track is outside the band or in dropped data.
+    if tries == 0.0 || !shape.is_finite() || shape <= 0.0 { return Quiet { snr: 0.0, noise: false } }
+    let p = evidence.ln_p_global(evidence.ln_power_sf(loudest, shape), tries)
+    Quiet { snr: loudest, noise: p > std.f64.ln(evidence.NOISE_P) }
+}
+
+/// The S/N of the power along one line.
+priv fn snr_along(h: Hit, s: Spectra, noise: Noise) -> f64 {
+    let last = padded_rows(s.rows) - 1
+    let sum: f64 = 0.0
+    let n: f64 = 0.0
+    for row in 0..s.rows {
+        let (from, to) = span_at(h, row, last)
+        for chan in from..to + 1 {
+            if chan < 0 || chan >= s.width.to_i64() { continue }
+            sum += unit(s, noise, row, chan.to_u64())
+            n += 1.0
+        }
+    }
+    if n == 0.0 { 0.0 } else { sum * std.f64.sqrt(s.rows.to_f64() / n) }
+}

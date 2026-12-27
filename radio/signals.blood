@@ -1,0 +1,79 @@
+namespace radio
+
+/// Lines that lie side by side and so belong to one source: a modulated transmitter fills a block of
+/// channels, and every part of that block is a line of its own.
+@derive(Copy, Eq, Show)
+pub struct Signal {
+    /// The brightest of the lines.
+    pub line: Hit
+    /// Lowest and highest channel any of them touches during the scan.
+    pub from: u64
+    pub to: u64
+    /// Lowest and highest channel any of them starts from.
+    pub low: u64
+    pub high: u64
+}
+
+/// Groups lines that come within each other's halo at any time. Returns them in channel order.
+pub fn group(hits: Vec<Hit>, rows: u64) -> Vec<Signal> requires rows > 1 {
+    let last = padded_rows(rows) - 1
+    // `leader[i]` leads towards the first member of the group that hit `i` is in.
+    let leader = Vec.from_fn(hits.len()) { i => i }
+    let reach: u64 = 0
+    for h in hits { reach = std.num.max(reach, h.steps.abs().to_u64() + h.wide + halo(h)) }
+    for i in 0..hits.len() {
+        let j = i + 1
+        while j < hits.len() && hits[j].chan - hits[i].chan <= 2 * reach {
+            if touches(hits[i], hits[j], rows, last) {
+                let a = first_of(mut leader, i)
+                let b = first_of(mut leader, j)
+                leader[std.num.max(a, b)] = std.num.min(a, b)
+            }
+            j += 1
+        }
+    }
+    let groups: Vec<Signal> = []
+    let place: Vec<u64> = Vec.filled(hits.len(), 0)
+    for i in 0..hits.len() {
+        let h = hits[i]
+        let (a, b) = span_at(h, 0, last)
+        let (c, d) = span_at(h, last, last)
+        let from = std.num.max(std.num.min(a, c), 0).to_u64()
+        let to = std.num.max(std.num.max(b, d), 0).to_u64()
+        let k = first_of(mut leader, i)
+        if k == i {
+            place[i] = groups.len()
+            groups.push(Signal { line: h, from, to, low: h.chan, high: h.chan })
+            continue
+        }
+        let g = groups[place[k]]
+        groups[place[k]] = Signal {
+            line: if brighter_first(h, g.line) is .Less { h } else { g.line },
+            from: std.num.min(g.from, from),
+            to: std.num.max(g.to, to),
+            low: std.num.min(g.low, h.chan),
+            high: std.num.max(g.high, h.chan),
+        }
+    }
+    groups.sort_by { a, b => a.line.chan.cmp(b.line.chan) }
+    groups
+}
+
+priv fn first_of(mut leader: Vec<u64>, i: u64) -> u64 {
+    let k = i
+    while leader[k] != k {
+        leader[k] = leader[leader[k]]
+        k = leader[k]
+    }
+    k
+}
+
+priv fn touches(a: Hit, b: Hit, rows: u64, last: u64) -> bool {
+    let more = (halo(a) + halo(b)).to_i64()
+    for row in 0..rows {
+        let (a0, a1) = span_at(a, row, last)
+        let (b0, b1) = span_at(b, row, last)
+        if a0 <= b1 + more && b0 <= a1 + more { return true }
+    }
+    false
+}

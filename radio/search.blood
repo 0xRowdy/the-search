@@ -1,30 +1,6 @@
 namespace radio
 
-/// Power samples as they lie in the file: `rows` spectra of `width` little-endian f32 channels.
-@derive(Copy)
-pub struct Spectra {
-    pub rows: u64
-    pub width: u64
-    /// Fine channels per coarse channel. The middle one of each holds the receiver's own DC spike, so
-    /// it is replaced by the mean of its neighbours.
-    pub coarse: u64
-    pub bytes: [u8]
-}
-
-/// One power sample.
-pub fn Spectra.at(s: Spectra, row: u64, chan: u64) -> f32 {
-    std.f32.from_bits(std.bytes.load_u32_le(s.bytes, (row * s.width + chan) * 4))
-}
-
-/// What a channel's drift-free sum looks like without a signal: middle and spread, one value for
-/// every `span` channels.
-pub struct Noise {
-    pub span: u64
-    pub mid: Vec<f64>
-    pub sigma: Vec<f64>
-}
-
-/// One line through time and frequency that is brighter than the noise and than its neighbours.
+/// One straight line through time and frequency that is brighter than the noise.
 @derive(Copy, Eq, Show)
 pub struct Hit {
     /// Channel at the first spectrum.
@@ -32,7 +8,19 @@ pub struct Hit {
     /// Channels moved by the last row, counting the empty rows that pad the scan to a power of two.
     /// Positive means rising channel number.
     pub steps: i64
+    /// Channels added together at each spectrum: more than one when the line is so steep that the
+    /// signal crosses several while one spectrum is taken.
+    pub wide: u64
     pub snr: f64
+}
+
+/// How lines are summed and how repeats of one signal are dropped.
+@derive(Copy, Eq, Show)
+pub enum Method {
+    /// Widens steep lines, and drops a hit only if a brighter line explains it.
+    Full
+    /// turboSETI's: no widening, and only the brightest hit within this many channels survives.
+    TurboSeti(u64)
 }
 
 @derive(Copy)
@@ -40,8 +28,7 @@ pub struct Limits {
     /// Steepest line to try, counted as `Hit.steps` is.
     pub max_steps: u64
     pub min_snr: f64
-    /// A hit is dropped if a brighter one starts within this many channels.
-    pub apart: u64
+    pub method: Method
 }
 
 /// Channels searched together. Small enough that a tile's sums stay in a core's own cache.
@@ -58,129 +45,106 @@ pub fn drift_per_step(h: Header) -> f64 {
     h.foff * 1.0e6 / ((padded_rows(h.nsamples) - 1).to_f64() * h.tsamp)
 }
 
-/// Channels `from..from + width` of every spectrum, scaled so that noise has mean 0 and the sum of
-/// one channel over all spectra has standard deviation 1. Scaling each sample by its own channel's
-/// noise keeps a line that crosses into a louder coarse channel from looking bright. Channels outside
-/// the data and padding rows are zero.
-priv fn load_tile(s: Spectra, noise: Noise, from: i64, width: u64, reversed: bool) -> Grid {
-    let rows = padded_rows(s.rows)
-    let power: Vec<f32> = Vec.filled(rows * width, 0.0)
-    let lead = if from < 0 { std.num.min((0 - from).to_u64(), width) } else { 0 }
-    let first = (from + lead.to_i64()).to_u64()
-    let n = if first >= s.width { 0 } else { std.num.min(width - lead, s.width - first) }
-    for t in 0..s.rows {
-        let row = power.items.slice_mut(t * width, (t + 1) * width)
-        copy_floats(mut row[lead..lead + n], s.bytes, (t * s.width + first) * 4)
-        // The DC channels inside this tile.
-        let dc = first / s.coarse * s.coarse + s.coarse / 2
-        while dc < first + n {
-            if dc >= first && dc > 0 && dc + 1 < s.width {
-                row[lead + dc - first] = (s.at(t, dc - 1) + s.at(t, dc + 1)) / 2.0
-            }
-            dc += s.coarse
-        }
-        flatten(mut row[lead..lead + n], noise, first, s.rows)
-        if reversed {
-            for i in 0..width / 2 { std.slice.swap(mut row, i, width - 1 - i) }
-        }
-    }
-    Grid { rows, width, power: move power }
-}
-
-priv fn flatten(mut row: [f32], noise: Noise, first: u64, rows: u64) {
-    let i: u64 = 0
-    while i < row.len() {
-        let b = (first + i) / noise.span
-        let end = std.num.min((b + 1) * noise.span - first, row.len())
-        if noise.sigma[b].is_infinite() {
-            // Nothing usable here. A NaN would spoil every line that passes through.
-            std.slice.fill(mut row[i..end], 0.0)
-            i = end
-            continue
-        }
-        let mid = (noise.mid[b] / rows.to_f64()).to_f32()
-        let scale = (1.0 / noise.sigma[b]).to_f32()
-        while i + 8 <= end {
-            let x = std.simd.f32x8.sub(std.simd.f32x8.load_slice(row, i), std.simd.f32x8.splat(mid))
-            std.simd.f32x8.store_slice(std.simd.f32x8.mul(x, std.simd.f32x8.splat(scale)), mut row, i)
-            i += 8
-        }
-        while i < end {
-            row[i] = (row[i] - mid) * scale
-            i += 1
-        }
-    }
-}
-
-priv fn copy_floats(mut out: [f32], bytes: [u8], at: u64) {
-    let i: u64 = 0
-    while i + 8 <= out.len() {
-        std.simd.f32x8.store_slice(std.simd.f32x8.load(bytes, at + i * 4), mut out, i)
-        i += 8
-    }
-    while i < out.len() {
-        out[i] = std.f32.from_bits(std.bytes.load_u32_le(bytes, at + i * 4))
-        i += 1
-    }
-}
-
-/// Finds lines brighter than `limits.min_snr`, one per starting channel at most. Lines that do not
-/// drift are not tried: they are fixed to the ground. A bright one shows up as drifting by one step.
+/// Finds lines brighter than `limits.min_snr`, in channel order. `Hit.chan` counts from the first
+/// channel of `s`. Lines that do not drift are not tried: they are fixed to the ground. A bright one
+/// shows up as drifting by one step.
 pub fn search(s: Spectra, noise: Noise, limits: Limits) -> Vec<Hit>
     needs { std.tasks.Tasks }
-    requires s.rows > 1 && s.bytes.len() >= s.rows * s.width * 4
+    requires s.rows > 1 && s.power.len() == s.rows * s.width
 {
     let starts = Vec.from_fn((s.width + TILE - 1) / TILE) { i => i * TILE }
     let found: Vec<Hit> = []
     let tiles = std.tasks.par_map_dynamic(starts, 1) { from => search_tile(s, noise, limits, from) }
     for tile in tiles { found.append_copy(tile) }
-    brightest_nearby(found, limits.apart)
+    match limits.method {
+        .Full => unexplained(found, s, noise, limits.min_snr)
+        .TurboSeti(apart) => brightest_nearby(found, apart)
+    }
+}
+
+/// The best line from each channel of a tile, for lines that drift one way.
+priv struct Best {
+    snr: Vec<f32>
+    steps: Vec<f32>
 }
 
 priv fn search_tile(s: Spectra, noise: Noise, limits: Limits, from: u64) -> Vec<Hit> {
     let own = std.num.min(TILE, s.width - from)
-    let reach = limits.max_steps + padded_rows(s.rows)
-    let width = own + reach
-    // The brightest line from each channel, rising then falling. Falling ones are in mirror order.
-    let best = [Vec.filled(own, std.f32.NEG_INFINITY), Vec.filled(own, std.f32.NEG_INFINITY)]
-    let best_steps = [Vec.filled(own, 0.0f32), Vec.filled(own, 0.0f32)]
-    let sums: Vec<f32> = Vec.filled(padded_rows(s.rows) * width, 0.0)
-    let spare: Vec<f32> = Vec.filled(padded_rows(s.rows) * width, 0.0)
-    for side in 0..2 {
-        // Falling lines are rising lines in a mirror.
-        let falling = side == 1
-        let first = if falling { from.to_i64() - reach.to_i64() } else { from.to_i64() }
-        let grid = load_tile(s, noise, first, width, falling)
-        let last = grid.rows - 1
-        for block in 0..limits.max_steps / last + 1 {
-            tree(grid, block, mut sums, mut spare)
-            for d in 0..grid.rows {
-                let steps = block * last + d
-                if steps == 0 || steps > limits.max_steps { continue }
-                keep_best(sums.view_of()[d * width..d * width + own], steps.to_f32(), mut best[side], mut best_steps[side])
-            }
-        }
-    }
+    let rising = best_lines(s, noise, limits, from, own, false)
+    // Falling lines are rising lines in a mirror, so their channels come out in reverse.
+    let falling = best_lines(s, noise, limits, from, own, true)
     let hits: Vec<Hit> = []
     for i in 0..own {
         let m = own - 1 - i
-        let falls = best[1][m] > best[0][i]
-        let snr = (if falls { best[1][m] } else { best[0][i] }).to_f64()
-        if snr < limits.min_snr { continue }
-        let steps = if falls { -best_steps[1][m].to_i64() } else { best_steps[0][i].to_i64() }
-        hits.push(Hit { chan: from + i, steps, snr })
+        let falls = falling.snr[m] > rising.snr[i]
+        let snr = if falls { falling.snr[m] } else { rising.snr[i] }
+        if snr.to_f64() < limits.min_snr { continue }
+        let steps = if falls { falling.steps[m].to_i64() } else { rising.steps[i].to_i64() }
+        let wide = widening(limits.method, steps.to_u64() / (padded_rows(s.rows) - 1))
+        hits.push(Hit { chan: from + i, steps: if falls { -steps } else { steps }, wide, snr: snr.to_f64() })
     }
     hits
 }
 
-priv fn keep_best(sums: [f32], steps: f32, mut best: Vec<f32>, mut best_steps: Vec<f32>) {
+/// Channels a line crosses during one spectrum when it moves `block` to `block + 1` per spectrum.
+priv fn widening(method: Method, block: u64) -> u64 {
+    if method is .Full { block + 1 } else { 1 }
+}
+
+priv fn best_lines(s: Spectra, noise: Noise, limits: Limits, from: u64, own: u64, mirrored: bool) -> Best {
+    let last = padded_rows(s.rows) - 1
+    let blocks = limits.max_steps / last + 1
+    let reach = limits.max_steps + last + blocks
+    let width = own + reach
+    let one = load_tile(s, noise, if mirrored { from.to_i64() - reach.to_i64() } else { from.to_i64() }, width, mirrored)
+    let grid = Grid { rows: one.rows, width, power: one.power.clone() }
+    let sums: Vec<f32> = Vec.filled(one.rows * width, 0.0)
+    let spare: Vec<f32> = Vec.filled(one.rows * width, 0.0)
+    let best = Best { snr: Vec.filled(own, std.f32.NEG_INFINITY), steps: Vec.filled(own, 0.0) }
+    for block in 0..blocks {
+        let wide = widening(limits.method, block)
+        if wide > 1 {
+            // `grid` already holds sums over `wide - 1` channels; add one more.
+            for t in 0..one.rows {
+                add_in_place(
+                    mut grid.power.items.slice_mut(t * width, (t + 1) * width - (wide - 1)),
+                    one.power.view_of()[t * width + wide - 1..(t + 1) * width],
+                )
+            }
+        }
+        tree(grid, block, mut sums, mut spare)
+        let scale = (1.0 / std.f64.sqrt(wide.to_f64())).to_f32()
+        for d in 0..one.rows {
+            let steps = block * last + d
+            if steps == 0 || steps > limits.max_steps { continue }
+            keep_best(sums.view_of()[d * width..d * width + own], scale, steps.to_f32(), mut best)
+        }
+    }
+    best
+}
+
+priv fn add_in_place(mut into: [f32], more: [f32]) {
+    let i: u64 = 0
+    while i + 8 <= into.len() {
+        let sum = std.simd.f32x8.add(std.simd.f32x8.load_slice(into, i), std.simd.f32x8.load_slice(more, i))
+        std.simd.f32x8.store_slice(sum, mut into, i)
+        i += 8
+    }
+    while i < into.len() {
+        into[i] = into[i] + more[i]
+        i += 1
+    }
+}
+
+priv fn keep_best(sums: [f32], scale: f32, steps: f32, mut best: Best) {
     let n = sums.len()
     let mark = std.simd.f32x8.splat(steps)
-    let b = best.items.slice_mut(0, n)
-    let k = best_steps.items.slice_mut(0, n)
+    let by = std.simd.f32x8.splat(scale)
+    let b = best.snr.items.slice_mut(0, n)
+    let k = best.steps.items.slice_mut(0, n)
     let i: u64 = 0
     while i + 8 <= n {
-        let new = std.simd.f32x8.load_slice(sums, i)
+        let new = std.simd.f32x8.mul(std.simd.f32x8.load_slice(sums, i), by)
         let old = std.simd.f32x8.load_slice(b, i)
         let better = new > old
         std.simd.f32x8.store_slice(std.simd.f32x8.select(better, new, old), mut b, i)
@@ -188,31 +152,10 @@ priv fn keep_best(sums: [f32], steps: f32, mut best: Vec<f32>, mut best_steps: V
         i += 8
     }
     while i < n {
-        if sums[i] > b[i] {
-            b[i] = sums[i]
+        if sums[i] * scale > b[i] {
+            b[i] = sums[i] * scale
             k[i] = steps
         }
         i += 1
     }
-}
-
-/// Keeps a hit only if nothing brighter starts within `apart` channels. `hits` is in channel order.
-priv fn brightest_nearby(hits: Vec<Hit>, apart: u64) -> Vec<Hit> {
-    let kept: Vec<Hit> = []
-    for i in 0..hits.len() {
-        let h = hits[i]
-        let beaten = false
-        let j = i
-        while j > 0 && h.chan - hits[j - 1].chan <= apart {
-            j -= 1
-            if hits[j].snr >= h.snr { beaten = true }
-        }
-        j = i + 1
-        while j < hits.len() && hits[j].chan - h.chan < apart {
-            if hits[j].snr > h.snr { beaten = true }
-            j += 1
-        }
-        if !beaten { kept.push(h) }
-    }
-    kept
 }

@@ -1,0 +1,154 @@
+namespace radio
+
+// All scans here are SIMULATED: Gaussian noise with tones added.
+
+const WIDE: u64 = 8192
+const LIMITS: Limits = Limits { max_steps: 60, min_snr: 10.0, method: .Full }
+
+/// Green Bank's fine resolution, at 26.9 GHz: the higher the frequency, the more the Earth's turning shows.
+priv fn axis() -> Axis { Axis { freq: 2.69e10, width: 2.7939677, tsamp: 18.253611, channels: 8192.0 } }
+
+/// A tone that starts at channel `at` in the first scan and moves `rate` channels per second, plus
+/// `bend` more each second. `level` is its S/N in one scan.
+@derive(Copy)
+priv struct Fake { at: f64, rate: f64, bend: f64, level: f64 }
+
+/// One scan of five minutes, holding the given tones.
+priv fn scan(start: f64, tones: [Fake], seed: u64) -> Vec<f32> {
+    let rng = std.rand.seeded(seed)
+    let power: Vec<f32> = Vec.from_fn(16 * WIDE) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+    for f in tones {
+        for t in 0..16 {
+            let when = start + t.to_f64() * axis().tsamp
+            let c = std.f64.round(f.at + f.rate * when + 0.5 * f.bend * when * when).to_u64()
+            // The sum of 16 samples has a spread of 30 * 4.
+            power[t * WIDE + c] = power[t * WIDE + c] + (f.level * 120.0 / 16.0).to_f32()
+        }
+    }
+    power
+}
+
+/// What is followed through six scans, in turn on and off the target. `heard[i]` says which tones scan
+/// `i` holds.
+priv fn six(heard: Vec<Vec<Fake>>) -> Vec<Track> needs { std.tasks.Tasks } {
+    let power = [scan(320.0 * i.to_f64(), heard[i], 40 + i) for i in 0..6]
+    let looks: Vec<Look> = []
+    for i in 0..6 {
+        let s = Spectra { rows: 16, width: WIDE, first: 0, coarse: 2 * WIDE, power: power[i] }
+        looks.push(Look { on: i % 2 == 0, start: 320.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+    }
+    follow(looks, listen_to_all(looks, LIMITS), axis(), LIMITS)
+}
+
+/// 12 steps in a scan: slow enough not to be smeared.
+const TONE: Fake = Fake { at: 3000.0, rate: 12.0 / 273.804165, bend: 0.0, level: 40.0 }
+
+test "a tone in every scan of the target and no other is followed, and the others are quiet" {
+    provide { std.tasks.PoolTasks } {
+        let found = six([[TONE], [], [TONE], [], [TONE], []])
+        assert found.len() == 1
+        let k = found[0]
+        assert k.on.len() == 3 && k.off.len() == 3
+        assert k.on[0].line.chan == 3000 && k.on[0].line.steps == 12
+        // 640 s later it has moved 28 channels.
+        assert k.on[1].line.chan == 3028 && k.on[2].line.chan == 3056
+        assert k.off.all { q => q.noise }
+        // Three scans of S/N 40 add up to about 69: exp(-69^2 / 2).
+        assert k.ln_p < -1000.0
+        // At least every channel and drift was a chance to be fooled.
+        assert k.looks > 8192.0 * 120.0
+    }
+}
+
+test "a tone that is also there when pointing elsewhere is heard there" {
+    provide { std.tasks.PoolTasks } {
+        let found = six([[TONE], [], [TONE], [TONE], [TONE], []])
+        assert found.len() == 1
+        assert found[0].off[0].noise && !found[0].off[1].noise && found[0].off[2].noise
+        assert found[0].off[1].snr > 30.0
+    }
+}
+
+test "a weak copy elsewhere, too faint for the search itself, is still heard on the track" {
+    provide { std.tasks.PoolTasks } {
+        let weak = Fake { level: 8.0, ..TONE }
+        let found = six([[TONE], [weak], [TONE], [], [TONE], []])
+        assert found.len() == 1
+        assert !found[0].off[0].noise && found[0].off[0].snr < LIMITS.min_snr
+    }
+}
+
+test "a tone that misses one scan, or jumps between scans, is not followed" {
+    provide { std.tasks.PoolTasks } {
+        assert six([[TONE], [], [], [], [TONE], []]).is_empty()
+        let jumped = Fake { at: 3200.0, ..TONE }
+        assert six([[TONE], [], [jumped], [], [TONE], []]).is_empty()
+        // In the right place in the last scan, but going back.
+        let reversed = Fake { at: 3000.0 + 2.0 * 1280.0 * TONE.rate, rate: -TONE.rate, ..TONE }
+        assert six([[TONE], [], [TONE], [], [reversed], []]).is_empty()
+    }
+}
+
+test "a drift that changes as the Earth turns is followed" {
+    provide { std.tasks.PoolTasks } {
+        // The Earth's surface accelerates by at most 0.0339 m/s^2 at the equator, which is a drift of
+        // 3.04 Hz/s at 26.9 GHz. It goes through a full cycle in a sidereal day, so it changes by at most
+        // 3.04 * 2 pi / 86164 Hz/s each second: 16 channels off a straight line after 640 s.
+        let bend = 3.04 * 6.2832 / 86164.0 / 2.7939677
+        let curved = Fake { bend, ..TONE }
+        assert six([[curved], [], [curved], [], [curved], []]).len() == 1
+    }
+}
+
+test "a broad signal is followed even when its brightest line changes sides" {
+    provide { std.tasks.PoolTasks } {
+        let block = [Fake { at: 3000.0 + 3.0 * i.to_f64(), level: if i == 0 { 45.0 } else { 30.0 }, ..TONE } for i in 0..30]
+        let other = [Fake { at: 3000.0 + 3.0 * i.to_f64(), level: if i == 29 { 45.0 } else { 30.0 }, ..TONE } for i in 0..30]
+        let found = six([block.clone(), [], other.clone(), [], block.clone(), []])
+        assert found.len() == 1
+        assert found[0].on[0].high - found[0].on[0].low >= 80
+        assert found[0].off.all { q => q.noise }
+        // And heard elsewhere wherever its brightest line is.
+        let twice = six([block.clone(), other.clone(), other.clone(), [], block.clone(), []])
+        assert twice.len() == 1 && !twice[0].off[0].noise
+    }
+}
+
+test "a broad signal is heard elsewhere even if only its far edge is there" {
+    provide { std.tasks.PoolTasks } {
+        let block = [Fake { at: 3000.0 + 3.0 * i.to_f64(), level: if i == 0 { 45.0 } else { 30.0 }, ..TONE } for i in 0..30]
+        let edge = Fake { at: 3087.0, level: 30.0, ..TONE }
+        let found = six([block.clone(), [edge], block.clone(), [], block.clone(), []])
+        assert found.len() == 1 && !found[0].off[0].noise && found[0].off[1].noise
+    }
+}
+
+test "a solid block of power is followed though its brightest line drifts another way each time" {
+    provide { std.tasks.PoolTasks } {
+        // Forty channels wide. A ridge crosses it upwards in the first scan and downwards in the second.
+        let up = [Fake { at: 3000.0 + i.to_f64(), level: 14.0, ..TONE } for i in 0..40]
+        let down = up.clone()
+        up.push(Fake { at: 3000.0, rate: 36.0 / 273.804165, bend: 0.0, level: 30.0 })
+        let fall = -12.0 / 273.804165
+        down.push(Fake { at: 3039.0 + (TONE.rate - fall) * 640.0, rate: fall, bend: 0.0, level: 30.0 })
+        let found = six([up.clone(), [], down, [], up.clone(), []])
+        assert found.len() == 1
+        assert found[0].on[0].line.steps > 30 && found[0].on[1].line.steps < 0
+    }
+}
+
+test "a broad signal does not loosen the test for a narrow one" {
+    provide { std.tasks.PoolTasks } {
+        let block = [Fake { at: 6000.0 + 3.0 * i.to_f64(), level: 30.0, ..TONE } for i in 0..30]
+        let with = block.clone()
+        with.push(TONE)
+        let jumped = block.clone()
+        jumped.push(Fake { at: 3060.0, ..TONE })
+        let found = six([with.clone(), [], jumped, [], with.clone(), []])
+        assert found.len() == 1 && found[0].on[0].low > 5900
+    }
+}
+
+test "noise alone gives no tracks" {
+    provide { std.tasks.PoolTasks } { assert six([[], [], [], [], [], []]).is_empty() }
+}

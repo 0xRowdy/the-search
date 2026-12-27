@@ -1,0 +1,92 @@
+namespace radio
+
+/// What a channel's drift-free sum looks like without a signal: middle and spread, one value for
+/// every `span` channels.
+pub struct Noise {
+    pub span: u64
+    pub mid: Vec<f64>
+    pub sigma: Vec<f64>
+}
+
+/// Part of a scan: `rows` spectra of `width` channels, the first of which is channel `first` of the
+/// file.
+@derive(Copy)
+pub struct Spectra {
+    pub rows: u64
+    pub width: u64
+    pub first: u64
+    /// Fine channels per coarse channel. The middle one of each holds the receiver's own DC spike, so
+    /// it is replaced by the mean of its neighbours.
+    pub coarse: u64
+    pub power: [f32]
+}
+
+/// One power sample.
+pub fn Spectra.at(s: Spectra, row: u64, col: u64) -> f32 { s.power[row * s.width + col] }
+
+/// Channels `from..from + width` of every spectrum, scaled so that noise has mean 0 and the sum of
+/// one channel over all spectra has standard deviation 1. Scaling each sample by its own channel's
+/// noise keeps a line that crosses into a louder stretch from looking bright. Channels outside the
+/// data, unusable ones and padding rows are zero.
+priv fn load_tile(s: Spectra, noise: Noise, from: i64, width: u64, reversed: bool) -> Grid {
+    let rows = padded_rows(s.rows)
+    let power: Vec<f32> = Vec.filled(rows * width, 0.0)
+    let lead = if from < 0 { std.num.min((0 - from).to_u64(), width) } else { 0 }
+    let first = (from + lead.to_i64()).to_u64()
+    let n = if first >= s.width { 0 } else { std.num.min(width - lead, s.width - first) }
+    for t in 0..s.rows {
+        let row = power.items.slice_mut(t * width, (t + 1) * width)
+        let _ = std.slice.copy_from(mut row[lead..lead + n], s.power[t * s.width + first..t * s.width + first + n])
+        // The DC channels inside this tile, as columns.
+        let dc = ((s.first + first) / s.coarse * s.coarse + s.coarse / 2).to_i64() - s.first.to_i64()
+        while dc < (first + n).to_i64() {
+            if dc >= first.to_i64() && dc > 0 && dc + 1 < s.width.to_i64() {
+                let c = dc.to_u64()
+                row[lead + c - first] = (s.at(t, c - 1) + s.at(t, c + 1)) / 2.0
+            }
+            dc += s.coarse.to_i64()
+        }
+        flatten(mut row[lead..lead + n], noise, first, s.rows)
+        if reversed {
+            for i in 0..width / 2 { std.slice.swap(mut row, i, width - 1 - i) }
+        }
+    }
+    Grid { rows, width, power: move power }
+}
+
+priv fn flatten(mut row: [f32], noise: Noise, first: u64, rows: u64) {
+    let i: u64 = 0
+    while i < row.len() {
+        let b = (first + i) / noise.span
+        let end = std.num.min((b + 1) * noise.span - first, row.len())
+        if noise.sigma[b].is_infinite() {
+            // Nothing usable here. A NaN would spoil every line that passes through.
+            std.slice.fill(mut row[i..end], 0.0)
+            i = end
+            continue
+        }
+        let mid = (noise.mid[b] / rows.to_f64()).to_f32()
+        let scale = (1.0 / noise.sigma[b]).to_f32()
+        while i + 8 <= end {
+            let x = std.simd.f32x8.sub(std.simd.f32x8.load_slice(row, i), std.simd.f32x8.splat(mid))
+            std.simd.f32x8.store_slice(std.simd.f32x8.mul(x, std.simd.f32x8.splat(scale)), mut row, i)
+            i += 8
+        }
+        while i < end {
+            row[i] = (row[i] - mid) * scale
+            i += 1
+        }
+    }
+}
+
+priv fn copy_floats(mut out: [f32], bytes: [u8], at: u64) {
+    let i: u64 = 0
+    while i + 8 <= out.len() {
+        std.simd.f32x8.store_slice(std.simd.f32x8.load(bytes, at + i * 4), mut out, i)
+        i += 8
+    }
+    while i < out.len() {
+        out[i] = std.f32.from_bits(std.bytes.load_u32_le(bytes, at + i * 4))
+        i += 1
+    }
+}

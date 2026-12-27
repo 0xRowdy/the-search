@@ -1,18 +1,8 @@
 namespace radio
 
 /// Flat power 100 with a little repeatable structure, and tones added on top.
-priv fn scene(width: u64, tones: [(u64, i64, f32)]) -> std.bytes.Bytes {
-    to_bytes(powers(width, tones))
-}
-
-priv fn to_bytes(v: Vec<f32>) -> std.bytes.Bytes {
-    let b = std.bytes.Bytes.new()
-    for x in v { b.push_u32_le(x.to_bits()) }
-    b
-}
-
 /// Part of a tone that would be outside the band is left out.
-priv fn powers(width: u64, tones: [(u64, i64, f32)]) -> Vec<f32> {
+priv fn scene(width: u64, tones: [(u64, i64, f32)]) -> Vec<f32> {
     let v: Vec<f32> = Vec.filled(16 * width, 100.0)
     for i in 0..v.len() { v[i] = 100.0 + ((i * 7919) % 101).to_f32() / 50.0 }
     for (chan, steps, power) in tones {
@@ -26,10 +16,10 @@ priv fn powers(width: u64, tones: [(u64, i64, f32)]) -> Vec<f32> {
     v
 }
 
-priv fn find(file: std.bytes.Bytes, width: u64, coarse: u64) -> Vec<Hit> needs { std.tasks.Tasks } {
-    let s = Spectra { rows: 16, width, coarse, bytes: file }
+priv fn find(power: Vec<f32>, width: u64, coarse: u64) -> Vec<Hit> needs { std.tasks.Tasks } {
+    let s = Spectra { rows: 16, width, first: 0, coarse, power }
     let noise = legacy_noise(total_power(s), width)
-    search(s, noise, Limits { max_steps: 40, min_snr: 20.0, apart: 100 })
+    search(s, noise, Limits { max_steps: 40, min_snr: 20.0, method: .TurboSeti(100) })
 }
 
 test "rising and falling tones are found where they start, across tile edges" {
@@ -56,11 +46,11 @@ test "a dead coarse channel holds nothing and hides nothing beside it" {
     provide { std.tasks.PoolTasks } {
         let n: u64 = 16_384
         for dead in [0.0f32, std.f32.NAN, 7.0] {
-            let v = powers(2 * n, [(5000, 12, 90.0), (n - 300, -8, 90.0), (n - 12, 20, 90.0)])
+            let v = scene(2 * n, [(5000, 12, 90.0), (n - 300, -8, 90.0), (n - 12, 20, 90.0)])
             for t in 0..16 { for c in n..2 * n { v[t * 2 * n + c] = dead } }
-            let s = Spectra { rows: 16, width: 2 * n, coarse: n, bytes: to_bytes(v) }
+            let s = Spectra { rows: 16, width: 2 * n, first: 0, coarse: n, power: v }
             let noise = legacy_noise(total_power(s), n)
-            let hits = search(s, noise, Limits { max_steps: 40, min_snr: 20.0, apart: 100 })
+            let hits = search(s, noise, Limits { max_steps: 40, min_snr: 20.0, method: .TurboSeti(100) })
             assert hits.len() == 3
             assert hits[0].chan == 5000 && hits[0].steps == 12
             assert hits[1].chan == n - 300 && hits[1].steps == -8
@@ -74,15 +64,15 @@ test "each coarse channel is judged by its own noise and loses its own DC spike"
     provide { std.tasks.PoolTasks } {
         let n: u64 = 4096
         // The same scene three times over, each louder than the last by a factor of 8.
-        let one = powers(n, [(1000, 12, 90.0), (n / 2, 0, 5000.0)])
+        let one = scene(n, [(1000, 12, 90.0), (n / 2, 0, 5000.0)])
         let v: Vec<f32> = []
         for t in 0..16 {
             for gain in [1.0f32, 8.0, 64.0] {
                 for c in 0..n { v.push(one[t * n + c] * gain) }
             }
         }
-        let s = Spectra { rows: 16, width: 3 * n, coarse: n, bytes: to_bytes(v) }
-        let hits = search(s, legacy_noise(total_power(s), n), Limits { max_steps: 40, min_snr: 20.0, apart: 100 })
+        let s = Spectra { rows: 16, width: 3 * n, first: 0, coarse: n, power: v }
+        let hits = search(s, legacy_noise(total_power(s), n), Limits { max_steps: 40, min_snr: 20.0, method: .TurboSeti(100) })
         assert hits.len() == 3
         for i in 0..3 {
             assert hits[i].chan == 1000 + i * n && hits[i].steps == 12
@@ -94,9 +84,9 @@ test "each coarse channel is judged by its own noise and loses its own DC spike"
 test "drift is counted over the rows a scan is padded to" {
     provide { std.tasks.PoolTasks } {
         // Ten spectra, one channel each: 9 channels by the last spectrum, 15 by the sixteenth row.
-        let v = powers(4096, [(700, 15, 90.0)])
-        let s = Spectra { rows: 10, width: 4096, coarse: 20_000, bytes: to_bytes(v) }
-        let hits = search(s, legacy_noise(total_power(s), 4096), Limits { max_steps: 40, min_snr: 20.0, apart: 100 })
+        let v = scene(4096, [(700, 15, 90.0)])
+        let s = Spectra { rows: 10, width: 4096, first: 0, coarse: 20_000, power: v.view_of()[0..40_960] }
+        let hits = search(s, legacy_noise(total_power(s), 4096), Limits { max_steps: 40, min_snr: 20.0, method: .TurboSeti(100) })
         assert hits.len() == 1 && hits[0].chan == 700 && hits[0].steps == 15
     }
 }

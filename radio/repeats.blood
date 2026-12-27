@@ -1,0 +1,102 @@
+namespace radio
+
+/// turboSETI's rule: keeps a hit only if nothing brighter starts within `apart` channels. `hits` is in channel order.
+priv fn brightest_nearby(hits: Vec<Hit>, apart: u64) -> Vec<Hit> {
+    let kept: Vec<Hit> = []
+    for i in 0..hits.len() {
+        let h = hits[i]
+        let beaten = false
+        let j = i
+        while j > 0 && h.chan - hits[j - 1].chan <= apart {
+            j -= 1
+            if hits[j].snr >= h.snr { beaten = true }
+        }
+        j = i + 1
+        while j < hits.len() && hits[j].chan - h.chan < apart {
+            if hits[j].snr > h.snr { beaten = true }
+            j += 1
+        }
+        if !beaten { kept.push(h) }
+    }
+    kept
+}
+
+/// Keeps the hits that no brighter hit accounts for, and returns them in channel order.
+///
+/// A line that crosses a bright one collects some of its power and can pass the threshold with no
+/// signal of its own. So, brightest first, each hit is measured again without the samples that
+/// belong to brighter lines, and must still pass. A real line that crosses a bright one loses a few
+/// samples; an echo loses everything.
+priv fn unexplained(hits: Vec<Hit>, s: Spectra, noise: Noise, min_snr: f64) -> Vec<Hit> {
+    let order = hits.clone()
+    order.sort_by { a, b => brighter_first(a, b) }
+    // Kept hits by start channel, so only lines that could meet are compared.
+    let near: Map<u64, Vec<Hit>> = Map.new()
+    let reach: u64 = 1
+    for h in hits { reach = std.num.max(reach, 2 * (h.steps.abs().to_u64() + h.wide + halo(h))) }
+    let kept: Vec<Hit> = []
+    for h in order {
+        let cell = h.chan / reach
+        let brighter: Vec<Hit> = []
+        for c in cell.saturating_sub(1)..cell + 2 {
+            if near.get_view(c) is .Some(list) { brighter.append_copy(list) }
+        }
+        if !brighter.is_empty() && snr_without(h, brighter, s, noise) < min_snr { continue }
+        near.push_entry(cell, h)
+        kept.push(h)
+    }
+    kept.sort_by { a, b => a.chan.cmp(b.chan) }
+    kept
+}
+
+priv fn brighter_first(a: Hit, b: Hit) -> Ordering {
+    if a.snr > b.snr { return .Less }
+    if a.snr < b.snr { return .Greater }
+    a.chan.cmp(b.chan)
+}
+
+/// Channels on each side of a line that its power spills into.
+///
+/// A plain Fourier transform leaks 1 / (pi * distance)^2 of a tone's power on average, so this is
+/// the distance at which a line beside it would gain an S/N of 1/4.
+priv fn halo(h: Hit) -> u64 { std.f64.ceil(2.0 * std.f64.sqrt(h.snr) / std.f64.PI).to_u64() + 1 }
+
+/// The lowest and highest channel a line touches in one spectrum.
+priv fn span_at(h: Hit, row: u64, last: u64) -> (i64, i64) {
+    let along = std.f64.round(h.steps.to_f64() * row.to_f64() / last.to_f64()).to_i64()
+    let a = h.chan.to_i64() + along
+    let more = h.wide.to_i64() - 1
+    if h.steps < 0 { (a - more, a) } else { (a, a + more) }
+}
+
+/// The S/N of a line from the samples no brighter line touches. Its own S/N if none does.
+priv fn snr_without(h: Hit, brighter: Vec<Hit>, s: Spectra, noise: Noise) -> f64 {
+    let last = padded_rows(s.rows) - 1
+    let sum: f64 = 0.0
+    let left: f64 = 0.0
+    let lost = false
+    for row in 0..s.rows {
+        let (from, to) = span_at(h, row, last)
+        for chan in from..to + 1 {
+            let taken = brighter.any { b =>
+                let (lo, hi) = span_at(b, row, last)
+                let more = halo(b).to_i64()
+                chan >= lo - more && chan <= hi + more
+            }
+            if taken { lost = true; continue }
+            if chan < 0 || chan >= s.width.to_i64() { continue }
+            sum += unit(s, noise, row, chan.to_u64())
+            left += 1.0
+        }
+    }
+    if !lost { return h.snr }
+    if left == 0.0 { return 0.0 }
+    sum * std.f64.sqrt(s.rows.to_f64() / left)
+}
+
+/// One sample above the noise, in units of the noise of a sum over all spectra. One sample's own noise
+/// is 1 / sqrt(rows) of that.
+priv fn unit(s: Spectra, noise: Noise, row: u64, col: u64) -> f64 {
+    let b = col / noise.span
+    (s.at(row, col).to_f64() - noise.mid[b] / s.rows.to_f64()) / noise.sigma[b]
+}

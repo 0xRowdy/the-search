@@ -1,0 +1,126 @@
+namespace radio
+
+// All scans here are SIMULATED filterbank files: Gaussian noise with tones added.
+
+const SMALL: u64 = 65_536
+const SHA: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+/// A `.fil` scan of `SMALL` channels upward from `mhz`, starting `after` seconds into the cadence, with
+/// tones (channel, channels per scan, S/N) that keep drifting from the first scan on.
+priv fn recording(mhz: f64, after: f64, tones: [(f64, f64, f64)], seed: u64) -> std.bytes.Bytes {
+    let v: Vec<f32> = []
+    let rng = std.rand.seeded(seed)
+    for _ in 0..16 * SMALL { v.push((1000.0 + 30.0 * rng.normal()).to_f32()) }
+    for (chan, steps, level) in tones {
+        for t in 0..16 {
+            let scans = after / (15.0 * 18.253611) + t.to_f64() / 15.0
+            let c = std.f64.round(chan + steps * scans).to_u64()
+            v[t * SMALL + c] = v[t * SMALL + c] + (level * 120.0 / 16.0).to_f32()
+        }
+    }
+    let b = std.bytes.Bytes.new()
+    put_str(mut b, "HEADER_START")
+    put_str(mut b, "source_name")
+    put_str(mut b, "SIMULATED")
+    put_f64(mut b, "tstart", 59000.0 + after / 86400.0)
+    put_f64(mut b, "tsamp", 18.253611)
+    put_f64(mut b, "fch1", mhz)
+    put_f64(mut b, "foff", 2.7939677e-6)
+    put_int(mut b, "nchans", SMALL.to_u32())
+    put_int(mut b, "nbits", 32)
+    put_str(mut b, "HEADER_END")
+    for x in v { b.push_u32_le(x.to_bits()) }
+    b
+}
+
+priv fn source() -> evidence.Source { evidence.Source { url: "https://example.org/scan", sha256: SHA, bytes: 1 } }
+
+const EASY: Limits = Limits { max_steps: 40, min_snr: 10.0, method: .Full }
+
+/// Surveys scans that alternate between the target and elsewhere.
+priv fn surveyed(files: Vec<std.bytes.Bytes>, origin: evidence.Origin) -> evidence.Report
+    needs { std.tasks.Tasks }
+    fails { Bad }
+{
+    let views: Vec<[u8]> = [f.view_of() for f in files]
+    survey(views, [i % 2 == 0 for i in 0..files.len()], [source() for _ in 0..files.len()], origin, EASY)?
+}
+
+priv fn outcome(d: evidence.Detection, name: str) -> evidence.Outcome {
+    for c in d.checks { if c.name == name { return c.outcome.clone() } }
+    .NotRun("no such check")
+}
+
+test "a tone only in the scans of the target is reported, but not as survived: the band is too narrow to look for copies" {
+    provide { std.tasks.PoolTasks } {
+        let tone: Vec<(f64, f64, f64)> = [(30_000.0, 9.0, 60.0)]
+        let r = surveyed([recording(1420.0, 0.0, tone, 1), recording(1420.0, 320.0, [], 2), recording(1420.0, 640.0, tone, 3), recording(1420.0, 960.0, [], 4)], .Real)?
+        assert r.targets == 1 && r.sources.len() == 4 && r.detections.len() == 1
+        let d = r.detections[0]
+        assert outcome(d, "seen-every-time") == .Survived
+        assert outcome(d, "off-source") == .Survived
+        assert outcome(d, "known-transmitters") == .Survived
+        assert outcome(d, "lookalikes") is .NotRun(_)
+        assert r.status(d) == .Unvetted
+        // 1420 MHz + 30000 channels of 2.7939677 Hz, drifting 9 channels in 273.8 s.
+        let parts = d.summary.split(", S/N ")
+        assert parts[0] == "A tone at 1420.083819 MHz drifting by 0.092 Hz/s"
+        // Two scans at 60 add up to 85. The fast sums follow a line to within one channel, so up to a
+        // fifth of a tone one channel wide is missed.
+        let snr = std.num.parse_f64(parts[1])?
+        assert snr > 0.8 * 84.9 && snr < 84.9 + 3.0
+        assert r.controls.len() == 1 && r.controls[0].passed == 0
+        assert r.recovered.len() == 14
+    }
+}
+
+test "interference that is there in every scan is explained, and copies of it explain a tone that is not" {
+    provide { std.tasks.PoolTasks } {
+        // The first tone is in every scan. The second drifts the same way, but is only on target.
+        let both: Vec<(f64, f64, f64)> = [(20_000.0, 9.0, 60.0), (40_000.0, 9.0, 60.0)]
+        let one: Vec<(f64, f64, f64)> = [(20_000.0, 9.0, 60.0)]
+        let r = surveyed([recording(1420.0, 0.0, both, 1), recording(1420.0, 320.0, one, 2), recording(1420.0, 640.0, both, 3)], .Real)?
+        assert r.detections.len() == 2
+        assert outcome(r.detections[0], "off-source") is .Explained
+        assert outcome(r.detections[1], "off-source") is .Survived
+        assert outcome(r.detections[1], "lookalikes") is .Explained
+        for d in r.detections { assert r.status(d) == .Rejected }
+    }
+}
+
+test "what one scan cannot test is said, not assumed" {
+    provide { std.tasks.PoolTasks } {
+        let r = surveyed([recording(1420.0, 0.0, [(30_000.0, 9.0, 60.0)], 1)], .Simulated)?
+        assert r.detections.len() == 1 && r.controls.is_empty()
+        for name in ["seen-every-time", "off-source", "lookalikes"] { assert outcome(r.detections[0], name) is .NotRun(_) }
+        assert r.origin == .Simulated && r.detections[0].origin == .Simulated
+        assert r.status(r.detections[0]) == .Unvetted
+    }
+}
+
+test "scans that cannot be compared are refused" {
+    provide { std.tasks.PoolTasks } {
+        let a = recording(1420.0, 0.0, [], 1)
+        assert (try surveyed([], .Real)) is .Err(.Unsupported(_))
+        assert (try surveyed([a.clone(), recording(1421.0, 320.0, [], 2)], .Real)) is .Err(.Unsupported(_))
+        // The same scan twice, or scans out of order.
+        assert (try surveyed([a.clone(), a.clone()], .Real)) is .Err(.Unsupported(_))
+        assert (try surveyed([recording(1420.0, 320.0, [], 2), a.clone()], .Real)) is .Err(.Unsupported(_))
+    }
+}
+
+test "channels without usable data are counted as not searched" {
+    provide { std.tasks.PoolTasks } {
+        let a = recording(1420.0, 0.0, [], 1)
+        let h = read_header(a)?
+        let v = a.view_of().to_vec()
+        // A quarter of the band is dropped data.
+        for t in 0..16 {
+            let row = h.data_at + t * SMALL * 4
+            for i in 0..SMALL { v[row + i] = 0 }
+        }
+        let r = survey([v.view_of()], [true], [source()], .Real, EASY)?
+        assert r.searched.contains("25.0% of the band had no usable data")
+        assert r.detections.is_empty()
+    }
+}

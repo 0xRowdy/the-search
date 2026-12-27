@@ -7,34 +7,119 @@ struct Known {
     detail: str
 }
 
-/// The files known answers are computed from.
+/// A line as turboSETI reports it: channel, drift steps, S/N.
+@derive(Copy)
+priv struct Line {
+    chan: u64
+    steps: i64
+    snr: f64
+}
+
 const VOYAGER_2015: str = "http://blpd0.ssl.berkeley.edu/Voyager_data/Voyager1.single_coarse.fine_res.fil"
 const VOYAGER_2015_SHA: str = "49af50577e136d6e1184e1709fda54d1f48562290df34aa5ed5df34e96e2baf7"
 
-/// Voyager 1 as turboSETI finds it at S/N 10 and 4 Hz/s: carrier and two sidebands. Channel and drift
-/// step must match exactly, S/N to 1e-4 (docs/research/01, "Known answer 1").
+/// Voyager 1 in one scan, as turboSETI finds it at S/N 10 and 4 Hz/s: the carrier and two sidebands
+/// (docs/research/01, "Known answer 1").
 priv fn voyager_2015() -> Known
     needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, radio.Bad }
 {
     let got = archive.fetch_pinned(CACHE, VOYAGER_2015, VOYAGER_2015_SHA, 100_000_000)?
-    let file = std.sys.Fs.read(got.path)?
-    let h = radio.read_header(file)?
-    let s = radio.Spectra { rows: h.nsamples, width: h.nchans, coarse: 1_048_576, bytes: file.view_of()[h.data_at..] }
-    let noise = radio.legacy_noise(radio.total_power(s), s.coarse)
-    let hits = radio.search(s, noise, radio.Limits { max_steps: 375, min_snr: 10.0, apart: 784 })
-    let want: Vec<(u64, i64, f64)> = [(739933, 39, 30.612337), (747929, 37, 245.709641), (756037, 39, 31.220861)]
-    let ok = hits.len() == want.len()
+    let bytes = std.sys.Fs.read(got.path)?
     let detail = ""
+    let ok = same_as_turboseti(radio.File.open(bytes)?, [
+        Line { chan: 739933, steps: 39, snr: 30.612337 },
+        Line { chan: 747929, steps: 37, snr: 245.709641 },
+        Line { chan: 756037, steps: 39, snr: 31.220861 },
+    ], mut detail)?
+    Known { name: "Voyager 1 in one scan (Green Bank, 2015)", ok, detail }
+}
+
+/// Runs the search the way turboSETI does and compares. Channel and drift step must match exactly and
+/// S/N to 1e-4.
+priv fn same_as_turboseti(scan: radio.File, want: Vec<Line>, mut detail: str) -> bool
+    needs { std.tasks.Tasks }
+    fails { radio.Bad }
+{
+    let h = scan.header()
+    let grid = scan.read(0, h.nchans)?
+    let s = radio.Spectra { rows: h.nsamples, width: h.nchans, first: 0, coarse: h.coarse(), power: grid.power }
+    let limits = radio.Limits { max_steps: 375, min_snr: 10.0, method: .TurboSeti(784) }
+    let hits = radio.search(s, radio.legacy_noise(radio.total_power(s), s.coarse), limits)
+    let ok = hits.len() == want.len()
     for i in 0..hits.len() {
         let g = hits[i]
-        detail.push("\n    channel ${g.chan}, ${g.steps} steps, S/N ${g.snr}")
-        if i < want.len() {
-            let (chan, steps, snr) = want[i]
-            if g.chan != chan || g.steps != steps || (g.snr / snr - 1.0).abs() > 1.0e-4 { ok = false }
-        }
+        let same = i < want.len() && g.chan == want[i].chan && g.steps == want[i].steps
+            && (g.snr / want[i].snr - 1.0).abs() <= 1.0e-4
+        detail.push("\n    ${if same { "same" } else { "DIFFERENT" }}: channel ${g.chan}, ${g.steps} steps, S/N ${std.text.fmt_f64_fixed(g.snr, 3)}")
+        if !same { ok = false }
     }
-    Known { name: "Voyager 1 (Green Bank, 2015)", ok, detail }
+    if hits.len() != want.len() { detail.push("\n    ${hits.len()} lines where turboSETI finds ${want.len()}") }
+    ok
+}
+
+const CADENCE_2020: str = "https://bldata.berkeley.edu/voyager_2020/single_coarse_channel/single_coarse_guppi_59046_"
+const CADENCE_2020_FILES: [(str, str); 6] = [
+    ("80036_DIAG_VOYAGER-1_0011", "a4f9d9da015b4d45054ef91a1d95dc27138e495d887f595970c13828a76c9412"),
+    ("80354_DIAG_VOYAGER-1_0012", "1856693bca2b180646cb44dbe4ddb9df9863445ac1d1ea1a36b64655e932861a"),
+    ("80672_DIAG_VOYAGER-1_0013", "43497e7bedcf9fcea5cccf58136065915a767e5528599b63efce4aadd43edaa7"),
+    ("80989_DIAG_VOYAGER-1_0014", "ac48b0e9f74ad32781efddb19c05c49135a92aebdfdb15ba200268808fa6b0cd"),
+    ("81310_DIAG_VOYAGER-1_0015", "e8c009f829a117d875e179a49e36b19e540e50f4a803bee4d68638b0f98dd469"),
+    ("81628_DIAG_VOYAGER-1_0016", "361039b1a7d036c93cc6b3532ea3b45914d7666916fb55463bedaca8f6a85031"),
+]
+
+/// Voyager 1 in a cadence of six scans, three of them pointing elsewhere (docs/research/01, "Known
+/// answer 2"). turboSETI's lines must be there in each ON scan and none in the OFF scans. Then our own
+/// search must follow the same three signals and nothing else, hear none of them in the OFF scans, and
+/// say they are a spacecraft.
+priv fn voyager_2020() -> Known
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, radio.Bad }
+{
+    let want: Vec<Vec<Line>> = [
+        [Line { chan: 651879, steps: 36, snr: 22.329 }, Line { chan: 659989, steps: 35, snr: 192.895 }, Line { chan: 667983, steps: 36, snr: 22.572 }],
+        [],
+        [Line { chan: 651964, steps: 40, snr: 10.997 }, Line { chan: 660074, steps: 38, snr: 82.803 }, Line { chan: 668184, steps: 37, snr: 10.477 }],
+        [],
+        [Line { chan: 652058, steps: 41, snr: 18.530 }, Line { chan: 660166, steps: 43, snr: 145.126 }, Line { chan: 668162, steps: 41, snr: 19.029 }],
+        [],
+    ]
+    let sources: Vec<evidence.Source> = []
+    let bytes: Vec<Vec<u8>> = []
+    for (name, sha) in CADENCE_2020_FILES {
+        let f = archive.fetch_pinned(CACHE, "$CADENCE_2020$name.rawspec.0000.h5", sha, 100_000_000)?
+        bytes.push(std.sys.Fs.read(f.path)?)
+        sources.push(f.source.clone())
+    }
+    let ok = true
+    let detail = ""
+    for i in 0..bytes.len() {
+        if !same_as_turboseti(radio.File.open(bytes[i])?, want[i], mut detail)? { ok = false }
+    }
+    let r = cadence(bytes, sources)?
+    detail.push("\n    followed through the cadence:")
+    for d in r.detections { detail.push("\n      ${d.summary}: ${r.status(d)}") }
+    // The channels turboSETI gives in the first scan are 8419.565, 8419.543 and 8419.520 MHz.
+    let ids = [d.id.clone() for d in r.detections]
+    if ids != ["radio-59046.92634-8419.565071", "radio-59046.92634-8419.542734", "radio-59046.92634-8419.520077"] { ok = false }
+    let explained = r.detections.all { d => r.status(d) == .Rejected && quiet_elsewhere(d) }
+    if !explained { ok = false }
+    for c in r.controls {
+        detail.push("\n    false alarms with the roles of target and elsewhere swapped: ${c.passed}")
+        if c.passed > 0 { ok = false }
+    }
+    // Slow tones well above the threshold must come back.
+    for x in r.recovered {
+        if !x.signal.starts_with("steady tone, S/N 30 per scan, drift up to") { continue }
+        detail.push("\n    found again of ${x.rate.n} simulated tones (${x.signal}): ${x.rate.hits}")
+        if x.rate.lo < 0.9 { ok = false }
+    }
+    if r.controls.len() != 1 || r.recovered.is_empty() { ok = false }
+    Known { name: "Voyager 1 in an ON-OFF cadence (Green Bank, 2020)", ok, detail }
+}
+
+priv fn quiet_elsewhere(d: evidence.Detection) -> bool {
+    d.checks.any { c => c.name == "off-source" && c.outcome == .Survived }
 }
 
 /// Reproduces every known answer. Exit status 1 if any published result is not reproduced.
@@ -43,7 +128,7 @@ priv fn verify() -> u8
     fails { archive.Error, std.sys.IoError, radio.Bad }
 {
     let failed: u8 = 0
-    for k in [voyager_2015()?] {
+    for k in [voyager_2015()?, voyager_2020()?] {
         std.sys.Stdio.write_out("${if k.ok { "ok  " } else { "FAIL" }} ${k.name}${k.detail}\n")?
         if !k.ok { failed = 1 }
     }
