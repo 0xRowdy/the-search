@@ -222,15 +222,24 @@ test "a question Gaia does not answer stops the search, so no part of the sample
     }
 }
 
-test "with --live a changed answer about the template stars is refused" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, FakeCurl(gaia("source_id\n1\n", "never")) } {
-        let why = try { reference(true)?.path } catch {
-            archive.Error.Digest { want, .. } => want
-            archive.Error.Transfer { detail, .. } => detail
-            archive.Error.Changed { .. } => "changed"
-            std.sys.IoError { path, kind } => "$path: $kind"
+/// What asking again about the template stars gives: the path of the answer, or what is wrong.
+priv fn asked_again() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try { reference(true)?.path } catch {
+        archive.Error.Digest { want, .. } => want
+        archive.Error.Transfer { detail, .. } => detail
+        archive.Error.Changed { .. } => "changed"
+        std.sys.IoError { path, kind } => "$path: $kind"
+    }
+}
+
+test "with --live a changed answer about the template stars is refused, and an old one does not count" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, std.tasks.PoolTasks } {
+        provide { FakeCurl(gaia("source_id\n1\n", "never")) } { assert asked_again() == REFERENCE_SHA && random_answers(true)?.len() == 2 }
+        provide { FakeCurl([]) } {
+            assert asked_again().contains("Could not resolve host")
+            let random: Option<Vec<archive.Fetched>> = try random_answers(true)
+            assert random is .None
         }
-        assert why == REFERENCE_SHA
     }
 }
 
@@ -308,6 +317,13 @@ priv fn between(text: str, before: str, after: str) -> f64 {
     std.num.parse_f64(text[from..text.find_from(after, from) ?? text.len()].trim()) ?? -1.0
 }
 
+// From 10 million made-up searches, in heat/testdata/chance.py.
+test "what chance gives is said for the average and for one search" {
+    let (stars, luck) = in_words(20.5, 2.7, 30)
+    assert stars == "15 to 26 stars on average, and 11 to 32 in a single search (95% ranges)"
+    assert luck == "Chance alone gives that many or more in 5.2% of searches"
+}
+
 test "the control for chance alignments scales what it tried to the stars searched, and is absent without data" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         // Ten stars in a clear place, ten in a dusty one, and ten about which the dust map says nothing.
@@ -317,26 +333,31 @@ test "the control for chance alignments scales what it tried to the stars search
         let tools = tools_of(stars[0])
         let usual = heat.usual_flicker(stars)
         let places = PLACES.clone()
-        // The three groups have the same ten ids.
-        for s in stars.slice(0, 5) { places.push("\n${s.id},0.05,0.05,0.04") }
+        let more_places = PLACES.clone()
+        // The three groups have the same ten ids. Each of the two questions about places finds some.
+        for s in stars.slice(0, 3) { places.push("\n${s.id},0.05,0.05,0.04") }
+        for s in stars.slice(3, 5) { more_places.push("\n${s.id},0.05,0.05,0.04") }
         // The archive knows two sources around the clear place, and no others.
-        let sky = gaia_says([("random_index>=0 and", places), ("random_index>=1000000 and", PLACES), ("circle('ICRS',10.000000,20.000000,", "$STRAYS$WARM$WARM\n")])
+        let sky = gaia_says([("random_index>=0 and", places), ("random_index>=1000000 and", more_places), ("circle('ICRS',10.000000,20.000000,", "$STRAYS$WARM$WARM\n")])
         sky.push(("locstr=10.0", DUST.clone()))
         sky.push(("locstr=30.0", NEBULA.clone()))
         let sources: Vec<evidence.Source> = []
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(sky) } {
-            let .Some(control) = chance_control(stars, tools, usual, 1.0e9, (3, 4), mut sources)? else { assert false }
+            let .Some(control) = chance_control(stars, tools, usual, 1.0e9, (100_000, 4), mut sources)? else { assert false }
             assert control.what.contains("20 real sources from 10 places, put beside 15 real stars") && control.what.contains("glows, 50% of the sky")
-            assert control.what.contains("The search has 3, before") && control.what.contains("where the search has 4, and")
+            assert control.what.contains("Ours has 100000, before") && control.what.contains("Ours has 4, and")
             // Two sources in a circle of 1800 arcseconds are 2.6080e-5 within 6.5 of a star. Half of 1e9 stars is 5e8.
             let hidden = between(control.what, "at random. ", " of 300000") * 5.0e8 * 2.6080e-5 / 300_000.0
             let beside = between(control.what, "As a test, ", " more pairs") * 5.0e8 * 2.6080e-5 / 300_000.0
             assert hidden > 400.0 && (control.passed.to_f64() - hidden).abs() < 1.0 && beside > 1.5 * hidden
-            // The range is as wide on both sides.
-            let (lo, hi) = (between(control.what, "that makes ", " to "), between(control.what, "that makes ${between(control.what, "that makes ", " to ").to_u64()} to ", " stars by chance"))
+            // The range of the average is as wide on both sides.
+            let (lo, hi) = (between(control.what, "that makes ", " to "), between(control.what, "that makes ${between(control.what, "that makes ", " to ").to_u64()} to ", " stars on average"))
             assert (0.5 * (lo + hi) - hidden).abs() < 1.5 && hi - lo > 0.8 * hidden
-            let aside = (between(control.what, "That makes ", " to "), between(control.what, "That makes ${between(control.what, "That makes ", " to ").to_u64()} to ", " stars, where"))
+            let aside = (between(control.what, "That makes ", " to "), between(control.what, "That makes ${between(control.what, "That makes ", " to ").to_u64()} to ", " stars on average"))
             assert (0.5 * (aside.0 + aside.1) - beside).abs() < 1.5
+            // Hundreds of stars on average are never 100,000 in one search, and never as few as 4.
+            assert between(control.what, "other checks. Chance alone gives that many or more in ", "%") == 0.0
+            assert between(control.what, "be a swarm. Chance alone gives that many or more in ", "%") == 100.0
             assert sources.len() == 12
         }
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(and([("nph-dust", NEBULA.clone())], gaia("$PLACES\n", "never"))) } { assert chance_control(stars, tools, usual, 1.0e9, (3, 4), mut sources)? is .None }
@@ -416,7 +437,7 @@ test "the whole search, from the archives' answers to what it reports" {
             assert r.controls.len() == 2 && r.controls[0].passed == 1
             // 2000 sources around each clear place, and half the sky is clear: 2000 * 1.3040e-5 * 0.5 * 7246.8.
             let chance = r.controls[1].what
-            assert chance.contains("The search has 2, before the other checks") && chance.contains("where the search has 1, and")
+            assert chance.contains("Ours has 2, before the other checks") && chance.contains("Ours has 1, and")
             let expected = between(chance, "at random. ", " of 300000") / 300_000.0 * 94.50
             assert expected > 2.0 && (r.controls[1].passed.to_f64() - expected).abs() < 0.6
 
@@ -461,6 +482,37 @@ test "with --live nothing comes from the cache" {
                 assert kept.near.missing().is_empty() && kept.haze is .Some(_) && kept.survey is .Some(_) && ask_all(["select 1"])?.len() == 1
                 let (new, _) = look_around(stars[0], [], false, true)
                 assert new.near == heat.nothing_searched() && new.haze is .None && new.survey is .None && (try ask_all(["select 1"], true)) is .Err(_)
+            }
+        }
+    }
+}
+
+// First every archive answers, then none does. An answer from before must not count.
+test "the parts of verify that ask an archive ask it every time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let whole = std.sys.Fs.read_text(VIZIER)?
+        let rows = COLUMNS.clone()
+        let web: Vec<(str, str)> = [("nph-dust", DUST.clone()), ("vizier", whole.clone()), ("legacysurvey", NOT_COVERED.clone())]
+        for i in 0..CANDIDATES.len() {
+            rows.push(sun_row(CANDIDATES[i], 10.0 + i.to_f64(), []))
+            web.push(("center=${10 + i}.0", text_picture(10.0 + i.to_f64(), 1.0)))
+        }
+        let (stars, _) = heat.read_stars(rows)?
+        let tiles = heat.read_tiles("coadd_id,crval1,crval2\n0136p196_ac51,13.6,19.6\n")?
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput } {
+            provide { FakeCurl(web) } {
+                // One pixel is 1.375 arcseconds.
+                assert heat_places(stars, .Some(tiles.clone()))?.detail.split("1.38 +- ").len() == 7
+                assert radio_sources(stars).detail.split("no radio source").len() == 8
+                assert galaxy_of_d(stars).detail.contains("have no use for this place")
+            }
+            provide { FakeCurl([]) } {
+                let places = heat_places(stars, .Some(tiles.clone()))?
+                assert !places.ok && places.detail.split("no W3 picture").len() == 7
+                let radio = radio_sources(stars)
+                assert !radio.ok && radio.detail.split("not known, because").len() == 8
+                let galaxy = galaxy_of_d(stars)
+                assert !galaxy.ok && galaxy.detail.contains("did not answer")
             }
         }
     }

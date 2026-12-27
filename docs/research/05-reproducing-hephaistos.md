@@ -51,7 +51,7 @@ One full run of `the-search heat`:
 
 ### The 16 that no check explains
 
-They are not findings. Chance alone accounts for most of them, see the next section.
+They are not findings. Chance alone could account for them, see the next section.
 
 There were 20 until the search asked the [DESI Legacy Surveys](https://www.legacysurvey.org/dr11/), whose
 pictures are about five times as sharp as WISE's. The
@@ -102,15 +102,21 @@ from it now and less than 3″ from where it was when WISE looked.
 the 10,296 sources that AllWISE sees in W3 and W4 around 40 random places, and put them beside 5,443 real stars at
 random, up to one W3 beam (6.5″) away. The search then judges each of 300,000 such pairs as it judges a star.
 
-| Stars where little dust glows | By chance (95% range) | In the search |
-|---|---|---|
-| Look like a swarm, and no shift is seen | 15 to 26 | 30 |
-| Look like a swarm, but the heat is visibly beside the star, under 6.5″ | 27 to 46 | 60 |
+| Stars where little dust glows | By chance, on average | By chance, in one search | Ours | Chance gives as many or more |
+|---|---|---|---|---|
+| Look like a swarm, and no shift is seen | 15 to 26 | 11 to 31 | 30 | in 5.0% of searches |
+| Look like a swarm, but the heat is visibly beside the star, under 6.5″ | 27 to 46 | 23 to 53 | 60 | in 0.4% of searches |
 
-**So chance alignments explain about two thirds of the 30** (the 16, and 14 that other checks explain), with a wide
-range. The second row is a test of the control. None of those 60 can be a swarm, and it falls short there by as much.
-A gap of this size is therefore what the control leaves, whatever the stars are. The third it does not explain is no
-sign of swarms, and the control cannot show that there are none.
+All ranges are 95%. The first is how well we know the average. One search scatters around it, by about the square root
+of the number, and the second range holds both.
+
+**So chance alignments alone could give all of the 30** (the 16, and 14 that other checks explain). It would take some
+luck, so there may also be something the control does not know. That is no sign of swarms, and the control cannot show
+that there are none.
+
+The second row is a test of the control. Hardly any of those 60 can be a swarm: the picture check is wrong for 1.6% of
+[ordinary stars](#how-the-checks-behave-on-ordinary-stars). Here luck is not enough. The control really does miss some
+blends.
 
 What it does not get right:
 
@@ -127,13 +133,17 @@ How it is done:
   ([Marrese et al. 2019](https://arxiv.org/abs/1808.09151), second filter), and AllWISE's errors differ from star to
   star. The pair starts from the star's real distance. We found the rule after the comparison with the search had
   shown that something was wrong, but nothing in it can be tuned.
-- The rule has exceptions we cannot explain: of 6,073 random stars, 200 (3.3%) are matched farther away. Of the 90
-  stars in the table it is 1. `tools/heat_check/places.py` repeats both numbers.
-- The range covers how much the 40 places differ and how well we know the share of the sky with little dust. It does
-  not cover what is left out.
+- Marrese et al. describe Gaia DR2. In DR3 the rule has an exception: if AllWISE's one source is several stars for
+  Gaia and the rule finds no match, another procedure is used
+  ([DR3 documentation, 15.2](https://gea.esac.esa.int/archive/documentation/GDR3/Catalogue_consolidation/chap_crossmatch/sec_crossmatch_algorithm/)).
+  Bit 4 of `xm_flag` marks those sources. Of 6,073 random stars with RUWE under 1.4, 200 (3.3%) are matched farther away
+  than the rule allows, and 199 of these have the flag. Of the 90 stars in the table it is 1, with the flag.
+  `tools/heat_check/places.py` repeats these numbers.
+- The range of the average covers how much the 40 places differ and how well we know the share of the sky with little
+  dust. Neither range covers what the control does not get right.
 - To see what a choice does, change it in `heat/chance.blood` and search again. Without Gaia's rule (`MATCHED` 1000)
-  the first row is 25 to 40, and the second 162 to 255 where the search has 60: that cannot be right. With pairs out
-  to 10″ (`REACH` 10) the first is 13 to 24, and the second 49 to 92 where the search has 96.
+  the first row is 25 to 40 on average, and the second 162 to 255 where the search has 60: that cannot be right. With
+  pairs out to 10″ (`REACH` 10) the first is 13 to 24, and the second 49 to 92 where the search has 96.
 
 Our first version said 35. It measured the centre in a simpler way, and took any pair whose W1 light is centred
 within 0.5″ of the star. The review showed that many of its 35 were pairs of a kind the search does not have.

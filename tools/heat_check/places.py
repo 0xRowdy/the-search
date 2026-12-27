@@ -14,6 +14,9 @@ import sys
 from pathlib import Path
 
 MATCHED, REACH = 5.361, 6.5
+# Bits of `xm_flag` (Gaia DR3 documentation, 15.2): AllWISE's one source is several stars for Gaia, or matched only
+# after special treatment.
+RESOLVED, SPECIAL = 4, 32 + 64
 ASK = """select g.source_id,g.ruwe,n.xm_flag,n.angular_distance,w.ra_error,w.dec_error from gaiadr3.gaia_source as g
 join gaiadr3.allwise_best_neighbour as n on n.source_id=g.source_id
 join gaiadr1.allwise_original_valid as w on w.allwise_oid=n.allwise_oid where """
@@ -33,7 +36,10 @@ def show(name, rows):
     apart = [float(r["angular_distance"]) for r in rows]
     far = [a / max(float(r["ra_error"]), float(r["dec_error"])) for a, r in zip(apart, rows)]
     bins = [sum(lo <= a < hi for a in apart) for lo, hi in ((0, 0.1), (0.1, 0.2), (0.2, 0.3), (0.3, 0.5), (0.5, 99))]
-    print(f"{name}: {len(rows)} stars, {sum(f > MATCHED for f in far)} of them more than {MATCHED} errors away, the farthest {max(far):.1f}")
+    beyond = [r for r, f in zip(rows, far) if f > MATCHED]
+    several = sum(int(r["xm_flag"]) & RESOLVED > 0 for r in beyond)
+    print(f"{name}: {len(rows)} stars, {len(beyond)} of them more than {MATCHED} errors away, the farthest {max(far):.1f}")
+    print(f"  {several} of those {len(beyond)} are several stars for Gaia")
     print(f"  0 to 0.1 arcseconds {bins[0]}, to 0.2 {bins[1]}, to 0.3 {bins[2]}, to 0.5 {bins[3]}, farther {bins[4]}")
 
 
@@ -51,7 +57,7 @@ def group(detection):
 folder, report = Path(sys.argv[1]), json.loads(Path(sys.argv[2]).read_text())["report"]
 folder.mkdir(parents=True, exist_ok=True)
 some = [r for k in (0, 1) for r in ask(folder / f"random-{k}.csv", f"g.random_index>={k}000000 and g.random_index<{k + 1}000000 and g.parallax>=3.2")]
-show("random stars, RUWE under 1.4", [r for r in some if r["ruwe"] and float(r["ruwe"]) < 1.4 and int(r["xm_flag"]) & 96 == 0])
+show("random stars, RUWE under 1.4", [r for r in some if r["ruwe"] and float(r["ruwe"]) < 1.4 and int(r["xm_flag"]) & SPECIAL == 0])
 groups = {d["target"]["name"].split()[-1]: group(d) for d in report["detections"]}
 found = ask(folder / "found.csv", "g.source_id in (" + ",".join(sorted(i for i, g in groups.items() if g)) + ")")
 for name in ("no shift seen", "heat beside the star"):

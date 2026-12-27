@@ -29,7 +29,7 @@ def peak(ratio, sigma):
     return np.array(out)
 
 
-def share(stray, snr, apart, error, n=2_000_000):
+def share(stray, snr3, snr4, apart, error, n=2_000_000):
     rng = np.random.default_rng(1)
     r = 6.5 * np.sqrt(rng.random(n))
     ratio = 10 ** (0.4 * (STAR - np.array(stray)))
@@ -37,7 +37,7 @@ def share(stray, snr, apart, error, n=2_000_000):
     turn = 2 * np.pi * rng.random(n)
     near = np.hypot(w1 + apart * np.cos(turn), apart * np.sin(turn)) <= MATCHED * error
     seen, first = np.zeros(n, bool), None
-    for centre, q, s in ((w3, ratio[1], SIGMA[1]), (w4, ratio[2], SIGMA[2])):
+    for centre, q, s, snr in ((w3, ratio[1], SIGMA[1], snr3), (w4, ratio[2], SIGMA[2], snr4)):
         signal = snr * (1 / q + np.exp(-(r**2) / (4 * s**2)))
         near &= signal >= 3.5
         e = np.hypot(0.45, 1.6 * s / signal)
@@ -48,11 +48,19 @@ def share(stray, snr, apart, error, n=2_000_000):
 
 
 for name, *case in [
-    ("sharp", [20.0, 7.33, 4.83], 1e6, 0.0, 0.05),
-    ("S/N 6", [20.0, 7.33, 4.83], 6, 0.0, 0.05),
-    ("S/N 6, bright in W1", [13.9, 7.33, 4.83], 6, 0.0, 0.05),
-    ("the same, 0.2 off already", [13.9, 7.33, 4.83], 6, 0.2, 0.05),
+    ("sharp", [20.0, 7.33, 4.83], 1e6, 1e6, 0.0, 0.05),
+    ("S/N 6", [20.0, 7.33, 4.83], 6, 6, 0.0, 0.05),
+    ("S/N 6, bright in W1", [13.9, 7.33, 4.83], 6, 6, 0.0, 0.05),
+    ("the same, 0.2 off already", [13.9, 7.33, 4.83], 6, 6, 0.2, 0.05),
+    ("sharp in W3 only", [20.0, 7.33, 4.83], 1e6, 6, 0.0, 0.05),
 ]:
     print(f"{name}: {share(*case)[0]:.4f} hidden, {share(*case)[1]:.4f} beside")
 print(f"equal light 5 arcseconds apart, in W3: {np.interp(5.0, R, peak(1.0, SIGMA[1])):.3f}")
 print(f"a fifth of the light 3 arcseconds away, in W1: {np.interp(3.0, R, peak(0.2, SIGMA[0])):.3f}")
+
+# What one search shows if chance gives `mean` stars on average, good to `error`: made-up searches, counted.
+rng = np.random.default_rng(1)
+for mean, error, found in ((20.5, 2.7, 30), (3.0, 1.5, 6)):
+    seen = rng.poisson(rng.gamma((mean / error) ** 2, error**2 / mean, 10_000_000))
+    lo, hi = np.quantile(seen, [0.025, 0.975])
+    print(f"{mean} +- {error}: 95% of searches show {lo:.0f} to {hi:.0f}, and {np.mean(seen >= found):.4f} of them {found} or more")

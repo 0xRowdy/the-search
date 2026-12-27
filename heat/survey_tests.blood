@@ -10,15 +10,16 @@ test "the survey's table is read, each object once and points told from galaxies
         let .Seen { ra, dec, saturated, others } = read_survey(survey_file(), D_ID)? else { assert false }
         assert near(ra, 10.0, 1.0e-9) && near(dec, 20.0, 1.0e-9)
         // All primary rows but the star and the one marked DUP.
-        assert others.len() == 11 && !saturated
+        assert others.len() == 13 && !saturated
         // 1.0 arcsecond east is 1 / 3600 / cos(20 degrees) in right ascension.
         assert near(others[1].ra, 10.000295604, 1.0e-9) && near(others[1].dec, 20.000416667, 1.0e-9)
         assert others[1].extended && near(others[1].mag_z, 20.0, 1.0e-5)
         assert !others[2].extended && near(others[2].mag_z, 19.0, 1.0e-5)
         // Less than no light is no light.
         assert others[3].extended && others[3].mag_z == std.f64.INFINITY && !others[3].dark
-        // The same, but 4.5 errors below zero: 0.1 * sqrt(2000).
+        // The same, but 4.5 errors below zero: 0.1 * sqrt(2000). The last two are 3.2 and 2.8 errors below.
         assert others[10].mag_z == std.f64.INFINITY && others[10].dark && !others[1].dark
+        assert others[11].dark && !others[12].dark
     }
 }
 
@@ -59,8 +60,8 @@ priv fn reworded(file: [u8], was: str, new: str) -> Vec<u8> {
 test "a damaged or different table is refused" {
     provide { std.sys.Host } {
         let file = survey_file()
-        // astropy: the rows start at byte 5760, 14 of them with 271 bytes each. The rest is padding.
-        let data = 5760 + 14 * 271
+        // astropy: the rows start at byte 5760, 16 of them with 271 bytes each. The rest is padding.
+        let data = 5760 + 16 * 271
         for end in [0u64, 79, 80, 2880, 2960, 5760, data - 1] { assert survey_error(file[0..end], D_ID) != "read" }
         assert survey_error(file[0..data], D_ID) == "read"
         assert survey_error(std.bytes.of_str("<html>Server Error (500)</html>"), D_ID) == "a header has no end"
@@ -149,6 +150,11 @@ test "a brightness the pictures cannot give is not known, within 3 arcseconds" {
     assert outcome_of(OPTICAL, s, with_listed([dark(3.2, true)], false)) == "survived"
     assert outcome_of(OPTICAL, s, with_listed([dark(1.6, false)], false)) == "survived"
     assert outcome_of(OPTICAL, s, with_listed([dark(1.6, true), object(2.0, 0.0, true, 19.0)], false)) == "explained"
+    // What counts is where the star was when WISE looked: here 3 arcseconds farther south.
+    s.epoch3 = 2010.0
+    s.pm_dec = 500.0
+    assert outcome_of(OPTICAL, s, with_listed([dark(-4.0, true)], false)) == "not run"
+    assert outcome_of(OPTICAL, s, with_listed([dark(1.6, true)], false)) == "survived"
 }
 
 test "the check names the brightest thing it finds, and a star that is saturated" {

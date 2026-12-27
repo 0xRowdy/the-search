@@ -75,7 +75,7 @@ pub const REACH: f64 = 6.5
 /// Gaia matches AllWISE's source with a star if the two places are at most this many errors apart (Marrese et al.
 /// 2019, A&A 621, A144, second filter: 0.9999994267 of a chi-square with 2 degrees of freedom). So a star whose
 /// light is pulled farther by what lies beside it is hardly ever in the search: `tools/heat_check/places.py`
-/// finds 1 in 90.
+/// finds 1 in 90. Gaia uses another procedure where it sees several stars in AllWISE's one (DR3 documentation, 15.2).
 const MATCHED: f64 = 5.361
 
 /// What the search would make of a star with a stray source beside it.
@@ -163,7 +163,8 @@ priv fn settled(own: f64, other: f64, arcsec: f64, sigma: f64) -> f64 {
 }
 
 /// How many stars of a search chance alignments turn into a swarm, and the error of that from counting: how much
-/// the places differ, and on how many stars the share of the sky with little dust rests.
+/// the places differ, and on how many stars the share of the sky with little dust rests. If no pair counts, this is
+/// what one would give.
 pub fn expected(searched: f64, clear: u64, answered: u64, strays: u64, hits: [u64], tries: u64) -> (f64, f64)
     requires hits.len() > 1 && clear > 0 && clear <= answered && tries > 0
 {
@@ -173,9 +174,36 @@ pub fn expected(searched: f64, clear: u64, answered: u64, strays: u64, hits: [u6
     for h in hits { all += h.to_f64() }
     let spread: f64 = 0.0
     for h in hits { spread += (h.to_f64() - all / places) * (h.to_f64() - all / places) }
+    all = std.num.max(all, 1.0)
     let r = REACH / (FIELD * 3600.0)
     let each = searched * share * strays.to_f64() / places * r * r / tries.to_f64()
-    let counting = std.f64.sqrt(spread * places / (places - 1.0))
+    let counting = std.f64.sqrt(std.num.max(spread * places / (places - 1.0), all))
     let dust = all * std.f64.sqrt((1.0 - share) / share / answered.to_f64())
     (each * all, each * std.f64.hypot(counting, dust))
+}
+
+/// What one search shows if chance gives `stars` on average, known to within `error`: the range that holds 95% of
+/// searches, and the share of them with `found` stars or more. The counts scatter as Poisson's do, around an average
+/// drawn from a gamma distribution. Together that is a negative binomial distribution.
+pub fn one_search(stars: f64, error: f64, found: u64) -> (u64, u64, f64)
+    requires stars > 0.0 && error > 0.0
+{
+    let shape = (stars / error) * (stars / error)
+    let rate = stars / error / error
+    let ln_p = shape * std.f64.ln(rate / (1.0 + rate))
+    let lo: u64 = 0
+    let hi: u64 = 0
+    let below = 0.0f64
+    let fewer = 0.0f64
+    let k: u64 = 0
+    while below < 0.975 || k < found {
+        let p = std.f64.exp(ln_p)
+        if below <= 0.025 { lo = k }
+        if below < 0.975 { hi = k }
+        if k < found { fewer += p }
+        below += p
+        ln_p += std.f64.ln((shape + k.to_f64()) / (k.to_f64() + 1.0) / (1.0 + rate))
+        k += 1
+    }
+    (lo, hi, std.num.max(1.0 - fewer, 0.0))
 }
