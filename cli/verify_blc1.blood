@@ -11,8 +11,10 @@ const PARKES_CHANNELS: u64 = 33_554_432
 const CUT_CHANNELS: u64 = 2048
 /// The bands, and the first channel of the cut in each: 1024 below those of 712.002, 856.0023 and 982.0026 MHz.
 const CUT_BANDS: [(str, u64); 3] = [("blc01", 2_096_652), ("blc02", 6_291_035), ("blc03", 5_766_826)]
-/// The first nine scans, which hold the first four sightings of blc1: name, spectra, bytes in the header, and the
-/// SHA-256 of the cut in each band. `tools/cut_blc1.py` makes the cuts and their digests again.
+/// The first nine scans from 13:02:35 on, which hold the first four sightings of blc1. The two scans of another place
+/// before them are left out: one is not on the server, and the first scan has to be one of the target. For each: name,
+/// spectra, bytes in the header, and the SHA-256 of the cut in each band. `tools/cut_blc1.py` makes the cuts and their
+/// digests again.
 const CUT_SCANS: [(str, u64, u64, [str; 3]); 9] = [
     ("ProxCen_S_2019-04-29T13:02:35", 107, 306, [
         "21d7b74a9d796886cf04de63ff76ad1cba2b16aa1006c04799922cace0204b6e",
@@ -104,64 +106,110 @@ priv fn float_at(file: Vec<u8>, at: u64) -> f64 {
     std.f64.from_bits(bits)
 }
 
-/// What the paper says of blc1 (supplementary table 1, which gives frequencies to 10 Hz): where it is and how it
-/// drifts when it is first seen, 13:17:35, and where it is when the last scan used here begins, 15:21:41.
-const BLC1_MHZ: f64 = 982.00241
-const BLC1_DRIFT: f64 = 0.0312
-/// The paper's "error proxy" for that drift.
-const BLC1_DRIFT_ERROR: f64 = 0.151
-const BLC1_LAST_MHZ: f64 = 982.00264
-/// Seconds from the start of the first scan, 13:02:35, to the first sighting.
-const BLC1_AFTER: f64 = 900.0
+/// Where and when the paper saw blc1 (supplementary table 1): the scan, seconds after it starts, MHz to 10 Hz, Hz/s, and
+/// an "error proxy" for the drift, as a share of it. The first is at 13:17:35, in the middle of a scan: before that the
+/// tone is hardly there.
+const SEEN: [(u64, f64, f64, f64, f64); 4] = [
+    (0, 900.0, 982.00241, 0.0312, 0.151), (2, 0.0, 982.00247, 0.0303, 0.228),
+    (5, 0.0, 982.00257, 0.0305, 0.148), (7, 0.0, 982.00264, 0.0273, 0.223),
+]
 /// How far below blc1 two of its lookalikes are, in MHz (figure 5b: 126.000305 from one to blc1, and 144.000351 from the
-/// other to the first).
+/// other to the first). They hold for the first sighting: the tones drift in proportion to their frequencies, so by the
+/// fourth scan the distances are about 35 and 73 Hz longer.
 const BLC1_BELOW: [f64; 2] = [126.000305, 126.000305 + 144.000351]
 /// How closely we can tell a place: two channels of 3.8 Hz, and half of the 10 Hz to which the paper gives its own, or
 /// two channels again for a distance. In MHz.
 const NEAR: f64 = 15.0e-6
 
 /// Follows blc1 through its first four scans and explains it as the paper does. It is quiet in the scans of other
-/// places, and only its copies, which are not, give it away. The cuts are where the paper says that the copies are.
-/// So this shows that the checks work once the copies are in view. In a search of the whole band with blc1 they are not:
-/// it is found there, but not explained (docs/research/06).
+/// places, and only its copies, which are not, give it away.
+///
+/// This tests the search from end to end, with the cuts where the paper says that the tones are. In a search of the
+/// whole band with blc1 it is found, but not explained (docs/research/06). The rules by which a copy counts, and what
+/// chance would give, are held by the tests in `radio`: many a mistake in them would not show here.
 priv fn blc1() -> Known
     needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, radio.Bad }
 {
-    let bands = CUT_BANDS.len()
-    let sources: Vec<evidence.Source> = []
-    let cuts: Vec<Vec<u8>> = []
-    for scan in 0..CUT_SCANS.len() {
-        for band in 0..bands {
-            let (cut, source) = blc1_cut(band, scan)?
-            cuts.push(cut)
-            sources.push(source)
-        }
-    }
-    let name = "blc1 and two of its lookalikes (Parkes, 2019)"
+    let cuts: Vec<(Vec<u8>, evidence.Source)> = []
+    for scan in 0..CUT_SCANS.len() { for band in 0..CUT_BANDS.len() { cuts.push(blc1_cut(band, scan)?) } }
     let detail = ""
-    let r = cadence([c.view_of() for c in cuts], sources, .Real)?
-    let .Some(d) = tone_near(r, BLC1_MHZ - BLC1_DRIFT * BLC1_AFTER * 1.0e-6) else {
-        return Known { name, ok: false, detail: "\n    not followed: no tone where blc1 is" }
+    let ok = seen_where_the_paper_did(cuts, mut detail)?
+    if !explained_as_in_the_paper(cuts, mut detail)? { ok = false }
+    detail.push("\n    Not a search without help: the cuts are where the paper has these tones, in four scans in a row in which it sees blc1.")
+    detail.push("\n    In all of the band with blc1 it is found but stays Unvetted, and over the whole day it is not followed (docs/research/06-blc1.md).")
+    Known { name: "blc1 and two of its lookalikes (Parkes, 2019)", ok, detail }
+}
+
+/// Searches the scans from `scan` on in some of the bands.
+priv fn from_scan(cuts: Vec<(Vec<u8>, evidence.Source)>, scan: u64, bands: Vec<u64>) -> evidence.Report
+    needs { std.tasks.Tasks }
+    fails { radio.Bad }
+{
+    let n = CUT_BANDS.len()
+    let which = [i for i in 0..cuts.len() if i / n >= scan && bands.contains(i % n)]
+    cadence(Vec.from_fn(which.len()) { i => cuts[which[i]].0.view_of() }, [cuts[i].1.clone() for i in which], .Real)?
+}
+
+/// Whether the band with blc1, searched from each of its sightings on, has it where the paper does. There are 7.8 kHz of
+/// it here and no copies, so the answer has to be that nobody knows what it is.
+priv fn seen_where_the_paper_did(cuts: Vec<(Vec<u8>, evidence.Source)>, mut detail: str) -> bool
+    needs { std.tasks.Tasks }
+    fails { radio.Bad }
+{
+    let ok = true
+    let last = SEEN[SEEN.len() - 1]
+    for (scan, after, mhz, drift, proxy) in SEEN {
+        let start = clock(CUT_SCANS[scan].0)
+        detail.push("\n    from ${CUT_SCANS[scan].0} on, blc1's own band:")
+        let r = from_scan(cuts, scan, [CUT_BANDS.len() - 1])?
+        let .Some(d) = tone_near(r, mhz - drift * after * 1.0e-6) else { detail.push(" no tone where blc1 is"); ok = false; continue }
+        if !close(mut detail, "MHz when the paper sees it", mhz_of(d) + drift_of(d) * after * 1.0e-6, mhz, NEAR) { ok = false }
+        // One step of drift is 0.0018 Hz/s. In the first scan ours is 14% low, within the proxy by a fifth of a step: only the
+        // last quarter of that scan has the tone, where lines of 15 to 18 steps nearly meet (docs/research/06).
+        if !close(mut detail, "Hz/s then", drift_of(d), drift, proxy * drift) { ok = false }
+        if !told(mut detail, "quiet elsewhere, and not explained by anything in its own band", found_by(d, "off-source") is .Survived && r.status(d) == .Unvetted) { ok = false }
+        if scan == last.0 { continue }
+        if !close(mut detail, "MHz in its fourth scan", mhz_of(d) + moved_hz(d) * 1.0e-6, last.2, NEAR) { ok = false }
+        // The report rounds to the minute.
+        let minutes = (clock(CUT_SCANS[last.0].0) - start) / 60.0
+        if !told(mut detail, "${minutes_of(d)} minutes until then, as between the names of the two files", (minutes_of(d) - minutes).abs() <= 0.5) { ok = false }
     }
-    let (mhz, drift) = (mhz_of(d), drift_of(d))
-    let ok = close(mut detail, "MHz when it is first seen", mhz + drift * BLC1_AFTER * 1.0e-6, BLC1_MHZ, NEAR)
-    if !close(mut detail, "Hz/s then", drift, BLC1_DRIFT, BLC1_DRIFT_ERROR * BLC1_DRIFT) { ok = false }
-    if !close(mut detail, "MHz in its fourth scan", mhz + moved_hz(d) * 1.0e-6, BLC1_LAST_MHZ, NEAR) { ok = false }
-    if !told(mut detail, "quiet in the scans of other places", found_by(d, "off-source") is .Survived) { ok = false }
+    ok
+}
+
+/// Whether the lookalikes explain blc1, and only those that the search finds in scans of other places.
+priv fn explained_as_in_the_paper(cuts: Vec<(Vec<u8>, evidence.Source)>, mut detail: str) -> bool
+    needs { std.tasks.Tasks }
+    fails { radio.Bad }
+{
+    let ok = true
+    let at = SEEN[0].2 - SEEN[0].3 * SEEN[0].1 * 1.0e-6
+    detail.push("\n    with the bands of both lookalikes:")
+    let r = from_scan(cuts, 0, [0, 1, 2])?
+    let .Some(d) = tone_near(r, at) else { detail.push(" no tone where blc1 is"); return false }
     if !told(mut detail, "explained by its lookalikes and by nothing else", r.status(d) == .Rejected && explained_by(d) == ["lookalikes"]) { ok = false }
     for below in BLC1_BELOW {
-        let copy = tone_near(r, mhz - below)
-        if !close(mut detail, "MHz from a lookalike to blc1", mhz - (if copy is .Some(c) { mhz_of(c) } else { 0.0 }), below, NEAR) { ok = false }
+        let copy = tone_near(r, mhz_of(d) - below)
+        if !close(mut detail, "MHz from a lookalike to blc1", mhz_of(d) - (if copy is .Some(c) { mhz_of(c) } else { 0.0 }), below, NEAR) { ok = false }
         let there = if copy is .Some(c) { found_by(c, "off-source") is .Explained } else { false }
         if !told(mut detail, "which is there in the scans of other places too", there) { ok = false }
     }
-    // The band with blc1 alone, 7.8 kHz of it, holds no copies. The answer must then be that nobody knows.
-    let own = [i for i in 0..cuts.len() if i % bands == bands - 1]
-    let alone = cadence([cuts[i].view_of() for i in own], [sources[i].clone() for i in own], .Real)?
-    let open = if tone_near(alone, mhz) is .Some(a) { alone.status(a) == .Unvetted && found_by(a, "lookalikes") is .NotRun(_) } else { false }
-    if !told(mut detail, "not explained, and not cleared, without the bands of the lookalikes", open) { ok = false }
-    Known { name, ok, detail }
+    // The nearer one is too faint for the search in each scan of another place: it shows only when they are added up. A
+    // copy that the search has not found elsewhere explains nothing.
+    detail.push("\n    with the band of the lookalike at 856 MHz alone, which is too faint elsewhere to be found there:")
+    let near = from_scan(cuts, 0, [1, 2])?
+    let open = if tone_near(near, at) is .Some(a) { near.status(a) == .Unvetted && found_by(a, "lookalikes") is .NotRun(_) } else { false }
+    if !told(mut detail, "not explained", open) { ok = false }
+    ok
+}
+
+/// Seconds since midnight, from a name that ends in T13:02:35.
+priv fn clock(name: str) -> f64 {
+    let parts = name.split("T")
+    let t: f64 = 0.0
+    for x in parts[parts.len() - 1].split(":") { t = 60.0 * t + (std.num.parse_f64(x) ?? std.f64.NAN) }
+    t
 }
 
 /// The tone closest to a frequency, if one starts within 40 Hz of it.
@@ -181,6 +229,11 @@ priv fn mhz_of(d: evidence.Detection) -> f64 { number_after(d.summary, "A tone a
 priv fn drift_of(d: evidence.Detection) -> f64 { number_after(d.summary, " MHz drifting by ") }
 priv fn moved_hz(d: evidence.Detection) -> f64 {
     for c in d.checks { if c.name == "fixed-to-the-ground" { return number_after(c.detail, "It moved by ") } }
+    0.0
+}
+
+priv fn minutes_of(d: evidence.Detection) -> f64 {
+    for c in d.checks { if c.name == "fixed-to-the-ground" { return number_after(c.detail, " Hz in ") } }
     0.0
 }
 
