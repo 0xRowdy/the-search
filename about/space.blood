@@ -36,12 +36,13 @@ pub enum Access {
     Planned
 }
 
-/// One observation of James Webb, which can be thousands of files.
+/// One observation of James Webb, which can be thousands of files. One that anyone can have in part is here twice.
 @derive(Eq, Show, std.Json)
 pub struct Webb {
     pub programme: u64
-    /// Its number within the programme.
-    pub observation: u64
+    /// Its number within the programme. `None` stands for one or more, of which MAST lists only files put together from
+    /// several observations. That is how it lists most images behind a coronagraph (docs/research/08).
+    pub observation: Option<u64>
     pub target: str
     pub instruments: Vec<str>
     pub access: Access
@@ -55,32 +56,29 @@ pub struct Webb {
 pub fn read_jwst(json: [u8], p: Place, now: f64) -> Vec<Webb> fails { Bad } {
     let out: Vec<Webb> = []
     for r in whole(json, columns(JWST_COLUMNS))? {
-        // A few files belong to several observations at once, which have files of their own.
-        let .Some((programme, observation)) = webb_id(words(r[0])) else { continue }
+        let programme = std.num.parse_u64(words(r[7])) ?? fail Bad { why: "an observation without a programme: ${words(r[0])}" }
+        let observation = observation_of(words(r[0]))
         if p.apart(given(r[8])?, given(r[9])?, FIRST, now) > JWST_ARCSEC { continue }
         let access: Access = if number(r[2])? == .Some(-1.0) { .Planned } else if words(r[3]) == "PUBLIC" { .Public } else { .Exclusive }
-        let at = out.find_index { w => w.programme == programme && w.observation == observation } ?? out.len()
+        let at = out.find_index { w => w.programme == programme && w.observation == observation && w.access == access } ?? out.len()
         if at == out.len() { out.push(Webb { programme, observation, target: words(r[1]), instruments: [], access, mjd: .None, opens_mjd: .None }) }
-        // What was taken counts for more than what was planned, and one closed file closes the observation.
-        if access is .Exclusive || out[at].access is .Planned { out[at].access = access }
         // `NIRSPEC/SLIT` is the instrument and how it was used.
         let with = words(r[6]).split("/")[0].clone()
         if !with.is_empty() && !out[at].instruments.contains(with) { out[at].instruments.push(with) }
         if number(r[4])? is .Some(t) { out[at].mjd = .Some(std.f64.min(t, out[at].mjd ?? t)) }
         if access is .Exclusive && number(r[5])? is .Some(t) { out[at].opens_mjd = .Some(std.f64.max(t, out[at].opens_mjd ?? t)) }
     }
-    out.sort_by { a, b => (a.programme * 1000 + a.observation).cmp(b.programme * 1000 + b.observation) }
-    out
+    // What was taken is no longer planned, and files of several observations are no news beside those of each.
+    let once = out.filter { w => !out.any { o => o.programme == w.programme && (if w.access is .Planned { o.observation == w.observation && o.access != w.access } else { w.observation is .None && o.observation != w.observation && o.access == w.access }) } }
+    once.sort_by { a, b => (a.programme * 1000 + (a.observation ?? 0)).cmp(b.programme * 1000 + (b.observation ?? 0)) }
+    once
 }
 
-/// `jw01331002001_...` and `jw01331-o002_...` are both observation 2 of programme 1331.
-priv fn webb_id(id: str) -> Option<(u64, u64)> {
-    let s = id.strip_prefix("jw") ?? return .None
-    if s.len() < 9 || !s.is_char_boundary(5) { return .None }
-    let rest = s[5..s.len()].clone()
-    let from: u64 = if rest.starts_with("-o") { 2 } else { 0 }
-    if rest.len() < from + 3 || !rest.is_char_boundary(from + 3) { return .None }
-    .Some((std.num.parse_u64(s[0..5]) ?? return .None, std.num.parse_u64(rest[from..from + 3]) ?? return .None))
+/// `jw01331002001_...` and `jw01331-o002_...` are both observation 2 of programme 1331. `jw10758-c1004_...` is of several.
+priv fn observation_of(id: str) -> Option<u64> {
+    let from: u64 = if id.contains("-o") { 9 } else { 7 }
+    if id.len() < from + 3 || !id.is_char_boundary(from) || !id.is_char_boundary(from + 3) { return .None }
+    .Some(std.num.parse_u64(id[from..from + 3]) ?? return .None)
 }
 
 /// A planet in NASA's table of confirmed ones, `ps`.

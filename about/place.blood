@@ -29,8 +29,21 @@ pub struct Catalogued {
     pub names: Vec<str>
     pub place: Place
     pub parsecs: Option<f64>
-    /// The catalogue that the distance is from, or "".
-    pub parsecs_by: str
+    /// Why there is no distance, or "".
+    pub no_distance: str
+}
+
+/// A distance is believed if it is at least this many times its error. One over a parallax that is known less well is
+/// far off (Bailer-Jones 2015, arXiv:1507.02105). And the stars that are asked for by name are mostly near or bright, so
+/// a row without a good distance can be of a faint star behind: NASA's number for Luhman 16, 2 parsecs away
+/// (Luhman 2013, arXiv:1303.2401), leads to one at 2245 ± 1641 parsecs that moves another way.
+const TIMES_ERROR: f64 = 5.0
+
+/// `c`, or only its place if `value` is not known well enough.
+priv fn believed(c: Catalogued, value: f64, error: f64, unit: str) -> Catalogued {
+    if value >= TIMES_ERROR * error { return c.clone() }
+    let no_distance = "${c.by} has ${fixed(value, 2)} ± ${fixed(error, 2)} $unit at this place. With an error of more than a fifth that is no distance, and it may be another star, so its motion and its numbers are not used either"
+    Catalogued { no_distance, names: [], parsecs: .None, place: Place { motion: .None, ..c.place }, ..c.clone() }
 }
 
 /// The year, as a number, at a Modified Julian Date.
@@ -77,7 +90,7 @@ pub fn Place.box(p: Place, ra: str, dec: str, from: f64, to: f64, arcsec: f64) -
     "$ra between ${fixed(west, 5)} and ${fixed(east, 5)} and $decs"
 }
 
-const TIC_COLUMNS: [str; 9] = ["id", "ra", "dec", "pmra", "pmdec", "d", "gaia", "twomass", "allwise"]
+const TIC_COLUMNS: [str; 10] = ["id", "ra", "dec", "pmra", "pmdec", "d", "e_d", "gaia", "twomass", "allwise"]
 
 /// The TESS Input Catalog, version 8.2 (Stassun et al. 2019, arXiv:1905.10694, and Paegert et al. 2021,
 /// arXiv:2108.04778). Its `ra` and `dec` are where a star was in the year 2000, whatever survey measured it.
@@ -95,12 +108,13 @@ pub fn read_tic(json: [u8]) -> Option<Catalogued> fails { Bad } {
     if rows.is_empty() { return .None }
     let r = rows[0]
     let names: Vec<str> = ["TIC ${words(r[0])}"]
-    for (i, survey) in [(6u64, "Gaia DR2"), (7, "2MASS"), (8, "AllWISE")] { if !words(r[i]).is_empty() { names.push("$survey ${words(r[i])}") } }
-    .Some(Catalogued {
-        by: "TESS Input Catalog", names,
-        place: Place { ra: given(r[1])?, dec: given(r[2])?, motion: motion(r[3], r[4])? },
-        parsecs: number(r[5])?, parsecs_by: "TESS Input Catalog",
-    })
+    for (i, survey) in [(7u64, "Gaia DR2"), (8, "2MASS"), (9, "AllWISE")] { if !words(r[i]).is_empty() { names.push("$survey ${words(r[i])}") } }
+    let c = Catalogued { by: "TESS Input Catalog", names, place: Place { ra: given(r[1])?, dec: given(r[2])?, motion: motion(r[3], r[4])? }, parsecs: number(r[5])?, no_distance: "" }
+    let .Some(d) = c.parsecs else { return .Some(Catalogued { no_distance: "${c.by} has none", ..c }) }
+    // A few bright stars have a distance without an error. Sirius has 1.63 parsecs, and is 2.64 away (Hipparcos: van
+    // Leeuwen 2007, arXiv:0708.1752).
+    let .Some(error) = number(r[6])? else { return .Some(Catalogued { parsecs: .None, no_distance: "${c.by} has one without an error", ..c }) }
+    .Some(believed(c, d, error, "parsecs"))
 }
 
 priv fn motion(ra: Option<Cell>, dec: Option<Cell>) -> Option<Motion> fails { Bad } {
@@ -117,34 +131,27 @@ const GAIA_YEAR: f64 = 2016.0
 const GAIA_ARCSEC: f64 = 60.0
 /// How far from where a name was in 2000 its star may be.
 const NAME_ARCSEC: f64 = 3.0
-/// One over the parallax is a fair distance only if the parallax is known this many times better than its error
-/// (Bailer-Jones 2015, arXiv:1507.02105).
-const PARALLAX_SNR: f64 = 5.0
 
 /// Asks ESA for the stars that Gaia saw around a place, given as in the year 2000.
 pub fn gaia_url(p: Point) -> str {
     tap("https://gea.esac.esa.int/tap-server/tap/sync", "select ${std.text.join(columns(GAIA_COLUMNS), ", ")} from gaiadr3.gaia_source where 1 = contains(point('ICRS', ra, dec), circle('ICRS', ${fixed(p.ra, 6)}, ${fixed(p.dec, 6)}, ${fixed(GAIA_ARCSEC / 3600.0, 5)}))")
 }
 
-/// The brightest star that was at `p` in the year 2000, if there is one: it is the one with a name.
-pub fn read_gaia(json: [u8], p: Point) -> Option<Catalogued> fails { Bad } {
+/// The star that is called one of `names`, or else the brightest that was at `p` in the year 2000: that is the one with a
+/// name. The number finds VB 10, whose place in the TESS Input Catalog was taken back to 2000 with the wrong motion.
+pub fn read_gaia(json: [u8], p: Point, names: Vec<str>) -> Option<Catalogued> fails { Bad } {
     let best: Option<Catalogued> = .None
     let brightest = std.f64.INFINITY
     for r in table(json, "metadata", columns(GAIA_COLUMNS))? {
         let moves = motion(r[3], r[4])?
         // `at` counts from 2000, so going back from 2016 is going to 1984.
         let then = Place { ra: given(r[1])?, dec: given(r[2])?, motion: moves }.at(4000.0 - GAIA_YEAR)
-        let mag = number(r[7])? ?? 99.0
-        if sky.arcsec_between(then.ra, then.dec, p.ra, p.dec) > NAME_ARCSEC || mag >= brightest { continue }
+        let name = "Gaia DR3 ${words(r[0])}"
+        let mag = if names.contains(name) { -99.0 } else { number(r[7])? ?? 99.0 }
+        if (mag > -99.0 && sky.arcsec_between(then.ra, then.dec, p.ra, p.dec) > NAME_ARCSEC) || mag >= brightest { continue }
         brightest = mag
-        let mas = number(r[5])? ?? 0.0
-        let err = number(r[6])? ?? std.f64.INFINITY
-        best = .Some(Catalogued {
-            by: "Gaia DR3", names: ["Gaia DR3 ${words(r[0])}"],
-            place: Place { ra: then.ra, dec: then.dec, motion: moves },
-            parsecs: if mas >= PARALLAX_SNR * err { .Some(1000.0 / mas) } else { .None },
-            parsecs_by: "Gaia DR3",
-        })
+        let c = Catalogued { by: "Gaia DR3", names: [name], place: Place { ra: then.ra, dec: then.dec, motion: moves }, parsecs: .None, no_distance: "Gaia DR3 has no parallax of it" }
+        best = .Some(if number(r[5])? is .Some(mas) { believed(Catalogued { parsecs: .Some(1000.0 / mas), no_distance: "", ..c }, mas, number(r[6])? ?? std.f64.INFINITY, "mas of parallax") } else { c })
     }
     best
 }
