@@ -294,7 +294,7 @@ star and the difference image shows nothing. The check "no change on the differe
 Now it is not run if the reference image may have been another one:
 
 - **With three nights on either side, the light in the reference image before and after the change decides.** A new image
-  stays. So if the light is the same, it is the same image, and if not, it is another one.
+  stays. So if the light is the same, it is the same image, and if not, it counts as another one.
 - **Without them, it counts the nights of the change** on which the reference image shows another light than at other times.
   Three, or half of them, are too many. Half can move the middle night, which the check goes by. So can three, because the
   dates of a change often take in nights on which the star was not faint: with half alone, and the image replaced halfway, 13
@@ -318,11 +318,14 @@ What is still lost by this:
 
   So at the end of the data, where a nightly search meets a change, three in four such faults are let off.
 - **The real data hardly test the light before and after.** With the data cut off on 100 earlier days, all 364 changes that
-  pass the cuts are still rejected. But only four of them have three nights on either side, all of one star and in one band. Of
+  pass the cuts are still rejected. But only four of them have three nights on either side, all of one star and in one band. How
+  many changes there are depends on the days: the review counted 403 when it cut on every third day and 300 on every fourth,
+  and came to the same conclusion. Of
   136 real stretches of 20 or 60 days in which the reference image has at least 4% less light in both bands, 18 are no longer
   rejected.
 - **Beside the star it cannot tell when it counts nights.** Once the distance can cost half of what the star lost, the check
-  can blame the place, as before: from 0.13 arcsec for a fade of 10%, 0.19 for 20% and 0.27 for 40%.
+  can blame the place, as before: from 0.13 arcsec for a fade of 10%, 0.19 for 20% and 0.27 for 40%. With three nights on
+  either side the same holds if the star's measured place moved between before and after.
 - **Two replacements during one dip look like none.** If the second one shows the bright star again, the light before and
   after is the same, and the dip is called explained. That takes a dip from one data release to the next, about a year, or an
   image that Rubin takes back.
@@ -330,7 +333,8 @@ What is still lost by this:
   two stars. The search dates these from nights on which one band was not faint yet or was measured beside the star.
   With the few nights of the new image that is just over half.
 - **Some dips are not cleared that could be.** If only the last nights of a dip have the new image, the difference image still
-  shows the dip. With the image replaced after 90% of a dip, 253 of 889 pass this check, and 709 did before.
+  shows the dip. With the image replaced after 90% of a dip, 253 of 889 pass this check, and 709 did before. That
+  is a mix of short and long dips: of its own, the review counted 17% for 10 days, 25% for 50 and 57% for 150.
 
 With the image replaced after 10, 50 or 90% of a signal, this check alone still rejects at most 4 of 948 signals of a kind.
 
