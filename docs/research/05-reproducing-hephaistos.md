@@ -172,7 +172,7 @@ picture: the 1.6% above comes on top.
 
 ## Limits of the archive
 
-ESA's Gaia archive stops an anonymous question after 60 seconds. The sample is therefore asked for in 243
+ESA's Gaia archive stops an anonymous question after 60 seconds. The sample is therefore asked for in 241
 pieces by parallax, and the distance limit is applied here, not there. H-alpha is asked for only the
 stars that are left.
 
