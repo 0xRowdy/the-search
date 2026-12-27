@@ -1,15 +1,16 @@
 namespace archive
 
-/// Stands in for curl: writes `body` to whatever `--output` names, or fails like a dead host.
-layer FakeCurl(move body: str, up: bool): std.sys.Process needs { std.sys.Fs } {
+/// Stands in for curl: writes `body` to whatever `--output` names and prints `status`, or fails like
+/// a dead host when `status` is empty.
+layer FakeCurl(move body: str, move status: str): std.sys.Process needs { std.sys.Fs } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
-        if !up {
+        if status.is_empty() {
             return std.sys.Output { status: .Code(6), stdout: "", stderr: "curl: (6) Could not resolve host\n" }
         }
         for i in 0..cmd.args.len() {
             if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], body)? }
         }
-        std.sys.Output { status: .Code(0), stdout: "", stderr: "" }
+        std.sys.Output { status: .Code(0), stdout: status.clone(), stderr: "" }
     }
     fn pid() -> u32 { 7 }
     fn self_path() -> str fails { std.sys.IoError } { "" }
@@ -20,48 +21,142 @@ layer FakeCurl(move body: str, up: bool): std.sys.Process needs { std.sys.Fs } {
 
 // SHA-256 of "abc": FIPS 180-2, appendix B.1.
 const ABC: str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+// SHA-256 of "xyz": `printf xyz | shasum -a 256`.
+const XYZ: str = "3608bca1e44ea6c4d268eb6db02260269892c0b42b86bbf1e77a6fa16c3c9282"
 const URL: str = "https://example.org/x"
 
+/// What went wrong with a fetch, or "" if nothing did.
+priv fn trouble(cache: str, url: str, sha: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    try { let _ = fetch_pinned(cache, url, sha, 100)?; "" } catch {
+        Error.Digest { want, got, .. } => "want $want got $got"
+        Error.Transfer { detail, .. } => detail.clone()
+        _ => ?
+    }
+}
+
+/// Files in the cache, not counting the folder for unfinished downloads.
+priv fn files(dir: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n: u64 = 0
+    for e in std.sys.Fs.list(dir)? { if e.name != "part" { n += 1 } }
+    n
+}
+
 test "a pinned file is stored under its digest and then needs no network" {
-    provide { std.sys.MemFs, FakeCurl("abc", true) } {
+    provide { std.sys.MemFs, FakeCurl("abc", "200") } {
         let got = fetch_pinned("c", URL, ABC, 100)?
         assert got.path == "c/$ABC"
         assert got.source == evidence.Source { url: URL, sha256: ABC, bytes: 3 }
-        provide { FakeCurl("", false) } {
+        assert std.sys.Fs.list("c/part")?.is_empty()
+        provide { FakeCurl("", "") } {
             assert fetch_pinned("c", URL, ABC, 100)? == got
         }
     }
 }
 
-test "changed bytes are refused and not kept" {
-    provide { std.sys.MemFs, FakeCurl("abd", true) } {
-        let refused = try { let _ = fetch_pinned("c", URL, ABC, 100)?; false } catch {
-            Error.Digest { want, .. } => want == ABC
-            _ => ?
+test "changed bytes are refused, not kept, and do not touch another source's copy" {
+    provide { std.sys.MemFs, FakeCurl("abc", "200") } {
+        let good = fetch_pinned("c", URL, ABC, 100)?
+        assert trouble("c", "https://example.org/other", XYZ)? == "want $XYZ got $ABC"
+        assert files("c")? == 1 && std.sys.Fs.list("c/part")?.is_empty()
+        provide { FakeCurl("", "") } {
+            assert fetch_pinned("c", URL, ABC, 100)? == good
         }
-        assert refused
-        assert std.sys.Fs.list("c")?.is_empty()
     }
 }
 
-test "a damaged cached copy is fetched again" {
-    provide { std.sys.MemFs, FakeCurl("abc", true) } {
+test "a damaged cached copy is noticed and fetched again" {
+    provide { std.sys.MemFs, FakeCurl("abc", "200") } {
         std.sys.Fs.make_dir_all("c")?
         std.sys.write_text("c/$ABC", "rot")?
-        assert fetch_pinned("c", URL, ABC, 100)?.source.bytes == 3
+        assert std.sys.Fs.read_text(fetch_pinned("c", URL, ABC, 100)?.path)? == "abc"
     }
 }
 
-test "a live answer can be replayed offline, and a dead host is an error that says why" {
-    provide { std.sys.MemFs, FakeCurl("abc", true) } {
+test "the whole file is hashed, past the first piece" {
+    provide { std.sys.MemFs } {
+        // 1,048,576 times "a", then "b". Digest from `shasum -a 256`.
+        let text = "a".repeat(CHUNK)
+        text.push("b")
+        std.sys.write_text("big", text)?
+        let (sha, bytes) = digest_file("big")?
+        assert sha == "371264331be3a89bb42c4fea3770469e9094f6ce8c8244b9ac2beb9ffd80e621" && bytes == CHUNK + 1
+    }
+}
+
+test "a link is hashed by what it points to" {
+    provide { std.sys.Host } {
+        // A link's own length is that of its target's name: 3, the length of "abc".
+        let (_, bytes) = std.test.with_temp_dir("the-search") { dir =>
+            std.sys.write_text("$dir/evl", "abcEVIL")?
+            std.sys.Fs.symlink("evl", "$dir/link")?
+            digest_file("$dir/link")?
+        }?
+        assert bytes == 7
+    }
+}
+
+test "answers that are not the file are errors that say why" {
+    provide { std.sys.MemFs } {
+        provide { FakeCurl("", "") } { assert trouble("c", URL, ABC)? == "curl: (6) Could not resolve host" }
+        provide { FakeCurl("abc", "300") } { assert trouble("c", URL, ABC)? == "unexpected HTTP status 300" }
+        provide { FakeCurl("a".repeat(101), "200") } { assert trouble("c", URL, ABC)? == "larger than 100 bytes" }
+        assert files("c")? == 0 && std.sys.Fs.list("c/part")?.is_empty()
+    }
+}
+
+test "a live answer can be replayed offline" {
+    provide { std.sys.MemFs, FakeCurl("abc", "200") } {
         let got = fetch_live("c", URL, 100, false)?
-        provide { FakeCurl("", false) } {
-            assert fetch_live("c", URL, 100, true)? == got
-            let msg = try { let _ = fetch_live("c", URL, 100, false)?; "" } catch {
-                Error.Transfer { detail, .. } => detail.clone()
+        provide { FakeCurl("", "") } { assert fetch_live("c", URL, 100, true)? == got }
+    }
+}
+
+test "replay never changes the data quietly" {
+    provide { std.sys.MemFs, FakeCurl("abc", "200") } {
+        let _ = fetch_live("c", URL, 100, false)?
+        std.sys.write_text("c/$ABC", "rot")?
+        provide { FakeCurl("xyz", "200") } {
+            let refused = try { let _ = fetch_live("c", URL, 100, true)?; false } catch {
+                Error.Digest { want, got, .. } => want == ABC && got == XYZ
                 _ => ?
             }
-            assert msg == "curl: (6) Could not resolve host"
+            assert refused
+            // Asking for a new answer on purpose still works.
+            assert fetch_live("c", URL, 100, false)?.source.sha256 == XYZ
         }
     }
+}
+
+test "an index file under another URL's name is not believed" {
+    let other = "https://example.org/y"
+    provide { std.sys.MemFs, FakeCurl("abc", "200") } {
+        let _ = fetch_live("c", URL, 100, false)?
+        std.sys.Fs.rename(
+            "c/url-${hex(std.crypto.sha256(URL))}", "c/url-${hex(std.crypto.sha256(other))}",
+        )?
+        provide { FakeCurl("xyz", "200") } {
+            assert fetch_live("c", other, 100, true)?.source.sha256 == XYZ
+        }
+    }
+}
+
+test "two downloads of one URL never share an unfinished file" {
+    provide { std.sys.MemFs } {
+        let a = new_part("c", URL)?
+        let b = new_part("c", URL)?
+        assert a != b
+    }
+}
+
+test "curl is told to keep to HTTPS, the size limit, and our settings only" {
+    let args = curl_args(URL, "out", 100)
+    assert args[0] == "--disable"
+    let line = std.text.join(args, " ")
+    for part in [
+        "--fail ", "--proto =https ", "--proto-redir =https ", "--max-filesize 100 ", "--max-time 1800 ",
+        "--retry-max-time 600 ",
+    ] {
+        assert line.contains(part)
+    }
+    assert line.ends_with("--output out --globoff -- $URL")
 }
