@@ -100,48 +100,53 @@ priv fn all_tiles() -> Vec<heat.Tile> needs { std.sys.Fs, std.sys.Process } fail
     heat.read_tiles(std.sys.Fs.read_text(archive.fetch_pinned(CACHE, TILES, TILES_SHA, 2_000_000)?.path) ?? "")?
 }
 
-/// Asks IRSA for pictures and dust, and VizieR for catalogued sources, at a star's place. What does not
+/// Asks IRSA for pictures and dust, and two copies of VizieR for catalogued sources, at a star's place. What does not
 /// answer stays `None`, and the checks then say they could not run. A made-up swarm is in no picture, so
 /// for those `pictures` is false.
 priv fn look_around(s: heat.Star, tiles: Vec<heat.Tile>, pictures: bool) -> (heat.Surroundings, Vec<evidence.Source>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
 {
-    let tile = heat.nearest_tile(tiles, s.ra, s.dec)
+    let tile = heat.best_tile(tiles, s.ra, s.dec)
     let ra = fixed(s.ra, 6)
     let dec = fixed(s.dec, 6)
     let signed = if s.dec < 0.0 { dec.clone() } else { "%2B$dec" }
     let atlas = "https://irsa.ipac.caltech.edu/ibe/data/wise/allwise/p3am_cdd/${tile[0..2]}/${tile[0..4]}/$tile/$tile"
     let cut = "int-3.fits?center=$ra,$dec&size=60arcsec&gzip=false"
+    let question = "/viz-bin/asu-tsv?-source=${std.text.join(heat.near_catalogues(), ",")}&-c=$ra%20$signed&-c.rs=${fixed(heat.NEAR_ARCSEC, 0)}&-out.add=_r&-sort=_r&-out.max=20"
     let sources: Vec<evidence.Source> = []
-    let haze = ask("https://irsa.ipac.caltech.edu/cgi-bin/DUST/nph-dust?locstr=$ra+$signed+equ+j2000&regSize=2", mut sources) { file =>
+    let haze = ask(["https://irsa.ipac.caltech.edu/cgi-bin/DUST/nph-dust?locstr=$ra+$signed+equ+j2000&regSize=2"], mut sources) { file =>
         try heat.read_haze(std.text.from_utf8_lossy(file))
     }
     if heat.too_hazy(haze) { return (heat.Surroundings { w3: .None, w4: .None, near: .None, haze }, move sources) }
     let around = heat.Surroundings {
         haze,
-        w3: if pictures { ask("$atlas-w3-$cut", mut sources) { file => try heat.read_image(file) } } else { .None },
-        w4: if pictures { ask("$atlas-w4-$cut", mut sources) { file => try heat.read_image(file) } } else { .None },
-        near: ask("https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=${std.text.join(heat.near_catalogues(), ",")}&-c=$ra%20$signed&-c.rs=${fixed(heat.NEAR_ARCSEC, 0)}&-out.add=_r&-sort=_r&-out.max=20", mut sources) { file =>
+        w3: if pictures { ask(["$atlas-w3-$cut"], mut sources) { file => try heat.read_image(file) } } else { .None },
+        w4: if pictures { ask(["$atlas-w4-$cut"], mut sources) { file => try heat.read_image(file) } } else { .None },
+        near: ask([
+            "https://vizier.cfa.harvard.edu$question", "https://vizier.idia.ac.za$question"
+        ], mut sources) { file =>
             try heat.read_near(std.text.from_utf8_lossy(file))
         },
     }
     (move around, move sources)
 }
 
-/// Fetches one answer and reads it. An unreadable answer in the cache is asked for once more: services
-/// sometimes send an error page as if all were well.
-priv fn ask<T>(url: str, mut sources: Vec<evidence.Source>, parse: |[u8]| -> std.Result<T, heat.Bad>) -> Option<T>
+/// Fetches one answer, from the first address that gives a readable one. An unreadable answer in the cache
+/// is asked for once more: services sometimes send an error page as if all were well.
+priv fn ask<T>(urls: Vec<str>, mut sources: Vec<evidence.Source>, parse: |[u8]| -> std.Result<T, heat.Bad>) -> Option<T>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
 {
-    for reuse in [true, false] {
-        let got = archive.fetch_live(CACHE, url, 10_000_000, reuse) ?? continue
-        let file = std.sys.Fs.read(got.path) ?? continue
-        match parse(file) {
-            .Ok(read) => { sources.push(got.source.clone()); return .Some(read) }
-            .Err(_) => {}
+    for url in urls {
+        for reuse in [true, false] {
+            let got = archive.fetch_live(CACHE, url, 10_000_000, reuse) ?? continue
+            let file = std.sys.Fs.read(got.path) ?? continue
+            match parse(file) {
+                .Ok(read) => { sources.push(got.source.clone()); return .Some(read) }
+                .Err(_) => {}
+            }
         }
+        std.sys.Stdio.eprintln("  no usable answer from $url")
     }
-    std.sys.Stdio.eprintln("  no usable answer from $url")
     .None
 }
 
@@ -280,23 +285,21 @@ priv fn show_heat(r: evidence.Report, json: bool) -> u8 needs { std.sys.Stdio } 
     let open: Vec<evidence.Detection> = []
     for d in r.detections { if !(r.status(d) is .Rejected) { open.push(d.clone()) } }
     let n = r.detections.len()
-    out.push("\n$n detections. ${n - open.len()} have an ordinary explanation, some more than one:\n")
-    // Every detection has the same checks in the same order.
-    for i in 0..(if n == 0 { 0 } else { r.detections[0].checks.len() }) {
-        let count: u64 = 0
-        for d in r.detections { if d.checks[i].outcome is .Explained { count += 1 } }
-        if count > 0 { out.push("  $count  ${r.detections[0].checks[i].name}\n") }
-    }
-    out.push("\n${open.len()} are not explained yet. None of them is a finding: WISE cannot see a galaxy right behind a star.\n")
-    for d in open {
-        out.push("\n${d.target.name}  ${r.status(d)}  at ${fixed(d.target.ra, 5)}, ${fixed(d.target.dec, 5)}\n  ${d.summary}\n")
-        for c in d.checks {
-            match c.outcome {
-                .Survived => out.push("  passed   ${c.name}: ${c.detail}\n")
-                .Explained => out.push("  EXPLAINS ${c.name}: ${c.detail}\n")
-                .NotRun { why } => out.push("  not run  ${c.name}: $why${if c.detail.is_empty() { "" } else { ". ${c.detail}" }}\n")
-            }
+    if n == 0 { out.push("\n0 detections.\n") } else {
+        out.push("\n$n detections. ${n - open.len()} have an ordinary explanation, some more than one:\n")
+        // Every detection has the same checks in the same order.
+        for i in 0..r.detections[0].checks.len() {
+            let count: u64 = 0
+            for d in r.detections { if d.checks[i].outcome is .Explained { count += 1 } }
+            if count > 0 { out.push("  $count  ${r.detections[0].checks[i].name}\n") }
         }
+        out.push("\n${open.len()} are not explained yet. None of them is a finding: by chance about ${fixed(heat.chance_galaxies(3.0, r.targets.to_f64()), 0)} of the stars searched have a dusty galaxy within 3 arcseconds, too close for WISE to tell.\n--json gives the numbers behind each check.\n")
+    }
+    for d in open {
+        out.push("\n${d.target.name}  ${"${r.status(d)}".replace("Status.", "")}  at ${fixed(d.target.ra, 5)}, ${fixed(d.target.dec, 5)}\n  ${d.summary}\n")
+        let passed = [c.name.clone() for c in d.checks if c.outcome is .Survived]
+        out.push("  passed   ${std.text.join(passed, ", ")}\n")
+        for c in d.checks { if c.outcome is .NotRun { why } { out.push("  not run  ${c.name}: $why\n") } }
     }
     out.push("\nConditions on reuse: ${std.text.join(r.terms, "; ")}\n")
     std.sys.Stdio.write_out(out)?
