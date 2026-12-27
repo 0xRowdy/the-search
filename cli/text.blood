@@ -7,7 +7,7 @@ const ADDRESS: u64 = 160
 priv fn text_of(r: evidence.Report) -> str {
     let s = "${name_of(r.channel)} channel"
     s.push(if r.origin is .Simulated { ", SIMULATED data" } else { ", real data" })
-    s.push("\n\n${r.searched}\n\nTargets searched: ${r.targets}\n")
+    s.push("\n\n${flat(r.searched)}\n\nTargets searched: ${r.targets}\n")
     if r.targets == 0 { s.push("Nothing was searched, so this says nothing about any target.\n") }
     else if r.detections.is_empty() { s.push("\nNothing found.\n") }
     let order: Vec<evidence.Status> = [.FollowUp, .Unvetted, .Noise, .Rejected]
@@ -16,13 +16,13 @@ priv fn text_of(r: evidence.Report) -> str {
         if !some.is_empty() { group_text(mut s, some, status) }
     }
     s.push(if r.controls.is_empty() { "\nFalse alarms were not measured.\n" } else { "\nThe same search where nothing real can be found\n" })
-    for c in r.controls { s.push("  found ${c.passed}: ${c.what}\n") }
+    for c in r.controls { s.push("  found ${c.passed}: ${flat(c.what)}\n") }
     completeness_text(mut s, r.recovered)
     s.push("\nSources\n")
     for x in r.sources.slice(0, std.num.min(SHOWN, r.sources.len())) {
         // Some addresses are whole questions to an archive, thousands of characters long.
         let shown = x.url[0..x.url.floor_char_boundary(ADDRESS)]
-        s.push("  $shown${if shown.len() < x.url.len() { "…" } else { "" }}\n    SHA-256 ${x.sha256}\n")
+        s.push("  ${flat(shown.clone())}${if shown.len() < x.url.len() { "…" } else { "" }}\n    SHA-256 ${x.sha256}\n")
     }
     more(mut s, r.sources.len())
     if !r.terms.is_empty() { s.push("\nConditions on reuse\n") }
@@ -44,15 +44,15 @@ priv fn group_text(mut s: str, some: Vec<evidence.Detection>, status: evidence.S
         if named > some.len() { s.push("  Some have more than one explanation.\n") }
     }
     for d in some.slice(0, if settled { std.num.min(SHOWN, some.len()) } else { some.len() }) {
-        s.push("\n  ${d.target.name}")
+        s.push("\n  ${flat(d.target.name)}")
         if d.target.ra is .Some(ra) && d.target.dec is .Some(dec) { s.push("  RA ${fixed(ra, 5)}  Dec ${fixed(dec, 5)}") }
-        s.push("\n  ${if d.origin is .Simulated { "SIMULATED. " } else { "" }}${d.summary}\n")
+        s.push("\n  ${if d.origin is .Simulated { "SIMULATED. " } else { "" }}${flat(d.summary)}\n")
         for c in d.checks {
             // One explanation settles it, whatever else was asked.
             if status is .Rejected && !(c.outcome is .Explained) { continue }
             s.push("    ${word(c.outcome)} ${c.name}")
-            if c.outcome is .NotRun(why) { s.push(" ($why)") }
-            if !c.detail.is_empty() { s.push(": ${c.detail}") }
+            if c.outcome is .NotRun(why) { s.push(" (${flat(why)})") }
+            if !c.detail.is_empty() { s.push(": ${flat(c.detail)}") }
             s.push("\n")
         }
         if status is .Rejected { continue }
@@ -61,7 +61,7 @@ priv fn group_text(mut s: str, some: Vec<evidence.Detection>, status: evidence.S
         }
         let chance = if d.ln_p_local is .Some(p) && p.is_finite() && p <= 0.0 { "${air.p_text(p)}, if the noise is as assumed" } else { "not known" }
         s.push("    Chance that noise alone does this in one place: $chance. Places searched: ${count_text(d.trials)}.\n")
-        s.push("    Would refute it: ${d.refute}\n")
+        s.push("    Would refute it: ${flat(d.refute)}\n")
     }
     if settled { more(mut s, some.len()) }
 }
@@ -106,9 +106,12 @@ priv fn count_text(x: f64) -> str {
 /// A star's name comes from a file, and a file can hold anything.
 priv fn harmless(s: str) -> str {
     let out = ""
-    for c in s.chars() { if steers(c) { out.push("\u{fffd}") } else { out.push_char(c) } }
+    for c in s.chars() { out.push_scalar(if steers(c) { 0xfffd } else { c }) }
     out
 }
+
+/// Text from outside, on one line. A line break in a name could start a line that looks like one of ours.
+priv fn flat(s: str) -> str { s.replace("\n", "\u{fffd}") }
 
 /// Control characters except the line break, and those that Unicode has for text from right to left.
 priv fn steers(c: u32) -> bool {
