@@ -1,0 +1,63 @@
+namespace air
+
+/// What we know about a planet before looking at its spectrum.
+@derive(Eq, Show)
+pub struct Planet {
+    pub target: evidence.Target
+    /// The paper whose spectrum shows air that is mostly hydrogen, if there is one.
+    pub hydrogen: Option<str>
+    pub body: Option<Body>
+}
+
+/// A planet and its star, SI units.
+@derive(Copy, Eq, Show)
+pub struct Body {
+    pub star_radius: f64
+    pub star_temp: f64
+    pub radius: f64
+    pub mass: f64
+    /// Temperature if it reflects nothing and spreads its heat evenly.
+    pub temp: f64
+}
+
+/// How much more light the planet blocks, ppm, if it looks one scale height larger and its air is hydrogen and helium
+/// (mean mass 2.3): 2 R H / R_star², H = k T / (m g).
+priv fn scale_height(b: Body) -> f64 {
+    let g = 6.6743e-11 * b.mass / (b.radius * b.radius)
+    let h = 1.380649e-23 * b.temp / (2.3 * 1.66053907e-27 * g)
+    2.0e6 * b.radius * h / (b.star_radius * b.star_radius)
+}
+
+/// The most a gas can stand out of hydrogen, in scale heights. Height grows with the log of opacity (docs/research/02,
+/// section 6.1), and these bands are up to about e⁵ times as opaque as the wavelengths beside them.
+const MOST: f64 = 5.0
+
+/// Ways to get the gas without life: docs/research/02, section 3.4. `Explained` takes something measured on this very
+/// planet. That a gas is ordinary elsewhere explains nothing here.
+priv fn without_life(p: Planet, gas: str, ppm: f64) -> Vec<evidence.Check> {
+    match gas {
+        // Both papers model WASP-39 b, near 1100 K. The range is a quarter of that either way.
+        "CO2" => [ordinary("CO2 from heat", p, ppm, (825.0, 1375.0), "arXiv:2208.11692")]
+        "SO2" => [ordinary("SO2 from starlight", p, ppm, (825.0, 1375.0), "arXiv:2211.10490")]
+        "CH4" => [
+            // The paper's own test cases, at 700 K, can lack methane. Cooler hydrogen should hold it.
+            ordinary("CH4 from heat", p, ppm, (0.0, 700.0), "arXiv:2010.00146")
+            check("CH4 from volcanoes or rock", .NotRun("needs the CO to CH4 ratio and the flux from the ground (arXiv:2204.04257)"), "")
+        ]
+        _ => []
+    }
+}
+
+/// Whether this planet is of the kind where published models with ordinary chemistry make the gas, and the bump no
+/// higher than a gas can make it.
+priv fn ordinary(name: str, p: Planet, ppm: f64, temps: (f64, f64), paper: str) -> evidence.Check {
+    let .Some(b) = p.body else { return check(name, .NotRun("the planet's size, mass and temperature are not known"), "") }
+    let .Some(shown) = p.hydrogen else { return check(name, .NotRun("no spectrum shows that its air is mostly hydrogen, as in $paper"), "") }
+    if b.temp < temps.0 || b.temp > temps.1 {
+        return check(name, .NotRun("at ${fixed(b.temp, 0)} K it is not the kind of planet $paper is about"), "")
+    }
+    let heights = ppm / scale_height(b)
+    let what = "${fixed(heights, 1)} scale heights at ${fixed(b.temp, 0)} K in air that is mostly hydrogen ($shown)"
+    if heights > MOST { return check(name, .NotRun("a bump of $what is more than such air can make"), "") }
+    check(name, .Explained, "Models make it without life in such air ($paper): $what.")
+}

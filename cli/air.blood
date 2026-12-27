@@ -1,0 +1,99 @@
+namespace cli
+
+/// Spectra kept in the repository. Run from its root.
+const STORED: str = "air/data"
+
+/// What reusing the listed spectra asks of you.
+priv fn air_terms() -> Vec<str> {
+    [
+        "NASA Exoplanet Archive spectra: acknowledge the archive and cite the paper of each spectrum.",
+        "Zenodo spectra: CC-BY-4.0, credit the authors.",
+    ]
+}
+
+/// Every version of one planet's spectrum, fetched and checked against its digest.
+priv fn load(l: air.Listing) -> air.Subject
+    needs { std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError, air.Bad }
+{
+    let remote: Vec<(str, str)> = []
+    for v in l.versions { if v.place is .Nasa { path, sha256 } { remote.push((path.clone(), sha256.clone())) } }
+    let fetched = archive.fetch_nasa_spectra(CACHE, remote, air.MAX_FILE)?
+    let next: u64 = 0
+    let out: Vec<air.Version> = []
+    for v in l.versions {
+        let bins: Vec<air.Bin> = []
+        let sources: Vec<evidence.Source> = []
+        match v.place {
+            .Nasa { .. } => {
+                bins = air.read_spectrum(std.sys.Fs.read(fetched[next].path)?)?
+                sources.push(fetched[next].source.clone())
+                next += 1
+            }
+            .Stored { record, files } => for (file, sha256) in files {
+                let got = archive.open_pinned(std.path.join(STORED, file), "https://zenodo.org/records/$record", sha256)?
+                bins.append_move(air.read_spectrum(std.sys.Fs.read(got.path)?)?)
+                sources.push(got.source.clone())
+            }
+        }
+        out.push(air.Version { name: v.name.clone(), transits: v.transits.clone(), bins, detectors: v.detectors, sources, caution: v.caution.clone() })
+    }
+    air.Subject { planet: l.planet.clone(), versions: out }
+}
+
+/// One spectrum file from the user. Nothing is known about it but its numbers.
+priv fn load_file(path: str) -> air.Subject needs { std.sys.Fs } fails { std.sys.IoError, air.Bad } {
+    let bins = air.read_spectrum(std.sys.Fs.read(path)?)?
+    let (sha256, bytes) = archive.digest_file(path)?
+    // No position: a made-up one would be worse than none.
+    let target = evidence.Target { name: "unknown planet", ra: std.f64.NAN, dec: std.f64.NAN }
+    let source = evidence.Source { url: "file:$path", sha256, bytes }
+    let version = air.Version { name: "the given file", transits: "the given file", bins, detectors: .Unknown, sources: [source], caution: "" }
+    air.Subject { planet: air.Planet { target, hydrogen: .None, body: .None }, versions: [version] }
+}
+
+/// `the-search air [FILE]`
+priv fn air_command(files: Vec<str>, json: bool) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError, air.Bad }
+{
+    if files.len() > 1 || (files.len() == 1 && files[0].starts_with("--")) {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let subjects: Vec<air.Subject> = []
+    if files.len() == 1 { subjects.push(load_file(files[0])?) }
+    else { for l in air.catalog() { subjects.push(load(l)?) } }
+    let (report, measured) = air.screen(subjects)
+    if files.is_empty() { report.terms = air_terms() }
+    if json {
+        std.sys.Stdio.write_out("${std.json.encode(AirOutput { report, measured })}\n")?
+        return 0
+    }
+    std.sys.Stdio.write_out(show_measured(measured))?
+    std.sys.Stdio.write_out(show_report(report))?
+    0
+}
+
+@derive(std.Json)
+struct AirOutput {
+    report: evidence.Report
+    measured: Vec<air.Measured>
+}
+
+priv fn show_measured(measured: Vec<air.Measured>) -> str {
+    let s = "Band heights in ppm. p: chance that a flat planet looks this bumpy, if the error bars are right and points share no noise. In brackets, p without the one point that hurts a flat line most.\n"
+    for m in measured {
+        s.push("${m.planet}, ${m.version}: ${m.points} points, p ${air.p_text(m.flat.ln_p)} (${air.p_text(m.ln_p_without_one)})")
+        let bands = air.bands()
+        for i in 0..bands.len() {
+            if m.contrasts[i] is .Some(c) {
+                s.push(", ${bands[i].gas} ${std.text.fmt_f64_fixed(c.ppm, 0)} ± ${std.text.fmt_f64_fixed(c.err, 0)}")
+            }
+        }
+        s.push("\n")
+        if !m.caution.is_empty() { s.push("  CAUTION: ${m.caution}\n") }
+    }
+    s.push("\n")
+    s
+}
