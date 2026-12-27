@@ -1,0 +1,342 @@
+namespace targets
+
+/// Where a planet's starlight puts it. Narrow and wide are explained at `Edge`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Zone {
+    Narrow
+    Wide
+    TooWarm
+    TooCold
+    Unknown
+}
+
+/// Why someone would look at a planet, most useful first. The first group whose rule fits wins.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Group {
+    Air
+    FaintAir
+    NearZone
+    Image
+    Hidden
+    HotRock
+    Disputed
+    /// Its size or its starlight is not known well enough to say.
+    Unknown
+    /// Fits no group.
+    Other
+}
+
+/// The groups worth printing, in order.
+pub const GROUPS: [Group; 7] = [.Air, .FaintAir, .NearZone, .Image, .Hidden, .HotRock, .Disputed]
+
+// Kempton et al. 2018: section 4.2 proposes TSM 10 for possibly habitable planets, section 4.3 ESM
+// 7.5, and section 2.1 with Table 1 calls planets under 1.5 Earth radii terrestrial.
+const TSM_MIN: f64 = 10.0
+const ESM_MIN: f64 = 7.5
+const ROCKY: f64 = 1.5
+// Mamajek & Stapelfeldt 2024, section 4, tier C: how close to its star and how much fainter a planet
+// may be. Their third limit, the planet's own brightness, needs a colour the archive's table lacks.
+const SEPARATION_MIN: f64 = 65.0
+const CONTRAST_MIN: f64 = 2.5e-11
+
+pub fn Group.title(g: Group) -> str {
+    match g {
+        .Air => "Air within reach of JWST",
+        .FaintAir => "Air probably too faint for a quick look with JWST",
+        .NearZone => "Just outside the habitable zone, air within reach of JWST",
+        .Image => "Could be seen directly by the planned Habitable Worlds Observatory",
+        .Hidden => "In the habitable zone, but neither way above works",
+        .HotRock => "Hot rocks whose heat JWST can measure",
+        .Disputed => "Fits a group, but may not exist",
+        .Unknown => "Cannot be judged",
+        .Other => "In no group",
+    }
+}
+
+/// The rule for the group and what it is sorted by. Planets outside the groups have a `reason` each.
+pub fn Group.rule(g: Group) -> str {
+    match g {
+        .Air => "Under 2 Earth radii, in the habitable zone, crosses its star, TSM 10 or more. Highest TSM first.",
+        .FaintAir => "Under 2 Earth radii, in the habitable zone, crosses its star, TSM under 10 or not known. Highest TSM first.",
+        .NearZone => "Under 2 Earth radii, 0.2 to 2 times Earth's starlight, crosses its star, TSM 10 or more. Shows where the zone really ends. Highest TSM first.",
+        .Image => "May be under 2 Earth radii, in the habitable zone, never seen to cross its star, 65 mas or more from it and 2.5e-11 or more as bright. Widest first.",
+        .Hidden => "May be under 2 Earth radii, in the habitable zone, never seen to cross its star, too close to it or too faint for the Habitable Worlds Observatory. Widest first.",
+        .HotRock => "Under 1.5 Earth radii, too warm, crosses its star, ESM 7.5 or more. Far too warm for surface water: shows whether small planets keep their air. Highest ESM first.",
+        .Disputed => "Fits a rule above, but a published paper questions whether the planet exists. Nearest first.",
+        .Unknown | .Other => "",
+    }
+}
+
+/// What is known about one planet, and where that puts it.
+@derive(Eq, Show, std.Json)
+pub struct Planet {
+    pub name: str
+    pub star: str
+    pub group: Group
+    /// The rule that put it there, or what kept it out.
+    pub reason: str
+    /// Doubts that could move it to another group.
+    pub notes: Vec<str>
+    pub distance_pc: Option<f64>
+    pub transits: bool
+    /// Earth radii.
+    pub size: Option<Amount>
+    /// Earth masses.
+    pub mass: Option<Amount>
+    /// Only m sin i was measured: the planet has at least `mass`.
+    pub mass_is_minimum: bool
+    /// Starlight, Earth = 1.
+    pub light: Option<Amount>
+    pub zone: Zone
+    pub star_k: Option<Amount>
+    pub tsm: Option<Amount>
+    pub esm: Option<Amount>
+    pub separation_mas: Option<Amount>
+    pub contrast: Option<Amount>
+}
+
+/// Places one planet.
+pub fn planet(r: PlanetRow) -> Planet {
+    let transits = r.tran_flag == 1
+    let weighed = weighed_mass(r)
+    let minimum = !transits && (r.pl_bmassprov ?? "") == "Msini"
+    let size = known_size(r, weighed, minimum)
+    let mass = weighed
+    if mass.is_none() && size is .Some(s) && s.best < 14.26 { mass = kept(estimate_mass(s)) }
+    let orbit = measured(r.pl_orbsmax, r.pl_orbsmaxerr1, r.pl_orbsmaxerr2, r.pl_orbsmaxlim)
+    let light = starlight(r, orbit)
+    let star_k = measured(r.st_teff, r.st_tefferr1, r.st_tefferr2, .None)
+    let (zone, zone_sure) = if r.cb_flag == 1 { (Zone.Unknown, true) } else { find_zone(light, star_k) }
+    let distance: Option<f64> = if r.sy_dist is .Some(d) && d > 0.0 { .Some(d) } else { .None }
+    let p = Planet {
+        name: printable(r.pl_name), star: printable(r.hostname), group: .Unknown, reason: "", notes: [],
+        distance_pc: distance, transits, size, mass, mass_is_minimum: minimum && mass.is_some(), light, zone, star_k,
+        tsm: .None, esm: .None, separation_mas: .None, contrast: .None,
+    }
+    let star_radius = measured(r.st_rad, r.st_raderr1, r.st_raderr2, .None)
+    if transits { add_spectroscopy(mut p, star_radius, r.sy_jmag, r.sy_kmag) }
+    if orbit is .Some(o) && p.distance_pc is .Some(d) { p.separation_mas = kept(separation_mas(o, d)) }
+    if orbit is .Some(o) && size is .Some(s) { p.contrast = kept(contrast(s, o, std.f64.HALF_PI)) }
+    let (group, reason) = place(p)
+    p.group = group
+    p.reason = if reason.is_empty() { group.rule() } else { reason }
+    if r.pl_controv_flag == 1 && !(p.group is .Unknown | .Other) { p.group = .Disputed }
+    p.notes = doubts(p, r, zone_sure)
+    p
+}
+
+/// The published mass. The archive fills gaps with a mass worked out from the size; those are left out.
+priv fn weighed_mass(r: PlanetRow) -> Option<Amount> {
+    if (r.pl_bmassprov ?? "") == "M-R relationship" { return .None }
+    measured(r.pl_bmasse, r.pl_bmasseerr1, r.pl_bmasseerr2, r.pl_bmasselim)
+}
+
+/// The published size, or a range worked out from the mass. The archive fills gaps with a single
+/// number worked out from the mass, which looks like a measurement and is not.
+priv fn known_size(r: PlanetRow, weighed: Option<Amount>, minimum: bool) -> Option<Amount> {
+    if !(r.pl_rade_reflink ?? "").contains("Calculated Value") {
+        let size = measured(r.pl_rade, r.pl_radeerr1, r.pl_radeerr2, r.pl_radelim)
+        if size.is_some() { return size }
+    }
+    kept(estimate_size(weighed?, minimum))
+}
+
+/// The published starlight, checked against the star's luminosity over the orbit squared. When the
+/// two cannot both be right, the range covers both.
+priv fn starlight(r: PlanetRow, orbit: Option<Amount>) -> Option<Amount> {
+    let published = measured(r.pl_insol, r.pl_insolerr1, r.pl_insolerr2, r.pl_insollim)
+    let power = measured_log10(r.st_lum, r.st_lumerr1, r.st_lumerr2)
+    let ours: Option<Amount> = match (power, orbit) {
+        (.Some(l), .Some(o)) => kept(product(1.0, [(l, 1.0), (o, -2.0)])),
+        _ => .None,
+    }
+    match (published, ours) {
+        (.Some(p), .Some(o)) => {
+            if p.how is .NoError { return ours }
+            if p.lo <= o.hi && o.lo <= p.hi { return published }
+            .Some(Amount { best: p.best, lo: std.f64.min(p.lo, o.lo), hi: std.f64.max(p.hi, o.hi), how: .Conflict })
+        }
+        (.Some(_), .None) => published,
+        _ => ours,
+    }
+}
+
+/// The zone for the best value, and whether the whole range agrees that the planet is in it, too warm
+/// or too cold.
+priv fn find_zone(light: Option<Amount>, star_k: Option<Amount>) -> (Zone, bool) {
+    match (light, star_k) {
+        (.Some(l), .Some(t)) => {
+            let .Some(k) = covered_k(t) else { return (.Unknown, true) }
+            let coldest = zone_at(l.lo, k)
+            let warmest = zone_at(l.hi, k)
+            (zone_at(l.best, k), coldest == warmest || (habitable(coldest) && habitable(warmest)))
+        }
+        _ => (.Unknown, true),
+    }
+}
+
+/// The temperature to use in `edge_light`, which covers 2600 to 7200 K. A star outside that, but whose
+/// range reaches it, gets the nearest end. `.None` for the others.
+pub fn covered_k(star_k: Amount) -> Option<f64> {
+    if star_k.hi < 2600.0 || star_k.lo > 7200.0 { return .None }
+    .Some(std.f64.clamp(star_k.best, 2600.0, 7200.0))
+}
+
+/// The zone for this much starlight (Earth = 1) from a star of this temperature.
+pub fn zone_at(light: f64, star_k: f64) -> Zone requires star_k >= 2600.0 && star_k <= 7200.0 {
+    if light > edge_light(.RecentVenus, star_k) { return .TooWarm }
+    if light < edge_light(.EarlyMars, star_k) { return .TooCold }
+    if light > edge_light(.RunawayGreenhouse, star_k) || light < edge_light(.MaximumGreenhouse, star_k) { return .Wide }
+    .Narrow
+}
+
+priv fn habitable(z: Zone) -> bool { z is .Narrow | .Wide }
+
+/// A size worked out from the mass is only a range, so it counts as small when its low end is. Every
+/// other quantity counts by its best value.
+priv fn may_be_under(size: Amount, limit: f64) -> bool {
+    (if size.how is .Estimated { size.lo } else { size.best }) < limit
+}
+
+priv fn at_least(a: Option<Amount>, limit: f64) -> bool { if a is .Some(x) { x.best >= limit } else { false } }
+
+priv fn add_spectroscopy(mut p: Planet, star_radius: Option<Amount>, j_mag: Option<f64>, k_mag: Option<f64>) {
+    let .Some(size) = p.size else { return }
+    let .Some(light) = p.light else { return }
+    let .Some(radius) = star_radius else { return }
+    if size.how is .Estimated { return }
+    if p.mass is .Some(mass) && j_mag is .Some(j) { if tsm(size, mass, light, radius, j) is .Some(x) { p.tsm = kept(x) } }
+    if p.star_k is .Some(t) && k_mag is .Some(k) {
+        let ratio = product(EARTH_RADIUS / SUN_RADIUS, [(size, 1.0), (radius, -1.0)])
+        p.esm = kept(esm(ratio, warmth(light), t, k))
+    }
+}
+
+/// The first group whose rule fits, or why none does.
+priv fn place(p: Planet) -> (Group, str) {
+    let .Some(size) = p.size else { return (.Unknown, "Its size is not known, and neither is its mass.") }
+    if !may_be_under(size, SMALL) { return (.Other, "Too large: every group is for planets under 2 Earth radii.") }
+    let .Some(light) = p.light else { return (.Unknown, "Its starlight is not known.") }
+    let bright = at_least(p.tsm, TSM_MIN)
+    match p.zone {
+        .Unknown => (.Unknown, "The habitable zone of its star cannot be worked out."),
+        .Narrow | .Wide => {
+            if p.transits { return (if bright { .Air } else { .FaintAir }, "") }
+            let seen = at_least(p.separation_mas, SEPARATION_MIN) && at_least(p.contrast, CONTRAST_MIN)
+            (if seen { .Image } else { .Hidden }, "")
+        }
+        .TooWarm | .TooCold => {
+            if bright && light.best >= TEMPERATE_MIN && light.best <= TEMPERATE_MAX { return (.NearZone, "") }
+            if p.zone is .TooCold { return (.Other, "Too cold: it gets less starlight than the habitable zone allows.") }
+            if size.best < ROCKY && at_least(p.esm, ESM_MIN) { return (.HotRock, "") }
+            (.Other, "Too warm for the habitable zone, and not under 1.5 Earth radii with an ESM of 7.5 or more.")
+        }
+    }
+}
+
+/// What is shaky about a placement, in words.
+priv fn doubts(p: Planet, r: PlanetRow, zone_sure: bool) -> Vec<str> {
+    let notes: Vec<str> = []
+    if p.size is .Some(s) {
+        if s.how is .Estimated { notes.push("size never measured, estimated from its ${if p.mass_is_minimum { "minimum " } else { "" }}mass") }
+        if s.how is .NoError { notes.push("size published without an error") }
+        if !(s.how is .Estimated) {
+            if s.best < SMALL && s.hi >= SMALL { notes.push("may be larger than 2 Earth radii") }
+            if s.best >= SMALL && s.lo < SMALL { notes.push("may be under 2 Earth radii") }
+        }
+    }
+    if p.mass is .Some(m) && m.how is .Estimated { notes.push("mass not measured, estimated from its size") }
+    if p.light is .Some(l) {
+        if l.how is .Conflict { notes.push("published starlight does not match its star and orbit; the range covers both") }
+        if l.how is .NoError { notes.push("starlight published without an error") }
+    }
+    if !zone_sure { notes.push(if habitable(p.zone) { "may lie outside the habitable zone" } else { "may lie inside the habitable zone" }) }
+    if p.star_k is .Some(t) && !(p.zone is .Unknown) && (t.best < 2600.0 || t.best > 7200.0) {
+        notes.push("its star is just outside the 2600 to 7200 K the habitable zone is computed for")
+    }
+    if r.cb_flag == 1 { notes.push("orbits two stars, so the habitable zone formula does not apply") }
+    // Kempton et al. 2018, section 4.1.
+    if p.group is .Air | .FaintAir | .NearZone && (r.sy_jmag ?? 99.0) < 9.0 { notes.push("star so bright that JWST loses time, so the TSM is too high") }
+    if r.pl_controv_flag == 1 { notes.push("a published paper questions whether it exists") }
+    notes
+}
+
+/// The number a group is sorted by, larger first. Unknown sorts last.
+priv fn merit(p: Planet, by: Group) -> f64 {
+    let a = match by {
+        .Air | .FaintAir | .NearZone => p.tsm,
+        .Image | .Hidden => p.separation_mas,
+        .HotRock => p.esm,
+        _ => return -(p.distance_pc ?? std.f64.MAX),
+    }
+    if a is .Some(x) { x.best } else { 0.0 }
+}
+
+/// The planets of one group, best first.
+pub fn ranked(planets: Vec<Planet>, group: Group) -> Vec<Planet> {
+    let out = [p.clone() for p in planets if p.group == group]
+    out.sort_by({ a, b => merit(b, group).cmp(merit(a, group)) })
+    out
+}
+
+/// A star the Habitable Worlds Observatory may search, and how an Earth would look there: same size,
+/// same starlight. Such a planet is supposed, not known.
+@derive(Eq, Show, std.Json)
+pub struct Star {
+    pub name: str
+    pub hip: str
+    /// The paper's own grade: A, B or C.
+    pub tier: str
+    pub distance_pc: f64
+    pub has_known_planets: bool
+    pub earth_separation_mas: Amount
+    pub earth_contrast: Amount
+}
+
+/// `.None` when the row's distance is not a distance.
+pub fn star(r: StarRow) -> Option<Star> {
+    if !(r.sy_dist > 0.0) { return .None }
+    let err = r.st_lumerr ?? 0.0
+    let power = measured_log10(.Some(r.st_lum), .Some(err), .Some(-err))?
+    // Where the starlight equals Earth's: 1 au times the square root of the luminosity.
+    let orbit = product(1.0, [(power, 0.5)])
+    .Some(Star {
+        name: printable(r.hostname), hip: printable(r.hip_name), tier: printable(r.target_group),
+        distance_pc: r.sy_dist, has_known_planets: r.sy_planets_flag == "Y",
+        earth_separation_mas: separation_mas(orbit, r.sy_dist),
+        earth_contrast: contrast(exact(1.0), orbit, std.f64.HALF_PI),
+    })
+}
+
+/// The stars of one tier, widest Earth-like orbit first.
+pub fn ranked_stars(stars: Vec<Star>, tier: str) -> Vec<Star> {
+    let out = [s.clone() for s in stars if s.tier == tier]
+    out.sort_by({ a, b => b.earth_separation_mas.best.cmp(a.earth_separation_mas.best) })
+    out
+}
+
+/// The planet called `name`, whatever its capitals and spaces.
+pub fn find_planet(planets: Vec<Planet>, name: str) -> Option<Planet> {
+    planets.find { p => plain(p.name) == plain(name) }
+}
+
+/// Names of the planets of the star called `name`.
+pub fn planets_of(planets: Vec<Planet>, name: str) -> Vec<str> {
+    [p.name.clone() for p in planets if plain(p.star) == plain(name)]
+}
+
+/// The archive's text without control characters, which could otherwise drive the reader's terminal.
+priv fn printable(s: str) -> str {
+    let out = ""
+    for c in s.chars() { if c >= ' ' && !(c >= 0x7f && c < 0xa0) { out.push_scalar(c) } }
+    out
+}
+
+/// Lower case and without spaces, to compare names as people type them.
+priv fn plain(name: str) -> str {
+    let out = ""
+    for c in name.chars() {
+        if c != ' ' { out.push_scalar(if c >= 'A' && c <= 'Z' { c + 32 } else { c }) }
+    }
+    out
+}

@@ -1,0 +1,81 @@
+namespace targets
+
+/// How a number came to be known, best first.
+@derive(Copy, Eq, Show, std.Json)
+pub enum How {
+    Measured
+    /// Published without an error, so its range is just the value.
+    NoError
+    /// Two published values disagree by more than their errors. The range covers both.
+    Conflict
+    /// Worked out from something else, because nobody measured it.
+    Estimated
+}
+
+/// A positive quantity and the range that holds it about 95% of the time.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Amount {
+    pub best: f64
+    pub lo: f64
+    pub hi: f64
+    pub how: How
+}
+
+/// A number taken as given, without error, such as an input printed in a paper.
+pub fn exact(x: f64) -> Amount { Amount { best: x, lo: x, hi: x, how: .Measured } }
+
+/// A published value with its 1-sigma errors, `down` being negative as in the archive's tables.
+/// `.None` when there is no value, or when it is only a limit (`limit` is not 0).
+///
+/// Errors count as percentages, so a range never reaches zero or below.
+pub fn measured(value: Option<f64>, up: Option<f64>, down: Option<f64>, limit: Option<i64>) -> Option<Amount> {
+    let best = value?
+    if !best.is_finite() || best <= 0.0 || (limit ?? 0) != 0 { return .None }
+    // The archive writes a missing error as null or as 0.
+    let u = up ?? 0.0
+    let d = down ?? 0.0
+    if !(u > 0.0 && d < 0.0) { return .Some(Amount { best, lo: best, hi: best, how: .NoError }) }
+    kept(Amount { best, lo: best * std.f64.exp(2.0 * d / best), hi: best * std.f64.exp(2.0 * u / best), how: .Measured })
+}
+
+/// `.None` when absurd inputs pushed the range outside what an `f64` can hold.
+pub fn kept(a: Amount) -> Option<Amount> {
+    if a.lo > 0.0 && a.lo <= a.best && a.best <= a.hi && a.hi.is_finite() { .Some(a) } else { .None }
+}
+
+/// The same for a value published as a power of ten, such as a star's luminosity.
+pub fn measured_log10(value: Option<f64>, up: Option<f64>, down: Option<f64>) -> Option<Amount> {
+    let v = value?
+    let best = std.f64.pow(10.0, v)
+    if !best.is_finite() || best <= 0.0 { return .None }
+    let u = up ?? 0.0
+    let d = down ?? 0.0
+    if !(u > 0.0 && d < 0.0) { return .Some(Amount { best, lo: best, hi: best, how: .NoError }) }
+    kept(Amount { best, lo: std.f64.pow(10.0, v + 2.0 * d), hi: std.f64.pow(10.0, v + 2.0 * u), how: .Measured })
+}
+
+/// Each amount raised to its power, multiplied together and by `k`. Independent errors add in
+/// quadrature, as percentages.
+pub fn product(k: f64, parts: Vec<(Amount, f64)>) -> Amount {
+    let best = k
+    let up: f64 = 0.0
+    let down: f64 = 0.0
+    let how: How = .Measured
+    for part in parts {
+        let (a, power) = part
+        best = best * std.f64.pow(a.best, power)
+        let to_hi = power * std.f64.ln(a.hi / a.best)
+        let to_lo = power * std.f64.ln(a.lo / a.best)
+        up += std.f64.pow(std.f64.max(to_hi, to_lo), 2.0)
+        down += std.f64.pow(std.f64.min(to_hi, to_lo), 2.0)
+        how = worse(how, a.how)
+    }
+    Amount { best, lo: best * std.f64.exp(-std.f64.sqrt(down)), hi: best * std.f64.exp(std.f64.sqrt(up)), how }
+}
+
+priv fn worse(a: How, b: How) -> How {
+    for h in [How.Estimated, How.Conflict, How.NoError] {
+        if a == h || b == h { return h }
+    }
+    .Measured
+}

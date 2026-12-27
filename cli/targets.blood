@@ -1,0 +1,266 @@
+namespace cli
+
+const PREAMBLE: str = "Where to look first. A high place means only that: it is not evidence of anything."
+const TERMS: str = """
+    Habitable zone: where a rocky planet with the right air could have surface water. Many there will not.
+    TSM and ESM: how well JWST could see the planet's air and its heat, supposing clear air.
+    Sizes and starlight are in Earths. A range holds the true value about 95% of the time.
+    """
+const CREDIT: str = "Data: NASA Exoplanet Archive, doi:10.26133/NEA13, and its HWO ExEP Precursor Science Stars (Mamajek & Stapelfeldt 2024)."
+
+/// How many rows of each group the plain listing prints.
+const SHOWN: u64 = 10
+
+@derive(std.Json)
+struct Listed {
+    group: targets.Group
+    title: str
+    rule: str
+    planets: Vec<targets.Planet>
+}
+
+@derive(std.Json)
+struct Tier {
+    tier: str
+    stars: Vec<targets.Star>
+}
+
+@derive(std.Json)
+struct Listing {
+    about: str
+    groups: Vec<Listed>
+    star_tiers: Vec<Tier>
+    in_no_group: u64
+    cannot_be_judged: u64
+    credit: str
+    sources: Vec<evidence.Source>
+}
+
+@derive(std.Json)
+struct Explained {
+    about: str
+    planet: targets.Planet
+    credit: str
+    sources: Vec<evidence.Source>
+}
+
+/// `targets [NAME] [--json]`, with the name in one argument or several.
+priv fn show_targets(args: Vec<str>) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError, std.json.Bad }
+{
+    let json = args.contains("--json")
+    let words = [args[i].clone() for i in 1..args.len() if args[i] != "--json"]
+    for w in words { if w.starts_with("--") { return complain("no option $w; there is only --json") } }
+    let got = archive.fetch_live(CACHE, targets.planets_url(), MAX_BYTES, false)?
+    let planets = [targets.planet(r) for r in std.json.decode_bytes<Vec<targets.PlanetRow>>(std.sys.Fs.read(got.path)?)?]
+    if planets.is_empty() { return complain("the archive sent an empty table") }
+    if !words.is_empty() {
+        let name = std.text.join(words, " ")
+        if targets.find_planet(planets, name) is .Some(p) {
+            let out = if json {
+                std.json.encode(Explained { about: PREAMBLE, planet: p.clone(), credit: CREDIT, sources: [got.source.clone()] })
+            } else { explain(p) }
+            std.sys.Stdio.write_out("$out\n")?
+            return 0
+        }
+        let others = targets.planets_of(planets, name)
+        let hint = if others.is_empty() { "" } else { "; that star has ${std.text.join(others, ", ")}" }
+        return complain("no known planet is called \"$name\"$hint")
+    }
+    let got_stars = archive.fetch_live(CACHE, targets.stars_url(), MAX_BYTES, false)?
+    let stars: Vec<targets.Star> = []
+    for r in std.json.decode_bytes<Vec<targets.StarRow>>(std.sys.Fs.read(got_stars.path)?)? {
+        if targets.star(r) is .Some(s) { stars.push(s.clone()) }
+    }
+    let all = Listing {
+        about: PREAMBLE,
+        groups: [Listed { group: g, title: g.title(), rule: g.rule(), planets: targets.ranked(planets, g) } for g in targets.GROUPS],
+        star_tiers: [Tier { tier: t.clone(), stars: targets.ranked_stars(stars, t) } for t in ["A", "B", "C"]],
+        in_no_group: targets.ranked(planets, .Other).len(),
+        cannot_be_judged: targets.ranked(planets, .Unknown).len(),
+        credit: CREDIT,
+        sources: [got.source.clone(), got_stars.source.clone()],
+    }
+    std.sys.Stdio.write_out(if json { "${std.json.encode(all)}\n" } else { listing(all) })?
+    0
+}
+
+priv fn listing(all: Listing) -> str {
+    let out = "$PREAMBLE\n$TERMS\n"
+    for g in all.groups {
+        out.push("\n${g.title} (${g.planets.len()})\n  ${g.rule}\n")
+        for i in 0..std.num.min(SHOWN, g.planets.len()) { out.push(row(g.planets[i], g.group)) }
+        more(mut out, g.planets.len())
+    }
+    for t in all.star_tiers {
+        out.push("\nNearby stars for the Habitable Worlds Observatory, tier ${t.tier} (${t.stars.len()})\n")
+        out.push("  Where an Earth would be, if there were one: angle from its star, and its light over the star's.\n")
+        for i in 0..std.num.min(SHOWN, t.stars.len()) {
+            let s = t.stars[i]
+            let known = if s.has_known_planets { ", has known planets" } else { "" }
+            out.push("  ${pad(s.name, 18)} ${number(s.earth_separation_mas.best)} mas, ${tiny(s.earth_contrast.best)}, ${number(s.distance_pc)} pc$known\n")
+        }
+        more(mut out, t.stars.len())
+    }
+    out.push("\n${all.in_no_group} planets fit no group. ${all.cannot_be_judged} are too little known to place.\n$CREDIT\n")
+    for s in all.sources { out.push("  ${s.sha256}  ${s.bytes} bytes\n") }
+    out
+}
+
+priv fn more(mut out: str, n: u64) { if n > SHOWN { out.push("  and ${n - SHOWN} more: use --json\n") } }
+
+priv fn row(p: targets.Planet, group: targets.Group) -> str {
+    let key = match group {
+        .Air | .FaintAir | .NearZone => "TSM ${metric(p.tsm)}",
+        .Image | .Hidden => "${metric(p.separation_mas)} mas",
+        .HotRock => "ESM ${metric(p.esm)}",
+        _ => if p.distance_pc is .Some(d) { "${number(d)} pc" } else { "distance not known" },
+    }
+    let line = "  ${pad(p.name, 18)} ${pad(key, 26)} size ${fact(p.size, "")}; starlight ${fact(p.light, "")}\n"
+    if !p.notes.is_empty() { line.push("  ${pad("", 18)} but: ${std.text.join(p.notes, "; ")}\n") }
+    line
+}
+
+/// Everything known about one planet, and the rule that placed it.
+priv fn explain(p: targets.Planet) -> str {
+    let out = "${p.name}: ${p.group.title()}\n  ${p.reason}\n\n"
+    let zone = match p.zone {
+        .Narrow => "inside, by the narrow limits",
+        .Wide => "inside, by the wide limits only",
+        .TooWarm => "too warm",
+        .TooCold => "too cold",
+        .Unknown => "not known",
+    }
+    let lines: Vec<(str, str)> = [
+        ("size", fact(p.size, " Earth radii")),
+        ("mass", "${if p.mass_is_minimum { "at least " } else { "" }}${fact(p.mass, " Earth masses")}"),
+        ("starlight", fact(p.light, " times Earth's")),
+        ("star's temperature", fact(p.star_k, " K")),
+        ("distance", if p.distance_pc is .Some(d) { "${number(d)} pc" } else { "not known" }),
+        ("habitable zone", "$zone${edges(p)}"),
+        ("crosses its star", if p.transits { "yes" } else { "never seen to" }),
+        ("TSM", metric(p.tsm)),
+        ("ESM", metric(p.esm)),
+        ("angle from star", fact(p.separation_mas, " mas")),
+        ("light over star's", if p.contrast is .Some(c) { "${tiny(c.lo)} to ${tiny(c.hi)}" } else { "not known" }),
+    ]
+    for l in lines {
+        let (what, value) = l
+        out.push("  ${pad(what, 19)} $value\n")
+    }
+    if !p.notes.is_empty() { out.push("\n  Doubts: ${std.text.join(p.notes, "; ")}.\n") }
+    out.push("\n$PREAMBLE\n$TERMS\n$CREDIT")
+    out
+}
+
+priv fn edges(p: targets.Planet) -> str {
+    let .Some(star) = p.star_k else { return "" }
+    let .Some(k) = targets.covered_k(star) else { return "" }
+    let at = [number(targets.edge_light(e, k)) for e in [targets.Edge.MaximumGreenhouse, .RunawayGreenhouse, .EarlyMars, .RecentVenus]]
+    "; for this star, starlight ${at[0]} to ${at[1]}, or ${at[2]} to ${at[3]} at the widest"
+}
+
+/// A quantity as known: a guess is shown as a range only, so it cannot pass for a measurement.
+priv fn fact(a: Option<targets.Amount>, unit: str) -> str {
+    let .Some(x) = a else { return "not known" }
+    let range = "${number(x.lo)} to ${number(x.hi)}"
+    match x.how {
+        .Measured => "${number(x.best)}$unit ($range)",
+        .NoError => "${number(x.best)}$unit (no error given)",
+        .Conflict => "${number(x.best)}$unit ($range, sources disagree)",
+        .Estimated => "$range$unit (estimated)",
+    }
+}
+
+/// A number planets are sorted by, always with its best value.
+priv fn metric(a: Option<targets.Amount>) -> str {
+    if a is .Some(x) { "${number(x.best)} (${number(x.lo)} to ${number(x.hi)})" } else { "not known" }
+}
+
+/// Three digits or so.
+priv fn number(x: f64) -> str {
+    if x >= 1.0e6 { return std.text.fmt_f64_sci(x, 2) }
+    let decimals: u64 = if x >= 100.0 { 0 } else if x >= 10.0 { 1 } else if x >= 0.1 { 2 } else { 4 }
+    std.text.fmt_f64_fixed(x, decimals)
+}
+
+priv fn tiny(x: f64) -> str { std.text.fmt_f64_sci(x, 1) }
+
+priv fn pad(s: str, width: u64) -> str {
+    if s.len() >= width { s.clone() } else { "$s${" ".repeat(width - s.len())}" }
+}
+
+/// Known answers for ranking targets, from numbers printed in the papers and from rows of the
+/// archive's tables kept in `targets/extract.blood`.
+priv fn known_targets() -> Vec<Known> fails { std.json.Bad } {
+    let one = targets.exact(1.0)
+    // Kempton et al. 2018, section 3.2: Rp/Rs, a/Rs and Ts of GJ 1132 b. K from 2MASS.
+    let warm = targets.exact(targets.equilibrium_k(3270.0, 16.54))
+    let esm = targets.esm(targets.exact(0.0455), warm, targets.exact(3270.0), 8.322)
+    // Mamajek & Stapelfeldt 2024, section 3. Contrast falls as 1 / luminosity.
+    let suns = targets.contrast(one, one, std.f64.HALF_PI).best / 2.5e-11
+    [
+        near("ESM of GJ 1132 b", esm.best, 7.5, 0.005),
+        // Kempton et al. 2018, Table 2: mass, size, starlight, star's radius, J. The printed inputs are
+        // rounded, so 10% is all they can give.
+        table_2("TSM of TRAPPIST-1 f", 0.69, 1.05, 0.36, 0.12, 11.35, 23.3),
+        table_2("TSM of LHS 1140 b", 6.98, 1.73, 0.39, 0.19, 9.61, 9.8),
+        near("Brightest star, in Suns, whose Earth is above contrast 2.5e-11", suns, 4.6287, 1.0e-4),
+        zones()?,
+        hwo_stars()?,
+    ]
+}
+
+priv fn near(name: str, got: f64, want: f64, within: f64) -> Known {
+    let off = (got / want - 1.0).abs()
+    let detail = ": ${std.text.fmt_f64_fixed(got, 4)}, published $want, allowed ${number(within * 100.0)}%"
+    Known { name: name.clone(), ok: off <= within, detail }
+}
+
+priv fn table_2(name: str, mass: f64, size: f64, light: f64, radius: f64, j: f64, want: f64) -> Known {
+    let x = targets.exact(0.0)
+    let got = targets.tsm(targets.exact(size), targets.exact(mass), targets.exact(light), targets.exact(radius), j)
+    near(name, (got ?? x).best, want, 0.10)
+}
+
+/// Gillon et al. 2017 (arXiv:1703.01424): TRAPPIST-1 e, f and g could have oceans, b, c and d are too
+/// warm. Gilbert et al. 2023 (arXiv:2301.03617): TOI-700 d is in the conservative zone, e only in the
+/// optimistic one, b and c in neither.
+priv fn zones() -> Known fails { std.json.Bad } {
+    let narrow: Vec<str> = []
+    let wide: Vec<str> = []
+    for r in std.json.decode<Vec<targets.PlanetRow>>(targets.SOME_PLANETS)? {
+        if r.hostname != "TRAPPIST-1" && r.hostname != "TOI-700" { continue }
+        let p = targets.planet(r)
+        if p.zone is .Narrow { narrow.push(p.name.clone()) }
+        if p.zone is .Wide { wide.push(p.name.clone()) }
+    }
+    Known {
+        name: "Habitable zones of TRAPPIST-1 and TOI-700",
+        ok: narrow == ["TOI-700 d", "TRAPPIST-1 e", "TRAPPIST-1 f", "TRAPPIST-1 g"] && wide == ["TOI-700 e", "TRAPPIST-1 d"],
+        detail: ": narrow ${std.text.join(narrow, ", ")}; wide only ${std.text.join(wide, ", ")}",
+    }
+}
+
+/// `st_eei_angsep` and `st_etwin_bratio`, which the archive lists for the same stars. The paper's
+/// authors computed them, rounded to 0.01 mas and three digits.
+priv fn hwo_stars() -> Known fails { std.json.Bad } {
+    let want: Vec<(str, f64, f64)> = [
+        ("HIP 105090", 72.58, 1.39e-9), ("HIP 8102", 194.72, 2.29e-10), ("HIP 50954", 140.04, 2.24e-11),
+        ("HIP 104214", 107.91, 8.13e-10), ("HIP 16537", 180.65, 3.42e-10), ("HIP 59199", 141.28, 2.60e-11),
+    ]
+    let rows = std.json.decode<Vec<targets.StarRow>>(targets.SOME_STARS)?
+    let hits: u64 = 0
+    for w in want {
+        let (hip, mas, bratio) = w
+        for r in rows {
+            if r.hip_name != hip { continue }
+            let .Some(s) = targets.star(r) else { continue }
+            let angle_off = (s.earth_separation_mas.best / mas - 1.0).abs()
+            let light_off = (s.earth_contrast.best / bratio - 1.0).abs()
+            if angle_off < 2.0e-4 && light_off < 0.005 { hits += 1 }
+        }
+    }
+    Known { name: "Where an Earth would be around HWO stars", ok: hits == want.len(), detail: ": $hits of ${want.len()} stars as published" }
+}
