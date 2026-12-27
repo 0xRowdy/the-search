@@ -58,7 +58,8 @@ priv fn recovered(
     }
     // Channels a tone can cross from the first scan to the end of the last.
     let sweep = (limits.max_steps.to_f64() * (looks[looks.len() - 1].start + t) / t).to_u64() + 1
-    let slot = 2 * sweep + 2 * limits.max_steps
+    // At most one tone for each stretch the noise is measured in: like a real one, it raises only its own.
+    let slot = std.num.max(2 * sweep + 2 * limits.max_steps, looks[0].noise.span)
     let power = [std.slice.to_vec(l.s.power) for l in looks]
     let tones: Vec<Tone> = []
     for k in 0..s.width / slot {
@@ -79,7 +80,12 @@ priv fn recovered(
             add_tone(mut power[i], l.s, l.noise, start, tone.steps / last.to_f64(), level * sigma / std.f64.sqrt((l.s.rows * longest).to_f64()), mut rng)
         }
     }
-    let with = Vec.from_fn(looks.len()) { i => Look { s: Spectra { power: power[i], ..looks[i].s }, ..looks[i].clone() } }
+    // A tone adds to the noise around it, so that is measured again, as it is for a real one.
+    let with = Vec.from_fn(looks.len()) { i =>
+        let l = looks[i]
+        let s = Spectra { power: power[i], ..l.s }
+        Look { s, noise: if l.on { local_noise(total_power(s), l.noise.span).without(l.noise.lost) } else { l.noise.clone() }, ..l.clone() }
+    }
     let tracks = follow(with, listen_to_all(with, limits), axis, limits)
     let found: [u64; 2] = [0, 0]
     let n: [u64; 2] = [0, 0]
@@ -135,7 +141,7 @@ priv fn add_tone(mut into: Vec<f32>, s: Spectra, noise: Noise, start: f64, per_r
             }
             let p = each * share / moments.to_f64()
             let b = c.to_u64() / noise.span
-            if noise.sigma[b].is_infinite() { continue }
+            if noise.sigma[b].is_infinite() || lacks(noise, t, b) { continue }
             // Of one spectrum: the mean is a share of the sum's, and its variance too.
             let rows = s.rows.to_f64()
             let mean = noise.mid[b] / rows

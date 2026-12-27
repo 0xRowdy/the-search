@@ -115,9 +115,9 @@ test "a band of several coarse channels is searched whole, and tones that cross 
             assert r.detections[i].summary.starts_with("A tone at ${fixed(mhz, 6)} MHz")
         }
         assert r.controls[0].passed == 0
-        // Completeness comes from all four. A tone needs 442 channels, and half the tones are slow, so one
-        // coarse channel and its margins have room for 21.
-        assert r.recovered[0].rate.n > 60
+        // Completeness comes from all four. There is one tone in 1024 channels, and half the tones are slow, so one
+        // coarse channel and its margins have room for 9.
+        assert r.recovered[0].rate.n > 30
         assert r.searched.contains("6 signals above")
     }
 }
@@ -188,6 +188,13 @@ test "scans that cannot be compared are refused" {
         // The same scan twice, or scans out of order.
         assert (try surveyed([a.clone(), a.clone()], .Real)) is .Err(.Unsupported(_))
         assert (try surveyed([recording(1420.0, 320.0, [], 2), a.clone()], .Real)) is .Err(.Unsupported(_))
+        // Just over 12 hours apart.
+        assert (try surveyed([a.clone(), recording(1420.0, 43_300.0, [], 2)], .Real)) is .Err(.Unsupported(_))
+        // One channel, or one spectrum: nothing can be seen to drift.
+        let h = read_header(a)?
+        assert (try check_alike([h.clone()])) is .Ok(_)
+        assert (try check_alike([Header { nchans: 1, ..h.clone() }])) is .Err(.Unsupported(_))
+        assert (try check_alike([Header { nsamples: 1, ..h }])) is .Err(.Unsupported(_))
     }
 }
 
@@ -246,10 +253,13 @@ test "a track at the edge of dropped data is not heard beside itself" {
 }
 
 /// `file` with whole spectra lost: the first `n` are zero.
-priv fn cut_short(file: std.bytes.Bytes, n: u64) -> std.bytes.Bytes fails { Bad } {
+priv fn cut_short(file: std.bytes.Bytes, n: u64) -> std.bytes.Bytes fails { Bad } { holed(file, n, 0, SMALL)? }
+
+/// `file` with channels `from..to` of the first `n` spectra lost.
+priv fn holed(file: std.bytes.Bytes, n: u64, from: u64, to: u64) -> std.bytes.Bytes fails { Bad } {
     let at = read_header(file)?.data_at
     let v = file.view_of().to_vec()
-    std.slice.fill(mut v.items.slice_mut(at, at + n * SMALL * 4), 0u8)
+    for t in 0..n { std.slice.fill(mut v.items.slice_mut(at + (t * SMALL + from) * 4, at + (t * SMALL + to) * 4), 0u8) }
     std.bytes.Bytes.from_vec(move v)
 }
 
@@ -267,15 +277,77 @@ test "a scan of another place that lost a quarter of its spectra was not listene
             assert (outcome(r.detections[0], "off-source") is .Survived) == heard
             assert (outcome(r.detections[0], "off-source") is .NotRun(_)) == !heard
             assert r.searched.contains("100.0% of the band had no usable data") == !heard
+            // 3 of 16 spectra in half of the scans.
+            assert r.searched.contains(" 9.4% of the samples in the rest were lost.") == heard
         }
     }
 }
 
-test "a lost spectrum gets the mean of the others, channel by channel" {
-    // Eight spectra of two blocks of 16 channels, brighter with each channel. The first block has lost its fourth.
-    let g = Grid { rows: 8, width: 32, power: Vec.from_fn(8 * 32) { i => if i / 32 == 3 && i % 32 < 16 { 0.0f32 } else { (100 + i % 32).to_f32() } } }
-    clean(mut g, 0, 1024, 16)
-    for i in 0..g.power.len() { assert g.power[i] == (100 + i % 32).to_f32() }
+test "spectra lost in a part of the band are noticed at its edge too" {
+    provide { std.tasks.PoolTasks } {
+        // Scans of other places lose a coarse channel of 16,384 from channel 29,900 on, and the tone, 100 channels
+        // above that, may have been there. Noise is measured from channel 29,696 to 30,720.
+        let tone: Vec<(f64, f64, f64)> = [(30_000.0, 9.0, 60.0)]
+        for (lost, heard) in [(3u64, true), (8u64, false)] {
+            let files: Vec<std.bytes.Bytes> = []
+            for i in 0..6 {
+                let after = 320.0 * i.to_f64()
+                files.push(if i % 2 == 0 { recording(1420.0, after, tone, 1 + i) } else { holed(recording(1420.0, after, [], 1 + i), lost, 29_900, 46_284)? })
+            }
+            let r = surveyed(files, .Real)?
+            assert r.detections.len() == 1
+            assert (outcome(r.detections[0], "off-source") is .Survived) == heard
+            assert (outcome(r.detections[0], "off-source") is .NotRun(_)) == !heard
+            // 17 blocks of 1024 channels are touched, of 64. 3 of 16 spectra in half of the scans: 2.5%.
+            assert r.searched.contains(" 2.5% of the samples in the rest were lost.") == heard
+            assert r.searched.contains(" 26.6% of the band had no usable data") == !heard
+        }
+    }
+}
+
+test "copies cannot be ruled out in a band that was mostly lost" {
+    provide { std.tasks.PoolTasks } {
+        // 104.9 MHz in channels of 1.6 kHz, with a tone at 1412 MHz, where nobody may transmit.
+        let tone: Vec<(f64, f64, f64)> = [(26_250.0, 9.0, 60.0)]
+        for whole in [true, false] {
+            let files: Vec<std.bytes.Bytes> = []
+            for i in 0..6 {
+                let file = wider(1370.0, 0.0016, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i)
+                // Scans of other places keep 10 MHz around the tone.
+                files.push(if i % 2 == 0 || whole { file } else { holed(holed(file, 16, 0, 23_000)?, 16, 29_400, SMALL)? })
+            }
+            let r = surveyed(files, .Real)?
+            assert r.detections.len() == 1
+            let d = r.detections[0]
+            assert (outcome(d, "lookalikes") is .Survived) == whole && (outcome(d, "lookalikes") is .NotRun(_)) == !whole
+            assert (r.status(d) == .FollowUp) == whole
+        }
+    }
+}
+
+test "a lost spectrum counts for nothing, as if it had never been taken" {
+    let rng = std.rand.seeded(6)
+    let noise: Vec<f32> = Vec.from_fn(8 * 192) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+    // Without the third spectrum.
+    let fewer = Spectra { rows: 7, width: 192, power: [noise[i] for i in 0..noise.len() if i / 192 != 2] }
+    let want = local_noise(total_power(fewer), 64)
+    for value in [0.0f32, 7.0, std.f32.INFINITY] {
+        // Blocks of 64 channels. Channels 60 to 99 of the third spectrum are lost: that touches the first two.
+        let g = Grid { rows: 8, width: 192, power: Vec.from_fn(8 * 192) { i => if i / 192 == 2 && i % 192 >= 60 && i % 192 < 100 { value } else { noise[i] } } }
+        let lost = clean(mut g, 0, 4096, 64)
+        for t in 0..8 { for b in 0..3 { assert lost[t * 3 + b] == (t == 2 && b < 2) } }
+        let s = Spectra { rows: 8, width: 192, power: g.power }
+        let got = local_noise(total_power(s), 64).without(lost)
+        // One channel the loss reached, and two it did not.
+        for c in [62u64, 20, 110] {
+            let line = Hit { chan: c, steps: 0, wide: 1, snr: 0.0 }
+            let (a, b) = (along(line, [], s, got), along(line, [], fewer, want))
+            assert (a.snr - b.snr).abs() < 1.0e-3 && (a.shape / b.shape - 1.0).abs() < 1.0e-3
+            assert a.usable == 0.875
+        }
+    }
+    let whole = Grid { rows: 8, width: 192, power: noise }
+    assert clean(mut whole, 0, 4096, 64).is_empty()
 }
 
 test "a tone is found at the right strength though a few spectra are lost" {
@@ -284,10 +356,10 @@ test "a tone is found at the right strength though a few spectra are lost" {
         let r = surveyed([cut_short(recording(1420.0, 0.0, tone, 1), 2)?], .Real)?
         assert r.detections.len() == 1
         let snr = std.num.parse_f64(r.detections[0].summary.split(", S/N ")[1])?
-        // 14 samples of the tone in place of 16. The noise is measured on 14 spectra scaled up to 16, so it is
-        // 16 / 14 * sqrt(14 / 16) = 1.069 times what it was: 60 * 14 / 16 / 1.069 = 49. As above, up to a fifth
-        // of that is missed, and noise adds or takes about one.
-        assert snr > 0.8 * 49.1 - 3.0 && snr < 49.1 + 3.0
+        // 14 samples of the tone in place of 16, against the noise of a whole scan: 60 * 14 / 16 = 52.5. As above, up
+        // to a fifth of that is missed, and noise adds or takes about one.
+        assert snr > 0.8 * 52.5 - 3.0 && snr < 52.5 + 3.0
+        assert r.searched.contains(" 12.5% of the samples in the rest were lost.")
     }
 }
 
@@ -378,9 +450,14 @@ test "a tone is followed through scans of different lengths, with its true place
             let after = 1000.0 * i.to_f64()
             files.push(if i % 2 == 0 { lasting(50, after, tones, 50 + i) } else { lasting(9, after, [(40_000.0 - off * after, 0.05 + off, 300.0)], 50 + i) })
         }
+        // The second scan lost its fifth spectrum.
+        let holed = files[1].view_of().to_vec()
+        for i in holed.len() - 5 * 4 * SMALL..holed.len() - 4 * 4 * SMALL { holed[i] = 0 }
+        files[1] = std.bytes.Bytes.from_vec(move holed)
         let r = surveyed_to(files, .Real, Limits { max_steps: 100, ..EASY })?
-        // 100 steps of 3.814697 Hz in the 63 * 16.8 s that 50 spectra are padded to.
+        // 100 steps of 3.814697 Hz in the 63 * 16.8 s that 50 spectra are padded to. One spectrum of 3 * 50 + 3 * 9 is lost.
         assert r.searched.starts_with("Narrow tones drifting up to 0.4 Hz/s")
+        assert r.searched.contains(" 0.6% of the samples in the rest were lost.")
         assert r.detections.len() == 2
         assert outcome(r.detections[1], "off-source") is .Explained
         let d = r.detections[0]

@@ -141,13 +141,14 @@ test "copies too weak to count one by one are heard together" {
 
 test "a track that is loud only where other signals cross it is neither quiet nor a copy" {
     provide { std.tasks.PoolTasks } {
-        // Through the middle of the track in each scan of another place, drifting this many steps more. The first
+        // Through the track in each scan of another place, at this spectrum, drifting this many steps more. The first
         // takes more than a quarter of the track with it. Without the second, what is left of the track is quiet.
-        for (more, level) in [(25.0f64, 60.0f64), (-70.0, 100.0)] {
+        // The third is far from the track until the scan is nearly over.
+        for (more, level, spectrum) in [(25.0f64, 60.0f64, 7.5f64), (-70.0, 100.0, 7.5), (-13.0, 100.0, 14.5)] {
             let heard: Vec<Vec<Fake>> = []
             for i in 0..6 {
                 if i % 2 == 0 { heard.push([TONE]); continue }
-                let middle = 320.0 * i.to_f64() + 7.5 * axis().tsamp
+                let middle = 320.0 * i.to_f64() + spectrum * axis().tsamp
                 let rate = TONE.rate + more / 273.804165
                 heard.push([Fake { at: TONE.at + (TONE.rate - rate) * middle, rate, bend: 0.0, level }])
             }
@@ -156,6 +157,25 @@ test "a track that is loud only where other signals cross it is neither quiet no
             assert found[0].off.all { h => h.ln_p.is_none() } && found[0].together.is_none()
             assert off_source(found[0]).outcome is .NotRun(_)
         }
+    }
+}
+
+test "copies are added up along a path that is only roughly known, also after the last scan of the target" {
+    provide { std.tasks.PoolTasks } {
+        let some: Vec<Fake> = [Fake { level: 6.0, ..TONE }]
+        let none: Vec<Fake> = []
+        let power = [scan(320.0 * i.to_f64(), if i % 2 == 0 { none } else { some }, 90 + i) for i in 0..6]
+        let looks: Vec<Look> = []
+        for i in 0..6 {
+            let s = Spectra { rows: 16, width: WIDE, power: power[i] }
+            looks.push(Look { on: i % 2 == 0, start: 320.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+        }
+        // Seen 2 channels too high in the first scan of the target, 1 in the second, and 2 too low in the last.
+        let on = [at(TONE.at + TONE.rate * when + off, 12.0) for (when, off) in [(0.0f64, 2.0f64), (640.0, 1.0), (1280.0, -2.0)]]
+        let p = all_together(on, looks, [Found { lines: [], signals: [] } for _ in 0..6], axis(), 10.0) ?? 0.0
+        // Three scans at S/N 6 add up to 10.4, less what the fast sums miss. Two of them reach 8.5 at best, and
+        // less than 7 with that loss: a chance of 1e-12 for a normal curve, times 25 paths.
+        assert p < std.f64.ln(1.0e-11)
     }
 }
 
@@ -254,7 +274,7 @@ test "a small error in the noise's level does not make a very broad track loud" 
     // median over 1024 channels. Added up over 2000 channels that is 0.08 * sqrt(2000) = 3.6 spreads.
     let power = scan(0.0, [], 9)
     let s = Spectra { rows: 16, width: WIDE, power }
-    let noise = Noise { span: WIDE, mid: [16_000.0 - 0.08 * 120.0], sigma: [120.0] }
+    let noise = Noise { span: WIDE, mid: [16_000.0 - 0.08 * 120.0], sigma: [120.0], lost: [] }
     let g = Signal { line: Hit { chan: 4000, steps: 12, wide: 1, snr: 30.0 }, from: 3000, to: 5012, low: 3000, high: 5000 }
     let (heard, _) = loudest_on(g, s, 320.0, Look { on: false, start: 320.0, s, noise }, [], axis())
     assert !loud(heard)
@@ -304,7 +324,7 @@ test "a sum over more channels has less spread for its size" {
     // Every sample is 100. A channel summed over 16 spectra has mean 1600 and spread 10, so four channels have
     // mean 6400 and spread 20: (6400 / 20)^2 = 102400.
     let s = Spectra { rows: 16, width: 64, power: Vec.filled(16 * 64, 100.0f32) }
-    let noise = Noise { span: 64, mid: [1600.0], sigma: [10.0] }
+    let noise = Noise { span: 64, mid: [1600.0], sigma: [10.0], lost: [] }
     let x = along(Hit { chan: 30, steps: 10, wide: 4, snr: 0.0 }, [], s, noise)
     assert (x.shape - 102_400.0).abs() < 1.0e-6 && x.snr.abs() < 1.0e-9 && x.usable == 1.0 && !x.robbed
 }
@@ -314,7 +334,7 @@ test "a line sums to the same whether its samples are added one by one or as run
     let power: Vec<f32> = Vec.from_fn(12 * 600) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
     let s = Spectra { rows: 12, width: 600, power }
     // The second block holds no usable data.
-    let noise = Noise { span: 200, mid: [12_000.0, 0.0, 11_900.0], sigma: [104.0, std.f64.INFINITY, 99.0] }
+    let noise = Noise { span: 200, mid: [12_000.0, 0.0, 11_900.0], sigma: [104.0, std.f64.INFINITY, 99.0], lost: [] }
     let others = [Hit { chan: rng.below(600), steps: rng.range_i64(-90, 90), wide: 1 + rng.below(6), snr: 10.0 + 300.0 * rng.unit() } for _ in 0..4]
     let r = running(s, noise, others, 0, 600)
     for _ in 0..50 {
