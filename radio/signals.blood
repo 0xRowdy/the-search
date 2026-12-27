@@ -1,0 +1,119 @@
+namespace radio
+
+/// Lines that lie side by side and so belong to one source: a modulated transmitter fills a block of
+/// channels, and every part of that block is a line of its own.
+@derive(Copy, Eq, Show)
+pub struct Signal {
+    /// The brightest of the lines.
+    pub line: Hit
+    /// Lowest and highest channel any of them touches during the scan.
+    pub from: u64
+    pub to: u64
+    /// Lowest and highest channel any of them starts from.
+    pub low: u64
+    pub high: u64
+}
+
+/// Some of the lines of one signal, and the area they fill.
+priv struct Part {
+    signal: Signal
+    /// The lowest and highest channel its power spills into, in each spectrum.
+    area: Vec<(i64, i64)>
+    /// The lowest and highest of all of those.
+    lowest: i64
+    highest: i64
+}
+
+/// Joins lines into signals. Two of them are one signal if the areas they fill touch for at least half
+/// the scan: a tone inside a broad signal belongs to it, and thin lines that only cross do not belong
+/// together. Returns the signals in the order of their brightest lines.
+pub fn group(hits: Vec<Hit>, rows: u64) -> Vec<Signal> requires rows > 1 {
+    let parts = [part_of(h, rows) for h in hits]
+    // A joined area can touch what neither of its parts did, so go on until nothing changes.
+    loop {
+        let before = parts.len()
+        parts = joined(parts)
+        if parts.len() == before { break }
+    }
+    let signals = [p.signal for p in parts]
+    signals.sort_by { a, b => a.line.chan.cmp(b.line.chan) }
+    signals
+}
+
+priv fn part_of(h: Hit, rows: u64) -> Part {
+    let last = padded_rows(rows) - 1
+    let more = halo(h).to_i64()
+    let area = Vec.from_fn(rows) { row =>
+        let (lo, hi) = span_at(h, row, last)
+        (lo - more, hi + more)
+    }
+    let (a, b) = span_at(h, 0, last)
+    let (c, d) = span_at(h, last, last)
+    let from = std.num.max(std.num.min(a, c), 0).to_u64()
+    let to = std.num.max(std.num.max(b, d), 0).to_u64()
+    Part { signal: Signal { line: h, from, to, low: h.chan, high: h.chan }, area, lowest: std.num.min(a, c) - more, highest: std.num.max(b, d) + more }
+}
+
+/// Joins the parts that touch each other as they are now.
+priv fn joined(parts: Vec<Part>) -> Vec<Part> {
+    let order = Vec.from_fn(parts.len()) { i => i }
+    order.sort_by { a, b => parts[a].lowest.cmp(parts[b].lowest) }
+    // `leader[i]` leads towards the first member of the group that part `i` is in.
+    let leader = Vec.from_fn(parts.len()) { i => i }
+    for i in 0..order.len() {
+        let j = i + 1
+        while j < order.len() && parts[order[j]].lowest <= parts[order[i]].highest {
+            if touch(parts[order[i]].area, parts[order[j]].area) {
+                let a = first_of(mut leader, order[i])
+                let b = first_of(mut leader, order[j])
+                leader[std.num.max(a, b)] = std.num.min(a, b)
+            }
+            j += 1
+        }
+    }
+    let out: Vec<Part> = []
+    let place: Vec<u64> = Vec.filled(parts.len(), 0)
+    for i in 0..parts.len() {
+        let k = first_of(mut leader, i)
+        if k == i {
+            place[i] = out.len()
+            out.push(parts[i].clone())
+        } else {
+            out[place[k]] = both(out[place[k]], parts[i])
+        }
+    }
+    out
+}
+
+priv fn both(a: Part, b: Part) -> Part {
+    let (x, y) = (a.signal, b.signal)
+    Part {
+        signal: Signal {
+            line: if brighter_first(y.line, x.line) is .Less { y.line } else { x.line },
+            from: std.num.min(x.from, y.from),
+            to: std.num.max(x.to, y.to),
+            low: std.num.min(x.low, y.low),
+            high: std.num.max(x.high, y.high),
+        },
+        area: Vec.from_fn(a.area.len()) { row => (std.num.min(a.area[row].0, b.area[row].0), std.num.max(a.area[row].1, b.area[row].1)) },
+        lowest: std.num.min(a.lowest, b.lowest),
+        highest: std.num.max(a.highest, b.highest),
+    }
+}
+
+priv fn first_of(mut leader: Vec<u64>, i: u64) -> u64 {
+    let k = i
+    while leader[k] != k {
+        leader[k] = leader[leader[k]]
+        k = leader[k]
+    }
+    k
+}
+
+priv fn touch(a: Vec<(i64, i64)>, b: Vec<(i64, i64)>) -> bool {
+    let close: u64 = 0
+    for row in 0..a.len() {
+        if a[row].0 <= b[row].1 && b[row].0 <= a[row].1 { close += 1 }
+    }
+    2 * close >= a.len()
+}
