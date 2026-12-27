@@ -4,11 +4,12 @@ const USAGE: str = """
     usage: the-search COMMAND
 
       verify [PART]      reproduce every known answer; exit 1 if any differs. PART is one of targets,
-                         radio, roman, heat, heat-offsets and heat-radio
+                         radio, air, roman, heat, heat-offsets and heat-radio
       targets [NAME]     list the planets and stars to look at first, and why; or explain where one
                          planet is placed
       radio FILE...      search radio scans for narrow drifting tones. With several files, the first
                          points at the target, the second elsewhere, and so on in turn
+      air [FILE]         look for gases in the air of other planets, or in one spectrum file
       heat [PC]          search the stars within PC parsecs, 300 if not given, for hidden light that
                          comes back as heat; the first full run downloads 100 MB in about an hour
       roman PROGRAMME    join a Roman programme's catalogues into light curves
@@ -41,6 +42,7 @@ priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys
     try { run(args)? } catch {
         archive.Error.Transfer { url, detail } => complain("cannot fetch $url: $detail")
         archive.Error.Digest { url, want, got } => complain("$url has SHA-256 $got, expected $want")
+        air.Bad.Format { detail } => complain("cannot use this spectrum: $detail")
         archive.Error.Changed { url, want, got } => complain("$url changed while it was read: $got, not $want")
         std.sys.IoError { path, kind } => complain("$path: $kind")
         heat.Bad.Column { name } => complain("the archive's answer has no column $name")
@@ -64,7 +66,7 @@ priv fn complain(what: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn run(all: Vec<str>) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
-    fails { archive.Error, std.sys.IoError, heat.Bad, radio.Bad, std.json.Bad, targets.Empty, roman.Bad, RomanFailure }
+    fails { archive.Error, std.sys.IoError, heat.Bad, radio.Bad, air.Bad, std.json.Bad, targets.Empty, roman.Bad, RomanFailure }
 {
     let json = all.contains("--json")
     let live = all.contains("--live")
@@ -85,6 +87,7 @@ priv fn run(all: Vec<str>) -> u8
     if args.len() == 2 && args[0] == "verify" && known_answers(args[1], live)? is .Some(known) { return show_known(known)? }
     if args.len() >= 1 && args[0] == "targets" { return show_targets(args.slice(1, args.len()), json)? }
     if args.len() >= 2 && args[0] == "radio" { return show(radio_files(args.slice(1, args.len()), folder, origin)?, json)? }
+    if !args.is_empty() && args[0] == "air" { return air_command(args.slice(1, args.len()), json)? }
     if (args.len() == 1 || args.len() == 2) && args[0] == "heat" {
         let pc = if args.len() == 2 { std.num.parse_f64(args[1]) ?? 0.0 } else { heat.MAX_PC }
         if pc > 0.0 && pc <= heat.MAX_PC { return show_heat(heat_search(pc)?, json)? }
