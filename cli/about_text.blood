@@ -266,7 +266,7 @@ priv fn radio_part(d: Dossier) -> Part {
                 } else { "none of these files has the fine frequencies that the search needs" }))
             }
             if s.cadences.is_empty() { without = "no. This page knows no scans of the star and of other places in turn." }
-            for c in s.cadences { p.to_search.push(cadence_step(c, p.to_search.len() + 1)) }
+            for c in s.cadences { p.to_search.push(cadence_step(c, p.to_search.len() + 1, d.reports)) }
         }
         _ => p.public.push(unanswered("files", LISTEN, d.scans))
     }
@@ -318,15 +318,18 @@ priv fn night_line(files: Vec<about.Scan>) -> str {
 
 priv fn gb(bytes: u64) -> str { "${fixed(bytes.to_f64() / 1.0e9, 1)} GB" }
 
-/// The files of a cadence, and the command that searches them. Their names come from the archive, so they stay outside it.
-priv fn cadence_step(c: about.Cadence, nth: u64) -> Step {
+/// The files of a cadence, and the command that searches them. Their names come from the archive, so they stay outside it. If a
+/// report read all scans of the star in it, nobody need download them, though a newer program may give another answer.
+priv fn cadence_step(c: about.Cadence, nth: u64, reports: Vec<Told>) -> Step {
+    let ours = [c.scans[i].file() for i in 0..c.scans.len() if i % 2 == 0]
+    let done = [t.file.clone() for t in reports if !t.simulated && t.searched == .Some(true) && ours.all { n => t.read.contains(n) }]
     let bytes: u64 = 0
     for s in c.scans { bytes += s.bytes }
     let off: Vec<str> = []
     for i in 0..c.scans.len() { if i % 2 == 1 && !off.contains(c.scans[i].target) { off.push(c.scans[i].target.clone()) } }
     let marks = ["FILE${i + 1}" for i in 0..c.scans.len()]
     Step {
-        say: "${day_of(c.scans[0].mjd)}, only the band around ${fixed(c.scans[0].mhz, 0)} MHz: ${c.on} scans of ${c.scans[0].target}, in turn with ${named(off)}. Download these (${gb(bytes)}) and put their names, in this order, in place of FILE1 to ${marks[marks.len() - 1]}:",
+        say: "${if done.is_empty() { "" } else { "searched already, says ${done[0]}. To do it again: " }}${day_of(c.scans[0].mjd)}, only the band around ${fixed(c.scans[0].mhz, 0)} MHz: ${c.on} scans of ${c.scans[0].target}, in turn with ${named(off)}. Download these (${gb(bytes)}) and put their names, in this order, in place of FILE1 to ${marks[marks.len() - 1]}:",
         files: [s.url.clone() for s in c.scans],
         command: "the-search radio ${std.text.join(marks, " ")} --json > radio-$nth.json",
     }
@@ -364,16 +367,22 @@ priv fn results(mut p: Part, d: Dossier, without: str) {
     let of = d.reports.filter { t => if p.channel is .Some(c) { t.channel == c } else { false } }
     // One star may have been searched on several nights or in several bands, and each search misses other things.
     let several = of.count { t => t.searched != .Some(false) } > 1
-    for t in of {
+    for i in 0..of.len() {
+        let t = of[i]
+        // Reports from two folders can have the same name.
+        let same = of.count { o => o.file == t.file }
+        let file = if same == 1 { t.file.clone() } else { "${t.file} (number ${of.slice(0, i).count({ o => o.file == t.file }) + 1} of $same with this name)" }
         let sim = if t.simulated { ", on SIMULATED data" } else { "" }
         match t.searched {
-            .Some(true) => p.searched.push("yes, says ${t.file}$sim")
-            .Some(false) => { p.searched.push("not that ${t.file} says: it ${if t.targets == 0 { "had nothing to search" } else { "names neither this star nor a file of it" }}"); continue }
-            .None => p.searched.push("perhaps: ${t.file} does not name the stars it searched$sim")
+            .Some(true) => p.searched.push("yes, says $file$sim")
+            .Some(false) => { p.searched.push("not that $file says: it ${if t.targets == 0 { "had nothing to search" } else { "names neither this star nor a file of it" }}"); continue }
+            .None => p.searched.push("perhaps: $file does not name the stars it searched$sim")
         }
+        // Two runs over the same files are one look at the star.
+        if of.slice(0, i).any({ o => o.searched != .Some(false) && o.read.any { n => t.read.contains(n) } }) { p.searched.push("but $file read files that a report above read too. What both list was seen once, not twice") }
         if several {
-            p.found.push("in ${t.file}:")
-            p.missed.push("in ${t.file}:")
+            p.found.push("in $file:")
+            p.missed.push("in $file:")
         }
         if t.searched is .None && t.detections.is_empty() { p.found.push("${t.file} lists nothing at this star") } else { p.found.append_move(found_lines(t.detections, t.statuses)) }
         p.missed.append_move(missed_lines(t.recovered))
