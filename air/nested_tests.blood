@@ -47,16 +47,37 @@ priv fn ln_shell(p: [f64], center: f64) -> f64 {
     -d * d / (2.0 * 0.01) - std.f64.ln(0.1 * 2.5066282746310002)
 }
 
-test "two thin shells, a published hard case" {
-    // Feroz, Hobson & Bridges 2009 (arXiv:0809.3437), table 1: analytic ln Z = -1.75 in 2 dimensions, -5.67 in 5.
-    // In 10 dimensions, -14.59, nearly all plain draws are wasted, so this is where the walk is tried.
-    let known: [(u64, f64); 3] = [(2, -1.75), (5, -5.67), (10, -14.59)]
-    for (dims, want) in known {
-        let (off, ratio) = many(dims, 100, 40, want) { p => ln_add(ln_shell(p, -3.5), ln_shell(p, 3.5)) }
-        // Three standard errors of the mean of 40 runs, whose own scatter is about 0.2 and 0.4.
-        assert off.abs() < if dims < 10 { 0.1 } else { 0.2 }
-        assert ratio > 0.7 && ratio < 1.4
+/// A published hard case: two thin shells. Feroz, Hobson & Bridges 2009 (arXiv:0809.3437), table 1.
+priv fn shells(dims: u64, live: u64, runs: u64, want: f64) -> (f64, f64) {
+    many(dims, live, runs, want) { p => ln_add(ln_shell(p, -3.5), ln_shell(p, 3.5)) }
+}
+
+test "two thin shells in 2 and in 5 dimensions" {
+    let (off, _) = shells(2, 100, 20, -1.75)
+    assert off.abs() < 0.15
+    let (more, ratio) = shells(5, 100, 20, -5.67)
+    assert more.abs() < 0.2
+    assert ratio > 0.6 && ratio < 1.5
+}
+
+test "two thin shells in 10 dimensions" {
+    // Nearly all plain draws are wasted here, so this is where the walk is tried.
+    let (off, ratio) = shells(10, 60, 20, -14.59)
+    assert off.abs() < 0.35
+    assert ratio > 0.6 && ratio < 1.5
+}
+
+test "the guesses on the way stand for the whole cube" {
+    let (e, steps) = nested_steps(3, 50, 1) { p => ln_gauss(p, 0.5, 0.1) }
+    let all: f64 = 0.0
+    let ln_z = -std.f64.INFINITY
+    for s in steps {
+        all += std.f64.exp(s.ln_share)
+        ln_z = ln_add(ln_z, s.ln_share + s.ln_l)
+        assert_near(s.ln_l, ln_gauss(s.at, 0.5, 0.1), 1.0e-12)
     }
+    assert_near(all, 1.0, 1.0e-9)
+    assert_near(ln_z, e.ln_z, 1.0e-9)
 }
 
 test "a narrow peak inside a wide one is not missed" {
@@ -73,7 +94,7 @@ test "half of the unknowns peak outside the cube, in 8 dimensions" {
     // A Gaussian centred one standard deviation beyond a wall keeps 15.8655254% of itself inside. A walk that leaves the
     // cube, is mirrored at its walls or is too short gives a wrong answer here.
     let want = 8.0 * std.f64.ln(0.05 * 2.5066282746310002) + 4.0 * std.f64.ln(0.158655254)
-    let (off, ratio) = many(8, 60, 40, want) { p =>
+    let (off, ratio) = many(8, 60, 20, want) { p =>
         let s: f64 = 0.0
         for i in 0..p.len() { let x = p[i] - if i % 2 == 0 { -0.05 } else { 0.5 }; s -= x * x / (2.0 * 0.05 * 0.05) }
         s

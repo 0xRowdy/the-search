@@ -9,7 +9,12 @@ const ENOUGH: f64 = 4.59512
 /// Another gas this close in ln B fits as well (docs/research/02, section 7).
 const TIE: f64 = 1.0
 
-/// How one gas fares on one planet: against the best model without it.
+/// Trotta 2008 (arXiv:0803.4089), table 1: from ln B 5 on, 150 to 1, evidence for one model over another is strong. Below 1
+/// it says nothing.
+pub const STRONG: f64 = 5.0
+
+/// How one gas fares on one planet: against the best model without it. So of two gases in the model that do the same work,
+/// each looks weak beside the other. `Fitted.cannot_tell_apart` has them one at a time.
 @derive(Eq, Show, std.Json)
 pub struct Weighed {
     pub gas: str
@@ -32,7 +37,19 @@ pub struct Fitted {
     /// The best model against a flat line, natural log.
     pub ln_b_flat: f64
     pub gases: Vec<Weighed>
+    /// Gases with something for them, each weighed alone beside the gases in `beside`, best first. The best leads the others by
+    /// less than `STRONG`, so this spectrum cannot say which of them it is, if any. Empty if there are not two.
+    pub cannot_tell_apart: Vec<Alone>
+    /// The found gases that were in the model.
+    pub beside: Vec<str>
     pub cautions: Vec<str>
+}
+
+/// A gas with its ln B before any other gas that was not found joined the model.
+@derive(Eq, Show, std.Json)
+pub struct Alone {
+    pub gas: str
+    pub ln_b: f64
 }
 
 /// One planet with one version for each of its transits.
@@ -47,6 +64,13 @@ priv struct Look {
     /// For each gas of the library.
     ln_b: Vec<f64>
     err: Vec<f64>
+    rounds: Vec<Round>
+}
+
+/// Every gas weighed beside the same others: `ln_b` has one number for each gas of the library.
+priv struct Round {
+    beside: Vec<u64>
+    ln_b: Vec<f64>
 }
 
 /// Asks which gases a planet's spectrum needs. A gas joins the model if the spectrum fits much better with it, whatever
@@ -64,7 +88,7 @@ pub fn name_gases(subjects: Vec<Subject>, lib: Library) -> (evidence.Report, Vec
     // By Markov's inequality noise makes a Bayes factor of k at most once in k tries. So this line is crossed by chance in at
     // most 1 search in 100, whatever the noise looks like, as long as the models cover it.
     let line = std.f64.ln(tests.to_f64() / evidence.NOISE_P)
-    let said = "Published JWST spectra from 1 to 12 µm, fitted with a model of a planet's air. ${lib.gases.len()} gases were weighed $tests times, so a gas counts as found from ln B ${fixed(line, 1)}. Noise of the kind the model allows for passes that in fewer than 1 search in 100. The model has one temperature and one mixture at all heights, hydrogen and helium fill it up, and each detector may sit higher or lower by any amount. What was missed is measured for ${std.text.join(MEASURED.to_vec(), ", ")} only: for any other gas, finding nothing means nothing. Each is mixed into the planet's best model until it adds the given height; heights that such air cannot show are left out. The noise, there and in the count of false alarms, is what that model leaves over, shuffled in blocks of five points: noise that keeps its shape over more points than that is not counted."
+    let said = "Published JWST spectra from 1 to 12 µm, fitted with a model of a planet's air. ${lib.gases.len()} gases were weighed $tests times, so a gas counts as found from ln B ${fixed(line, 1)}. Noise of the kind the model allows for passes that in fewer than 1 search in 100. The model has one temperature and one mixture at all heights, hydrogen and helium fill it up, and each detector may sit higher or lower by any amount. What was missed is measured for ${std.text.join(MEASURED.to_vec(), ", ")} only: for any other gas, finding nothing means nothing. Each is mixed into the model that fits the planet best, with only found gases in it, until its own band has the given height; heights that such air cannot show are left out. That rate and its limits hold for this one air, and the limits count only the 100 noises. Other air fits as well: in brackets are the lowest and the highest rate in $AIRS more, drawn by how well they fit. The noise, there and in the count of false alarms, is what the found gases leave over, shuffled in blocks of five points. So these are not counted: noise that keeps its shape over more points, and the choice among several versions of a spectrum, for which only one set is tried here. A band that is there but too weak to be found stays in the noise, hides others and can count as a false alarm. Two gases of which one leads by less than ln B ${fixed(STRONG, 0)}, 150 to 1, are not told apart (arXiv:0803.4089, table 1); the list of fits names them."
     if !skipped.is_empty() { said.push(" Not fitted, because size, mass or a usable spectrum is missing: ${std.text.join(skipped, ", ")}.") }
     let found = strongest_looks(looks, line)
     let report = evidence.Report {
@@ -80,7 +104,7 @@ pub fn name_gases(subjects: Vec<Subject>, lib: Library) -> (evidence.Report, Vec
     }
     if !looks.is_empty() {
         report.controls = upside_down(looks, lib, line) { jobs => weigh_all(lib, jobs) }
-        report.recovered = found_again(looks, lib, line)
+        report.recovered = found_again(looks, lib, line, NOISES, AIRS)
     }
     (report, looks.map { l => shown(l, lib, line) })
 }
@@ -94,7 +118,7 @@ priv fn looks_of(subjects: Vec<Subject>, lib: Library) -> Vec<Look> {
             let data = segments(versions.map { i => s.versions[i].clone() })
             looks.push(Look {
                 subject: s.clone(), body, versions: versions.clone(), data, used: [], whole: Evidence { ln_z: 0.0, err: 0.0, best: [], best_ln_l: 0.0, tried: 0 },
-                ln_b: Vec.from_fn(lib.gases.len()) { _ => 0.0 }, err: Vec.from_fn(lib.gases.len()) { _ => 0.0 },
+                ln_b: Vec.from_fn(lib.gases.len()) { _ => 0.0 }, err: Vec.from_fn(lib.gases.len()) { _ => 0.0 }, rounds: [],
             })
         }
     }
@@ -156,6 +180,7 @@ priv fn climb(mut looks: Vec<Look>, lib: Library, weigh: Vec<Job> -> Vec<Evidenc
             if best[o] is .Some(k) && got[k].ln_z >= got[i].ln_z { continue }
             best[o] = .Some(i)
         }
+        for (l, beside) in open { if beside is .None { looks[l].rounds.push(Round { beside: looks[l].used.clone(), ln_b: looks[l].ln_b.clone() }) } }
         let again: Vec<(u64, Option<u64>)> = []
         for o in 0..open.len() {
             let (l, beside) = open[o]
@@ -235,6 +260,7 @@ priv fn shown(l: Look, lib: Library, line: f64) -> Fitted {
         Weighed { gas: lib.gases[g].name.clone(), ln_b: l.ln_b[g], err: l.err[g], used: l.used.contains(g), found: l.used.contains(g) && l.ln_b[g] >= line }
     }
     gases.sort_by { (a: Weighed, b: Weighed) -> Ordering => if a.ln_b > b.ln_b { .Less } else if a.ln_b < b.ln_b { .Greater } else { .Equal } }
+    let (alike, beside) = alike_in(l, line)
     let cautions: Vec<str> = []
     for i in l.versions {
         let v = l.subject.versions[i]
@@ -242,6 +268,21 @@ priv fn shown(l: Look, lib: Library, line: f64) -> Fitted {
     }
     Fitted {
         planet: l.subject.planet.target.name.clone(), versions: l.versions.map { i => l.subject.versions[i].name.clone() },
-        points, ln_b_flat: l.whole.ln_z - flat, gases, cautions,
+        points, ln_b_flat: l.whole.ln_z - flat, gases, cannot_tell_apart: alike.map { a => Alone { gas: lib.gases[a.0].name.clone(), ln_b: a.1 } },
+        beside: if alike.is_empty() { [] } else { beside.map { g => lib.gases[g].name.clone() } }, cautions,
     }
+}
+
+/// The gases that this spectrum cannot tell apart, as (gas, ln B) with the best first, and the found gases they were weighed
+/// beside. From the last round in which only found gases were in the model, for one that was not found can hide the others.
+priv fn alike_in(l: Look, line: f64) -> (Vec<(u64, f64)>, Vec<u64>) {
+    let found = found_in(l, line)
+    let rounds = l.rounds.filter { r => r.beside.all({ g => found.contains(g) }) }
+    if rounds.is_empty() { return ([], []) }
+    let last = rounds[rounds.len() - 1]
+    let some: Vec<(u64, f64)> = []
+    for g in 0..last.ln_b.len() { if !found.contains(g) && last.ln_b[g] >= TIE { some.push((g, last.ln_b[g])) } }
+    some.sort_by { (a: (u64, f64), b: (u64, f64)) -> Ordering => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } }
+    let close = some.filter { a => a.1 > some[0].1 - STRONG }
+    (if close.len() > 1 { close } else { [] }, last.beside.clone())
 }

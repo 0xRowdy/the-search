@@ -31,9 +31,16 @@ pub fn nested(dims: u64, live: u64, seed: u64, ln_l: ([f64]) -> f64) -> Evidence
     nested_steps(dims, live, seed, ln_l).0
 }
 
-/// The same with every guess on the way up, and the natural log of the share of the cube each one stands for. They serve to
-/// weigh other data for which the good guesses lie in the same region.
-priv fn nested_steps(dims: u64, live: u64, seed: u64, ln_l: ([f64]) -> f64) -> (Evidence, Vec<(Vec<f64>, f64)>)
+/// One guess on the way up.
+priv struct Step {
+    at: Vec<f64>
+    /// Natural log of the share of the cube it stands for.
+    ln_share: f64
+    ln_l: f64
+}
+
+/// The same with every guess on the way up. They serve to weigh other data for which the good guesses lie in the same region.
+priv fn nested_steps(dims: u64, live: u64, seed: u64, ln_l: ([f64]) -> f64) -> (Evidence, Vec<Step>)
     requires dims > 0 && live > dims + 1
 {
     let rng = std.rand.seeded(seed)
@@ -46,9 +53,7 @@ priv fn nested_steps(dims: u64, live: u64, seed: u64, ln_l: ([f64]) -> f64) -> (
     }
     let tried = live
     let n = live.to_f64()
-    // Dropped scores, and the guesses with the share of the cube each one stands for.
-    let scores: Vec<f64> = []
-    let steps: Vec<(Vec<f64>, f64)> = []
+    let steps: Vec<Step> = []
     let ln_z = -std.f64.INFINITY
     let bound = bounding(points)
     let step: u64 = 0
@@ -67,8 +72,7 @@ priv fn nested_steps(dims: u64, live: u64, seed: u64, ln_l: ([f64]) -> f64) -> (
         // What is left could add less than 1%, even if all of it were as good as the best point.
         if score[high] + ln_left < ln_z - 4.6 || score[high] == score[low] { break }
         let ln_share = ln_left + std.f64.ln(1.0 - std.f64.exp(-1.0 / n))
-        scores.push(score[low])
-        steps.push((points[low].clone(), ln_share))
+        steps.push(Step { at: points[low].clone(), ln_share, ln_l: score[low] })
         ln_z = ln_add(ln_z, score[low] + ln_share)
         let floor = score[low]
         if walking {
@@ -115,16 +119,15 @@ priv fn nested_steps(dims: u64, live: u64, seed: u64, ln_l: ([f64]) -> f64) -> (
     let ln_share = -step.to_f64() / n - std.f64.ln(n)
     let best: u64 = 0
     for i in 0..live {
-        scores.push(score[i])
-        steps.push((points[i].clone(), ln_share))
+        steps.push(Step { at: points[i].clone(), ln_share, ln_l: score[i] })
         ln_z = ln_add(ln_z, score[i] + ln_share)
         if score[i] > score[best] { best = i }
     }
     // The information: how much smaller the good region is than the cube.
     let info: f64 = 0.0
-    for i in 0..scores.len() {
-        let ln_w = scores[i] + steps[i].1 - ln_z
-        if ln_w > -700.0 { info += std.f64.exp(ln_w) * (scores[i] - ln_z) }
+    for s in steps {
+        let ln_w = s.ln_l + s.ln_share - ln_z
+        if ln_w > -700.0 { info += std.f64.exp(ln_w) * (s.ln_l - ln_z) }
     }
     (Evidence { ln_z, err: std.f64.sqrt(std.f64.max(info, 0.0) / n), best: points[best].clone(), best_ln_l: score[best], tried: tried + taken }, steps)
 }
