@@ -89,6 +89,11 @@ Save reports with `--json`, then turn them into one web page:
     bin/the-search air --json > air.json
     bin/the-search page air.json > page.html
 
+`about` puts on one page what each telescope has of one star, James Webb, Roman and Rubin among them: what is
+public and what is not, how to search it, what was found and what would have been missed. It says "none" only if an
+archive answered in full, and "not known", with the reason, if not. Give it saved reports to add them:
+`bin/the-search about "Ross 128" radio.json`. [How each archive is asked](docs/research/08-asking-about-one-star.md).
+
 `the-search roman 1018` joins the first public catalogues of the Roman Space Telescope into light curves of about
 100,000 stars. It does not search them for anything yet.
 

@@ -1,7 +1,16 @@
 namespace cli
 
-/// Spectra kept in the repository. Run from its root.
+/// Spectra and opacities that travel with the program: in the repository, and in every release.
 const STORED: str = "air/data"
+
+/// One of them, which must still be the file published at `url`.
+priv fn stored(file: str, url: str, sha256: str) -> archive.Fetched needs { std.sys.Fs } fails { archive.Error, std.sys.IoError, air.Bad } {
+    let path = std.path.join(STORED, file)
+    if !std.sys.Fs.exists(path)? {
+        fail air.Bad.Format { detail: "$path is not here. Run the-search in the folder it was unpacked in, or in the root of its repository" }
+    }
+    archive.open_pinned(path, url, sha256)?
+}
 
 /// What reusing the listed spectra asks of you.
 priv fn air_terms() -> Vec<str> {
@@ -32,7 +41,7 @@ priv fn load(l: air.Listing) -> air.Subject
                 next += 1
             }
             .Stored { record, files } => for (file, sha256) in files {
-                let got = archive.open_pinned(std.path.join(STORED, file), "https://zenodo.org/records/$record", sha256)?
+                let got = stored(file, "https://zenodo.org/records/$record", sha256)?
                 bins.append_move(air.read_spectrum(std.sys.Fs.read(got.path)?)?)
                 sources.push(got.source.clone())
             }
@@ -50,7 +59,7 @@ priv fn load_library() -> (air.Library, Vec<evidence.Source>)
     let sources: Vec<evidence.Source> = []
     let gases: Vec<air.Gas> = []
     for (name, mass, record, sha256) in air.gas_files() {
-        let got = archive.open_pinned(std.path.join(STORED, "opacity/$name.k16"), "https://zenodo.org/records/$record", sha256)?
+        let got = stored("opacity/$name.k16", "https://zenodo.org/records/$record", sha256)?
         gases.push(air.read_gas(name, mass, std.sys.Fs.read(got.path)?)?)
         sources.push(got.source.clone())
     }
@@ -100,7 +109,7 @@ priv fn air_command(files: Vec<str>, json: bool) -> u8
     if files.is_empty() { report.terms = air_terms() }
     if !json { std.sys.Stdio.write_out("${show_measured(measured)}${text_of(report)}\n")? }
     if files.is_empty() {
-        std.sys.Stdio.eprintln("Now fitting models of the air. This takes minutes, most of them on WASP-39 b.")
+        std.sys.Stdio.eprintln("Now fitting models of the air. This takes about half an hour on six cores, most of it on WASP-39 b.")
         let (lib, sources) = load_library()?
         let (gases, looks) = air.name_gases(subjects, lib)
         gases.terms = air_terms()
