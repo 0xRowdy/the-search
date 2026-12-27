@@ -104,6 +104,8 @@ priv fn camera(s: Star, b: Side, e: Event, field: [Star]) -> (evidence.Outcome, 
         if theirs >= 0.5 * own { shared += 1 }
     }
     let detail = "$shared of $asked"
+    // Half of a smaller loss is no more than calibration can be off, so steady neighbours could share it.
+    if own < 2.0 * depth_of(FLOOR_MAG) { return (not_run("the star itself lost too little to compare"), "${places(100.0 * own, 0)}% of its own") }
     if asked < MIN_NEIGHBOURS { return (not_run("fewer than $MIN_NEIGHBOURS neighbours were measured on those nights"), detail) }
     (if 3 * shared >= asked { .Explained } else { .Survived }, detail)
 }
@@ -133,14 +135,21 @@ priv fn few_points(b: Side) -> (evidence.Outcome, str) {
 const GAP_DAYS: f64 = 60.0
 
 priv fn gap(b: Side, e: Event) -> (evidence.Outcome, str) {
-    if b.before.is_empty() || (e.kind is .Dip && b.after.is_empty()) { return (not_run("the data begin or end inside the change"), "unknown") }
+    // A night too shallow to show the star is a night without data.
+    let usual = b.usual ?? 0.0
+    let before = [n for n in b.before if n.deep(usual)]
+    let after = [n for n in b.after if n.deep(usual)]
+    if before.is_empty() || (e.kind is .Dip && after.is_empty()) {
+        return (not_run("no night before or after the change could have shown the star"), "unknown")
+    }
     let longest: f64 = 0.0
-    let last = b.before[b.before.len() - 1].to
+    let last = before[before.len() - 1].to
     for n in b.during {
+        if !n.deep(usual) { continue }
         longest = std.f64.max(longest, n.from - last)
         last = n.to
     }
-    if !b.after.is_empty() { longest = std.f64.max(longest, b.after[0].from - last) }
+    if !after.is_empty() { longest = std.f64.max(longest, after[0].from - last) }
     (if longest > GAP_DAYS { not_run("the change hides partly in a gap") } else { .Survived }, "${places(longest, 0)} days")
 }
 
@@ -246,23 +255,33 @@ priv fn colour(s: Star, e: Event, blue: Band, red: Band) -> Option<(f64, f64)> {
     let r = s.nights(red)
     let base_b = base(s, e, blue, b.centre)
     let base_r = base(s, e, red, r.centre)
+    let blues = [n for n in side(s, blue, e).during if n.flux >= USABLE * n.err]
+    let reds = [n for n in side(s, red, e).during if n.flux >= USABLE * n.err]
     let (sum_b, sum_r, var_b, var_r): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
     let pairs: u64 = 0
-    let j: u64 = 0
-    for i in 0..r.mjd.len() {
-        if r.mjd[i] < e.from || r.mjd[i] > e.to { continue }
-        while j + 1 < b.mjd.len() && (b.mjd[j + 1] - r.mjd[i]).abs() <= (b.mjd[j] - r.mjd[i]).abs() { j += 1 }
-        if b.mjd.is_empty() || (b.mjd[j] - r.mjd[i]).abs() > 1.0 { continue }
+    for n in reds {
+        // Each night is used once, with the nearest of the other band.
+        let .Some(m) = nearest(blues, n.from) else { continue }
+        if (m.from - n.from).abs() > 1.0 || nearest(reds, m.from) != .Some(n) { continue }
         pairs += 1
-        sum_b += b.mag[j] - base_b
-        sum_r += r.mag[i] - base_r
-        var_b += b.err[j] * b.err[j] + b.spread * b.spread
-        var_r += r.err[i] * r.err[i] + r.spread * r.spread
+        let (mag_b, err_b) = m.mag()
+        let (mag_r, err_r) = n.mag()
+        sum_b += mag_b - base_b
+        sum_r += mag_r - base_r
+        var_b += err_b * err_b + b.spread * b.spread
+        var_r += err_r * err_r + r.spread * r.spread
     }
-    if pairs < 3 || sum_r <= 0.0 { return .None }
+    if pairs < MIN_NIGHTS || sum_r <= 0.0 { return .None }
     let ratio = sum_b / sum_r
     let floor = pairs.to_f64() * FLOOR_MAG
     .Some((ratio, std.f64.sqrt(var_b + floor * floor + ratio * ratio * (var_r + floor * floor)) / sum_r))
+}
+
+/// The night that began nearest to `t`.
+priv fn nearest(nights: Vec<Night>, t: f64) -> Option<Night> {
+    let best: Option<Night> = .None
+    for n in nights { if best is .None || (n.from - t).abs() < ((best ?? n).from - t).abs() { best = .Some(n) } }
+    best
 }
 
 priv fn base(s: Star, e: Event, band: Band, centre: f64) -> f64 {

@@ -118,6 +118,40 @@ test "camera: a third of the neighbours, half the depth, within 10 arcmin" {
     }
 }
 
+// The review of 608f030: g got 2% brighter on most of the nights on which r lost 40%, half of -2% is -1%,
+// and twelve steady neighbours "lost at least half as much".
+test "camera: not run where the star itself lost next to nothing" {
+    let name = "camera or calibration fault"
+    let e = Event { from: 58600.0, to: 58627.1, ..event_of(dipper())? }
+    for (g, run) in [(-0.02f64, false), (0.03f64, false), (0.05f64, true)] {
+        let s = made_up(400, [])
+        for i in 2 * 200..2 * 210 {
+            let p = s.points[i]
+            s.points[i].flux *= if p.band == .R || i / 2 < 204 { 0.6 } else { 1.0 - g }
+        }
+        assert (outcome(checks(s, e, others(12, [])), name) is .Survived) == run
+        assert (outcome(checks(s, e, others(12, [])), name) is .NotRun(_)) != run
+    }
+}
+
+// The middle of the nights: neither the least nor the greatest loss of the star itself.
+test "camera: one odd night does not decide how much the star lost" {
+    let s = made_up(400, [])
+    for i in 2 * 200..2 * 210 { s.points[i].flux *= if i / 2 == 200 { 0.9 } else if i / 2 == 209 { 0.1 } else { 0.6 } }
+    let e = Event { from: 58600.0, to: 58627.1, ..event_of(dipper())? }
+    for (lost, explained) in [(0.25f64, true), (0.1f64, false)] {
+        let field = others(12, [])
+        for i in 0..12 { for j in 2 * 200..2 * 210 { field[i].points[j].flux *= 1.0 - lost } }
+        assert (outcome(checks(s, e, field), "camera or calibration fault") is .Explained) == explained
+    }
+}
+
+test "checks: the other band earlier the same night is part of the change" {
+    // `made_up` measures r a tenth of a day before g. Here g gives the dates.
+    let e = Event { first: .G, second: .R, from: 58600.1, to: 58627.1, ..event_of(dipper())? }
+    assert side(dipper(), .R, e).during.len() == 10 && side(dipper(), .G, e).during.len() == 10
+}
+
 /// Stars that have been faint in all the data, but were brighter in the reference image.
 priv fn long_faded(r: f64, g: f64) -> Star {
     let s = made_up(30, [])
@@ -233,6 +267,10 @@ test "flags: only the nights that say something count" {
             assert !(outcome(checks(other, e, []), name) is .Explained)
         }
     }
+    // One night in three that say so was too bright, and one in seventeen of all.
+    let bright = dipper()
+    for i in 2 * 199..2 * 202 { bright.points[i].saturated = .Some(i / 2 == 200) }
+    assert outcome(checks(bright, e, []), "saturation") is .Explained
     // Two flagged nights and no other word: too little to explain it, and too much to pass it.
     let two = dipper()
     for i in 400..404 { two.points[i].streak = .Some(true) }
@@ -252,6 +290,32 @@ test "too few points: three nights in each band, whatever the other has" {
             let o = outcome(checks(s, e, []), name)
             if enough { assert o is .Survived } else { assert o is .NotRun(_) }
         }
+        for c in checks(s, e, []) { if c.name == "too few points" { assert c.detail.contains("r $r night(s), g $g night(s)") } }
+    }
+}
+
+/// `s` with 39 more exposures a night, as bright as `usual` is on the same night.
+priv fn often(s: Star, usual: Star) -> Star {
+    let out = s.clone()
+    for i in 0..usual.points.len() { for k in 1..40 { out.points.push(Point { mjd: usual.points[i].mjd + 0.001 * k.to_f64(), ..usual.points[i] }) } }
+    out
+}
+
+// The review of 608f030: on four nights only the first of forty exposures was faint, "4 nights: passed".
+test "too few points: one faint exposure of forty is not a faint night" {
+    let steady = made_up(120, [])
+    let glitch = steady.clone()
+    for i in 2 * 60..2 * 64 { glitch.points[i].flux *= 0.5 }
+    for (s, enough) in [(often(glitch, steady), false), (often(glitch, glitch), true)] {
+        let e = event_of(s)?
+        assert e.kind == .Dip && e.depth > 0.4
+        assert e.faint.0.len() == (if enough { 4u64 } else { 0u64 }) && e.faint.1.len() == e.faint.0.len()
+        for name in ["too few points", "satellite glint or streak"] {
+            assert (outcome(checks(s, e, []), name) is .Survived) == enough
+            assert (outcome(checks(s, e, []), name) is .NotRun(_)) != enough
+        }
+        // Nor is it a colour.
+        assert (outcome(checks(s, e, []), "dust") is .NotRun(_)) != enough
     }
 }
 
@@ -313,6 +377,16 @@ test "outburst: a star has to be at its usual brightness for a year outside the 
     for i in 0..dwarf.points.len() { if i / 2 >= 70 { dwarf.points[i].err = 60.0 } }
     for i in 0..dwarf.points.len() { if i / 2 >= 3 && i / 2 < 60 { dwarf.points[i].err = 60.0 } }
     assert outcome(checks(dwarf, quiet, []), name) is .NotRun(_)
+    // Steady on two nights in five is not steady, on three in five it is. Shallow nights do not count.
+    for (bright, run) in [(40u64, false), (60u64, true)] {
+        let s = made_up(400, [])
+        s.references = made_up_reference()
+        for i in 0..s.points.len() { if i / 2 % 100 >= bright { s.points[i].flux *= 0.1 } }
+        let fade = Event { kind: .Fade, ..e.clone() }
+        assert (outcome(checks(s, fade, []), name) is .Survived) == run
+        for i in 0..s.points.len() { if s.points[i].mjd > e.to + 1.0 { s.points[i].flux = 0.0; s.points[i].err = 1.0e4 } }
+        assert (outcome(checks(s, fade, []), name) is .Survived) == run
+    }
     // Two nights a year apart are two nights.
     let two = dipper()
     two.points = [p for p in two.points if (p.mjd >= e.from && p.mjd <= e.to) || p.mjd < 58000.2 || p.mjd > 59196.9]
@@ -385,6 +459,18 @@ test "off centre: each band is compared with itself" {
             if p.band == second && p.place.is_none() { jumpy.points[i].place = .Some((10.0, 20.0 + half * ((i / 2 % 3).to_f64() - 1.0))) }
         }
         assert alone(jumpy, name)? is .NotRun(_)
+        // A jump of 0.25 arcsec is more than a pixel, and one of 0.15 less.
+        for (arcsec, run) in [(0.25f64, false), (0.15f64, true)] {
+            let small = placed(s, second, true, 20.0)
+            for i in 0..small.points.len() {
+                if small.points[i].band == second && small.points[i].place.is_none() { small.points[i].place = .Some((10.0, 20.0 + arcsec / 3600.0 * ((i / 2 % 3).to_f64() - 1.0))) }
+            }
+            assert (alone(small, name)? is .Survived) == run && (alone(small, name)? is .NotRun(_)) != run
+        }
+        // A greater move than a pixel explains the dip, even if the place jumps about as well.
+        let both = placed(s, second, true, 20.0 + 1.2 * half)
+        for i in 0..both.points.len() { if both.points[i].band == second && both.points[i].place.is_none() { both.points[i].place = jumpy.points[i].place } }
+        assert alone(both, name)? is .Explained
         // Or it jumps during the dip and is steady at other times.
         let shaken = placed(s, second, false, 20.0)
         for i in 0..shaken.points.len() {
@@ -416,6 +502,32 @@ test "gap: the longer wait of the two bands counts" {
         let s = dipper()
         s.points = [p for p in s.points if p.band != band || p.mjd < 58550.0 || p.mjd > 58650.0]
         assert outcome(checks(s, event_of(dipper())?, []), "gap in the data") is .NotRun(_)
+    }
+}
+
+// The review of 608f030: 300 days of nights too shallow to show the star gave "longest wait 4 days: passed".
+test "gap: a night that could not show the star is no night" {
+    for (shallow, run) in [(60.0f64, false), (2.0f64, true)] {
+        let s = Star { id: "test", ra: 10.0, dec: 20.0, points: [], forced: true }
+        for i in 0..160 {
+            let mjd = 59990.0 + 4.0 * i.to_f64()
+            let err = if mjd > 60290.0 && mjd < 60594.0 { shallow } else { 2.0 }
+            for band in [Band.R, Band.G] { s.points.push(Point { mjd, band, flux: if mjd < 60594.0 && err < 10.0 { 100.0 } else { 0.0 }, err }) }
+        }
+        for e in look(s, Limits.rubin()) {
+            assert e.kind == .Vanished && e.from == 60594.0
+            assert (outcome(checks(s, e, []), "gap in the data") is .Survived) == run
+            assert (outcome(checks(s, e, []), "gap in the data") is .NotRun(_)) != run
+        }
+        assert look(s, Limits.rubin()).len() == 1
+    }
+    // The same inside a dip from 58576 to 58624, and after it.
+    for (from, to) in [(58594.0f64, 58660.0f64), (58625.0f64, 58700.0f64)] {
+        let s = dipper()
+        for i in 0..s.points.len() { if s.points[i].mjd > from && s.points[i].mjd < to { s.points[i].err = 0.2 * s.points[i].flux } }
+        let e = event_of(dipper())?
+        assert outcome(checks(dipper(), e, []), "gap in the data") is .Survived
+        assert outcome(checks(s, e, []), "gap in the data") is .NotRun(_)
     }
 }
 
@@ -478,6 +590,20 @@ test "dust: explained when blue dims more, survived when both dim alike" {
         let few = dipper()
         few.points = [p for p in few.points if (p.mjd - 58600.0).abs() > 60.0 || (p.mjd > first && p.mjd < 58604.0)]
         assert (alone(few, "dust")? is .Survived) == run && (alone(few, "dust")? is .NotRun(_)) != run
+    }
+    // The review of 608f030: one night in g, between three in r less than a day apart, was used three times.
+    for band in [Band.R, Band.G] {
+        for (nights, run) in [(1u64, false), (3u64, true)] {
+            let close_by = dipper()
+            close_by.points = [p for p in close_by.points if (p.mjd - 58600.0).abs() > 60.0]
+            for k in 0..3 {
+                for b in [Band.R, Band.G] {
+                    let p = dipper().points[if b == .R { 400u64 } else { 401u64 }]
+                    if b != band || nights == 3 || k == 1 { close_by.points.push(Point { mjd: 58599.02 + 0.98 * k.to_f64(), ..p }) }
+                }
+            }
+            assert (alone(close_by, "dust")? is .Survived) == run && (alone(close_by, "dust")? is .NotRun(_)) != run
+        }
     }
     // Colours taken five days apart are not a colour.
     let apart = dipper()

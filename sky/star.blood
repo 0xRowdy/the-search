@@ -168,6 +168,18 @@ pub fn Night.seen(n: Night) -> bool { n.flux >= DETECTED * n.err }
 /// Whether the night was good enough to show the star at half this brightness.
 pub fn Night.deep(n: Night, usual: f64) -> bool { DETECTED * n.err <= 0.5 * usual }
 
+/// Of the nights with one of these dates, those that are faint as a whole. The searches look at the first
+/// exposure of each night, and one bad exposure among forty does not make a faint night.
+pub fn Star.faint_nights(s: Star, band: Band, dates: Vec<f64>, faint: Night -> bool) -> Vec<f64> {
+    [n.from for n in s.table(band) if dates.any({ d => d >= n.from && d <= n.to }) && faint(n)]
+}
+
+/// Its magnitude and the error of that. No light at all counts as light of one error.
+pub fn Night.mag(n: Night) -> (f64, f64) {
+    let flux = std.f64.max(n.flux, n.err)
+    (magnitude(flux), MAG_PER_LN * n.err / flux)
+}
+
 /// How many different nights these dates of two bands fall on.
 priv fn count_nights(first: Vec<f64>, second: Vec<f64>) -> u64 {
     let sorted = first.clone()
@@ -217,6 +229,17 @@ pub fn Star.nights(s: Star, band: Band) -> Nights {
     let spread = biweight_spread(mag)
     let dev = Vec.from_fn(mag.len()) { i => (mag[i] - centre) / std.f64.sqrt(err[i] * err[i] + spread * spread) }
     Nights { mjd: move mjd, mag: move mag, err: move err, dev: move dev, centre, spread }
+}
+
+/// Whether the whole night is as faint as `least` by the same Eq. 1, and at least half as faint as the one
+/// exposure the search looked at.
+pub fn Nights.borne_out(ns: Nights, n: Night, least: f64) -> bool {
+    let (mag, err) = n.mag()
+    if mag - ns.centre < least * std.f64.sqrt(err * err + ns.spread * ns.spread) { return false }
+    for i in 0..ns.mjd.len() {
+        if ns.mjd[i] >= n.from && ns.mjd[i] <= n.to { return mag - ns.centre >= 0.5 * (ns.mag[i] - ns.centre) }
+    }
+    false
 }
 
 /// Magnitude with an arbitrary zero point: only differences are used.
