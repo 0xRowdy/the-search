@@ -30,6 +30,8 @@ pub struct Header {
     pub nsamples: u64
     /// Where the data starts, in bytes. 0 for HDF5, whose data is in many separate chunks.
     pub data_at: u64
+    /// Which telescope, by SIGPROC's `telescope_id`. 0 if the file does not say.
+    pub telescope: u64 = 0
 }
 
 /// Longest string the format's own reader accepts.
@@ -70,8 +72,10 @@ priv fn check_header(mut h: Header) fails { Bad } {
         h.ra_deg = .None
         h.dec_deg = .None
     }
-    if h.source_name.is_empty() { fail Bad.Header("no source_name") }
-    if h.tstart == 0.0 { fail Bad.Header("no tstart") }
+    if h.source_name.replace("\0", "").trim().is_empty() { fail Bad.Header("no source_name") }
+    // setigen writes 0 for a missing start. rawspec writes the first day of 2000 for a missing day, and adds the time of
+    // day if it has one (STT_IMJD and STT_SMJD in rawspec_rawutils.c).
+    if h.tstart == 0.0 || std.f64.floor(h.tstart) == 51545.0 { fail Bad.Header("no tstart") }
     if !(h.tsamp >= 1.0e-9 && h.tsamp <= 86400.0) { fail Bad.Header("tsamp ${h.tsamp}") }
     if !(h.tstart.abs() <= 1.0e6) { fail Bad.Header("tstart ${h.tstart}") }
     if !(h.foff.abs() >= 1.0e-12 && h.foff.abs() <= 1000.0) { fail Bad.Header("foff ${h.foff}") }
@@ -114,7 +118,8 @@ pub fn read_header(file: [u8]) -> Header fails { Bad } {
             }
             "nbits" => nbits = take_int(mut r)?
             "nifs" => nifs = take_int(mut r)?
-            "telescope_id" | "machine_id" | "data_type" | "barycentric" | "pulsarcentric" | "nsamples"
+            "telescope_id" => h.telescope = std.num.max(take_int(mut r)?, 0).to_u64()
+            "machine_id" | "data_type" | "barycentric" | "pulsarcentric" | "nsamples"
             | "nbeams" | "ibeam" => { let _ = take_int(mut r)? }
             // A keyword's size is not written in the file, so an unknown one cannot be skipped.
             _ => fail Bad.Header("unknown keyword $key")
