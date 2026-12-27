@@ -170,6 +170,36 @@ test "completeness is measured with each planet's own air and noise" {
     }
 }
 
+/// Bands that look wider in cold air. The strong one has one bin, and the seven beside it are e² times weaker, two scale heights
+/// lower. In warm air a band of 20 ppm is hardly one scale height, so little of them shows.
+priv fn wide_when_cold(name: str) -> Gas {
+    Gas { name: name.clone(), ..plain_gas { b => if b == 100 { -46.0 } else if b > 100 && b < 108 { -48.0 } else { -80.0 } } }
+}
+
+test "each gas is weighed in each air, against the line of the search" {
+    let lib = Library { gases: [wide_when_cold("CO2"), Gas { name: "CH4", ..band("B", 100) }], ..toy()? }
+    // Almost no noise beside error bars of 3 ppm, so each rate is all or nothing. The spectrum rises by 1 ppm to short waves, as
+    // light scattered by warm clear air does. So such air fits best, but colder air fits nearly as well.
+    let rising = Vec.from_fn(24) { k =>
+        let wave = (bin_edge(123 - k) + bin_edge(124 - k)) / 2.0
+        Bin { wave, width: 0.0101 * wave, depth: 3000.0 - k.to_f64() / 24.0, err: 3.0 }
+    }
+    let l = looking([version("a", "1", rising)], lib)[0].clone()
+    let heavy = Look { body: Body { mass: 4.0 * l.body.mass, ..l.body }, ..l }
+    // Half of the planet's temperature and `best[0]` more.
+    let temps = airs_of(heavy, lib, 21.0, 1).map { a => 0.5 + a.whole.best[0] }
+    assert temps.len() == 2 && temps[0] > 1.25 && temps[1] < 0.65
+    // ln B by an independent program: numpy, a sum over 153,600 guesses, for air of one temperature over a cloud (heights as in de Wit &
+    // Seager 2013, arXiv:1401.6181). CO2 gets 14.6 to 16.0 in air as warm as this and 23.7 to 26.1 in the cold. CH4, one band of four
+    // bins, gets 28.4 in both.
+    provide { std.tasks.PoolTasks, Quiet } {
+        let rows = found_again([heavy], lib, 21.0, [20.0], 10, 1)
+        assert rows.map { r => (r.signal.clone(), r.rate.hits) } == [
+            ("Any gas on X b, nothing added", 0u64), ("CO2 on X b, 20 ppm (1 other airs 100-100%)", 0), ("CH4 on X b, 20 ppm (1 other airs 100-100%)", 10),
+        ]
+    }
+}
+
 test "a height that such air cannot show has no line" {
     let lib = Library { gases: [Gas { name: "CO2", ..band("A", 100) }], ..toy()? }
     let l = fitted_planet(lib, 0.0, 4)

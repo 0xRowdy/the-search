@@ -101,14 +101,31 @@ pub fn contrast(size: Amount, orbit: Amount, phase: f64) -> Amount {
     product(0.2 * lambert * std.f64.pow(EARTH_RADIUS / AU, 2.0), [(size, 2.0), (orbit, -2.0)])
 }
 
-/// Mass from size when nobody weighed the planet: Chen & Kipping 2017 as given by Kempton et al.
-/// 2018, Eq. 2. The range adds the scatter of real planets, as in `LAWS`.
+/// Mass from size when nobody weighed the planet: Chen & Kipping 2017 as given by Kempton et al. 2018, Eq. 2. The range
+/// is `estimate_size` the other way round: the widest that any law gives which may hold for such a mass, but no planet is
+/// heavier than one of pure iron, or than the lightest star. Giants of any mass have much the same size, so from 7 Earth radii
+/// up the size says little.
 pub fn estimate_mass(size: Amount) -> Amount requires size.best < 14.26 {
-    let (k, power, scatter): (f64, f64, f64) = if size.best < 1.23 { (0.9718, 3.58, 0.0403) } else { (1.436, 1.70, 0.146) }
-    let spread = std.f64.pow(10.0, 2.0 * power * scatter)
-    let real = Amount { best: 1.0, lo: 1.0 / spread, hi: spread, how: .Estimated }
-    product(k, [(size, power), (real, 1.0)])
+    let best = if size.best < 1.23 { 0.9718 * std.f64.pow(size.best, 3.58) } else { 1.436 * std.f64.pow(size.best, 1.70) }
+    let heaviest = std.f64.min(iron_mass(size.hi), LIGHTEST_STAR)
+    let lo = std.f64.INFINITY
+    let hi: f64 = 0.0
+    for l in LAWS {
+        // Giants span many more masses than the others. So one that is up to 2.8 scatters too small still counts: `forecaster` puts
+        // 5% of the planets of 7 Earth radii above Neptune's law, and 24% of those of 8.
+        let spread = std.f64.pow(10.0, (if l.power < 0.0 { 2.8 } else { 2.0 }) * l.scatter)
+        let real = Amount { best: 1.0, lo: 1.0 / spread, hi: spread, how: .Estimated }
+        let mass = product(std.f64.pow(l.factor, -1.0 / l.power), [(size, 1.0 / l.power), (real, 1.0 / l.power)])
+        let (from, to) = (std.f64.max(mass.lo, l.from), std.f64.min(std.f64.min(mass.hi, l.to), heaviest))
+        if from > to { continue }
+        lo = std.f64.min(lo, from)
+        hi = std.f64.max(hi, to)
+    }
+    Amount { best, lo, hi, how: .Estimated, open: size.may_be_wider() }
 }
+
+/// In Earth masses. Chen & Kipping 2017, Table 1: stars begin at 0.0800 (+0.0081, -0.0072) Suns, of 332,946 Earths each.
+const LIGHTEST_STAR: f64 = 29_300.0
 
 /// Size from mass when the planet does not cross its star. `minimum` means only m sin i is known:
 /// the orbit's tilt is anyone's guess, and 95% of random tilts have sin i above 0.312. The best value
@@ -135,11 +152,22 @@ pub fn estimate_size(mass: Amount, minimum: bool) -> Amount {
 /// (arXiv:astro-ph/0612671v4), Table 1. Their formula for it, Eq. 8, lies up to 4% above their table.
 const IRON: [f64; 10] = [0.19, 0.27, 0.39, 0.55, 0.77, 1.04, 1.36, 1.72, 2.09, 2.42]
 
-/// Between the masses of `IRON`, and as large as at its ends beyond them.
+/// Between the masses of `IRON`, and as large as at its end beyond them. Below them iron is squeezed less, so the density at
+/// 0.01 Earth masses gives a size that no planet is under.
 priv fn of_iron(mass: f64) -> f64 {
-    let at = 2.0 * std.f64.log10(std.f64.min(std.f64.max(mass, 0.01), 316.0)) + 4.0
+    if mass < 0.01 { return IRON[0] * std.f64.pow(100.0 * mass, 1.0 / 3.0) }
+    let at = 2.0 * std.f64.log10(std.f64.min(mass, 316.0)) + 4.0
     let i = std.num.min(at.to_u64(), 8)
     IRON[i] + (at - i.to_f64()) * (IRON[i + 1] - IRON[i])
+}
+
+/// `of_iron` the other way round. Beyond the sizes of `IRON` nothing is known to be too heavy.
+priv fn iron_mass(size: f64) -> f64 {
+    if size < IRON[0] { return 0.01 * std.f64.pow(size / IRON[0], 3.0) }
+    for i in 0..9 {
+        if size < IRON[i + 1] { return std.f64.pow(10.0, (i.to_f64() + (size - IRON[i]) / (IRON[i + 1] - IRON[i])) / 2.0 - 2.0) }
+    }
+    std.f64.INFINITY
 }
 
 /// Size as a power of mass, both in Earth units, for one kind of planet.
@@ -155,10 +183,11 @@ priv struct Law {
 }
 
 /// Chen & Kipping 2017 (arXiv:1603.08614), Table 1: planets of rock, those like Neptune and those like Jupiter. The laws change
-/// at 2.04 (+0.66, -0.59) Earth masses and 0.414 (+0.057, -0.065) Jupiter masses, and between those errors either may
-/// hold. The table prints the scatter as a percentage, but it is that of log10 of the size (Eqs. 2 and 3, and
-/// `piece_linear` in the authors' program `forecaster`): 0.146 is a factor of 1.4, and one planet in 20 is off by more
-/// than 1.96. The factor of the last kind is the one that meets Neptune's law at 131.6 Earths.
+/// at 2.04 (+0.66, -0.59) Earth masses and 0.414 (+0.057, -0.065) Jupiter masses, and between those errors either may hold. These
+/// are 1-sigma errors: in the posterior about one draw in seven has Neptune's law start below 1.45 Earth masses. The table prints
+/// the scatter as a percentage, but it is that of log10 of the size (Eqs. 2 and 3, and `piece_linear` in the authors' program
+/// `forecaster`): 0.146 is a factor of 1.4, and one planet in 20 is off by more than 1.96. The factor of the last kind is the one
+/// that meets Neptune's law at 131.6 Earths.
 const LAWS: [Law; 3] = [
     Law { from: 0.0, to: 2.70, factor: 1.008, power: 0.279, scatter: 0.0403 },
     Law { from: 1.45, to: 149.7, factor: 0.808, power: 0.589, scatter: 0.146 },
