@@ -22,6 +22,17 @@ used, as if the lost ones had never been taken: they get the level of the noise,
 the noise is measured on what is left. The report says how much was left out, because what was only there then was
 missed. Data counts as lost where 8 or more samples side by side are equal.
 
+**Nor is a scan that could not have heard it.** A tone of S/N 20 in 30 minutes has 8 in 5 minutes and less than 3 in one.
+So we work out the S/N the tone would have elsewhere, from its S/N on the target and the length, the noise and the lost data
+of each scan. More noise than on the target counts against a scan. Less does not count for it, because the
+receiver may have been turned down, and the tone with it. If that S/N would be missed more than once in 100 times, the check
+is `NotRun` and the report gives the numbers.
+
+**One turn away proves nothing.** A transmitter that stops for good, or for one scan, while the telescope looks elsewhere does
+what a tone from the target does. So the target has to be seen, left and seen again at least twice, and the tone must be loud
+enough to be heard elsewhere even without the scans of any one turn away. Scans that overlap in time are refused: two
+recordings of one moment are one sighting.
+
 **Copies elsewhere in the band.** Electronics put copies of a tone at other frequencies, and that is what
 unmasked blc1 ([Sheikh et al. 2021](https://arxiv.org/abs/2111.06350)). We look for signals that move as the
 tone does, by as many hertz, in proportion to their frequency, or mirrored, and that are also there when
@@ -29,6 +40,10 @@ pointing elsewhere. They may be right beside the tone, and broader than it. At l
 more of them than if the signal stood still, because most interference does. In a crowded band something
 always fits by chance, so we count how many fit at eight wrong offsets too. If the difference is not clear, or
 the tone moves too little to tell, the check is `NotRun`.
+
+The search has to find a copy in a scan of another place by itself, and in a short scan only a strong one is found. So
+copies are ruled out only if one of those scans, at least, gives a tone 0.9 of the S/N it has in the longest scan
+of the target: 0.81 of the spectra, if the noise is the same. If not, the check is `NotRun` and says how strong a copy would have to be.
 
 **Bands clear almost nothing.** Only where all transmission is prohibited, as around the hydrogen line, does a
 frequency count in a tone's favour. In a band used by satellites, aircraft or the ground the check is
@@ -42,18 +57,30 @@ Two other places come in a row, and each band is a file of its own ([Sheikh et a
 - Drifts are counted over the same time in every scan of a cadence. How well a scan knows a drift, or a place to
   look in next, follows from its own length.
 - When scans are added up, each counts by the square root of its length, as if all their spectra were one scan.
-- Which scans point at the target comes from the name of the source in the files, not from every other file.
+- Which scans point at the target comes from the name of the source in the files, not from every other file. Capitals, spaces
+  and underscores do not count: `HIP 123` and `hip_123` are one star. The report lists the names it took for other places.
+  It does not compare coordinates.
 - A tone is followed inside its band. Copies are looked for in every band given, and the report names the bands.
 
 Consequences:
 
-- `FollowUp` is hard to reach on purpose: three or more scans of the target, scans of other places, at least
+- `FollowUp` is hard to reach on purpose: three or more scans of the target, two turns away between them, at least
   100 MHz of band with data in every scan, a protected frequency, and nothing else on the track in any scan.
+- **Where the scans of other places are much shorter than those of the target, `FollowUp` cannot be reached at all.** That is so in
+  the cadence of Proxima Centauri with blc1. A tone there is `Unvetted` at best, because a weaker copy could have been missed.
+  Adding up all the short scans along the track of a copy, as is done for the tone itself, would change that. It is not built.
 - The drift of a tone may change only as fast as the turning Earth changes it. A transmitter on a fast orbit
   of its own would be missed, and the report says so.
 - Injected tones leak into neighbouring channels and beat against the noise, as real ones do. In
   Voyager 1's cadence a slow one needs an S/N of about 15 in each of the three scans to be found nine times
   in ten. `tools/check/recovery.py` simulates the same thing wave by wave, as an independent check.
+- Simulated tones are counted in three kinds, by their drift. The slowest move at most a quarter of a channel per spectrum. In
+  a crowded band they come back least often, because a short scan cannot tell them from the many lines that stand still. A
+  strength is that in the longest scan of the target; in a shorter scan the tone has less.
+- Tones added at one place in the band are found or lost together. So the interval of a rate allows for how much the places
+  differ, by the method of Korn and Graubard (1998), which the [CDC writes
+  out](https://wwwn.cdc.gov/nchs/nhanes/tutorials/reliabilityofestimates.aspx), but with Wilson's interval. The report gives
+  the worst and the best place.
 - A tone has to be there in **every** scan of the target. One that comes and goes is not followed, and the report
   only says how many signals were heard and how many were followed. blc1 is missing from two of that day's seven
   scans, so it is followed through the first four but not through the whole day.
@@ -73,7 +100,15 @@ that drift by 5 to 14 channels a scan.
 - Copies elsewhere in the band are only looked for among signals the search itself found in each scan. A tone of
   S/N 25 with a copy in all six scans still reaches `FollowUp` in 102 of 120 cases if the copy has S/N 10, in 4 of
   120 at 12, and in none of 240 at 13 and 15. With 3 of 16 spectra lost in every scan it does so in 7 of 60 at 13.
-  The report gives the threshold.
+  The report gives the threshold. Those are scans of 16 spectra. In long ones a line is spread over more channels, and a
+  copy is missed more often. With six scans of 107 spectra: in 66 of 118 cases at 12, 19 of 118 at 13 and 1 of 118 at 15. With 87
+  spectra elsewhere, the fewest that will do: 79, 35 and 2 of 120.
+- A real tone is explained away by unrelated lines that happen to drift alike and are there in every scan. The count "by chance"
+  does not hold them, because the tracks it tries at wrong offsets drift as the tone does. With 5 lines in each band of 105 MHz,
+  one in five of them drifting, that took 4, 7 and 15 of 23 tones of S/N 40 with 1, 4 and 8 bands; with all of them drifting, 21 of 22
+  with one band. The report says that such tones are not counted. See [issue 30](https://github.com/0xRowdy/the-search/issues/30).
+- Only straight tones are injected. One that bends as much as the turning Earth can bend it comes back less often: with S/N
+  30 in scans of 30 minutes, in 26 of 29 cases at 982 MHz but in 10 of 29 at 4 GHz. With half that bend all 29 came back.
 - Broad and short copies are harder to see. `FollowUp` with a copy in all six scans: 20 of 50 for a bell-shaped one,
   100 channels wide, with S/N 12 in each line; 5 of 50 for a flat one, 88 wide, with S/N 9, and none with 30, but 5
   of 50 for a bell-shaped one 200 wide with 30; 8 of 125 for one of S/N 25 that lasts for 2 of 16 spectra.
