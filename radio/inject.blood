@@ -1,0 +1,153 @@
+namespace radio
+
+/// Strengths of the injected tones: the S/N one scan would give if all the tone's power fell in one
+/// channel at each spectrum. That never happens: a tone leaks into neighbouring channels, and a drifting
+/// one is spread out more, so it scores lower.
+const LEVELS: [f64; 7] = [8.0, 11.0, 15.0, 20.0, 30.0, 45.0, 70.0]
+
+@derive(Copy)
+priv struct Tone {
+    /// Where it is at the start of the first scan. Whole numbers are the middles of channels.
+    chan: f64
+    /// How far it moves by the last row, counted as `Hit.steps` is.
+    steps: f64
+}
+
+/// How often tones of a known strength are found by the whole search, ON-OFF test included.
+///
+/// Tones are **simulated** and added to a copy of the real ON scans: steady, with a constant drift.
+/// Places and drifts are random and blind to what is there, so a tone lost under interference or in
+/// dropped data counts as missed. One counts as found if it is followed through every ON scan and not
+/// heard in the OFF scans, whatever the other checks would say of it. `seen` holds what was really
+/// found in each scan.
+pub fn completeness(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limits, seed: u64) -> Vec<evidence.Recovery>
+    needs { std.tasks.Tasks }
+    requires looks.len() > 0 && seen.len() == looks.len() && limits.max_steps > 0
+{
+    let rows = looks[0].s.rows
+    let last = padded_rows(rows) - 1
+    let slow = last.to_f64() * axis.width / span(axis, rows)
+    let fast = limits.max_steps.to_f64() * axis.width / span(axis, rows)
+    let rng = std.rand.seeded(seed)
+    let real = follow(looks, seen, axis, limits)
+    let out: Vec<evidence.Recovery> = []
+    for level in LEVELS {
+        let (a, b) = recovered(looks, real, axis, limits, level, mut rng)
+        out.push(evidence.Recovery { signal: "${slow_tones(level)} ${fixed(slow, 2)} Hz/s", rate: a })
+        out.push(evidence.Recovery { signal: "steady tone, S/N ${fixed(level, 0)} per scan, drift ${fixed(slow, 2)} to ${fixed(fast, 1)} Hz/s", rate: b })
+    }
+    out
+}
+
+/// How the entries for tones that move at most one channel per spectrum begin.
+pub fn slow_tones(level: f64) -> str { "steady tone, S/N ${fixed(level, 0)} per scan, drift up to" }
+
+/// Injects one tone per stretch of band at one strength. Returns the rates for tones that move at most
+/// one channel per spectrum, and for faster ones.
+priv fn recovered(
+    looks: Vec<Look>, real: Vec<Track>, axis: Axis, limits: Limits, level: f64, mut rng: std.rand.Rng,
+) -> (evidence.Rate, evidence.Rate) needs { std.tasks.Tasks } {
+    let s = looks[0].s
+    let last = padded_rows(s.rows) - 1
+    let t = span(axis, s.rows)
+    // Channels a tone can cross from the first scan to the end of the last.
+    let sweep = (limits.max_steps.to_f64() * (looks[looks.len() - 1].start + t) / t).to_u64() + 1
+    // At most one tone for each stretch the noise is measured in: like a real one, it raises only its own.
+    let slot = std.num.max(2 * sweep + 2 * limits.max_steps, looks[0].noise.span)
+    let power = [std.slice.to_vec(l.s.power) for l in looks]
+    let tones: Vec<Tone> = []
+    for k in 0..s.width / slot {
+        let least = std.num.min(last, limits.max_steps).to_f64()
+        // From half a step: a slower one cannot be told from a transmitter on the ground.
+        let steps = 0.5 + (least - 0.5) * rng.unit()
+        // Every other tone is a fast one, if the search goes that far.
+        if k % 2 == 1 && limits.max_steps > last { steps = least + (limits.max_steps.to_f64() - least) * rng.unit() }
+        if rng.below(2) == 1 { steps = -steps }
+        let tone = Tone { chan: (k * slot + sweep).to_f64() + (2 * limits.max_steps).to_f64() * rng.unit(), steps }
+        tones.push(tone)
+        for i in 0..looks.len() {
+            let l = looks[i]
+            if !l.on { continue }
+            let start = place(tone, l, t)
+            let sigma = l.noise.sigma[start.to_u64() / l.noise.span]
+            if sigma.is_infinite() { continue }
+            add_tone(mut power[i], l.s, l.noise, start, tone.steps / last.to_f64(), level * sigma / s.rows.to_f64(), mut rng)
+        }
+    }
+    // A tone adds to the noise around it, so that is measured again, as it is for a real one.
+    let with = Vec.from_fn(looks.len()) { i =>
+        let l = looks[i]
+        let s = Spectra { power: power[i], ..l.s }
+        Look { s, noise: if l.on { local_noise(total_power(s), l.noise.span).without(l.noise.lost) } else { l.noise.clone() }, ..l.clone() }
+    }
+    let tracks = follow(with, listen_to_all(with, limits), axis, limits)
+    let found: [u64; 2] = [0, 0]
+    let n: [u64; 2] = [0, 0]
+    for tone in tones {
+        let kind: u64 = if tone.steps.abs() <= last.to_f64() { 0 } else { 1 }
+        n[kind] = n[kind] + 1
+        if is_found(tone, tracks, real) { found[kind] = found[kind] + 1 }
+    }
+    (evidence.Rate.of(found[0], n[0]), evidence.Rate.of(found[1], n[1]))
+}
+
+/// Whether a tone is among the tracks found with it, and was not there without it: a real signal in the
+/// same place is not the tone.
+priv fn is_found(tone: Tone, with: Vec<Track>, without: Vec<Track>) -> bool {
+    is_among(with, tone) && !is_among(without, tone)
+}
+
+/// Whether one of the tracks has the tone's place and drift, within the width of its line, and is quiet
+/// elsewhere.
+priv fn is_among(tracks: Vec<Track>, tone: Tone) -> bool {
+    tracks.any { k =>
+        let h = k.on[0].line
+        // A weak line may tilt: a step or two too many, and a channel or two too early.
+        let far = (h.wide + 2).to_f64()
+        (h.chan.to_f64() - tone.chan).abs() <= far && (h.steps.to_f64() - tone.steps).abs() <= far && !k.also_elsewhere()
+    }
+}
+
+/// The channel a tone has reached when a scan starts.
+priv fn place(tone: Tone, l: Look, t: f64) -> f64 { tone.chan + tone.steps * l.start / t }
+
+/// Channels on each side of a tone that its leakage is added to. Beyond them lies 1% of its power.
+const LEAK: i64 = 16
+
+/// Adds a steady tone the way a telescope records one. `start` is where it is at the start of the scan, in
+/// channels, `per_row` how far it drifts during one spectrum, and `each` its power in one spectrum.
+///
+/// Each spectrum is a plain Fourier transform, averaged, so a tone between two channels leaks into its
+/// neighbours: a channel at distance x gets sin(pi x)^2 / (pi x)^2 of its power. And a tone is a wave
+/// added to the noise's waves, not power added to power: with M spectra averaged, noise of mean m and
+/// a tone of power p give m + p, with an extra variance of 2 p m / M. M is (mean / standard deviation)^2.
+priv fn add_tone(mut into: Vec<f32>, s: Spectra, noise: Noise, start: f64, per_row: f64, each: f64, mut rng: std.rand.Rng) {
+    // Moments per spectrum at which to place the tone, at most a quarter of a channel apart.
+    let moments = std.f64.ceil(4.0 * per_row.abs()).to_u64() + 1
+    for t in 0..s.rows {
+        let a = start + per_row * t.to_f64()
+        let lo = std.f64.floor(std.f64.min(a, a + per_row)).to_i64() - LEAK
+        let hi = std.f64.ceil(std.f64.max(a, a + per_row)).to_i64() + LEAK
+        for c in std.num.max(lo, 0)..std.num.min(hi + 1, s.width.to_i64()) {
+            let share = 0.0
+            for i in 0..moments {
+                share += leaked(c.to_f64() - a - per_row * (i.to_f64() + 0.5) / moments.to_f64())
+            }
+            let p = each * share / moments.to_f64()
+            let b = c.to_u64() / noise.span
+            if noise.sigma[b].is_infinite() || lacks(noise, t, b) { continue }
+            // Of one spectrum: the mean is a share of the sum's, and its variance too.
+            let rows = s.rows.to_f64()
+            let mean = noise.mid[b] / rows
+            let beat = if mean > 0.0 { std.f64.sqrt(2.0 * p * noise.sigma[b] * noise.sigma[b] / rows / mean) } else { 0.0 }
+            let at = t * s.width + c.to_u64()
+            into[at] = (into[at].to_f64() + p + beat * rng.normal()).to_f32()
+        }
+    }
+}
+
+/// The share of a tone's power in a channel `x` channels away from it.
+priv fn leaked(x: f64) -> f64 {
+    let y = std.f64.PI * x
+    if y.abs() < 1.0e-6 { 1.0 } else { std.f64.sin(y) * std.f64.sin(y) / (y * y) }
+}

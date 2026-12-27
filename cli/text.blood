@@ -1,0 +1,68 @@
+namespace cli
+
+/// A report for a person to read.
+priv fn text_of(r: evidence.Report) -> str {
+    let s = "${name_of(r.channel)} channel"
+    if r.origin is .Simulated { s.push(", SIMULATED data") }
+    s.push("\n\n${r.searched}\n")
+    let order: Vec<evidence.Status> = [.FollowUp, .Unvetted, .Noise, .Rejected]
+    for status in order {
+        let some = r.detections.filter { d => r.status(d) == status }
+        if some.is_empty() { continue }
+        s.push("\n${some.len()} ${meaning(status)}\n")
+        for i in 0..std.num.min(some.len(), SHOWN) {
+            let d = some[i]
+            s.push("\n  ${d.summary}\n")
+            for c in d.checks {
+                s.push("    ${word(c.outcome)} ${c.name}")
+                if c.outcome is .NotRun(why) { s.push(" ($why)") }
+                if !c.detail.is_empty() { s.push(": ${c.detail}") }
+                s.push("\n")
+            }
+        }
+        if some.len() > SHOWN { s.push("\n  and ${some.len() - SHOWN} more. Use --json to see all.\n") }
+    }
+    if r.detections.is_empty() { s.push("\nNothing found.\n") }
+    if !r.controls.is_empty() { s.push("\nFalse alarms measured where nothing real can be found\n") }
+    for c in r.controls { s.push("  ${c.passed}  ${c.what}\n") }
+    if r.recovered.is_empty() {
+        s.push("\nCompleteness was not measured, so finding nothing means nothing.\n")
+    } else {
+        s.push("\nCompleteness: simulated signals added to this data and found again\n")
+        for x in r.recovered {
+            s.push("  ${x.rate.hits} of ${x.rate.n}  (${percent(x.rate.lo)} to ${percent(x.rate.hi)})  ${x.signal}\n")
+        }
+    }
+    s.push("\nSources\n")
+    for x in r.sources { s.push("  ${x.url}\n    SHA-256 ${x.sha256}\n") }
+    for t in r.terms { s.push("  $t\n") }
+    s
+}
+
+priv fn percent(x: f64) -> str { "${std.text.fmt_f64_fixed(100.0 * x, 0)}%" }
+
+priv fn name_of(c: evidence.Channel) -> str {
+    match c {
+        .Radio => "Radio"
+        .Heat => "Heat"
+        .Sky => "Sky"
+        .Air => "Air"
+    }
+}
+
+priv fn meaning(s: evidence.Status) -> str {
+    match s {
+        .FollowUp => "survived every check. A person should look:"
+        .Unvetted => "not explained, but not every check could run:"
+        .Noise => "expected by chance in a search this size:"
+        .Rejected => "explained by something ordinary:"
+    }
+}
+
+priv fn word(o: evidence.Outcome) -> str {
+    match o {
+        .Survived => "survived "
+        .Explained => "EXPLAINED"
+        .NotRun(_) => "not run  "
+    }
+}
