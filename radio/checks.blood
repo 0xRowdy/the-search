@@ -108,22 +108,29 @@ priv fn stands_still(k: Track, on: Vec<bool>, starts: Vec<f64>, axis: Axis, over
     evidence.Check { name, outcome: if by <= still { .Explained } else { .Survived }, detail }
 }
 
-/// Copies are ruled out only if scans in two turns away, at least, each give a tone this share of the S/N it has in the
-/// longest scan of the target. The limit in docs/adr/0005 was measured on such cadences.
+/// Copies are ruled out only if three scans, and one of them elsewhere, each give a tone this share of the S/N it has in the
+/// longest scan of the target, whichever turn away is left out. The limit in docs/adr/0005 was measured on such cadences.
 const KEEN: f64 = 0.9
 
-/// The S/N a tone as loud as on the target would have in the best scan of each turn away: the second highest of these, or
-/// 0 if there is only one turn.
-priv fn second_turn(k: Track, on: Vec<bool>) -> f64 {
-    let (best, second, seen) = (0.0f64, 0.0f64, 0u64)
+/// The S/N that a tone as loud as on the target would have, or more, in three scans, one of them elsewhere, if it was off
+/// during one turn away: that turn for which this is lowest. 0 if there are no such scans. There has to be a turn away. Between
+/// scans of the target only the length makes a difference here.
+priv fn in_three_scans(k: Track, on: Vec<bool>, rows: Vec<u64>) -> f64 {
+    let all: u64 = 0
+    for i in 0..on.len() { if on[i] { all += rows[i] } }
+    let least = k.snr
     for (from, to) in turned_away(on).0 {
-        let most = 0.0
-        for x in k.off.slice(seen, seen + to - from) { most = std.f64.max(most, x.expected) }
-        seen += to - from
-        second = std.f64.max(second, std.f64.min(best, most))
-        best = std.f64.max(best, most)
+        let each: Vec<f64> = []
+        let (away, seen) = (0.0f64, 0u64)
+        for i in 0..on.len() {
+            if on[i] { each.push(k.snr * std.f64.sqrt(rows[i].to_f64() / all.to_f64())); continue }
+            if i < from || i >= to { each.push(k.off[seen].expected); away = std.f64.max(away, k.off[seen].expected) }
+            seen += 1
+        }
+        each.sort_by { a, b => b.cmp(a) }
+        least = std.f64.min(least, if each.len() < 3 { 0.0 } else { std.f64.min(away, each[2]) })
     }
-    second
+    least
 }
 
 /// A width of band, to the kilohertz if it is a narrow one.
@@ -149,13 +156,13 @@ priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec
         return evidence.Check { name, outcome: .Explained, detail: "$detail In a band with many drifting lines, unrelated tones alone can explain away a real one like this (docs/adr/0005)." }
     }
     if found > 0 { return evidence.Check { name, outcome: .NotRun("too much interference to tell copies from chance"), detail } }
-    // The search has to find a copy in three scans. The longest of the target and one in each of two turns away make three, and
-    // still show a copy that was off during one turn. One that is strong on the target may be too weak elsewhere.
+    // The search has to find a copy in three scans, also if it was off during one turn away. One that is strong in a long scan
+    // may be too weak in a short one.
     let (longest, all) = (0u64, 0u64)
     for i in 0..on.len() { if on[i] { longest = std.num.max(longest, rows[i]); all += rows[i] } }
-    let share = second_turn(k, on) / (k.snr * std.f64.sqrt(longest.to_f64() / all.to_f64()))
+    let share = in_three_scans(k, on, rows) / (k.snr * std.f64.sqrt(longest.to_f64() / all.to_f64()))
     if !(share >= KEEN) {
-        let why = if share > 0.0 { "a copy needs S/N ${fixed(min_snr / share, 1)} in the longest scan of the target to be found in two turns away" } else { "a copy could not be found in two turns away" }
+        let why = if share > 0.0 { "a copy needs S/N ${fixed(min_snr / share, 1)} in the longest scan of the target to be found in three scans if it was off during one turn away" } else { "a copy could not be found if it was off during one turn away" }
         return evidence.Check { name, outcome: .NotRun(why), detail }
     }
     // blc1's copies sat megahertz apart, so a narrow band cannot rule them out.
