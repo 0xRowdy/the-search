@@ -1,0 +1,151 @@
+namespace sky
+
+/// Why a broker's answer could not be read.
+@derive(Eq, Show)
+pub struct Bad { pub why: str }
+
+priv fn bad(e: std.json.Bad) -> Bad { Bad { why: "not the JSON expected: ${e.format()}" } }
+
+/// Objects this close together are one star. ZTF lists a star once per field and quadrant.
+const SAME_STAR_ARCSEC: f64 = 1.5
+
+/// ZTF magnitudes brighter than this are saturated: Masci et al. 2019 (arXiv:1902.01872) give
+/// 12.5 to 13.2.
+const ZTF_SATURATED: f64 = 13.2
+
+/// Zero point that puts ZTF's AB magnitudes in microjansky.
+const AB_MICROJANSKY: f64 = 23.9
+
+/// Reads the answer of SNAD's `circle/full/json` for one ZTF data release: every star in the circle.
+/// SNAD keeps only measurements ZTF flagged as good. There are no non-detections in it.
+pub fn read_snad(json: [u8]) -> Vec<Star> fails { Bad } {
+    match try snad(json) { .Ok(v) => v, .Err(e) => fail bad(e) }
+}
+
+priv fn snad(json: [u8]) -> Vec<Star> fails { std.json.Bad } {
+    let stars: Vec<Star> = []
+    let objects = std.json.Cursor.new(json)
+    loop {
+        let .Some(o) = objects.next_field()? else { break }
+        let meta = o.value.field("meta")?
+        let filter = meta.field("filter")?.as_str()?
+        let .Some(band) = band_named(filter.strip_prefix("z") ?? "") else { continue }
+        let ra = meta.field("coord")?.field("ra")?.as_f64()?
+        let dec = meta.field("coord")?.field("dec")?.as_f64()?
+        let points: Vec<Point> = []
+        let lc = o.value.field("lc")?
+        loop {
+            let .Some(p) = lc.next_elem()? else { break }
+            let mag = p.field("mag")?.as_f64()?
+            let flux = std.f64.pow(10.0, -0.4 * (mag - AB_MICROJANSKY))
+            points.push(Point {
+                mjd: p.field("mjd")?.as_f64()?,
+                band,
+                flux,
+                err: p.field("magerr")?.as_f64()? * flux / MAG_PER_LN,
+                saturated: .Some(mag < ZTF_SATURATED),
+            })
+        }
+        let known = stars.find_index { s => arcsec_between(s.ra, s.dec, ra, dec) < SAME_STAR_ARCSEC }
+        if known is .Some(i) { stars[i].points.append_copy(points) } else {
+            stars.push(Star { id: "ZTF ${o.key_str()?}", ra, dec, points: move points })
+        }
+    }
+    stars
+}
+
+priv fn band_named(name: str) -> Option<Band> {
+    match name {
+        "u" => .Some(.U)
+        "g" => .Some(.G)
+        "r" => .Some(.R)
+        "i" => .Some(.I)
+        "z" => .Some(.Z)
+        "y" => .Some(.Y)
+        _ => .None
+    }
+}
+
+/// A value that brokers write as text, or `.None`. Fink writes "nan" for a missing one, but only when
+/// another row of the same answer has a value; otherwise the whole column is left out. "Fail" is a lookup
+/// that did not work.
+priv fn text(r: std.json.Cursor, key: str) -> Option<str> fails { std.json.Bad } {
+    let .Some(v) = r.get_field(key)? else { return .None }
+    if !(v.kind()? is .Str) { return .None }
+    let s = v.as_str()?
+    if s.is_empty() || s == "nan" || s == "None" || s == "Fail" { .None } else { .Some(s) }
+}
+
+/// SIMBAD's short object types, by what they say about a star that dims. From
+/// https://simbad.cds.unistra.fr/guide/otypes.labels.txt (web.archive.org has a copy). A "?" marks a
+/// candidate. Types that are in no list, such as "WD*" for a white dwarf, do not explain dimming.
+const VARIABLE_TYPES: Vec<str> = [
+    "V*", "Ir*", "Er*", "RC*", "Ro*", "a2*", "El*", "BY*", "RS*", "Pu*", "RR*", "Ce*", "cC*", "WV*", "RV*", "bC*",
+    "dS*", "gD*", "SX*", "LP*", "Mi*", "EB*", "CV*", "Sy*", "XB*", "LXB", "HXB",
+    "V*?", "RC?", "RR?", "Ce?", "LP?", "Mi?", "EB?", "CV?", "Sy?", "XB?", "LX?", "HX?",
+]
+const YOUNG_TYPES: Vec<str> = ["Y*O", "Y*?", "TT*", "TT?", "Or*", "Ae*", "Ae?", "HH"]
+const GALAXY_TYPES: Vec<str> = [
+    "G", "G?", "LSB", "bCG", "SBG", "H2G", "EmG", "rG", "GiP", "GiG", "GiC", "BiC", "IG", "PaG", "PoG", "LeG", "LeI", "LeQ",
+    "AGN", "AG?", "LIN", "SyG", "Sy1", "Sy2", "Bla", "Bz?", "BLL", "BL?", "QSO", "Q?",
+]
+const TRANSIENT_TYPES: Vec<str> = ["SN*", "SN?", "No*", "No?", "ev"]
+
+/// Answers one question from SIMBAD's type and from a catalogue made for that question. Only SIMBAD can
+/// say no: Fink marks its failed lookups, but for the others "nothing found" and "never asked" look
+/// the same (fink_science/rubin/xmatch/processor.py). `simbad` is empty for "not in it".
+priv fn answer(simbad: Option<str>, types: Vec<str>, special: Option<str>) -> Listing {
+    if special is .Some(s) { return .Listed { what: s.clone() } }
+    let .Some(t) = simbad else { return .NoAnswer }
+    if types.contains(t) { return .Listed { what: "type $t in SIMBAD" } }
+    .NotListed { found: if t.is_empty() { "not in SIMBAD" } else { "SIMBAD calls it $t" } }
+}
+
+/// An object in a patch of sky, before its light curve is fetched.
+@derive(Copy, Eq, Show)
+pub struct Found {
+    /// The survey's id. Above 2^53, so it must never pass through a float.
+    pub id: u64
+    pub detections: u64
+    /// Its latest detection, TAI.
+    pub last: f64
+    /// From 0, a point like a star, to 1, surely extended like a galaxy.
+    pub extendedness: Option<f64>
+}
+
+/// Reads Fink's `conesearch` answer. Needs the columns `FINK_CONE`.
+pub fn read_fink_cone(json: [u8]) -> Vec<Found> fails { Bad } {
+    match try found(json, "r:diaObjectId", "r:nDiaSources", "r:midpointMjdTai") { .Ok(v) => some(v)?, .Err(e) => fail bad(e) }
+}
+
+/// The last column is never read, but Fink refuses to filter on dates without it.
+pub const FINK_CONE: str = "r:diaObjectId,r:nDiaSources,r:midpointMjdTai,r:extendedness,f:firstDiaSourceMjdTaiFink"
+
+/// Reads ALeRCE's `list_objects` answer. It does not say which objects look like stars.
+pub fn read_alerce_list(json: [u8]) -> Vec<Found> fails { Bad } {
+    match try alerce_items(json) { .Ok(v) => some(v)?, .Err(e) => fail bad(e) }
+}
+
+priv fn alerce_items(json: [u8]) -> Vec<Found> fails { std.json.Bad } {
+    found(std.json.Cursor.new(json).field("items")?.raw()?, "oid", "n_det", "lastmjd")?
+}
+
+/// An empty list is a fault of the broker, never an empty sky.
+priv fn some(v: Vec<Found>) -> Vec<Found> fails { Bad } {
+    if v.is_empty() { fail Bad { why: "no object in it has an id, a date and a number of detections" } }
+    v.clone()
+}
+
+/// Rows without a real date or a number of detections are left out.
+priv fn found(json: [u8], id: str, detections: str, last: str) -> Vec<Found> fails { std.json.Bad } {
+    let out: Vec<Found> = []
+    let rows = std.json.Cursor.new(json)
+    loop {
+        let .Some(r) = rows.next_elem()? else { break }
+        let .Some(n) = r.opt_u64(detections)? else { continue }
+        let .Some(t) = r.opt_f64(last)? else { continue }
+        if !is_date(t) { continue }
+        out.push(Found { id: r.field(id)?.as_u64()?, detections: n, last: t, extendedness: r.opt_f64("r:extendedness")? })
+    }
+    out
+}
