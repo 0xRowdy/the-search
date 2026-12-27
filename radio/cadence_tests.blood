@@ -93,16 +93,16 @@ test "a weak copy elsewhere, too faint for the search itself, is still heard on 
     }
 }
 
-/// Six scans with TONE in those of the target, and in the others TONE again but `level` strong and only in
-/// `rows` spectra from the one numbered `from`.
-priv fn part_time(level: f64, from: u64, rows: u64, seed: u64) -> Track needs { std.tasks.Tasks } {
+/// Six scans with TONE in those of the target, and in the others TONE again but `by` channels higher, `level`
+/// strong and only in `rows` spectra from the one numbered `from`.
+priv fn part_time(by: f64, level: f64, from: u64, rows: u64, seed: u64) -> Track needs { std.tasks.Tasks } {
     let power: Vec<Vec<f32>> = []
     for i in 0..6 {
         let start = 320.0 * i.to_f64()
         if i % 2 == 0 { power.push(scan(start, [TONE], seed + i)); continue }
         let v = scan(start, [], seed + i)
         for t in from..from + rows {
-            let c = std.f64.round(TONE.at + TONE.rate * (start + t.to_f64() * axis().tsamp)).to_u64()
+            let c = std.f64.round(TONE.at + by + TONE.rate * (start + t.to_f64() * axis().tsamp)).to_u64()
             v[t * WIDE + c] = v[t * WIDE + c] + (level * 120.0 / 16.0).to_f32()
         }
         power.push(v)
@@ -114,8 +114,8 @@ test "a copy that is there for a part of a scan is heard, whichever way it seems
     provide { std.tasks.PoolTasks } {
         // A pulse in one spectrum of 16 fits lines of any drift, so the search finds it as some other line.
         for i in 0..4 {
-            assert part_time(200.0, 5 * i, 1, 100 + 10 * i).also_elsewhere()
-            assert part_time(100.0, 4 * i, 2, 200 + 10 * i).also_elsewhere()
+            assert part_time(0.0, 200.0, 5 * i, 1, 100 + 10 * i).also_elsewhere()
+            assert part_time(0.0, 100.0, 4 * i, 2, 200 + 10 * i).also_elsewhere()
         }
     }
 }
@@ -128,28 +128,46 @@ test "copies too weak to count one by one are heard together" {
         assert found[0].also_elsewhere()
         // Three scans at S/N 4 add up to 6.9.
         let missed: u64 = 0
-        for i in 0..8 { if !part_time(4.0, 0, 16, 300 + 10 * i).also_elsewhere() { missed += 1 } }
+        for i in 0..8 { if !part_time(0.0, 4.0, 0, 16, 300 + 10 * i).also_elsewhere() { missed += 1 } }
         assert missed == 0
+        // Two channels beside the path the tone takes in the scans of the target is still the same track.
+        for i in 0..4 { assert is_loud(part_time(2.0, 5.0, 0, 16, 500 + 10 * i).together ?? 0.0) }
         // And noise is seldom heard as a copy.
         let wrong: u64 = 0
-        for i in 0..8 { if part_time(0.0, 0, 16, 400 + 10 * i).also_elsewhere() { wrong += 1 } }
+        for i in 0..8 { if part_time(0.0, 0.0, 0, 16, 400 + 10 * i).also_elsewhere() { wrong += 1 } }
         assert wrong <= 1
     }
 }
 
 test "a track that is loud only where other signals cross it is neither quiet nor a copy" {
     provide { std.tasks.PoolTasks } {
-        // Through the middle of the track in each scan of another place, drifting 25 steps more.
-        let heard: Vec<Vec<Fake>> = []
-        for i in 0..6 {
-            if i % 2 == 0 { heard.push([TONE]); continue }
-            let middle = 320.0 * i.to_f64() + 7.5 * axis().tsamp
-            let rate = TONE.rate + 25.0 / 273.804165
-            heard.push([Fake { at: TONE.at + (TONE.rate - rate) * middle, rate, bend: 0.0, level: 60.0 }])
+        // Through the middle of the track in each scan of another place, drifting this many steps more. The first
+        // takes more than a quarter of the track with it. Without the second, what is left of the track is quiet.
+        for (more, level) in [(25.0f64, 60.0f64), (-70.0, 100.0)] {
+            let heard: Vec<Vec<Fake>> = []
+            for i in 0..6 {
+                if i % 2 == 0 { heard.push([TONE]); continue }
+                let middle = 320.0 * i.to_f64() + 7.5 * axis().tsamp
+                let rate = TONE.rate + more / 273.804165
+                heard.push([Fake { at: TONE.at + (TONE.rate - rate) * middle, rate, bend: 0.0, level }])
+            }
+            let found = six(heard)
+            assert found.len() == 1 && !found[0].also_elsewhere()
+            assert found[0].off.all { h => h.ln_p.is_none() } && found[0].together.is_none()
+            assert off_source(found[0]).outcome is .NotRun(_)
         }
-        let found = six(heard)
-        assert found.len() == 1 && !found[0].also_elsewhere()
-        assert off_source(found[0]).outcome is .NotRun(_)
+    }
+}
+
+test "noise passes for copies in all scans together no more often than it should" {
+    provide { std.tasks.PoolTasks } {
+        let tones: Vec<Fake> = [Fake { at: 200.0 + 190.0 * i.to_f64(), ..TONE } for i in 0..40]
+        let found = six([tones.clone(), [], tones.clone(), [], tones.clone(), []])
+        assert found.len() == 40
+        // One in ten should be this loud. Eleven or more of 40 would happen once in 700 tries (binomial).
+        let loud: u64 = 0
+        for k in found { if (k.together ?? 0.0) < std.f64.ln(0.1) { loud += 1 } }
+        assert loud <= 10
     }
 }
 
