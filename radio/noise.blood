@@ -22,6 +22,9 @@ priv fn percentile(sorted: [f32], q: f64) -> f64 requires sorted.len() > 0 {
 /// turboSETI's noise: one median and one spread per coarse channel, the spread being the standard
 /// deviation of the central 90% of values. It includes the bandpass rolloff, so on real data it is 3 to 4
 /// times too large (Choza et al. 2024, arXiv:2312.03943). Kept only to compare with older searches.
+///
+/// A coarse channel with no usable spread (dropped data, or too many NaNs) gets infinite noise, so
+/// nothing is found there.
 pub fn legacy_noise(z: Vec<f32>, coarse: u64) -> Noise requires coarse > 0 {
     let noise = Noise { span: coarse, mid: [], sigma: [] }
     let from: u64 = 0
@@ -40,8 +43,12 @@ pub fn legacy_noise(z: Vec<f32>, coarse: u64) -> Noise requires coarse > 0 {
         for x in sorted {
             if x.to_f64() >= lo && x.to_f64() <= hi { squares += (x.to_f64() - mean) * (x.to_f64() - mean) }
         }
-        noise.mid.push(percentile(sorted, 0.5))
-        noise.sigma.push(std.f64.sqrt(squares / n))
+        let mid = percentile(sorted, 0.5)
+        let sigma = std.f64.sqrt(squares / n)
+        // False for a NaN too.
+        let usable = sigma > 0.0
+        noise.mid.push(if usable { mid } else { 0.0 })
+        noise.sigma.push(if usable { sigma } else { std.f64.INFINITY })
         from += coarse
     }
     noise

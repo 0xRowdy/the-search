@@ -65,6 +65,46 @@ test "any single corrupted header byte gives an answer or an error" (seed: u64) 
     }
 }
 
+test "a file cut inside its samples is refused, not read as a shorter scan" {
+    let whole = file_of(32, 3)
+    for cut in 1..16 {
+        assert (try read_header(whole.view_of()[0..whole.len() - cut])) is .Err(.Truncated)
+    }
+    assert read_header(whole.view_of()[0..whole.len() - 16])?.nsamples == 2
+}
+
+priv fn float_bytes(v: f64) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(v.to_bits())
+    b
+}
+
+priv fn find_bytes(file: [u8], key: [u8]) -> u64 {
+    let at: u64 = 0
+    while !std.bytes.eq(file[at..at + key.len()], key) { at += 1 }
+    at
+}
+
+/// `file` with the value after `key` overwritten.
+priv fn changed(file: [u8], key: str, value: [u8]) -> Vec<u8> {
+    let copy = file.to_vec()
+    let at = find_bytes(file, std.bytes.of_str(key))
+    for i in 0..value.len() { copy[at + key.len() + i] = value[i] }
+    copy
+}
+
+test "axes that cannot be used, and more than one polarisation, are refused" {
+    let file = file_of(32, 1)
+    for bad in [0.0f64, -1.0, std.f64.NAN, std.f64.INFINITY] {
+        assert (try read_header(changed(file, "tsamp", float_bytes(bad)))) is .Err(.Header(_))
+    }
+    for bad in [0.0f64, std.f64.NAN, std.f64.INFINITY] {
+        assert (try read_header(changed(file, "foff", float_bytes(bad)))) is .Err(.Header(_))
+    }
+    assert (try read_header(changed(file, "fch1", float_bytes(std.f64.NAN)))) is .Err(.Header(_))
+    assert (try read_header(changed(file, "nifs", b"\x02"))) is .Err(.Unsupported(_))
+}
+
 test "samples that are not 32-bit floats are refused" {
     assert (try read_header(file_of(8, 4))) is .Err(.Unsupported(_))
 }

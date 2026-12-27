@@ -29,14 +29,15 @@ pub struct Noise {
 pub struct Hit {
     /// Channel at the first spectrum.
     pub chan: u64
-    /// Channels moved between the first and last spectrum. Positive means rising channel number.
+    /// Channels moved by the last row, counting the empty rows that pad the scan to a power of two.
+    /// Positive means rising channel number.
     pub steps: i64
     pub snr: f64
 }
 
 @derive(Copy)
 pub struct Limits {
-    /// Steepest line to try, in channels between the first and last spectrum.
+    /// Steepest line to try, counted as `Hit.steps` is.
     pub max_steps: u64
     pub min_snr: f64
     /// A hit is dropped if a brighter one starts within this many channels.
@@ -57,9 +58,11 @@ pub fn drift_per_step(h: Header) -> f64 {
     h.foff * 1.0e6 / ((padded_rows(h.nsamples) - 1).to_f64() * h.tsamp)
 }
 
-/// Copies channels `from..from + width` of every spectrum. Channels outside the data are zero, and
-/// so are the padding rows.
-priv fn load_tile(s: Spectra, from: i64, width: u64, reversed: bool) -> Grid {
+/// Channels `from..from + width` of every spectrum, scaled so that noise has mean 0 and the sum of
+/// one channel over all spectra has standard deviation 1. Scaling each sample by its own channel's
+/// noise keeps a line that crosses into a louder coarse channel from looking bright. Channels outside
+/// the data and padding rows are zero.
+priv fn load_tile(s: Spectra, noise: Noise, from: i64, width: u64, reversed: bool) -> Grid {
     let rows = padded_rows(s.rows)
     let power: Vec<f32> = Vec.filled(rows * width, 0.0)
     let lead = if from < 0 { std.num.min((0 - from).to_u64(), width) } else { 0 }
@@ -76,11 +79,37 @@ priv fn load_tile(s: Spectra, from: i64, width: u64, reversed: bool) -> Grid {
             }
             dc += s.coarse
         }
+        flatten(mut row[lead..lead + n], noise, first, s.rows)
         if reversed {
             for i in 0..width / 2 { std.slice.swap(mut row, i, width - 1 - i) }
         }
     }
     Grid { rows, width, power: move power }
+}
+
+priv fn flatten(mut row: [f32], noise: Noise, first: u64, rows: u64) {
+    let i: u64 = 0
+    while i < row.len() {
+        let b = (first + i) / noise.span
+        let end = std.num.min((b + 1) * noise.span - first, row.len())
+        if noise.sigma[b].is_infinite() {
+            // Nothing usable here. A NaN would spoil every line that passes through.
+            std.slice.fill(mut row[i..end], 0.0)
+            i = end
+            continue
+        }
+        let mid = (noise.mid[b] / rows.to_f64()).to_f32()
+        let scale = (1.0 / noise.sigma[b]).to_f32()
+        while i + 8 <= end {
+            let x = std.simd.f32x8.sub(std.simd.f32x8.load_slice(row, i), std.simd.f32x8.splat(mid))
+            std.simd.f32x8.store_slice(std.simd.f32x8.mul(x, std.simd.f32x8.splat(scale)), mut row, i)
+            i += 8
+        }
+        while i < end {
+            row[i] = (row[i] - mid) * scale
+            i += 1
+        }
+    }
 }
 
 priv fn copy_floats(mut out: [f32], bytes: [u8], at: u64) {
@@ -95,7 +124,8 @@ priv fn copy_floats(mut out: [f32], bytes: [u8], at: u64) {
     }
 }
 
-/// Finds every line brighter than `limits.min_snr`, one per starting channel at most.
+/// Finds lines brighter than `limits.min_snr`, one per starting channel at most. Lines that do not
+/// drift are not tried: they are fixed to the ground. A bright one shows up as drifting by one step.
 pub fn search(s: Spectra, noise: Noise, limits: Limits) -> Vec<Hit>
     needs { std.tasks.Tasks }
     requires s.rows > 1 && s.bytes.len() >= s.rows * s.width * 4
@@ -120,7 +150,7 @@ priv fn search_tile(s: Spectra, noise: Noise, limits: Limits, from: u64) -> Vec<
         // Falling lines are rising lines in a mirror.
         let falling = side == 1
         let first = if falling { from.to_i64() - reach.to_i64() } else { from.to_i64() }
-        let grid = load_tile(s, first, width, falling)
+        let grid = load_tile(s, noise, first, width, falling)
         let last = grid.rows - 1
         for block in 0..limits.max_steps / last + 1 {
             tree(grid, block, mut sums, mut spare)
@@ -133,11 +163,9 @@ priv fn search_tile(s: Spectra, noise: Noise, limits: Limits, from: u64) -> Vec<
     }
     let hits: Vec<Hit> = []
     for i in 0..own {
-        let b = (from + i) / noise.span
         let m = own - 1 - i
         let falls = best[1][m] > best[0][i]
-        let power = if falls { best[1][m] } else { best[0][i] }
-        let snr = (power.to_f64() - noise.mid[b]) / noise.sigma[b]
+        let snr = (if falls { best[1][m] } else { best[0][i] }).to_f64()
         if snr < limits.min_snr { continue }
         let steps = if falls { -best_steps[1][m].to_i64() } else { best_steps[0][i].to_i64() }
         hits.push(Hit { chan: from + i, steps, snr })
