@@ -1,22 +1,27 @@
 namespace cli
 
 /// Stands in for curl and both brokers. `fink` is "good", "page" for one error page sent as data before
-/// the real answer, "broken" for error pages only, or "renamed" for a column under a new name.
-/// ALeRCE lists objects 7 and 8, and never has a reference brightness for 8.
+/// the real answer, "broken" for error pages only, "renamed" for a column under a new name, or "down" if
+/// ALeRCE has nothing to use either.
+/// ALeRCE lists objects 7 and 8. It answers for 7 when asked twice, and never has a reference brightness
+/// for 8.
 layer FakeBrokers(move fink: str): std.sys.Process needs { std.sys.Fs } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         let url = std.text.join(cmd.args, " ")
         let page = url.contains("/sources?")
         let first = page && !std.sys.Fs.exists("asked")?
         if page { std.sys.write_text("asked", "")? }
+        let seven = url.contains("oid=7")
+        let again = std.sys.Fs.exists("asked7")?
+        if seven { std.sys.write_text("asked7", "")? }
         let body = if url.contains("alerce") {
             if url.contains("list_objects") { "{\"items\": [{\"oid\": 8, \"n_det\": 4, \"lastmjd\": 61401.0}, {\"oid\": 7, \"n_det\": 3, \"lastmjd\": 61401.0}]}" } else {
-                let template = if url.contains("oid=8") { "null" } else { "9.0" }
+                let template = if seven && again && fink != "down" { "9.0" } else { "null" }
                 "{\"detections\": [{\"visit\": 1, \"mjd\": 61400.0, \"band\": 1, \"ra\": 62.0, \"dec\": -48.0, \"scienceFlux\": 9.0, \"scienceFluxErr\": 1.0, \"templateFlux\": $template}], \"forced_photometry\": [{\"visit\": 2, \"mjd\": 61401.0, \"band\": 1, \"scienceFlux\": 9.0, \"scienceFluxErr\": 1.0}]}"
             }
         } else if url.contains("conesearch") {
             "[{\"r:diaObjectId\": 5, \"r:nDiaSources\": 3, \"r:midpointMjdTai\": 61401.0, \"r:extendedness\": null}]"
-        } else if page && (fink == "broken" || (fink == "page" && first)) {
+        } else if page && (fink == "broken" || fink == "down" || (fink == "page" && first)) {
             "<html>try again later</html>"
         } else {
             let row = "[{\"r:diaObjectId\": 5, \"r:visit\": ${if page { 1u64 } else { 2u64 }}, \"r:midpointMjdTai\": 61400.0, \"r:band\": \"g\", \"r:ra\": 62.0, \"r:dec\": -48.0, \"r:scienceFlux\": 9.0, \"r:scienceFluxErr\": 1.0, \"r:templateFlux\": 9.0}]"
@@ -67,6 +72,30 @@ test "sky: Fink answers that hold no brightness are never a quiet sky" {
             // One object that cannot be read does not cost the other, and is not passed over in silence.
             assert r.searched.contains("1 of the 2 objects asked for") && r.searched.contains("For the other 1 the broker sent no light curve")
         }
+    }
+}
+
+test "sky: when no broker sends brightness there is no report" {
+    provide { std.sys.MemFs, Quiet, FakeBrokers("down"), std.tasks.PoolTasks } {
+        let r: Option<evidence.Report> = try ask_brokers()
+        assert r.is_none()
+    }
+}
+
+/// Keeps what was printed in the file "printed".
+layer Kept(): std.sys.Stdio needs { std.sys.Fs } {
+    fn eprintln(s: str) { () }
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { 0 }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { std.sys.Fs.write("printed", bytes.to_vec())? }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { () }
+    fn is_tty(fd: i32) -> bool { false }
+}
+
+test "sky: with no quiet star it says that nothing was measured" {
+    provide { std.sys.MemFs, Kept, FakeBrokers("good"), std.tasks.PoolTasks } {
+        print_report(ask_brokers()?)?
+        let printed = std.sys.Fs.read_text("printed")?
+        assert printed.contains("How much is missed was not measured.") && !printed.contains("came back")
     }
 }
 
