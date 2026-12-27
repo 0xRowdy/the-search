@@ -52,7 +52,7 @@ pub fn main() -> u8 {
 /// Runs a command, and says what went wrong if it cannot be done.
 priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     try { run(args)? } catch {
-        archive.Error.Transfer { url, detail } => complain("cannot fetch $url: $detail")
+        archive.Error.Transfer { url, detail } => complain("cannot fetch ${briefly(url)}: $detail")
         archive.Error.Digest { url, want, got } => complain("$url has SHA-256 $got, expected $want")
         air.Bad.Format { detail } => complain("cannot use this spectrum: $detail")
         archive.Error.Changed { url, want, got } => complain("$url changed while it was read: $got, not $want")
@@ -70,6 +70,24 @@ priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys
         targets.Empty { table } => complain("the archive sent an empty $table table")
         roman.Bad.Catalogue { detail } => complain("cannot use this catalogue: $detail")
         RomanFailure { what } => complain(what)
+    }
+}
+
+/// An address without the long question at its end, which would hide what went wrong.
+priv fn briefly(url: str) -> str { if url.len() <= 200 { url.clone() } else { "${url.split("?")[0]}?..." } }
+
+/// Why the arguments cannot be used, to say below the list of commands.
+priv fn mistaken(args: Vec<str>) -> str {
+    if args.is_empty() { return "" }
+    let rest = std.text.join(args.slice(1, args.len()), " ")
+    match args[0] {
+        "heat" => "heat takes one number, the parsecs to search: more than 0 and at most ${fixed(heat.MAX_PC, 0)}. It cannot use \"$rest\""
+        "sky" => "sky takes nothing, or RA DEC ARCSEC [MOST] in the ranges above. It cannot use \"$rest\""
+        "verify" => "verify takes nothing, or one of the parts above. It cannot use \"$rest\""
+        "about" | "radio" | "page" => "${args[0]} needs more than its name"
+        "fetch" => "fetch takes one address"
+        "version" => "version takes nothing more"
+        _ => "there is no command \"${args[0]}\""
     }
 }
 
@@ -116,6 +134,8 @@ priv fn run(all: Vec<str>) -> u8
         return 0
     }
     std.sys.Stdio.eprintln(USAGE)
+    let why = mistaken(args)
+    if !why.is_empty() { let _ = complain(why) }
     2
 }
 
@@ -181,6 +201,9 @@ priv fn mapped(paths: Vec<str>, open: Vec<[u8]>, sources: Vec<evidence.Source>, 
     fails { std.sys.IoError, radio.Bad }
 {
     if open.len() == paths.len() {
+        for i in 0..open.len() {
+            if (try radio.File.open(open[i])) is .Err(radio.Bad.Header { detail }) { fail radio.Bad.Header { detail: "${paths[i]}, $detail" } }
+        }
         return cadence(open, sources, origin, orbits_near(radio.File.open(open[0])?.header().tstart))?
     }
     let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(paths[open.len()]))?
