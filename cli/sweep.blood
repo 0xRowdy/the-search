@@ -13,7 +13,7 @@ struct Sweep {
 struct Field { name: str, ra: f64, dec: f64 }
 
 /// Rubin's deep drilling fields, one of them two pointings wide. On 2026-12-27 stars had ten nights in two
-/// bands nowhere else (docs/research/05). Centres: `ddf_locations` in
+/// bands nowhere else (docs/research/10). Centres: `ddf_locations` in
 /// https://github.com/lsst/rubin_scheduler/blob/main/rubin_scheduler/utils/ddf_locations.py
 const FIELDS: Vec<Field> = [
     Field { name: "ELAIS-S1", ra: 9.45, dec: -44.025 },
@@ -82,7 +82,7 @@ priv fn stop_after(a: Asked) -> str needs { std.sys.Clock } {
 /// Searches the light curves of recent public Rubin alerts. ALeRCE says which stars there are, and Fink
 /// sends their light curves with what the catalogues say about them. False if Fink failed on some of them.
 priv fn rubin_report(sweep: Sweep) -> (evidence.Report, bool)
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, sky.Bad }
 {
     let night = tonight()
@@ -90,6 +90,7 @@ priv fn rubin_report(sweep: Sweep) -> (evidence.Report, bool)
     let cache = std.path.join(CACHE, "rubin-$night")
     let limits = sky.Limits.rubin()
     let asked = Asked { questions: 0, since: std.sys.Clock.now() }
+    std.sys.Stdio.eprintln("  asking ALeRCE which stars there are")
     let (found, list) = star_list(sweep, night, limits.min_nights, cache, mut asked)?
     let ready = [f for f in found if f.nights >= limits.min_nights]
     let chosen = choose(ready, sweep, night)
@@ -102,10 +103,11 @@ priv fn rubin_report(sweep: Sweep) -> (evidence.Report, bool)
     let next: u64 = 0
     while next < chosen.len() {
         let page = [f.id for f in chosen[next..std.num.min(next + PAGE, chosen.len())]]
-        next += PAGE
+        next = std.num.min(next + PAGE, chosen.len())
         let why = stop_after(asked)
         if failures == MAX_FAILURES { why = "not asked for, after $failures failures in a row" }
         let ask = why.is_empty()
+        if ask { std.sys.Stdio.eprintln("  asking Fink for light curves, up to number $next of ${chosen.len()}") }
         // A broker can send an error page as if it were data. Such an answer is not used again.
         let reuse = true
         for again in [false, true] {
@@ -129,6 +131,7 @@ priv fn rubin_report(sweep: Sweep) -> (evidence.Report, bool)
             not_run.push("${std.text.join(["LSST $id" for id in page], ", ")} ($why)")
         }
     }
+    std.sys.Stdio.eprintln("  searching ${stars.len()} light curves, and hiding made-up dips in them")
     let r = sky.report(stars, limits, sky.About {
         searched: "${searched(sweep, night, found, ready)} ${received(chosen.len(), ready.len(), sweep, stars, not_run)} Searched for dips, lasting fades and vanished stars where two bands have at least ${limits.min_nights} nights. Rubin only sends alerts for things that changed, so these are not typical stars.",
         terms: [
