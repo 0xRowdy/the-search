@@ -15,7 +15,7 @@ answer at some time that day, among them CDS, MAST for some questions, and Break
 | MAST, `Mast.Name.Lookup` ([services](https://mast.stsci.edu/api/v0/_services.html)) | the J2000 place, from SIMBAD | 0.6 s, or 10 s for a name that nobody knows. SIMBAD writes Greek letters as `bet Pic` |
 | [CDS Sesame](https://cds.unistra.fr/cgi-bin/Sesame) | the same, first hand | Did not answer that day, nor did its copies. So SIMBAD is asked through MAST |
 | [TESS Input Catalog](https://mast.stsci.edu/vo-tap/api/v0.1/tic/), table `dbo.catalogrecord` | place, motion, distance | Fast by number. By place it does not answer within 25 s. Has no distance for TRAPPIST-1 |
-| [ESA Gaia archive](https://gea.esac.esa.int/tap-server/tap/), `gaiadr3.gaia_source` | place in 2016, motion, parallax | About 13 s by place. Asked if there is no number or no distance |
+| [ESA Gaia archive](https://gea.esac.esa.int/tap-server/tap/), `gaiadr3.gaia_source` | place in 2016, motion, parallax | About 13 s by place. Asked if there is no number or no distance. Gave an error (503) once |
 
 A parallax is turned into a distance by 1/parallax only if it is at least 5 times its error: beyond that the plain
 inverse misleads ([Bailer-Jones 2015](https://arxiv.org/abs/1507.02105)).
@@ -33,6 +33,8 @@ MAST lists observations in `dbo.obspointing` ([CAOM by TAP](https://mast.stsci.e
 - An observation "of" a star is one that pointed within an arcminute of it. The star may still lie off the detector.
 - Asked for CSV, it answers a search without rows with an empty file, the same as a failure. JSON has the columns
   either way.
+- It leaves out exposures with the shutter closed. MAST's [other search](https://mast.stsci.edu/search/ui/#/jwst) lists two more
+  programmes at TRAPPIST-1, 2742 and 9273. They are such darks (`NRS_DARK`), so the page is right not to name them.
 - Usually 0.4 s. Some questions hang: adding `dataproduct_type = 'timeseries'` always did, so we filter afterwards.
 
 Finished spectra of planets are in the `spectra` table of the
