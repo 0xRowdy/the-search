@@ -11,10 +11,11 @@ test "the centre of the heat is where astropy puts it" {
         let im = read_image(picture())?
         // The same windowed centroid in numpy with astropy's WCS: 6.20594 east, -0.76984 north. A Gaussian
         // fitted by astropy gives 5.12 and -0.60, so the method matters by an arcsecond when light is faint.
-        let (east, north) = im.offset(353.88520, -0.07360, 6.5).get()?
+        let .At(east, north) = im.offset(353.88520, -0.07360, 6.5) else { assert false; return }
         assert near(east, 6.20594, 1.0e-3) && near(north, -0.76984, 1.0e-3)
-        // Off the picture there is nothing to measure.
-        assert im.offset(353.90, -0.07360, 6.5) is .None
+        // Off the picture there is nothing to measure, and 18 arcseconds west of the light there is nothing.
+        assert im.offset(353.90, -0.07360, 6.5) == .OffPicture
+        assert im.offset(353.8820, -0.07360, 3.0) == .Elsewhere
     }
 }
 
@@ -58,14 +59,14 @@ test "chance galaxies are as common as published" {
     assert near(chance_galaxies(1.0, 1.0), 1.1e-6, 0.05e-6)
 }
 
-const VIZIER: str = "#INFO\tCatalogsExamined=6\t\n#Name: VIII/65\n#Name: VIII/65/nvss\n#Column\t_r\t(F5.2)\n_r\tNVSS\narcsec\t \n-----\t--------------\n 4.44\t233532-000425\n\n#Name: J/ApJS/255/30/comp\n_r\tCompName\narcsec\t \n------\t----\n 5.690\tVLASS1QLCIR J233532.86-000424.9\n 9.1\tother\n\n"
+const VIZIER: str = "#INFO\tCatalogsExamined=7\t\n#Name: VIII/65\n#Name: VIII/65/nvss\n#Column\t_r\t(F5.2)\n_r\tNVSS\narcsec\t \n-----\t--------------\n 4.44\t233532-000425\n\n#Name: J/ApJS/255/30/comp\n_r\tCompName\narcsec\t \n------\t----\n 5.690\tVLASS1QLCIR J233532.86-000424.9\n 9.1\tother\n\n"
 
 test "VizieR's answer is read, and half an answer is refused" {
     let got = read_near(VIZIER)?
     assert got.len() == 3
     assert got[0] == Near { catalogue: "VIII/65/nvss", arcsec: 4.44 }
     assert got[2] == Near { catalogue: "J/ApJS/255/30/comp", arcsec: 9.1 }
-    for half in [VIZIER.replace("=6", "=5"), "<html>busy</html>"] {
+    for half in [VIZIER.replace("=7", "=6"), "<html>busy</html>"] {
         let r = try read_near(half)
         assert r is .Err(_)
     }
@@ -106,7 +107,7 @@ priv fn nothing_known() -> Surroundings { Surroundings { w3: .None, w4: .None, n
 
 test "silence from an archive is never survival" {
     let s = star_of([5.0f64; 10], .None)
-    for name in ["background galaxy", "heat beside the star", "radio source", "nebula", "published follow-up", "dust disk", "young star"] {
+    for name in ["background galaxy", "heat beside the star", "second source in the beam", "radio source", "nebula", "published follow-up", "dust disk", "young star"] {
         assert outcome_of(name, s, nothing_known()) == "not run"
     }
 }
@@ -118,13 +119,24 @@ test "each check tells an ordinary explanation from none" {
     clear.haze = .Some(4.4)
     assert outcome_of("radio source", s, clear) == "survived"
     assert outcome_of("nebula", s, clear) == "survived"
+    assert outcome_of("second source in the beam", s, clear) == "survived"
+    // The star itself, and one just outside the beam. Then one inside.
+    clear.near = .Some([Near { catalogue: "I/355/gaiadr3", arcsec: 0.0 }, Near { catalogue: "I/355/gaiadr3", arcsec: 7.4 }])
+    assert outcome_of("second source in the beam", s, clear) == "survived"
+    assert outcome_of("radio source", s, clear) == "survived"
+    clear.near = .Some([Near { catalogue: "I/355/gaiadr3", arcsec: 0.0 }, Near { catalogue: "I/355/gaiadr3", arcsec: 4.4 }])
+    assert outcome_of("second source in the beam", s, clear) == "explained"
+    clear.near = .Some([])
     assert outcome_of("dust disk", s, clear) == "not run"
     clear.haze = .Some(4.5)
     assert outcome_of("nebula", s, clear) == "explained"
     // No survey looks this far south.
     s.dec = -85.0
     assert outcome_of("radio source", s, clear) == "not run"
-    for (catalogue, name) in [("J/other/PASA/38.58/galreg", "radio source"), ("J/ApJS/225/15/table3", "dust disk")] {
+    for (catalogue, name) in [
+        ("VIII/65/nvss", "radio source"), ("J/ApJS/255/30/comp", "radio source"), ("J/other/PASA/38.58/galcut", "radio source"),
+        ("J/other/PASA/38.58/galreg", "radio source"), ("J/ApJS/225/15/table3", "dust disk"), ("J/ApJS/225/15/table4", "dust disk"),
+    ] {
         clear.near = .Some([Near { catalogue: catalogue.clone(), arcsec: 1.0 }])
         assert outcome_of(name, s, clear) == "explained"
     }
@@ -155,6 +167,10 @@ test "candidate G's heat is beside the star, and moving the star to it clears th
         s.ra += 6.2 / 3600.0
         s.dec -= 0.8 / 3600.0
         assert outcome_of("heat beside the star", s, around) == "survived"
+        // Sixteen arcseconds farther west there is only the edge of the same light: it is not this star's.
+        s.ra -= 16.0 / 3600.0
+        assert outcome_of("heat beside the star", s, around) == "explained"
+        s.ra += 16.0 / 3600.0
         around.w4 = .None
         assert outcome_of("heat beside the star", s, around) == "not run"
     }

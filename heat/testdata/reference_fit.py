@@ -3,7 +3,7 @@
     uv run --no-project --with numpy==2.3.1 python -I heat/testdata/reference_fit.py CURVES
 
 CURVES is a directory with the filter curves:
-    RSR-W1.EE.txt to RSR-W4.EE.txt  https://www.astro.ucla.edu/~wright/WISE/
+    RSR-W1.EE.txt to RSR-W4.EE.txt  https://irsa.ipac.caltech.edu/data/WISE/docs/release/All-Sky/expsup/sec4_4h.html
     2MASS.J.dat, .H.dat, .Ks.dat    https://svo2.cab.inta-csic.es/theory/fps/ (2MASS/2MASS.J and so on)
 """
 import sys

@@ -27,6 +27,10 @@ priv fn printed() -> Vec<Printed> {
 
 priv fn fixed(x: f64, places: u64) -> str { std.text.fmt_f64_fixed(x, places) }
 
+/// How far from the printed value a temperature or a cover may be, in combined errors. The papers do not
+/// list their template stars, so ours differ and the answers cannot be the same.
+const MAX_APART: f64 = 1.2
+
 /// How many combined errors two measurements are apart.
 priv fn apart(a: f64, a_error: f64, b: f64, b_error: f64) -> f64 { (a - b) / std.f64.hypot(a_error, b_error) }
 
@@ -41,19 +45,28 @@ priv fn heat_answers() -> Vec<Known>
 
     let fits = Known { name: "Hephaistos II and III: temperature and cover of the ten candidates", ok: true, detail: "" }
     let cuts = Known { name: "Hephaistos II and III: A to G pass every cut; H, I and J have too little signal", ok: true, detail: "" }
-    let steady = Known { name: "Hephaistos II: how much A to G vary", ok: true, detail: "" }
+    let steady = Known { name: "Hephaistos II: how much A to G vary, within 20%", ok: true, detail: "" }
     for p in printed() {
         let s = tools.known[std.slice.find_index(tools.known) { k => k.id == p.id } ?? 0].clone()
         let .Some(f) = tools.fine.fit(s.mag) else { fits.ok = false; continue }
         let dt = apart(f.mean_kelvin, f.sd_kelvin, p.kelvin, p.kelvin_error)
         let dc = apart(f.mean_cover, f.sd_cover, p.cover, p.cover_error)
         fits.detail.push("\n    ${p.letter}: ${fixed(f.mean_kelvin, 0)} +- ${fixed(f.sd_kelvin, 0)} K, cover ${fixed(f.mean_cover, 3)} +- ${fixed(f.sd_cover, 3)}; printed ${fixed(p.kelvin, 0)} +- ${fixed(p.kelvin_error, 0)}, ${fixed(p.cover, 3)} +- ${fixed(p.cover_error, 3)}; apart ${fixed(dt, 1)} and ${fixed(dc, 1)} errors")
-        if dt.abs() > 2.0 || dc.abs() > 2.0 { fits.ok = false }
+        if p.letter == "G" {
+            // The printed cover needs the coarse grid, which holds nothing between 1 and 10%: see
+            // docs/research/05-reproducing-hephaistos.md.
+            let .Some(c) = tools.coarse.fit(s.mag) else { fits.ok = false; continue }
+            dt = apart(c.mean_kelvin, c.sd_kelvin, p.kelvin, p.kelvin_error)
+            dc = apart(c.mean_cover, c.sd_cover, p.cover, p.cover_error)
+            fits.detail.push("; on the coarse grid ${fixed(c.mean_kelvin, 0)} +- ${fixed(c.sd_kelvin, 0)} K, ${fixed(c.mean_cover, 3)} +- ${fixed(c.sd_cover, 3)}, apart ${fixed(dt, 1)} and ${fixed(dc, 1)}")
+        }
+        if dt.abs() > MAX_APART || dc.abs() > MAX_APART { fits.ok = false }
         let why = match heat.judge(s, tools.coarse, usual) { .Ok(_) => "kept", .Err(e) => "dropped ${e.words()}" }
         cuts.detail.push("\n    ${p.letter}: $why, S/N ${fixed(s.snr3, 1)} and ${fixed(s.snr4, 1)}")
         if p.variability > 0.0 {
             let v = usual.variability(s) ?? 0.0
             steady.detail.push("\n    ${p.letter}: ${fixed(v, 2)}; printed ${fixed(p.variability, 2)}")
+            if (v / p.variability - 1.0).abs() > 0.2 { steady.ok = false }
         }
     }
     let sizes = [tools.coarse.size(), tools.fine.size()]
@@ -100,7 +113,7 @@ priv fn pictures(tools: HeatTools) -> Known
     let rows = printed()
     for i in 0..7 {
         let s = tools.known[std.slice.find_index(tools.known) { k => k.id == rows[i].id } ?? 0].clone()
-        let (around, _) = look_around(s, tiles)
+        let (around, _) = look_around(s, tiles, true)
         let (offset, error, radio) = want[i]
         let heard = heat.radio_source(around)
         out.detail.push("\n    ${rows[i].letter}: ")

@@ -77,12 +77,22 @@ pub fn place_in(s: Star, year: f64) -> (f64, f64) {
 /// abstract).
 pub const FWHM: [f64; 4] = [6.1, 6.4, 6.5, 12.0]
 
-/// How far the light near a place is centred from it, in arcseconds east and north. `None` if the place is
-/// too near the edge or no light there has a centre.
+/// Where the light near a place is centred.
+@derive(Copy, Eq, Show)
+pub enum Light {
+    /// Arcseconds east and north of the place.
+    At(f64, f64)
+    /// Farther than twice the point-spread function's width, or there is no light above the sky.
+    Elsewhere
+    /// The place is too near the edge of the picture, or outside it.
+    OffPicture
+}
+
+/// Finds the centre of the light near a place.
 ///
 /// This is the windowed centroid of SExtractor (Bertin & Arnouts 1996; "XWIN" in its manual): the mean
 /// position of the light under a Gaussian as wide as the point-spread function, moved until it settles.
-pub fn Image.offset(im: Image, ra: f64, dec: f64, fwhm: f64) -> Option<(f64, f64)> requires fwhm > 0.0 {
+pub fn Image.offset(im: Image, ra: f64, dec: f64, fwhm: f64) -> Light requires fwhm > 0.0 {
     let (d, d0) = (dec * DEGREE, im.dec0 * DEGREE)
     let a = (ra - im.ra0) * DEGREE
     let east = std.f64.cos(d) * std.f64.sin(a)
@@ -92,7 +102,7 @@ pub fn Image.offset(im: Image, ra: f64, dec: f64, fwhm: f64) -> Option<(f64, f64
     let y = im.y0 - 1.0 + north / DEGREE / im.dy
     let scale = im.dy * 3600.0
     let edge = 2.0 * fwhm / scale
-    if !(x > edge && y > edge && x < im.width.to_f64() - 1.0 - edge && y < im.height.to_f64() - 1.0 - edge) { return .None }
+    if !(x > edge && y > edge && x < im.width.to_f64() - 1.0 - edge && y < im.height.to_f64() - 1.0 - edge) { return .OffPicture }
     let sky = im.background(x, y, 2.0 * fwhm / scale)
     let sigma = fwhm / 2.3548 / scale
     let cx = x
@@ -113,16 +123,16 @@ pub fn Image.offset(im: Image, ra: f64, dec: f64, fwhm: f64) -> Option<(f64, f64
                 sy += light * v
             }
         }
-        if !(sum > 0.0) { return .None }
+        if !(sum > 0.0) { return .Elsewhere }
         // Half the light's true shift is hidden by the window, hence the 2.
         let mx = 2.0 * sx / sum
         let my = 2.0 * sy / sum
         cx += mx
         cy += my
-        if std.f64.hypot(cx - x, cy - y) > edge { return .None }
-        if std.f64.hypot(mx, my) < 1.0e-4 { return .Some(((x - cx) * scale, (cy - y) * scale)) }
+        if std.f64.hypot(cx - x, cy - y) > edge { return .Elsewhere }
+        if std.f64.hypot(mx, my) < 1.0e-4 { return .At((x - cx) * scale, (cy - y) * scale) }
     }
-    .None
+    .Elsewhere
 }
 
 /// Middle value of the pixels farther than `inner` pixels from a place.
