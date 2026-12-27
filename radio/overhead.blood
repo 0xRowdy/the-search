@@ -4,9 +4,8 @@ namespace radio
 pub struct Orbits {
     /// Whose list it is and from when, for the report.
     pub what: str
-    /// Two-line elements with a name above each pair.
-    pub text: str
-    pub source: evidence.Source
+    /// Two-line elements with a name above each pair, and where they are from. `None` if the list could not be fetched.
+    pub got: Option<(str, evidence.Source)>
 }
 
 /// Satellites that send in one band and are in the public lists by these names.
@@ -62,7 +61,8 @@ const BY_CHANCE: u64 = 2
 /// What one spectrum holds where a tone passes.
 @derive(Copy)
 priv struct Spot {
-    /// Power of the tone above the quiet part of the band around it, and above the channels right beside it, as S/N.
+    /// Power on the tone above the quiet part of the band around it, broad power too, and above the channels right beside
+    /// it, as S/N.
     above: f64
     beside: f64
     /// Centre of the burst that the tone is in, Hz, if there is one.
@@ -87,33 +87,45 @@ priv fn with_satellites(move r: evidence.Report, tracks: Vec<Track>, scans: Vec<
     requires tracks.len() == r.detections.len()
 {
     if lists.is_empty() { return r }
+    let lost = could_not_fetch(lists)
+    if !lost.is_empty() { r.searched.push(" Satellites may be missing, because a list of their orbits could not be fetched: $lost.") }
+    let sources = [x.1.clone() for l in lists if l.got is .Some(x)]
     let files = [File.open(scans[i])? for i in 0..scans.len() if on[i]]
     let heads = [f.header() for f in files]
-    for l in lists { r.sources.push(l.source.clone()) }
-    r.terms.push("Orbits: US Space Command, which lets anyone pass them on if it is named, through CelesTrak and the Internet Archive.")
+    for x in sources { r.sources.push(x.clone()) }
+    if !sources.is_empty() { r.terms.push("Orbits: US Space Command, which lets anyone pass them on if it is named, through CelesTrak and the Internet Archive.") }
+    r.searched.push(" Completeness counts a tone as found whatever its checks say. So it does not tell how often satellites explain a steady tone by mistake.")
     for f in fleets() {
-        let open = [i for i in 0..tracks.len() if is_open(r.detections[i], heads[0].freq(tracks[i].on[0].line.chan), f)]
+        let open: Vec<u64> = []
+        for i in 0..tracks.len() {
+            let mhz = heads[0].freq(tracks[i].on[0].line.chan)
+            if mhz < f.lo || mhz >= f.hi { continue }
+            if r.detections[i].checks.any({ c => c.outcome is .Explained }) {
+                r.detections[i] = answered(r.detections[i], .NotRun("another check explains the tone, so nobody asked which of them were overhead"), "")
+            } else { open.push(i) }
+        }
         if open.is_empty() { continue }
         let sky = Sky.over(f, heads, lists)
         let said = std.tasks.par_map_dynamic(open, 1) { i => try sky.explains(tracks[i], files, heads, min_snr) }
         for k in 0..open.len() {
             let (outcome, detail) = match said[k] { .Ok(x) => x.clone(), .Err(e) => { fail e.clone() } }
-            let d = r.detections[open[k]].clone()
-            for j in 0..d.checks.len() {
-                if d.checks[j].name != "known-transmitters" { continue }
-                d.checks[j].outcome = outcome.clone()
-                d.checks[j].detail = "${d.checks[j].detail} $detail"
-            }
-            for l in lists { d.sources.push(l.source.clone()) }
+            let d = answered(r.detections[open[k]], outcome, detail)
+            for x in sources { d.sources.push(x.clone()) }
             r.detections[open[k]] = d
         }
     }
     r
 }
 
-/// Whether a tone lies in the band of these satellites, and nothing explains it yet.
-priv fn is_open(d: evidence.Detection, mhz: f64, f: Fleet) -> bool {
-    mhz >= f.lo && mhz < f.hi && !d.checks.any { c => c.outcome is .Explained }
+/// The same detection with another answer to who else may have sent it.
+priv fn answered(d: evidence.Detection, outcome: evidence.Outcome, detail: str) -> evidence.Detection {
+    let out = d.clone()
+    for j in 0..out.checks.len() {
+        if out.checks[j].name != "known-transmitters" { continue }
+        out.checks[j].outcome = outcome.clone()
+        out.checks[j].detail = "${out.checks[j].detail} $detail".trim()
+    }
+    out
 }
 
 /// The satellites of a fleet that were up during the scans of the target.
@@ -137,7 +149,8 @@ priv fn Sky.over(f: Fleet, heads: Vec<Header>, lists: Vec<Orbits>) -> Sky {
     }
     let orbits: Vec<satellites.Orbit> = []
     for l in lists {
-        let all = match try satellites.read_list(l.text) {
+        let .Some((text, _)) = l.got else { continue }
+        let all = match try satellites.read_list(text) {
             .Ok(x) => x.clone()
             .Err(e) => {
                 sky.why = "${l.what} cannot be read: line ${e.line}, ${e.why}"
@@ -158,7 +171,8 @@ priv fn Sky.over(f: Fleet, heads: Vec<Header>, lists: Vec<Orbits>) -> Sky {
         sky.seen.push("${if sky.seen.is_empty() { "Orbits from " } else { " and " }}${l.what}, ${fixed(mid.abs(), 0)} days ${if mid < 0.0 { "before" } else { "after" }} the scans")
     }
     if orbits.is_empty() {
-        sky.why = "no list of the ${f.who} from within ${fixed(STALE, 0)} days"
+        let lost = could_not_fetch(lists)
+        sky.why = "no list of the ${f.who} from within ${fixed(STALE, 0)} days${if lost.is_empty() { "" } else { ", but these could not be fetched: $lost" }}"
         return sky
     }
     sky.seen.push(".")
@@ -168,6 +182,8 @@ priv fn Sky.over(f: Fleet, heads: Vec<Header>, lists: Vec<Orbits>) -> Sky {
     for i in 0..heads.len() { sky.seen.push(" ${who_was_up(orbits, place, heads[i], "scan ${i + 1} of the target")}") }
     sky
 }
+
+priv fn could_not_fetch(lists: Vec<Orbits>) -> str { std.text.join([l.what.clone() for l in lists if l.got is .None], ", ") }
 
 /// Who is up during each spectrum, had it been taken `later` seconds later.
 priv fn passes(orbits: Vec<satellites.Orbit>, place: satellites.Telescope, heads: Vec<Header>, later: f64) -> Vec<Vec<Vec<Up>>> {
@@ -229,7 +245,9 @@ priv fn Sky.explains(sky: Sky, k: Track, files: Vec<File>, heads: Vec<Header>, m
     for i in 0..spots.len() {
         let part = shared(spots[i], sky.up[i])
         if !part.all(found[i], min_snr) {
-            let why = "in scan ${i + 1} of the target it has S/N ${fixed(found[i], 1)}, and in the ${part.left} of ${part.of} spectra without a burst of a satellite that was up it has ${fixed(part.above, 1)}, of which ${fixed(part.beside, 1)} in a narrow line"
+            let rest = "${part.left} of ${part.of} spectra without a burst of a satellite that was up"
+            let why = if part.fits(min_snr) { "in scan ${i + 1} of the target the $rest are too few to tell whether the tone is steady" }
+                else { "in scan ${i + 1} of the target the power on its line has S/N ${fixed(part.whole, 1)}, and in the $rest it has ${fixed(part.above, 1)}, of which ${fixed(part.beside, 1)} in a narrow line" }
             return (.NotRun(why), sky.seen.clone())
         }
         for w in part.who { let _ = who.insert(sky.names[w].clone()) }
@@ -254,16 +272,19 @@ priv struct Share {
     /// Spectra that are not theirs, of those with data.
     left: u64
     of: u64
-    /// S/N of the tone in what is left: above the quiet part of the band, and above the channels right beside it.
+    /// S/N on the tone's line above the quiet part of the band, in all spectra and in those that are left.
+    whole: f64
     above: f64
+    /// The same in those that are left, above the channels right beside it.
     beside: f64
 }
 
 priv fn shared(spots: Vec<Option<Spot>>, up: Vec<Vec<Up>>) -> Share {
-    let out = Share { who: [], left: 0, of: 0, above: 0.0, beside: 0.0 }
+    let out = Share { who: [], left: 0, of: 0, whole: 0.0, above: 0.0, beside: 0.0 }
     for row in 0..spots.len() {
         let .Some(s) = spots[row] else { continue }
         out.of += 1
+        out.whole += s.above
         let theirs = false
         if s.burst is .Some(hz) {
             for u in up[row] {
@@ -278,16 +299,21 @@ priv fn shared(spots: Vec<Option<Spot>>, up: Vec<Vec<Up>>) -> Share {
         out.beside += s.beside
     }
     let n = std.f64.sqrt(std.num.max(out.left, 1).to_f64())
+    out.whole /= std.f64.sqrt(std.num.max(out.of, 1).to_f64())
     out.above /= n
     out.beside /= n
     out
 }
 
-/// Whether satellites account for a tone that was found with S/N `found`: without their spectra it would not be found, no
-/// narrow line is left, and a steady tone as strong as the one found would have left one.
+/// Whether nothing is left without the satellites' spectra: not the S/N that the search asks for, even with the broad power
+/// that the search takes out, and no narrow line.
+priv fn Share.fits(s: Share, min_snr: f64) -> bool { !s.who.is_empty() && s.above < min_snr && s.beside < LEFT_OVER }
+
+/// Whether satellites account for a tone that was found with S/N `found`: nothing is left without their spectra, and a
+/// steady tone as strong as the one found would have left something.
 priv fn Share.all(s: Share, found: f64, min_snr: f64) -> bool {
     let steady = found * std.f64.sqrt(s.left.to_f64() / std.num.max(s.of, 1).to_f64())
-    !s.who.is_empty() && s.above < min_snr && s.beside < LEFT_OVER && steady - s.beside >= LEFT_OVER
+    s.fits(min_snr) && steady - s.beside >= LEFT_OVER
 }
 
 /// Hertz from the centre of the nearest channel of Iridium's.
