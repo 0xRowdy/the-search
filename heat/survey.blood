@@ -10,8 +10,10 @@ pub struct Listed {
     pub extended: bool
     /// Magnitude at 0.9 micrometres (AB), or infinity if it shows nothing there.
     pub mag_z: f64
-    /// Its light in z is below zero by more than three errors. No object does that: the pictures are at fault.
-    pub dark: bool
+    /// Nobody knows how bright it is in z. There is no number, or it has no weight, or its error is so large that
+    /// neither it nor something of `BRIGHT_Z` would stand out by three. Or it is below zero by more than three
+    /// errors. No object does that: the pictures are at fault.
+    pub unmeasured: bool
 }
 
 /// What the DESI Legacy Surveys (Dey et al. 2019, AJ 157, 168) show around a star.
@@ -52,6 +54,8 @@ pub fn read_survey(file: [u8], id: i64) -> Survey fails { Bad } {
     let (id_at, main, mask, kind) = (column(place, "ref_id", "K")?, column(place, "brick_primary", "L")?, column(place, "maskbits", "J")?, column(place, "type", "3A")?)
     let (ra, dec, flux, weight) = (column(place, "ra", "D")?, column(place, "dec", "D")?, column(place, "flux_z", "E")?, column(place, "flux_ivar_z", "E")?)
     let star: Option<(f64, f64, bool)> = .None
+    // In nanomaggies: 22.5 magnitudes are 1.
+    let bright = std.f64.pow(10.0, 0.4 * (22.5 - BRIGHT_Z))
     let others: Vec<Listed> = []
     for i in 0..rows {
         let r = file[at + i * row..at + (i + 1) * row]
@@ -59,6 +63,7 @@ pub fn read_survey(file: [u8], id: i64) -> Survey fails { Bad } {
         let is = std.text.from_utf8_lossy(r[kind..kind + 3])
         if r[main] != 84 || is == "DUP" { continue }
         let (x, y) = (double(r, ra), double(r, dec))
+        if !x.is_finite() || !y.is_finite() { fail table("something without a place") }
         let light = std.f32.from_bits(std.bytes.load_u32_be(r, flux)).to_f64()
         let sure = std.f32.from_bits(std.bytes.load_u32_be(r, weight)).to_f64()
         if std.bytes.load_u64_be(r, id_at).to_i64() == id {
@@ -68,7 +73,10 @@ pub fn read_survey(file: [u8], id: i64) -> Survey fails { Bad } {
             star = .Some((x, y, bits & TOO_BRIGHT != 0))
             continue
         }
-        others.push(Listed { ra: x, dec: y, extended: is != "PSF", mag_z: if light > 0.0 { 22.5 - 2.5 * std.f64.log10(light) } else { std.f64.INFINITY }, dark: light < 0.0 && light * light * sure > 9.0 })
+        let most = std.f64.max(light, bright)
+        let unmeasured = !light.is_finite() || !(most * most * sure >= 9.0) || (light < 0.0 && light * light * sure > 9.0)
+        let mag_z = if light > 0.0 && !unmeasured { 22.5 - 2.5 * std.f64.log10(light) } else { std.f64.INFINITY }
+        others.push(Listed { ra: x, dec: y, extended: is != "PSF", mag_z, unmeasured })
     }
     let .Some((x, y, saturated)) = star else { fail table("the star itself is missing") }
     .Seen { ra: x, dec: y, saturated, others: move others }
