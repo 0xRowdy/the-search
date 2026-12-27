@@ -4,17 +4,19 @@ const USAGE: str = """
     usage: the-search COMMAND
 
       verify       reproduce every known answer; exit 1 if any differs
-      verify PART  only targets, radio, heat, heat-offsets or heat-radio
+      verify PART  only targets, radio, roman, heat, heat-offsets or heat-radio
       targets      list the planets and stars to look at first, and why
       targets NAME explain where one planet is placed
       heat [PC]    search the stars within PC parsecs, 300 if not given, for hidden light that
                    comes back as heat; the first full run downloads 100 MB in about an hour
+      roman PROGRAMME
+                   join a Roman programme's catalogues into light curves
       fetch URL    download a file into data/ and print its path and SHA-256
       version      print the version
 
     options
 
-      --json       print targets or heat as JSON
+      --json       print targets, heat or what roman found, as JSON
       --live       with verify: ask the archives again instead of using recorded answers
     """
 
@@ -43,6 +45,8 @@ priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys
         radio.Bad.Unsupported { detail } => complain("cannot search this file: $detail")
         std.json.Bad { .. } => complain("the archive sent something other than the table asked for")
         targets.Empty { table } => complain("the archive sent an empty $table table")
+        roman.Bad.Catalogue { detail } => complain("cannot use this catalogue: $detail")
+        RomanFailure { what } => complain(what)
     }
 }
 
@@ -53,7 +57,7 @@ priv fn complain(what: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn run(all: Vec<str>) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
-    fails { archive.Error, std.sys.IoError, heat.Bad, radio.Bad, std.json.Bad, targets.Empty }
+    fails { archive.Error, std.sys.IoError, heat.Bad, radio.Bad, std.json.Bad, targets.Empty, roman.Bad, RomanFailure }
 {
     let json = all.contains("--json")
     let live = all.contains("--live")
@@ -69,6 +73,7 @@ priv fn run(all: Vec<str>) -> u8
         let pc = if args.len() == 2 { std.num.parse_f64(args[1]) ?? 0.0 } else { heat.MAX_PC }
         if pc > 0.0 && pc <= heat.MAX_PC { return show_heat(heat_search(pc)?, json)? }
     }
+    if !args.is_empty() && args[0] == "roman" { return roman_command(args.slice(1, args.len()), json)? }
     if args.len() == 2 && args[0] == "fetch" {
         let got = archive.fetch_live(CACHE, args[1], MAX_BYTES, false)?
         std.sys.Stdio.write_out("${got.path} ${got.source.bytes} bytes\n")?
