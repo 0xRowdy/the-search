@@ -278,7 +278,8 @@ image alone, so that no real change of a star is in it.
 | 1.4 to 1.5" | 147 | 92% | 95% | 100% |
 
 The last column is worked out: a Gaussian star fitted by the same Gaussian beside it, for images of 0.68 arcsec, the
-sharpest of the median seeings that [Rubin expects](https://arxiv.org/abs/0805.2366) (Table 2). "Off-centre" explains a
+sharpest of the median seeings that [Rubin expects](https://arxiv.org/abs/0805.2366) (Table 2). From 0.1 arcsec on, at
+least 96% of the measurements at every distance lost no more than that. "Off-centre" explains a
 change only if that can cost at least half of the light that was lost. The check on the difference image needs no such
 estimate: at a wrong place the star and the reference image lose the same share.
 
