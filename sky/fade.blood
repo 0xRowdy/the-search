@@ -47,26 +47,33 @@ pub fn fade(s: Star, first: Band, second: Band) -> Option<Fade> {
     })
 }
 
+/// How bright the star was before, and how much it moves anyway, both in magnitudes. `.None` if the data
+/// cannot say: then no fade can be found in this band.
+priv fn before_of(s: Star, band: Band) -> Option<(f64, f64)> {
+    if s.reference(band) is .Some(flux) && flux > 0.0 { return .Some((magnitude(flux), FLOOR_MAG)) }
+    let n = s.nights(band)
+    let len = n.mag.len()
+    if len == 0 { return .None }
+    let stretches: Vec<f64> = []
+    let end = n.mjd[len - 1] - STRETCH_DAYS
+    while end > n.mjd[0] {
+        let part = [n.mag[j] for j in 0..len if n.mjd[j] < end && n.mjd[j] >= end - STRETCH_DAYS]
+        if part.len() >= MIN_RECENT { stretches.push(median(part)) }
+        end -= STRETCH_DAYS
+    }
+    if stretches.len() < 3 { return .None }
+    let before = median(stretches)
+    // How much it moved between those stretches is how much it moves anyway.
+    let wander: f64 = FLOOR_MAG
+    for m in stretches { wander = std.f64.max(wander, (m - before).abs()) }
+    .Some((before, wander))
+}
+
 priv fn drop_of(s: Star, band: Band) -> Option<Drop> {
     let n = s.nights(band)
     let len = n.mag.len()
     if len < MIN_RECENT { return .None }
-    let last = n.mjd[len - 1]
-    let before: f64 = 0.0
-    let wander: f64 = FLOOR_MAG
-    if s.reference(band) is .Some(flux) && flux > 0.0 { before = magnitude(flux) } else {
-        let stretches: Vec<f64> = []
-        let end = last - STRETCH_DAYS
-        while end > n.mjd[0] {
-            let part = [n.mag[j] for j in 0..len if n.mjd[j] < end && n.mjd[j] >= end - STRETCH_DAYS]
-            if part.len() >= MIN_RECENT { stretches.push(median(part)) }
-            end -= STRETCH_DAYS
-        }
-        if stretches.len() < 3 { return .None }
-        before = median(stretches)
-        // How much it moved between those stretches is how much it moves anyway.
-        for m in stretches { wander = std.f64.max(wander, (m - before).abs()) }
-    }
+    let .Some((before, wander)) = before_of(s, band) else { return .None }
     // The fade began after the last time two nights in a row were nearer to "before" than to now.
     let now = median(n.mag.view_of()[len - MIN_RECENT..len])
     let halfway = (before + now) / 2.0
@@ -79,8 +86,7 @@ priv fn drop_of(s: Star, band: Band) -> Option<Drop> {
     let faint = n.mag.view_of()[start..len]
     if now <= before || faint.len() < MIN_RECENT { return .None }
     let mag = median(faint) - before
-    wander = std.f64.max(wander, biweight_spread(faint))
-    .Some(Drop { mag, sure: mag / wander, halfway, faint: [n.mjd[j] for j in start..len] })
+    .Some(Drop { mag, sure: mag / std.f64.max(wander, biweight_spread(faint)), halfway, faint: [n.mjd[j] for j in start..len] })
 }
 
 /// A star that was there and then was not.

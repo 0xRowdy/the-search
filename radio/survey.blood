@@ -37,6 +37,7 @@ pub fn survey(scans: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
 
     let tracks: Vec<Track> = []
     let heard: Vec<Vec<Signal>> = [[] for _ in scans]
+    let deaf: u64 = 0
     let dead: u64 = 0
     let gaps: u64 = 0
     let swapped: u64 = 0
@@ -47,6 +48,7 @@ pub fn survey(scans: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
         let w = match part { .Ok(w) => w.clone(), .Err(e) => { fail e.clone() } }
         for i in 0..scans.len() { heard[i].append_copy(w.heard[i]) }
         for k in w.tracks { tracks.push(k.clone()) }
+        deaf += w.deaf
         dead += w.dead
         gaps += w.gaps
         swapped += w.swapped
@@ -62,8 +64,8 @@ pub fn survey(scans: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
     let report = evidence.Report {
         channel: .Radio,
         origin,
-        searched: describe(h, plan, heard, tracks, dead, gaps),
-        targets: 1,
+        searched: describe(h, plan, heard, tracks, deaf, dead, gaps),
+        targets: if deaf == h.nchans { 0 } else { 1 },
         detections: detections(worth_listing(tracks), heard, on, starts, sources, origin, h, Axis { channels: (h.nchans - dead).to_f64(), ..plan.axis }, limits.min_snr),
         controls,
         recovered,
@@ -92,7 +94,8 @@ priv struct Window {
     /// Every signal in each scan.
     heard: Vec<Vec<Signal>>
     tracks: Vec<Track>
-    /// Channels without usable data in some scan.
+    /// Channels without usable data in some scan of the target, and in some scan at all.
+    deaf: u64
     dead: u64
     /// Samples left out in the other channels, in all scans, because their block lost data in that spectrum.
     gaps: u64
@@ -136,8 +139,8 @@ priv fn search_window(scans: Vec<[u8]>, plan: Plan, index: u64) -> Window needs 
     // Completeness is measured in every `apart`-th window, spread over the band.
     let apart = std.num.max((plan.nchans + plan.window - 1) / plan.window / SAMPLED, 1)
     let recovered = if index % apart == apart / 2 { completeness(looks, seen, axis, limits, 1 + index) } else { [] }
-    let (dead, gaps) = missing(looks, from - lo, to - lo)
-    Window { heard, tracks, dead, gaps, swapped, recovered }
+    let (deaf, dead, gaps) = missing(looks, from - lo, to - lo)
+    Window { heard, tracks, deaf, dead, gaps, swapped, recovered }
 }
 
 /// The tracks that are quiet elsewhere, and the loudest of those that are not, in the order given.
@@ -181,7 +184,7 @@ priv fn check_alike(head: Vec<Header>) fails { Bad } {
     if head[head.len() - 1].tstart - a.tstart > 0.5 { fail Bad.Unsupported("the scans span more than 12 hours") }
 }
 
-priv fn describe(h: Header, plan: Plan, heard: Vec<Vec<Signal>>, tracks: Vec<Track>, dead: u64, gaps: u64) -> str {
+priv fn describe(h: Header, plan: Plan, heard: Vec<Vec<Signal>>, tracks: Vec<Track>, deaf: u64, dead: u64, gaps: u64) -> str {
     let (on, axis, limits) = (plan.on.clone(), plan.axis, plan.limits)
     let ons = targets(on)
     let a = h.freq(0)
@@ -201,8 +204,8 @@ priv fn describe(h: Header, plan: Plan, heard: Vec<Vec<Signal>>, tracks: Vec<Tra
     }
     let deep = deep_space_share(std.f64.min(a, b), std.f64.max(a, b))
     if deep > 0.0 { s.push(" ${fixed(100.0 * deep, 1)}% of the band belongs to spacecraft far from Earth, and any tone there is explained by them.") }
-    if dead > 0 {
-        s.push(" ${fixed(100.0 * dead.to_f64() / h.nchans.to_f64(), 1)}% of the band had no usable data in at least one scan and was not searched.")
+    for (n, why) in [(deaf, "a scan of the target and was not searched"), (dead - deaf, "a scan of another place, so less can be said of a tone there")] {
+        if n > 0 { s.push(" ${fixed(100.0 * n.to_f64() / h.nchans.to_f64(), 1)}% of the band had no usable data in $why.") }
     }
     if gaps > 0 {
         let share = 100.0 * gaps.to_f64() / ((h.nchans - dead) * h.nsamples * on.len()).to_f64()
@@ -214,22 +217,23 @@ priv fn describe(h: Header, plan: Plan, heard: Vec<Vec<Signal>>, tracks: Vec<Tra
 /// Whether a signal's brightest line starts in `from..to`, so that windows which overlap count it once.
 priv fn within(g: Signal, from: u64, to: u64) -> bool { g.line.chan >= from && g.line.chan < to }
 
-/// How many channels in `from..to` hold no usable data in some scan, and how many samples were left out in the
-/// others.
-priv fn missing(looks: Vec<Look>, from: u64, to: u64) -> (u64, u64) {
-    let n: u64 = 0
+/// How many channels in `from..to` hold no usable data in some scan of the target, how many in some scan at all, and
+/// how many samples were left out in the others.
+priv fn missing(looks: Vec<Look>, from: u64, to: u64) -> (u64, u64, u64) {
+    let deaf: u64 = 0
+    let dead: u64 = 0
     let gaps: u64 = 0
     let c = from
     while c < to {
         let b = c / BLOCK_CHANNELS
         let end = std.num.min((b + 1) * BLOCK_CHANNELS, to)
-        let bad = looks.any { l => l.noise.sigma[b].is_infinite() }
-        if bad { n += end - c } else {
+        if looks.any({ l => l.on && l.noise.sigma[b].is_infinite() }) { deaf += end - c }
+        if looks.any({ l => l.noise.sigma[b].is_infinite() }) { dead += end - c } else {
             for l in looks { for t in 0..l.s.rows { if lacks(l.noise, t, b) { gaps += end - c } } }
         }
         c = end
     }
-    (n, gaps)
+    (deaf, dead, gaps)
 }
 
 priv fn moved(g: Signal, by: u64) -> Signal {
