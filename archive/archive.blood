@@ -19,13 +19,13 @@ pub struct Fetched {
 }
 
 /// A file on a server that is read in parts, and how the server identified it. Parts belong together
-/// only if the size and the tag stay the same. A server that sends no tag leaves only the size, and
-/// then a change that keeps the size goes unnoticed.
+/// only if the size and the tag stay the same.
 @derive(Eq, Show)
 pub struct Remote {
     pub url: str
     pub size: u64
-    /// The ETag, exactly as sent.
+    /// The ETag, exactly as sent. It has to be a strong one, `"..."` and not `W/"..."`: only that
+    /// promises the same bytes (RFC 9110, section 8.8.3).
     pub tag: str
 }
 
@@ -61,7 +61,7 @@ pub fn fetch_pinned(cache: str, url: str, sha256: str, max_bytes: u64) -> Fetche
     fails { Error, std.sys.IoError }
     requires sha256.len() == 64 && max_bytes > 0
 {
-    if cached(cache, url, sha256)? is .Some(got) { return got }
+    if cached(cache, url, sha256) is .Some(got) { return got }
     download(cache, url, max_bytes, .Some(sha256.clone()), "=https,http", "")?.file
 }
 
@@ -76,8 +76,8 @@ pub fn fetch_live(cache: str, url: str, max_bytes: u64, reuse: bool) -> Fetched
     let index = std.path.join(cache, "url-${hex(std.crypto.sha256(url))}")
     let want: Option<str> = .None
     if reuse && std.sys.Fs.exists(index)? {
-        let sha = recall(index, url, url)?[0].clone()
-        if cached(cache, url, sha)? is .Some(got) { return got }
+        let (sha, "") = recall(index, url, url)? else { fail damaged(index, url) }
+        if cached(cache, url, sha) is .Some(got) { return got }
         want = .Some(sha.clone())
     }
     let got = download(cache, url, max_bytes, want, "=https", "")?.file
@@ -86,7 +86,8 @@ pub fn fetch_live(cache: str, url: str, max_bytes: u64, reuse: bool) -> Fetched
 }
 
 /// Asks for the last `len` bytes of a file, or all of it if it is shorter, and so learns which file
-/// this is. `reuse` works as in `fetch_live`.
+/// this is. `reuse` works as in `fetch_live`. A server without strong tags is refused, because parts
+/// of two versions of a file could be mixed without a sign.
 pub fn fetch_end(cache: str, url: str, len: u64, reuse: bool) -> (Remote, Fetched)
     needs { std.sys.Fs, std.sys.Process }
     fails { Error, std.sys.IoError }
@@ -95,17 +96,19 @@ pub fn fetch_end(cache: str, url: str, len: u64, reuse: bool) -> (Remote, Fetche
     let index = std.path.join(cache, "end-${hex(std.crypto.sha256("$len $url"))}")
     let want: Option<str> = .None
     if reuse && std.sys.Fs.exists(index)? {
-        let was = recall(index, url, "$len $url")?
-        let size = if was.len() == 3 { std.num.parse_u64(was[1]) ?? 0 } else { 0 }
-        if size == 0 { fail damaged(index, url) }
-        let of = Remote { url: url.clone(), size, tag: was[2].clone() }
+        let (sha, noted) = recall(index, url, "$len $url")?
+        // The size, then the tag, which may have spaces in it.
+        let size = std.num.parse_u64(noted.split(" ")[0]) ?? 0
+        let of = Remote { url: url.clone(), size, tag: noted.strip_prefix("$size ") ?? "" }
+        if size == 0 || !is_strong(of.tag) { fail damaged(index, url) }
         let at = of.size - std.num.min(len, of.size)
-        if cached(cache, part_url(url, at, of.size - at), was[0])? is .Some(got) { return (of, got) }
-        want = .Some(was[0].clone())
+        if cached(cache, part_url(url, at, of.size - at), sha) is .Some(got) { return (of, got) }
+        want = .Some(sha.clone())
     }
     let got = download(cache, url, len, want, "=https", "-$len")?
     let of = Remote { url: url.clone(), size: got.size, tag: got.tag.clone() }
     let at = of.size - std.num.min(len, of.size)
+    check_tag(of)?
     let file = check_part(got, of, at, of.size - at)?
     std.sys.Fs.write_atomic(index, "${file.source.sha256} ${of.size} ${of.tag} $len $url")?
     (of, file)
@@ -118,13 +121,14 @@ pub fn fetch_part(cache: str, of: Remote, at: u64, len: u64) -> Fetched
     fails { Error, std.sys.IoError }
     requires len > 0 && at < of.size && len <= of.size - at
 {
+    check_tag(of)?
     let url = part_url(of.url, at, len)
     let key = "${of.size} ${of.tag} $url"
     let index = std.path.join(cache, "part-${hex(std.crypto.sha256(key))}")
     let want: Option<str> = .None
     if std.sys.Fs.exists(index)? {
-        let sha = recall(index, of.url, key)?[0].clone()
-        if cached(cache, url, sha)? is .Some(got) { return got }
+        let (sha, "") = recall(index, of.url, key)? else { fail damaged(index, of.url) }
+        if cached(cache, url, sha) is .Some(got) { return got }
         want = .Some(sha.clone())
     }
     let file = check_part(download(cache, of.url, len, want, "=https", "$at-${at + len - 1}")?, of, at, len)?
@@ -134,6 +138,14 @@ pub fn fetch_part(cache: str, of: Remote, at: u64, len: u64) -> Fetched
 
 /// Names a part in a `Source`. What follows `#` is never sent to a server, so the URL still works.
 priv fn part_url(url: str, at: u64, len: u64) -> str { "$url#bytes=$at-${at + len - 1}" }
+
+priv fn is_strong(tag: str) -> bool { tag.len() > 2 && tag.starts_with("\"") && tag.ends_with("\"") }
+
+priv fn check_tag(of: Remote) fails { Error } {
+    if !is_strong(of.tag) {
+        fail Error.Transfer { url: of.url.clone(), detail: "cannot be read in parts: the server does not say which version it sends (ETag ${of.tag})" }
+    }
+}
 
 /// Checks that the server sent the part that was asked for, from the file it was asked of.
 priv fn check_part(got: Answer, of: Remote, at: u64, len: u64) -> Fetched fails { Error } {
@@ -147,12 +159,13 @@ priv fn check_part(got: Answer, of: Remote, at: u64, len: u64) -> Fetched fails 
     Fetched { path: got.file.path.clone(), source }
 }
 
-/// The words of an index file: a digest, then whatever else was noted. The file must end with `key`,
-/// so one under the wrong name is not believed.
-priv fn recall(index: str, url: str, key: str) -> Vec<str> needs { std.sys.Fs } fails { Error } {
-    let words = ((std.sys.Fs.read_text(index) ?? "").strip_suffix(" $key") ?? "").split(" ")
-    if words.is_empty() || !evidence.is_digest(words[0]) { fail damaged(index, url) }
-    words
+/// The digest in an index file, and whatever else was noted. The file must end with `key`, so one under
+/// the wrong name is not believed.
+priv fn recall(index: str, url: str, key: str) -> (str, str) needs { std.sys.Fs } fails { Error } {
+    let text = (std.sys.Fs.read_text(index) ?? "").strip_suffix(" $key") ?? ""
+    let sha = text.split(" ")[0].clone()
+    if !evidence.is_digest(sha) { fail damaged(index, url) }
+    (sha, text.strip_prefix("$sha ") ?? "")
 }
 
 priv fn damaged(index: str, url: str) -> Error {
@@ -160,10 +173,9 @@ priv fn damaged(index: str, url: str) -> Error {
 }
 
 /// The copy named `sha256`, if it is there and undamaged.
-priv fn cached(cache: str, url: str, sha256: str) -> Option<Fetched> needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn cached(cache: str, url: str, sha256: str) -> Option<Fetched> needs { std.sys.Fs } {
     let path = std.path.join(cache, sha256)
-    if !std.sys.Fs.exists(path)? { return .None }
-    // A broken link or an unreadable file is as good as a damaged one.
+    // No file, a broken link or an unreadable one is as good as a damaged one.
     let (got, bytes) = digest_file(path) ?? ("", 0)
     if got != sha256 { return .None }
     .Some(Fetched { path, source: evidence.Source { url: url.clone(), sha256: got, bytes } })
