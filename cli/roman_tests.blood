@@ -52,7 +52,7 @@ priv fn field(exposures: u64, brighter: f64) -> RomanRun fails { roman.Bad } {
             let part = if i == 7 { 0.3 } else { [0.0f64, 0.01, -0.01, 0.02, -0.02][i % 5] }
             seen.push(roman.Seen {
                 ra, dec: dec.to_f64() / 10.0 + sign * wobble / 3.6e6, flux: (flux * level * (1.0 + sign * part)).to_f32(), err: (flux / 500.0).to_f32()
-                image_flags: (k % 4).to_i32(), psf_flags: i.to_i32(), warning_flags: 4
+                image_flags: (k % 4).to_i32(), psf_flags: i.to_i32(), warning_flags: if k % 2 == 1 { 4 } else { 0 }
             })
         }
         if k == 1 { for (ra, dec) in [(80.0f64, 0.3f64 + 20.0 / 3.6e6), (80.0 + 75.0 / 3.6e6, 0.3)] { seen.push(roman.Seen { ra, dec, ..seen[3] }) } }
@@ -77,8 +77,9 @@ test "roman: the summary counts what was joined and ranks it" {
     assert (top.scatter - 0.44478).abs() < 1.0e-4 && (top.ratio - 30.0).abs() < 0.01
     assert top.points.len() == 12 && top.points[3].mjd_utc == 61003.0 && top.points[3].psf_flags == 7 && top.points[3].warning_flags == 4
     assert (top.points[0].flux_njy - 65000.0).abs() < 0.01 && top.points[0].err_njy == 100.0
-    // Every fourth exposure has no image flag. Star 0 is the only one without a flag from the fit.
-    assert (top.image_flagged - 0.75).abs() < 1.0e-9 && (top.psf_flagged - 1.0).abs() < 1.0e-9 && (top.warning_flagged - 1.0).abs() < 1.0e-9
+    // Every fourth exposure has no image flag and every second one no warning. Star 0 is the only one without a
+    // flag from the fit.
+    assert (top.image_flagged - 0.75).abs() < 1.0e-9 && (top.psf_flagged - 1.0).abs() < 1.0e-9 && (top.warning_flagged - 0.5).abs() < 1.0e-9
     let first = s.most_steady[s.most_steady.find_index { c => c.dec.abs() < 0.001 && c.ra < 80.5 } ?? 99]
     assert first.psf_flagged == 0.0
     assert s.most_steady[0].scatter == 0.0
@@ -99,7 +100,7 @@ test "roman: the summary counts what was joined and ranks it" {
     assert text.contains("Roman is supported by NASA's Science Mission Directorate. The data were obtained from the Mikulski Archive for Space Telescopes at the Space Telescope Science Institute, which is operated by the Association of Universities for Research in Astronomy, Inc., under NASA contract NAS5-26555 for Roman. These observations are associated with the Commissioning Program, PID 1018.")
     assert text.contains("\nAB mag  light curves  typical scatter\n19                50            1.48%\n23                60            1.48%\n")
     let head = "\nLeast steady, against sources of the same brightness\n        RA        Dec  AB mag  points  scatter  times typical  image flag  fit flag  warning\n"
-    assert text.contains("$head  80.00000    0.70000   19.65      12    44.5%           30.0         75%      100%     100%\n")
+    assert text.contains("$head  80.00000    0.70000   19.65      12    44.5%           30.0         75%      100%      50%\n")
 }
 
 test "roman: exposures that are brighter as a whole do not add to the scatter" {
@@ -215,6 +216,10 @@ test "roman: the command, from the lists on the web to what it prints" {
         let text = printed("roman 1018")?
         assert text.starts_with("Roman programme 1018, detector 1, filter F146. Real data.\n3 of 6 exposures")
         assert text.contains("5 of the 6 are on STScI's lists") && text.contains("2 more could not be used")
+
+        provide { Printed } { assert run(["roman", "1018", "--detector", "2"])? == 1 && run(["roman"])? == 2 }
+        let said = std.sys.Fs.read_text("err")?
+        assert said.contains("programme 1018 has no catalogues of detector 2 through f146") && said.contains("usage: the-search roman PROGRAMME")
     }
     // Without the list everything is read, and that is said.
     for gone in [LIST, roman.DATASETS] {
