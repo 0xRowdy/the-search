@@ -1,4 +1,4 @@
-# 05. The sky channel: what we reproduced, and where we differ
+# 10. The sky channel: what we reproduced, and where we differ
 
 The sky channel looks for stars that dim, fade or vanish in ways ordinary stars do not. Its known
 answer is [Tzanidakis et al. 2025](https://arxiv.org/abs/2508.03964), "the paper" below: 81 dipping stars in
