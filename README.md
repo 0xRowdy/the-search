@@ -19,7 +19,8 @@ could study them. It ranks how well we could look, not how likely life is.
 
 `the-search about "Ross 128"` puts on one page what anyone can look at for one star today, telescope by
 telescope, with James Webb, Roman and Rubin among them: what is public and what is not, the command that
-searches it, what was found, and what would have been missed. Reports saved with `--json` can be added:
+searches it, what was found, and what would have been missed. It says "none" only if an archive answered in
+full, and "not known", with the reason, if not. Reports saved with `--json` can be added:
 `the-search about "Ross 128" radio.json`. What each archive answers is in
 [docs/research/08](docs/research/08-asking-about-one-star.md).
 

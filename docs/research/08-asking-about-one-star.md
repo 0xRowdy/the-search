@@ -4,7 +4,10 @@ What `the-search about NAME` asks, and what we learned about each archive. Measu
 unless a line links a page. Times are one computer's, on one day.
 
 The rule behind all of it: **an archive that did not answer is never read as one that has nothing.** Several gave no
-answer at some time that day, among them CDS, MAST for some questions, and Breakthrough Listen.
+answer at some time that day, among them CDS, ESA, MAST for some questions, and Breakthrough Listen.
+
+So each line of the page is one of three: what there is, "none" with who was asked for what, or "not known" with the
+reason. "None" is only said if the archive answered in full and nothing that it listed was left out.
 
 ## Which star
 
@@ -14,15 +17,26 @@ answer at some time that day, among them CDS, MAST for some questions, and Break
 | The same archive, table `ps` | planets | The name lookup also knows planets that were withdrawn (`alf Cen B b`, `GJ 667 C d`). Only those in `ps` are called planets, and `pl_controv_flag` marks the disputed ones |
 | MAST, `Mast.Name.Lookup` ([services](https://mast.stsci.edu/api/v0/_services.html)) | the J2000 place, from SIMBAD | 0.6 s, or 10 s for a name that nobody knows. SIMBAD writes Greek letters as `bet Pic` |
 | [CDS Sesame](https://cds.unistra.fr/cgi-bin/Sesame) | the same, first hand | Did not answer that day, nor did its copies. So SIMBAD is asked through MAST |
-| [TESS Input Catalog](https://mast.stsci.edu/vo-tap/api/v0.1/tic/), table `dbo.catalogrecord` | place, motion, distance | Fast by number. By place it does not answer within 25 s. Has no distance for TRAPPIST-1 |
-| [ESA Gaia archive](https://gea.esac.esa.int/tap-server/tap/), `gaiadr3.gaia_source` | place in 2016, motion, parallax | About 13 s by place. Asked if there is no number or no distance. Gave an error (503) once |
+| [TESS Input Catalog](https://mast.stsci.edu/vo-tap/api/v0.1/tic/), table `dbo.catalogrecord` | place, motion, distance | Fast by number. By place it does not answer within 25 s. Has no distance for TRAPPIST-1, VB 10 and Fomalhaut |
+| [ESA Gaia archive](https://gea.esac.esa.int/tap-server/tap/), `gaiadr3.gaia_source` | place in 2016, motion, parallax | 6 to 13 s by place. Asked for what lies within an arcminute, and within three for the few stars that move more than 3.5 arcseconds a year: Wolf 359 had gone 75. Asked if there is no number or no distance. Gave an error (503) again and again that day |
 
 A parallax is turned into a distance by 1/parallax only if it is at least 5 times its error: beyond that the plain
-inverse misleads ([Bailer-Jones 2015](https://arxiv.org/abs/1507.02105)).
+inverse misleads ([Bailer-Jones 2015](https://arxiv.org/abs/1507.02105)). The same goes for a distance of the TESS Input
+Catalog. A row that fails this can be of another star, so its motion and numbers are not used either. What we met:
+
+| Star | TESS Input Catalog | Known to be |
+|---|---|---|
+| Luhman 16, the third nearest system | 2244.64 ± 1640.61 parsecs, and a motion of 9 mas a year: a faint star behind it. NASA's lookup gives that star's Gaia numbers too | 2.0 parsecs, 2.8 arcseconds a year ([Luhman 2013](https://arxiv.org/abs/1303.2401)) |
+| Sirius | 1.63 parsecs, without an error | 2.64 parsecs ([Hipparcos](https://arxiv.org/abs/0708.1752)) |
+| VB 10 | no distance, and a motion of -739 and -1529 mas a year | -599 and -1366 in Gaia DR3. The catalogue's place for 2000 is 3.3 arcseconds off for that reason, so Gaia's row is found by its number |
+
+So the page has no distance and no motion for Luhman 16, and no distance for Sirius. A star that is truly far away, such
+as S Doradus, loses its motion by the same rule.
 
 **Stars move.** Ross 128 moves 1.4 arcseconds a year, so in 2026 it is 36 arcseconds from its J2000 place. Every
-question covers where the star was over the years in which that archive looked. Each row that comes back is then
-compared with where the star was at the time of the row, if it has one.
+question covers where the star was over the years in which that archive looked. James Webb's rows are then compared with
+where the star was on that day: programme 9252 looked at an "offset star" 71 arcseconds from Alpha Centauri B, near where
+that had been some years before. All other rows are compared with every place where the star was in those years.
 
 ## James Webb
 
@@ -31,6 +45,9 @@ MAST lists observations in `dbo.obspointing` ([CAOM by TAP](https://mast.stsci.e
 
 - `calib_level = -1` marks a planned observation. `datarights` and `t_obs_release` say whether a taken one is public.
 - An observation "of" a star is one that pointed within an arcminute of it. The star may still lie off the detector.
+- Files put together from several observations have a `c` in their number, as in `jw10758-c1004_t001_miri`. For most
+  images behind a coronagraph MAST has only these at the place of the star: all four files at GJ 832 are of this
+  kind. They do not say how many observations there were, so the page counts "at least 1" for the programme.
 - Asked for CSV, it answers a search without rows with an empty file, the same as a failure. JSON has the columns
   either way.
 - It leaves out exposures with the shutter closed. MAST's [other search](https://mast.stsci.edu/search/ui/#/jwst) lists two more
@@ -86,7 +103,9 @@ files at most. Its other interface, `http://seti.berkeley.edu/opendata/api/`, ha
 So the page compares the star's names with that list first, and then asks for those that fit. At Parkes `_S` is the
 source and `_R` a reference place half a degree away
 ([Price et al. 2020](https://arxiv.org/abs/1906.07750), section 2). The list was read through for names that no
-catalogue has: `PROXCEN`, `ALPHACEN`, `XAP125-EPSIND` (eps Ind) and `SO0253` (Teegarden's Star).
+catalogue has: `PROXCEN`, `ALPHACEN`, `XAP125-EPSIND` (eps Ind) and `SO0253` (Teegarden's Star). Some names are of a whole
+system: 40 Eridani A is `HIP19849` and also `GJ166`. The page asks for both and says so. And some files at the place of a star have the
+name of its neighbour, as `GJ820B` at 61 Cygni A. One name has more than letters, digits, `+`, `-`, `.` and `_`: `[CKT2009]D09`.
 
 **Places.** Those of southern stars are mostly wrong. We compared the 78 targets with a Hipparcos number that our questions
 had brought with [Hipparcos](https://arxiv.org/abs/0708.1752), as ESA's Gaia archive has it:
