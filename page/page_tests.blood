@@ -53,47 +53,114 @@ test "only web addresses become links" {
     assert page.contains("javascript:alert(1)<br>") && page.contains("file:/tmp/a.h5<br>")
 }
 
-test "each status and each outcome has its own words" {
+/// How often `part` occurs.
+priv fn times(page: str, part: str) -> u64 { page.split(part).len() - 1 }
+
+test "each status and each outcome has its own words and symbol" {
     let survived = detection_like([check(.Survived)])
-    let words: [(evidence.Detection, str, str); 4] = [
-        (survived.clone(), "A person should look", "Does not explain it"),
-        (detection_like([check(.NotRun("no scan"))]), "Not fully checked", "Not checked"),
+    let words: [(evidence.Detection, str, str, str); 4] = [
+        (survived.clone(), "follow", "A person should look", "Does not explain it"),
+        (detection_like([check(.NotRun("no scan"))]), "open", "Not fully checked", "Not checked"),
         // As likely as not from noise alone.
-        (evidence.Detection { ln_p_local: .Some(-0.5), ..survived.clone() }, "Expected by chance", "Does not explain it"),
-        (detection_like([check(.Explained)]), "Ordinary explanation", "Explains it"),
+        (evidence.Detection { ln_p_local: .Some(-0.5), ..survived.clone() }, "noise", "Expected by chance", "Does not explain it"),
+        (detection_like([check(.Explained)]), "explained", "Ordinary explanation", "Explains it"),
     ]
     for w in words {
-        let (d, status, outcome) = w
+        let (d, class, status, outcome) = w
         let page = html([report([d.clone()])])
-        assert page.contains("$status</dt><dd>1</dd>") && page.contains("$status: 1</h3>")
-        assert page.split("<dd>1</dd>").len() - 1 == 1
+        assert page.contains("<i class=\"$class\"></i>$status</dt><dd>1</dd>") && page.contains("<i class=\"$class\"></i>$status: 1</h3>")
+        assert times(page, "<dd>1</dd>") == 1 && times(page, "<dd>0</dd>") == 3
         assert page.contains(">$outcome</td>")
+        assert !page.contains("Nothing found.")
+    }
+    // The highest rung comes first.
+    let all = html([report([w.0.clone() for w in words])])
+    let order = [all.find("${w.2}: 1</h3>") ?? 0 for w in words]
+    for i in 1..4 { assert order[i - 1] > 0 && order[i - 1] < order[i] }
+}
+
+test "a search of many targets needs more than a detection that counts one chance" {
+    // Alone, this detection would be worth a look. Among 5 targets it counts too few trials.
+    let page = html([evidence.Report { targets: 5, ..report([detection_like([check(.Survived)])]) }])
+    assert page.contains("Not fully checked: 1</h3>") && !page.contains("A person should look: ")
+    // Every check passed, so the reader is told what is missing.
+    assert page.contains("Not fully checked, because its false-alarm probability")
+    assert !html([report([detection_like([check(.NotRun("no scan"))])])]).contains("because its false-alarm probability")
+}
+
+test "every report is shown and counted, each under its own channel" {
+    let d = detection_like([check(.Survived)])
+    let channels: [(evidence.Channel, str); 4] = [(.Radio, "Radio: "), (.Heat, "Heat: "), (.Sky, "Sky: "), (.Air, "Air: ")]
+    let reports: Vec<evidence.Report> = []
+    for (c, _) in channels { reports.push(evidence.Report { channel: c, searched: "This was $c", ..report([d.clone(), d.clone()]) }) }
+    let page = html(reports)
+    assert page.contains("A person should look</dt><dd>8</dd>")
+    for (c, title) in channels {
+        let start = page.find("<h2>$title") ?? 0
+        assert start > 0 && page.contains("This was $c")
+        // What was searched follows its own title.
+        assert (page.find("This was $c") ?? 0) - start < 120
     }
 }
 
 test "simulated data is labelled and never counted" {
     let d = detection_like([check(.Survived)])
-    let page = html([evidence.Report { origin: .Simulated, ..report([evidence.Detection { origin: .Simulated, ..d.clone() }]) }])
+    let fake = evidence.Detection { origin: .Simulated, ..d.clone() }
+    let page = html([evidence.Report { origin: .Simulated, ..report([fake.clone()]) }])
     assert page.contains("Simulated data. Nothing below was seen in the sky.")
-    assert page.split("<dd>0</dd>").len() - 1 == 4
-    assert !html([report([d])]).contains("Simulated data.")
+    // Four zeros would look like a search that found nothing.
+    assert page.contains("There is no real data on this page.") && !page.contains("<dd>")
+    let real = html([report([d.clone()])])
+    assert !real.contains("Simulated data.") && !real.contains("<b>Simulated.</b>")
+    // One simulated detection in a report of real data.
+    let mixed = html([report([d, fake])])
+    assert times(mixed, "<b>Simulated.</b>") == 1 && times(mixed, "<dd>1</dd>") == 1 && times(mixed, "<dd>0</dd>") == 3
+}
+
+priv fn recovery(hits: u64, n: u64) -> evidence.Recovery {
+    // The interval saved in the file is wrong on purpose: the page must not trust it.
+    evidence.Recovery { signal: "tone", rate: evidence.Rate { hits, n, lo: 0.99, hi: 1.0 } }
 }
 
 test "a report without completeness says that finding nothing means nothing" {
-    assert html([report([])]).contains("Nothing found.") && html([report([])]).contains("finding nothing here means nothing")
-    let r = report([])
-    r.recovered = [evidence.Recovery { signal: "tone", rate: evidence.Rate.of(9, 10) }]
-    r.controls = [evidence.Control { what: "Roles swapped", passed: 7 }]
+    // Rows that were never tried are no measurement.
+    for none in [report([]), evidence.Report { recovered: [recovery(0, 0)], ..report([]) }] {
+        let page = html([none.clone()])
+        assert page.contains("Nothing found.") && page.contains("finding nothing here means nothing")
+        assert page.contains("In 1 of 1 searches nobody measured") && page.contains("These were not measured.")
+        assert !page.contains("<circle")
+    }
+    let r = evidence.Report {
+        recovered: [recovery(9, 10), recovery(0, 0), recovery(50, 10)],
+        controls: [evidence.Control { what: "Roles swapped", passed: 7 }], ..report([])
+    }
     let page = html([r])
-    assert !page.contains("finding nothing here means nothing")
+    assert !page.contains("finding nothing") && !page.contains("not measured")
     // Wilson's 95% interval for 9 of 10 is 0.5958 to 0.9821 (Wilson 1927, worked out separately in Python).
-    assert page.contains("9 of 10") && page.contains("cx=\"90.0%\"") && page.contains("x1=\"59.6%\" x2=\"98.2%\"")
-    assert page.contains("<b>7</b> &ensp;Roles swapped")
+    assert page.contains("9 of 10 <span>(60% to 98%)</span>")
+    assert page.contains("cx=\"90.0%\"") && page.contains("x1=\"59.6%\" x2=\"98.2%\"")
+    assert page.contains("<td>not tried</td>") && page.contains("50 of 10 is impossible")
+    assert times(page, "<circle") == 1
+    assert page.contains("<b>7</b> &ensp;<bdi>Roles swapped</bdi>")
 }
 
 test "a long list is cut, and says so" {
-    let many = [detection_like([check(.Survived)]) for _ in 0..53]
-    let page = html([report(many)])
+    let d = detection_like([check(.Survived)])
+    let page = html([report([d.clone() for _ in 0..53])])
     assert page.contains("A person should look: 53</h3>") && page.contains("And 3 more, in the full report.")
-    assert page.split("<summary>Star: a tone").len() - 1 == 50
+    assert times(page, "<bdi>a tone</bdi></summary>") == 50
+    assert !html([report([d.clone() for _ in 0..50])]).contains("more, in the full report")
+}
+
+test "the page claims nothing, and loads nothing" {
+    let page = html([report([detection_like([check(.Survived)])])])
+    assert page.contains("Nothing here is a claim that life was found. The most a result can say is that a person should look.")
+    for part in ["<script", "<link", "<img", "<iframe", "src=", "url(", "@import"] { assert !page.contains(part) }
+}
+
+test "a name that writes backwards cannot reorder the text beside it" {
+    let turned = "HIP 1\u{202e}"
+    let d = detection_like([check(.Survived)])
+    let page = html([report([evidence.Detection { target: evidence.Target { name: turned.clone(), ra: 0.0, dec: 0.0 }, ..d }])])
+    assert page.contains("<bdi>$turned</bdi>: <bdi>a tone</bdi>")
 }
