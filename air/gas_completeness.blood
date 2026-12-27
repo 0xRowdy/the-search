@@ -1,0 +1,140 @@
+namespace air
+
+/// Weighs every gas on spectra turned upside down, where nothing was found the right way up. Gas makes a planet look larger
+/// and never smaller, so whatever is found there is a false alarm.
+priv fn upside_down(looks: Vec<Look>, lib: Library, line: f64, weigh: Vec<Job> -> Vec<Evidence>) -> evidence.Control {
+    let jobs: Vec<Job> = []
+    let spectra = main_looks(looks).filter { l => l.used.is_empty() }
+    for l in spectra {
+        let data = l.data.map { part =>
+            let (mean, _) = mean_of(part) { _ => true } ?? (0.0, 1.0)
+            part.map { b => Bin { depth: 2.0 * mean - b.depth, ..b } }
+        }
+        let turned = Look { data, ..l.clone() }
+        jobs.push(job(turned, []))
+        for g in 0..lib.gases.len() { jobs.push(job(turned, [g])) }
+    }
+    let got = weigh(jobs)
+    let passed: u64 = 0
+    let each = lib.gases.len() + 1
+    for i in 0..got.len() { if got[i].ln_z - got[i - i % each].ln_z >= line { passed += 1 } }
+    evidence.Control { what: "gases found in ${spectra.len()} spectra turned upside down, where no gas can be, weighing ${lib.gases.len()} each", passed }
+}
+
+/// One look for each planet, the one with the most points.
+priv fn main_looks(looks: Vec<Look>) -> Vec<Look> {
+    let out: Vec<Look> = []
+    for l in looks {
+        let name = l.subject.planet.target.name
+        if !out.any({ o => o.subject.planet.target.name == name }) { out.push(l.clone()) }
+    }
+    out
+}
+
+/// Heights of the CO2 or CH4 added, ppm, from its weakest to its strongest wavelength. Zero counts false alarms.
+const ADDED: [f64; 4] = [0.0, 60.0, 120.0, 240.0]
+/// Noise spectra for each planet, and guesses averaged for each gas.
+const NOISES: u64 = 100
+const GUESSES: u64 = 2000
+
+/// Adds gas to each planet's own noise and counts how often it is found.
+priv fn found_again(looks: Vec<Look>, lib: Library, line: f64) -> Vec<evidence.Recovery> needs { std.tasks.Tasks } {
+    let spectra = main_looks(looks)
+    let jobs: Vec<(u64, u64)> = []
+    for l in 0..spectra.len() { for g in 0..lib.gases.len() { jobs.push((l, g)) } }
+    let got = std.tasks.par_map_dynamic(jobs, 1) { j => trial_run(spectra[j.0], j.1, lib, line) }
+    let out: Vec<evidence.Recovery> = []
+    for l in 0..spectra.len() {
+        let name = spectra[l].subject.planet.target.name
+        let fooled: u64 = 0
+        for n in 0..NOISES {
+            let any = false
+            for g in 0..lib.gases.len() { any = any || got[l * lib.gases.len() + g][0][n] }
+            if any { fooled += 1 }
+        }
+        out.push(evidence.Recovery { signal: "Any gas on $name, nothing added", rate: evidence.Rate.of(fooled, NOISES) })
+        for g in 0..lib.gases.len() {
+            let rows = got[l * lib.gases.len() + g]
+            for h in 1..rows.len() {
+                out.push(evidence.Recovery {
+                    signal: "${lib.gases[g].name} on $name, ${fixed(ADDED[h], 0)} ppm",
+                    rate: evidence.Rate.of(rows[h].filter { hit => hit }.len(), NOISES),
+                })
+            }
+        }
+    }
+    out
+}
+
+/// Whether one gas is found, for each height and each noise. The evidence is the average over random guesses, the same for all
+/// noises. That gives the number nested sampling gives as long as the signal is weak, and is far quicker for many spectra.
+priv fn trial_run(l: Look, g: u64, lib: Library, line: f64) -> Vec<Vec<bool>> {
+    let noises = noises_of(l, lib)
+    let errors = l.data.map { part => errors_of(part) }
+    let bare = random_depths(l, [], lib)
+    let with = random_depths(l, [g], lib)
+    let shape = band_of(l, g, lib)
+    let heights = if lib.gases[g].name == "CO2" || lib.gases[g].name == "CH4" { ADDED.len() } else { 1 }
+    Vec.from_fn(heights) { h => noises.map { noise =>
+        let data = Vec.from_fn(noise.len()) { p => Vec.from_fn(noise[p].len()) { i => noise[p][i] + ADDED[h] * shape[p][i] } }
+        mean_evidence(errors, data, with) - mean_evidence(errors, data, bare) >= line
+    } }
+}
+
+/// What random guesses at the air look like at each point.
+priv fn random_depths(l: Look, gases: Vec<u64>, lib: Library) -> Vec<Vec<Vec<f64>>> {
+    let rng = std.rand.seeded(2)
+    let sight = sight_of(l.data)
+    let family = Family { gases: gases.clone(), haze: false, spots: false }
+    let chosen = gases.map { i => lib.gases[i].clone() }
+    let out: Vec<Vec<Vec<f64>>> = []
+    for _ in 0..GUESSES {
+        let u = Vec.from_fn(2 + gases.len()) { _ => rng.unit() }
+        // An impossible guess explains nothing, and that counts against its family too.
+        out.push(seen_by(sight, l.body, guess(l.body, family, u), chosen, lib.pairs) ?? [])
+    }
+    out
+}
+
+priv fn mean_evidence(errors: Vec<Errors>, data: Vec<Vec<f64>>, models: Vec<Vec<Vec<f64>>>) -> f64 {
+    let total = -std.f64.INFINITY
+    for m in models {
+        if m.is_empty() { continue }
+        let ln_l: f64 = 0.0
+        for p in 0..data.len() { ln_l += ln_likelihood(errors[p], data[p], m[p]) }
+        total = ln_add(total, ln_l)
+    }
+    total - std.f64.ln(models.len().to_f64())
+}
+
+/// The gas's own spectrum on this planet with 1% of it in clear hydrogen, from 0 at its weakest point to 1 at its strongest.
+priv fn band_of(l: Look, g: u64, lib: Library) -> Vec<Vec<f64>> {
+    let air = Air { temp: l.body.temp, cloud: 1.0, shares: [0.01], haze: .None }
+    let .Some(d) = seen_by(sight_of(l.data), l.body, air, [lib.gases[g].clone()], lib.pairs) else { return l.data.map { part => part.map { _ => 0.0 } } }
+    let low = std.f64.INFINITY
+    let high = -std.f64.INFINITY
+    for part in d { for x in part { low = std.f64.min(low, x); high = std.f64.max(high, x) } }
+    d.map { part => part.map { x => (x - low) / (high - low) } }
+}
+
+/// Noise spectra made from what the best model does not explain, so that the planet's own bands do not pass for noise.
+priv fn noises_of(l: Look, lib: Library) -> Vec<Vec<Vec<f64>>> {
+    let model = best_depths(l, l.used, l.whole, lib)
+    let rest = Vec.from_fn(l.data.len()) { p => Vec.from_fn(l.data[p].len()) { i => Bin { depth: l.data[p][i].depth - model[p][i], ..l.data[p][i] } } }
+    let rng = std.rand.seeded(1)
+    Vec.from_fn(NOISES) { _ => rest.map { part => own_noise(part, mut rng) } }
+}
+
+/// Noise like the segment's own at every wavelength: how far each point is from its neighbours' average, in blocks of five
+/// that are each multiplied by a random number of mean 0 and variance 1 (wild bootstrap: Liu 1988, doi:10.1214/aos/1176351062).
+priv fn own_noise(part: Vec<Bin>, mut rng: std.rand.Rng) -> Vec<f64> {
+    let times: f64 = 0.0
+    Vec.from_fn(part.len()) { i =>
+        if i % 5 == 0 { times = rng.normal() }
+        let low = if i < 2 { 0 } else { i - 2 }
+        let around: Vec<Bin> = []
+        for k in low..std.num.min(i + 3, part.len()) { if k != i { around.push(part[k]) } }
+        let (mean, err) = mean_of(around) { _ => true } ?? (0.0, 1.0)
+        times * (part[i].depth - mean) * part[i].err / std.f64.hypot(part[i].err, err)
+    }
+}

@@ -1,0 +1,79 @@
+namespace air
+
+priv fn ln_gauss(p: [f64], center: f64, width: f64) -> f64 {
+    let s: f64 = 0.0
+    for x in p { s -= (x - center) * (x - center) / (2.0 * width * width) }
+    s
+}
+
+/// How far the mean of `ln_z` over many seeds is from `want`, and the scatter over the claimed error.
+priv fn many(dims: u64, live: u64, runs: u64, want: f64, ln_l: ([f64]) -> f64) -> (f64, f64) {
+    let off: f64 = 0.0
+    let square: f64 = 0.0
+    let err: f64 = 0.0
+    for seed in 0..runs {
+        let e = nested(dims, live, seed, ln_l)
+        off += e.ln_z - want
+        square += (e.ln_z - want) * (e.ln_z - want)
+        err += e.err
+    }
+    let n = runs.to_f64()
+    let mean = off / n
+    let scatter = std.f64.sqrt(square / n - mean * mean)
+    (mean, scatter / (err / n))
+}
+
+test "the evidence of a bell curve is its area" {
+    // The integral of a Gaussian of width s over all space is (s sqrt(2 pi))^d. Here s = 0.05, d = 4.
+    let (off, ratio) = many(4, 100, 40, 4.0 * std.f64.ln(0.05 * 2.5066282746310002)) { p => ln_gauss(p, 0.5, 0.05) }
+    assert off.abs() < 0.1
+    assert ratio > 0.7 && ratio < 1.4
+}
+
+test "a peak in a corner of the cube keeps only its part inside" {
+    // Centred on a corner in 3 dimensions, one eighth of the Gaussian is inside.
+    let (off, ratio) = many(3, 100, 40, 3.0 * std.f64.ln(0.05 * 2.5066282746310002 / 2.0)) { p => ln_gauss(p, 0.0, 0.05) }
+    assert off.abs() < 0.1
+    assert ratio > 0.7 && ratio < 1.4
+}
+
+priv fn ln_shell(p: [f64], center: f64) -> f64 {
+    let r2: f64 = 0.0
+    for i in 0..p.len() {
+        let x = 12.0 * p[i] - 6.0 - if i == 0 { center } else { 0.0 }
+        r2 += x * x
+    }
+    let d = std.f64.sqrt(r2) - 2.0
+    -d * d / (2.0 * 0.01) - std.f64.ln(0.1 * 2.5066282746310002)
+}
+
+test "two thin shells, a published hard case" {
+    // Feroz, Hobson & Bridges 2009 (arXiv:0809.3437), table 1: analytic ln Z = -1.75 in 2 dimensions, -5.67 in 5.
+    // In 10 dimensions, -14.59, nearly all plain draws are wasted, so this is where the walk is tried.
+    let known: [(u64, f64); 3] = [(2, -1.75), (5, -5.67), (10, -14.59)]
+    for (dims, want) in known {
+        let (off, ratio) = many(dims, 100, 40, want) { p => ln_add(ln_shell(p, -3.5), ln_shell(p, 3.5)) }
+        // Three standard errors of the mean of 40 runs, whose own scatter is about 0.2 and 0.4.
+        assert off.abs() < if dims < 10 { 0.1 } else { 0.2 }
+        assert ratio > 0.7 && ratio < 1.4
+    }
+}
+
+test "half of the unknowns peak outside the cube, in 8 dimensions" {
+    // A Gaussian centred one standard deviation beyond a wall keeps 15.8655254% of itself inside. A walk that leaves the
+    // cube, is mirrored at its walls or is too short gives a wrong answer here.
+    let want = 8.0 * std.f64.ln(0.05 * 2.5066282746310002) + 4.0 * std.f64.ln(0.158655254)
+    let (off, ratio) = many(8, 60, 40, want) { p =>
+        let s: f64 = 0.0
+        for i in 0..p.len() { let x = p[i] - if i % 2 == 0 { -0.05 } else { 0.5 }; s -= x * x / (2.0 * 0.05 * 0.05) }
+        s
+    }
+    assert off.abs() < 0.2
+    assert ratio > 0.7 && ratio < 1.4
+}
+
+test "a flat likelihood has its own value as evidence" {
+    let e = nested(3, 50, 1) { _ => -7.0 }
+    assert (e.ln_z + 7.0).abs() < 1.0e-9
+    assert e.err < 1.0e-3
+}

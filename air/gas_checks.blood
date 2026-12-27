@@ -1,0 +1,232 @@
+namespace air
+
+/// Another way to look at a gas that was found: other points, or a model with more ordinary things in it.
+@derive(Eq)
+priv struct Twist {
+    check: str
+    /// What is different, in words.
+    how: str
+    data: Vec<Vec<Bin>>
+    haze: bool
+    spots: bool
+}
+
+/// Tries to explain each found gas away. Every pair is (look, gas).
+priv fn judge(looks: Vec<Look>, found: Vec<(u64, u64)>, lib: Library, tests: u64, line: f64, weigh: Vec<Job> -> Vec<Evidence>) -> Vec<evidence.Detection> {
+    let without = weigh(found.map { f => job(looks[f.0], minus(looks[f.0].used, f.1)) })
+    // First every twist with and without the gas, then every other gas in its place.
+    let twists: Vec<(u64, Twist)> = []
+    let swaps: Vec<(u64, u64)> = []
+    for i in 0..found.len() {
+        let (l, g) = found[i]
+        for t in twists_of(looks, l, g, without[i], lib) { twists.push((i, t.clone())) }
+        for other in 0..lib.gases.len() { if !looks[l].used.contains(other) { swaps.push((i, other)) } }
+    }
+    let jobs: Vec<Job> = []
+    for (i, t) in twists {
+        let (l, g) = found[i]
+        for gases in [looks[l].used.clone(), minus(looks[l].used, g)] {
+            jobs.push(Job { body: looks[l].body, data: t.data.clone(), family: Family { gases: gases.clone(), haze: t.haze, spots: t.spots } })
+        }
+    }
+    for (i, other) in swaps {
+        let (l, g) = found[i]
+        jobs.push(job(looks[l], plus(minus(looks[l].used, g), other)))
+    }
+    let got = weigh(jobs)
+    // Two gases together can look like one, so the best stand-in gets each of the others beside it.
+    let pairs: Vec<(u64, u64, u64)> = []
+    let alone: Vec<f64> = []
+    for i in 0..found.len() {
+        let best: Option<u64> = .None
+        for k in 0..swaps.len() {
+            if swaps[k].0 != i { continue }
+            if best is .Some(b) && got[2 * twists.len() + b].ln_z >= got[2 * twists.len() + k].ln_z { continue }
+            best = .Some(k)
+        }
+        let .Some(b) = best else { continue }
+        for (j, other) in swaps {
+            if j != i || other == swaps[b].1 { continue }
+            pairs.push((i, swaps[b].1, other))
+            alone.push(got[2 * twists.len() + b].ln_z)
+        }
+    }
+    let more = pairs.map { p =>
+        let (l, g) = found[p.0]
+        job(looks[l], plus(plus(minus(looks[l].used, g), p.1), p.2))
+    }
+    let paired = weigh(more)
+    Vec.from_fn(found.len()) { i =>
+        let (l, g) = found[i]
+        let look = looks[l]
+        let gas = lib.gases[g].name
+        let seen: Vec<(str, str, f64)> = []
+        for k in 0..twists.len() {
+            if twists[k].0 == i { seen.push((twists[k].1.check.clone(), twists[k].1.how.clone(), got[2 * k].ln_z - got[2 * k + 1].ln_z)) }
+        }
+        let rivals: Vec<(str, f64)> = []
+        for k in 0..swaps.len() {
+            if swaps[k].0 == i { rivals.push((lib.gases[swaps[k].1].name.clone(), got[2 * twists.len() + k].ln_z - look.whole.ln_z)) }
+        }
+        for k in 0..pairs.len() {
+            let (j, a, b) = pairs[k]
+            // A pair no better than its first gas alone says nothing new.
+            if j == i && paired[k].ln_z > alone[k] + TIE { rivals.push(("${lib.gases[a].name} with ${lib.gases[b].name}", paired[k].ln_z - look.whole.ln_z)) }
+        }
+        let height = height_of(look, g, lib)
+        let b = "${fixed(look.ln_b[g], 1)} ± ${fixed(look.err[g], 1)}"
+        let flat = shown(look, lib, line).ln_b_flat
+        let checks = gas_checks(gas, flat, seen, rivals, line)
+        for w in without_life(look.subject.planet, gas, height) { checks.push(w.clone()) }
+        let name = look.subject.planet.target.name
+        let sources: Vec<evidence.Source> = []
+        for v in look.versions { for s in look.subject.versions[v].sources { sources.push(s.clone()) } }
+        evidence.Detection {
+            id: "air/$name/$gas".replace(" ", "-"),
+            channel: .Air,
+            origin: .Real,
+            target: look.subject.planet.target.clone(),
+            summary: "The spectrum of $name fits better with $gas in the model: ln B $b, for up to ${fixed(height, 0)} ppm. If both were equally likely before, noise alone has a chance of ${p_text(-ln_add(0.0, look.ln_b[g]))}.",
+            // A Bayes factor is not a false-alarm chance, so there is none to give.
+            ln_p_local: .None,
+            trials: tests.to_f64(),
+            checks,
+            refute: "Another transit, observed and reduced independently, fits as well without $gas.",
+            sources,
+        }
+    }
+}
+
+/// The check for spectra whose own noise is in dispute.
+const DOUBTED: str = "Doubted spectrum"
+
+/// What the checks say. `seen` holds (check, how, ln B) for each twist, `rivals` how much better each other gas or pair of
+/// gases fits in the place of this one. `line` is the ln B it takes to tell a gas from none, and so from another gas.
+priv fn gas_checks(gas: str, ln_b_flat: f64, seen: Vec<(str, str, f64)>, rivals: Vec<(str, f64)>, line: f64) -> Vec<evidence.Check> {
+    let out: Vec<evidence.Check> = []
+    let against_flat: evidence.Outcome = if ln_b_flat >= ENOUGH { .Survived } else { .Explained }
+    out.push(check("Flat line", against_flat, "The model beats a flat line by ln B ${fixed(ln_b_flat, 1)}."))
+    for name in [DOUBTED, "Another reduction", "Another transit", "One odd point", "Binning", "Star", "Cloud or haze"] {
+        let mine = seen.filter { t => t.0 == name }
+        if mine.is_empty() && name == DOUBTED { continue }
+        if mine.is_empty() {
+            out.push(check(name, .NotRun("there is no other published ${if name == "Another transit" { "transit" } else { "reduction" }} to compare"), ""))
+            continue
+        }
+        let text = std.text.join(mine.map { t => "${t.1}: ln B ${fixed(t.2, 1)}" }, "; ")
+        let gone = mine.filter { t => t.2 < ENOUGH }
+        let outcome: evidence.Outcome = match name {
+            // A spectrum that shows the gas less clearly may only be noisier. One that fits better without it disagrees.
+            "Another reduction" => if gone.is_empty() { .Survived }
+                else if mine.any({ t => t.2 < 0.0 }) { .Explained }
+                else { .NotRun("too weak to tell: $text") }
+            "Another transit" => if mine.len() - gone.len() >= 2 { .Survived } else { .NotRun("fewer than two show it alone: $text") }
+            "Star" => if !gone.is_empty() { .Explained }
+                else if gas == "H2O" || gas == "CO" { .NotRun("cool spots on the star hold $gas too, and the spots in this model hold no gas") }
+                else { .Survived }
+            _ => if gone.is_empty() { .Survived } else { .Explained }
+        }
+        let ran = !(outcome is .NotRun(_))
+        out.push(check(name, outcome, if ran { "$text." } else { "" }))
+    }
+    out.push(check("Detector offset", .Survived, "Every fit lets each detector sit higher or lower by any amount."))
+    out.push(another_gas(gas, rivals, line))
+    out
+}
+
+/// Whether something else could be mistaken for the gas. The names of all that could are given, whichever the outcome.
+priv fn another_gas(gas: str, rivals: Vec<(str, f64)>, line: f64) -> evidence.Check {
+    let close = rivals.filter { r => r.1 > -line }
+    close.sort_by { (a: (str, f64), b: (str, f64)) -> Ordering => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } }
+    let named = std.text.join(close.map { r => "${r.0} (${if r.1 > 0.0 { "+" } else { "" }}${fixed(r.1, 1)})" }, ", ")
+    if close.any({ r => r.1 > -TIE }) { return check("Another gas", .Explained, "These could stand in its place, by the change in ln B: $named.") }
+    // Too close to call the gas found rather than one of these, by the line that calls it found rather than nothing.
+    if !close.is_empty() { return check("Another gas", .NotRun("too weak to tell it from $named, by the change in ln B"), "") }
+    if gas == "CH3F" || gas == "CH3Cl" { return check("Another gas", .NotRun("CS2 can look the same below 4 µm (arXiv:2504.13039) and is not in the library"), "") }
+    check("Another gas", .Survived, "No other gas in the library fits nearly as well in its place, nor does the best of them with another beside it. Gases outside the library were not tried.")
+}
+
+priv fn twists_of(looks: Vec<Look>, l: u64, g: u64, without: Evidence, lib: Library) -> Vec<Twist> {
+    let look = looks[l]
+    let same = Twist { check: "", how: "", data: look.data.clone(), haze: false, spots: false }
+    let odd = most_helpful(look, g, without, lib)
+    let out: Vec<Twist> = [
+        Twist { check: "Cloud or haze", how: "with haze", haze: true, ..same.clone() },
+        Twist { check: "Star", how: "with spots on the star", spots: true, ..same.clone() },
+        Twist { check: "Binning", how: "in points twice as wide", data: look.data.map { part => merged(part, 0.02) }, ..same.clone() },
+        Twist { check: "One odd point", how: "without the point at ${fixed(look.data[odd.0][odd.1].wave, 3)} µm", data: drop_point(look.data, odd), ..same.clone() },
+    ]
+    for k in 0..looks.len() {
+        if k == l || looks[k].subject.planet.target.name != look.subject.planet.target.name { continue }
+        let names: Vec<str> = []
+        for v in looks[k].versions { if !look.versions.contains(v) { names.push(look.subject.versions[v].name.clone()) } }
+        out.push(Twist { check: "Another reduction", how: "with ${std.text.join(names, " and ")}", data: looks[k].data.clone(), ..same.clone() })
+    }
+    let sure = look.versions.filter { v => look.subject.versions[v].caution.is_empty() }
+    if sure.len() < look.versions.len() && !sure.is_empty() {
+        out.push(Twist { check: DOUBTED, how: "without it", data: segments(sure.map { v => look.subject.versions[v].clone() }), ..same.clone() })
+    }
+    if sure.len() > 1 {
+        for v in sure {
+            let one = look.subject.versions[v]
+            out.push(Twist { check: "Another transit", how: "${one.name} alone", data: segments([one.clone()]), ..same.clone() })
+        }
+    }
+    out
+}
+
+/// The point that speaks loudest for the gas: (segment, point).
+priv fn most_helpful(look: Look, g: u64, without: Evidence, lib: Library) -> (u64, u64) {
+    let a = best_depths(look, look.used, look.whole, lib)
+    let b = best_depths(look, minus(look.used, g), without, lib)
+    let at: (u64, u64) = (0, 0)
+    let most = -std.f64.INFINITY
+    for p in 0..look.data.len() {
+        let part = look.data[p]
+        let with = squares(part, a[p])
+        let none = squares(part, b[p])
+        for i in 0..part.len() {
+            if none[i] - with[i] > most { most = none[i] - with[i]; at = (p, i) }
+        }
+    }
+    at
+}
+
+/// How far each point is from the model, in squared errors, once the segment has its best offset.
+priv fn squares(part: Vec<Bin>, model: Vec<f64>) -> Vec<f64> {
+    let off = Vec.from_fn(part.len()) { i => Bin { depth: part[i].depth - model[i], ..part[i] } }
+    let (mean, _) = mean_of(off) { _ => true } ?? (0.0, 1.0)
+    off.map { b => (b.depth - mean) * (b.depth - mean) / (b.err * b.err) }
+}
+
+priv fn best_depths(look: Look, gases: Vec<u64>, e: Evidence, lib: Library) -> Vec<Vec<f64>> {
+    let air = guess(look.body, Family { gases: gases.clone(), haze: false, spots: false }, e.best)
+    seen_by(sight_of(look.data), look.body, air, gases.map { i => lib.gases[i].clone() }, lib.pairs) ?? look.data.map { part => part.map { _ => 0.0 } }
+}
+
+/// Without one point. A segment of two would keep one, which says nothing beside a free offset, so it goes whole.
+priv fn drop_point(data: Vec<Vec<Bin>>, at: (u64, u64)) -> Vec<Vec<Bin>> {
+    let out = data.clone()
+    out[at.0] = Vec.from_fn(data[at.0].len() - 1) { i => data[at.0][if i < at.1 { i } else { i + 1 }] }
+    out.filter { part => part.len() > 1 }
+}
+
+/// How much the gas adds to the best model at one wavelength more than at another, ppm.
+priv fn height_of(look: Look, g: u64, lib: Library) -> f64 {
+    let family = Family { gases: look.used.clone(), haze: false, spots: false }
+    let air = guess(look.body, family, look.whole.best)
+    let gases = look.used.map { i => lib.gases[i].clone() }
+    let bare = Air { shares: Vec.from_fn(gases.len()) { i => if look.used[i] == g { 0.0 } else { air.shares[i] } }, ..air.clone() }
+    let sight = sight_of(look.data)
+    let .Some(a) = seen_by(sight, look.body, air, gases, lib.pairs) else { return 0.0 }
+    let .Some(b) = seen_by(sight, look.body, bare, gases, lib.pairs) else { return 0.0 }
+    let low = std.f64.INFINITY
+    let high = -std.f64.INFINITY
+    for p in 0..a.len() {
+        for i in 0..a[p].len() {
+            low = std.f64.min(low, a[p][i] - b[p][i])
+            high = std.f64.max(high, a[p][i] - b[p][i])
+        }
+    }
+    high - low
+}

@@ -1,0 +1,87 @@
+namespace air
+
+test "the likelihood of a segment, by brute force" {
+    // numpy: the offset summed in steps of 0.05 ppm from -20,000 to 20,000, the extra noise over 40 steps from 1 to 1000 ppm.
+    let seen: Vec<(f64, f64)> = [(1010.0, 20.0), (1050.0, 30.0), (990.0, 25.0), (1100.0, 40.0)]
+    let points = seen.map { s => Bin { wave: 3.0, width: 0.05, depth: s.0, err: s.1 } }
+    let e = errors_of(points)
+    let depths = points.map { b => b.depth }
+    assert_near(ln_likelihood(e, depths, [400.0, 430.0, 410.0, 470.0]), -15.059838, 1.0e-5)
+    assert_near(ln_likelihood(e, depths, [0.0, 0.0, 0.0, 0.0]), -17.103956, 1.0e-5)
+    assert_near(ln_likelihood(e, depths, [400.0, 300.0, 410.0, 470.0]), -19.594316, 1.0e-5)
+    // The first two as guesses, averaged by hand, and an impossible third.
+    let guesses: Vec<Vec<Vec<f64>>> = [[[400.0, 430.0, 410.0, 470.0]], [[0.0, 0.0, 0.0, 0.0]], []]
+    assert_near(mean_evidence([e], [depths], guesses), -16.036680, 1.0e-5)
+}
+
+test "for a weak signal the quick average agrees with nested sampling" {
+    let lib = toy()?
+    let l = looking([version("a", "1", seen_with(4.0, 0.0, 3))], lib)[0].clone()
+    let errors = l.data.map { part => errors_of(part) }
+    let depths = l.data.map { part => part.map { b => b.depth } }
+    let quick = mean_evidence(errors, depths, random_depths(l, [0], lib)) - mean_evidence(errors, depths, random_depths(l, [], lib))
+    let slow = weigh(lib, l.body, l.data, job(l, [0]).family).ln_z - weigh(lib, l.body, l.data, job(l, []).family).ln_z
+    // Their own errors are about 0.05 and 0.2.
+    assert_near(quick, slow, 0.7)
+}
+
+test "own noise has the size of the error bars" {
+    // White noise of 10 ppm on a slope: what comes back has a mean square of 100 whatever the slope.
+    let rng = std.rand.seeded(5)
+    let part = Vec.from_fn(20000) { i => Bin { wave: 3.0 + 0.001 * i.to_f64(), width: 0.001, depth: 5000.0 + 0.1 * i.to_f64() + 10.0 * rng.normal(), err: 10.0 } }
+    let square: f64 = 0.0
+    for x in own_noise(part, mut rng) { square += x * x / 20000.0 }
+    // 4000 blocks of five, each with one random factor: the scatter of the mean square is about 3%.
+    assert_near(square, 100.0, 9.0)
+}
+
+test "a planet's own band does not count as its noise" {
+    let lib = toy()?
+    let l = looking([version("a", "1", seen_with(200.0, 0.0, 4))], lib)[0].clone()
+    l.used = [0]
+    l.whole = weigh(lib, l.body, l.data, job(l, [0]).family)
+    // Noise of 3 ppm has a mean square of 9. With the edge of the band of 200 ppm in it, that would be hundreds.
+    let square: f64 = 0.0
+    for noise in noises_of(l, lib) { for x in noise[0] { square += x * x / (12 * NOISES).to_f64() } }
+    assert square > 3.0 && square < 27.0
+}
+
+test "a found gas has the height that was added, and noise finds none" {
+    let lib = toy()?
+    let l = looking([version("a", "1", seen_with(0.0, 0.0, 4))], lib)[0].clone()
+    let shape = band_of(l, 0, lib)[0].clone()
+    // From 0 where the gas is clear to 1 in its band. The points run from short waves to long, so its band is last.
+    for i in 0..8 { assert shape[i] < 0.05 }
+    for i in 8..12 { assert shape[i] > 0.95 && shape[i] <= 1.0 }
+}
+
+/// Evidence for the gas A as high as its band stands out of the rest.
+priv fn standing_out(jobs: Vec<Job>) -> Vec<Evidence> {
+    jobs.map { j =>
+        let part = j.data[0]
+        let band = mean_of(part) { w => w > 4.23 } ?? (0.0, 1.0)
+        let rest = mean_of(part) { w => w <= 4.23 } ?? (0.0, 1.0)
+        let ln_z = if j.family.gases == [0u64] { band.0 - rest.0 } else { 0.0 }
+        Evidence { ln_z, err: 0.0, best: [], best_ln_l: 0.0, tried: 1 }
+    }
+}
+
+test "gas on a spectrum turned upside down is a false alarm" {
+    let lib = toy()?
+    // A dip where A absorbs: turned over, it is a band.
+    let looks = looking([version("a", "1", seen_with(-200.0, 0.0, 1))], lib)
+    let c = upside_down(looks, lib, 9.0) { jobs => standing_out(jobs) }
+    assert c.passed == 1
+    assert c.what == "gases found in 1 spectra turned upside down, where no gas can be, weighing 4 each"
+    // A planet on which something was found is left out.
+    looks[0].used = [0]
+    assert upside_down(looks, lib, 9.0) { jobs => standing_out(jobs) }.passed == 0
+}
+
+test "a point is dropped, and a segment of two with it" {
+    let v = seen_with(0.0, 0.0, 1)
+    let data: Vec<Vec<Bin>> = [v[0..3].to_vec(), v[3..5].to_vec()]
+    let a = drop_point(data, (0, 1))
+    assert a.len() == 2 && a[0] == [v[0], v[2]] && a[1] == data[1]
+    assert drop_point(data, (1, 0)) == [data[0].clone()]
+}

@@ -1,0 +1,86 @@
+namespace cli
+
+/// What the fits of an air model must reproduce. Not the whole search: that takes minutes.
+priv fn gases_known() -> Vec<Known>
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, air.Bad }
+{
+    let (lib, _) = load_library()?
+    let names: Vec<str> = ["WASP-39 b", "TOI-270 d", "K2-18 b", "L 98-59 c"]
+    let subjects: Vec<air.Subject> = []
+    for l in air.catalog() { if names.contains(l.planet.target.name) { subjects.push(load(l)?) } }
+    let hot: Vec<str> = ["PRISM, Carter & May 2024"]
+    let warm: Vec<str> = ["G395H, Felix 2025", "NIRISS, Felix 2025"]
+    let cool: Vec<str> = ["G395H, Madhusudhan 2023", "NIRISS, Madhusudhan 2023", "MIRI, JExoRES, Madhusudhan 2025"]
+    // Slowest first, so that they run side by side.
+    let fits: Vec<(str, Vec<str>, Vec<str>)> = [
+        ("WASP-39 b", hot.clone(), ["H2O", "CO2"]), ("WASP-39 b", hot.clone(), ["H2O"]),
+        ("K2-18 b", cool.clone(), ["CH4", "DMS"]), ("K2-18 b", cool.clone(), ["CH4", "DMDS"]), ("K2-18 b", cool.clone(), ["CH4"]), ("K2-18 b", cool.clone(), []),
+        ("TOI-270 d", warm.clone(), ["CH4", "CO2"]), ("TOI-270 d", warm.clone(), ["CH4"]), ("TOI-270 d", warm.clone(), ["CO2"]),
+    ]
+    let ln_z = std.tasks.par_map_dynamic(fits, 1) { f => ln_evidence(f, subjects, lib) }
+    let known: Vec<Known> = [
+        judged("WASP-39 b: CO2 on top of water, 26 sigma in the paper (arXiv:2208.11692)", [("CO2", ln_z[0] - ln_z[1], true)]),
+        judged("TOI-270 d: CH4 and CO2, 9.4 and 4.8 sigma in the paper (arXiv:2403.03325)", [("CH4", ln_z[6] - ln_z[8], true), ("CO2", ln_z[6] - ln_z[7], true)]),
+        judged("K2-18 b: CH4 favoured (arXiv:2309.05566), DMS and DMDS not identified, as later papers find (arXiv:2505.13407, 2507.12622)",
+            [("CH4", ln_z[4] - ln_z[5], true), ("DMS beside CH4", ln_z[2] - ln_z[4], false), ("DMDS beside CH4", ln_z[3] - ln_z[4], false)]),
+    ]
+    let (report, fitted) = air.name_gases([subjects[3].clone()], lib)
+    // Three looks at 20 gases, and for up to three looks 19 more beside the best: ln(100 * 60), 79, 98 or 117.
+    let lines: Vec<str> = ["8.7", "9.0", "9.2", "9.4"]
+    known.push(Known {
+        name: "L 98-59 c: none of ${lib.gases.len()} gases in any of four versions (arXiv:2409.07552)",
+        ok: subjects[3].planet.target.name == "L 98-59 c" && fitted.len() == 3 && report.detections.is_empty()
+            && report.controls[0].passed == 0 && lines.any({ x => report.searched.contains("found from ln B $x.") }),
+        detail: "\n    best of ${fitted.len()} looks: ln B ${one_decimal(best_of(fitted))}",
+    })
+    let false_alarms = found_of(report, "Any gas on L 98-59 c, nothing added")
+    let carbon_dioxide = found_of(report, "CO2 on L 98-59 c, 240 ppm")
+    let methane = found_of(report, "CH4 on L 98-59 c, 240 ppm")
+    // Noise hides a faint band in some draws and not in others.
+    let faint = found_of(report, "CH4 on L 98-59 c, 60 ppm")
+    known.push(Known {
+        name: "L 98-59 c: gas added to its own noise is found, and noise alone is not",
+        ok: false_alarms <= 3 && carbon_dioxide >= 90 && methane >= 90 && carbon_dioxide <= 100 && methane <= 100 && faint >= 5 && faint <= 60,
+        detail: "\n    of 100: $false_alarms with nothing added, $carbon_dioxide with 240 ppm of CO2, $methane with 240 ppm of CH4, $faint with 60 ppm of CH4",
+    })
+    known
+}
+
+/// How many were found, or more than all if the report has no such line.
+priv fn found_of(r: evidence.Report, signal: str) -> u64 {
+    for x in r.recovered { if x.signal == signal { return x.rate.hits } }
+    std.u64.MAX
+}
+
+priv fn best_of(fitted: Vec<air.Fitted>) -> f64 {
+    let best = -std.f64.INFINITY
+    for f in fitted { for g in f.gases { best = std.f64.max(best, g.ln_b) } }
+    best
+}
+
+/// The evidence for one planet, versions and gases. NaN if a name is not in the catalogue or the library, and then nothing it is compared with holds.
+priv fn ln_evidence(f: (str, Vec<str>, Vec<str>), subjects: Vec<air.Subject>, lib: air.Library) -> f64 {
+    let (planet, versions, names) = f
+    let gases: Vec<u64> = []
+    for i in 0..lib.gases.len() { if names.contains(lib.gases[i].name) { gases.push(i) } }
+    for s in subjects {
+        if s.planet.target.name != planet { continue }
+        let .Some(body) = s.planet.body else { continue }
+        let chosen = s.versions.filter { v => versions.contains(v.name) }
+        if chosen.len() != versions.len() || gases.len() != names.len() { continue }
+        return air.weigh(lib, body, air.segments(chosen), air.Family { gases: move gases, haze: false, spots: false }).ln_z
+    }
+    std.f64.NAN
+}
+
+/// Odds of 99 to 1, the line from which a gas joins a model: ln 99 = 4.6. `favoured` says on which side the ln B must be.
+priv fn judged(name: str, gases: Vec<(str, f64, bool)>) -> Known {
+    let ok = true
+    let detail = "\n   "
+    for (gas, ln_b, favoured) in gases {
+        if !(if favoured { ln_b > 4.6 } else { ln_b < 4.6 }) { ok = false }
+        detail.push(" $gas: ln B ${one_decimal(ln_b)}.")
+    }
+    Known { name: name.clone(), ok, detail }
+}

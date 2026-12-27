@@ -1,0 +1,136 @@
+namespace air
+
+/// K2-18 b as `air/data/taurex/make_spectra.py` has it.
+priv fn cool() -> Body {
+    Body { star_radius: 0.411 * 6.957e8, star_temp: 3457.0, radius: 2.37 * 6.371e6, mass: 8.92 * 5.972e24, temp: 290.0 }
+}
+
+priv fn band(name: str, from: u64) -> Gas {
+    Gas { name: name.clone(), ..plain_gas { b => if b >= from && b < from + 4 { -46.0 } else { -80.0 } } }
+}
+
+/// Made-up gases on 12 wavelength bins, so that a fit takes a moment. A and B each have a band of four bins. TWIN has the band
+/// of A. NONE is as clear as air.
+priv fn toy() -> Library fails { Bad } {
+    Library {
+        gases: [band("A", 100), band("B", 104), band("TWIN", 100), band("NONE", 0)],
+        pairs: (made_up_pair(4200.0, 0.0)?, made_up_pair(6000.0, 0.0)?),
+    }
+}
+
+/// Bins 100 to 111 of a planet with bands of these heights where A and B absorb, ppm, and noise of 3 ppm.
+priv fn seen_with(a: f64, b: f64, seed: u64) -> Vec<Bin> {
+    let rng = std.rand.seeded(seed)
+    Vec.from_fn(12) { k =>
+        let i = 111 - k
+        let wave = (bin_edge(i) + bin_edge(i + 1)) / 2.0
+        let height = if i < 104 { a } else if i < 108 { b } else { 0.0 }
+        Bin { wave, width: 0.0101 * wave, depth: 3000.0 + height + 3.0 * rng.normal(), err: 3.0 }
+    }
+}
+
+priv fn looking(versions: Vec<Version>, lib: Library) -> Vec<Look> {
+    let p = Planet { target: evidence.Target { name: "X b", ra: 0.0, dec: 0.0 }, hydrogen: .None, body: .Some(cool()) }
+    looks_of([Subject { planet: p, versions: versions.clone() }], lib)
+}
+
+/// Hand-made evidence: ln Z for each set of gases, as names in the order of the library.
+priv fn scored(jobs: Vec<Job>, lib: Library, table: Vec<(str, f64)>) -> Vec<Evidence> {
+    jobs.map { j =>
+        let gases = j.family.gases.clone()
+        gases.sort()
+        let name = std.text.join(gases.map { g => lib.gases[g].name.clone() }, "+")
+        let at = std.slice.find_index(table) { t => t.0 == name }
+        let ln_z = if at is .Some(i) { table[i].1 } else { -5.0 }
+        Evidence { ln_z, err: 0.3, best: gases.map { _ => 0.5f64 }, best_ln_l: 0.0, tried: 1 }
+    }
+}
+
+priv fn some_spectrum() -> Vec<Version> { [version("a", "1", seen_with(200.0, 200.0, 1))] }
+
+test "two gases that hide each other are both found" {
+    let lib = toy()?
+    let looks = looking(some_spectrum(), lib)
+    // Neither A nor B is enough alone, and together they are.
+    let table: Vec<(str, f64)> = [("", 0.0), ("A", 3.0), ("B", 2.5), ("TWIN", 2.0), ("NONE", -1.0), ("A+B", 40.0), ("B+TWIN", 30.0), ("A+B+TWIN", 39.5), ("A+B+NONE", 39.0)]
+    let tests = climb(mut looks, lib) { jobs => scored(jobs, lib, table) }
+    assert looks[0].used.map { g => lib.gases[g].name.clone() } == ["A", "B"]
+    // Each against the best model without it: 40 - 2.5, 40 - 3, and for the others what they add to 40.
+    assert looks[0].ln_b == [37.5, 37.0, -0.5, -1.0]
+    // Four gases alone, three beside A, two beside A and B.
+    assert tests == 9
+}
+
+test "a gas that joined early is not found if later ones make it needless" {
+    let lib = toy()?
+    let looks = looking(some_spectrum(), lib)
+    // A is best alone, but B and TWIN together leave it nothing to do.
+    let table: Vec<(str, f64)> = [("", 0.0), ("A", 12.0), ("B", 9.0), ("TWIN", 8.0), ("A+B", 20.0), ("A+TWIN", 14.0), ("B+TWIN", 29.0), ("A+B+TWIN", 30.0)]
+    let _ = climb(mut looks, lib) { jobs => scored(jobs, lib, table) }
+    assert looks[0].used == [0, 1, 2]
+    assert looks[0].ln_b[0] == 1.0 && looks[0].ln_b[1] == 16.0 && looks[0].ln_b[2] == 10.0
+    assert strongest_looks(looks, 9.0) == [(0u64, 1u64), (0, 2)]
+}
+
+test "a spectrum that no gas helps is searched once" {
+    let lib = toy()?
+    let looks = looking(some_spectrum(), lib)
+    let tests = climb(mut looks, lib) { jobs => scored(jobs, lib, [("", 0.0)]) }
+    assert looks[0].used.is_empty() && tests == 4
+}
+
+test "a second try that fails leaves each gas as it was alone" {
+    let lib = toy()?
+    let looks = looking(some_spectrum(), lib)
+    let tests = climb(mut looks, lib) { jobs => scored(jobs, lib, [("", 0.0), ("A", 3.0), ("B", 1.0), ("A+B", 4.0)]) }
+    assert looks[0].used.is_empty() && looks[0].ln_b == [3.0, 1.0, -5.0, -5.0]
+    assert tests == 7
+}
+
+test "every version is searched, and the order of the list decides nothing" {
+    let long = seen_with(0.0, 0.0, 1)
+    let short = long[0..8].to_vec()
+    let all = [version("red 1", "1", long), version("red 2", "1", short), version("blue", "2", long), version("red 3", "1", short), version("empty", "3", []), version("blue 2", "2", short)]
+    let orders: Vec<Vec<u64>> = [[0, 1, 2, 3, 4, 5], [5, 4, 3, 2, 1, 0]]
+    for order in orders {
+        let versions = order.map { i => all[i].clone() }
+        let sets = version_sets(Subject { planet: planet("X"), versions: versions.clone() }).map { set =>
+            let names = set.map { i => versions[i].name.clone() }
+            names.sort()
+            std.text.join(names, "+")
+        }
+        sets.sort()
+        // The longest of each transit together, then each other version in its place.
+        assert sets == ["blue 2+red 1", "blue+red 1", "blue+red 2", "blue+red 3"]
+    }
+}
+
+test "of several looks at a planet, the one that shows a gas best is kept" {
+    let lib = toy()?
+    let v = some_spectrum()
+    let looks = looking([v[0].clone(), Version { name: "b", ..v[0].clone() }], lib)
+    assert looks.len() == 2
+    for i in 0..2 {
+        looks[i].used = [0]
+        looks[i].ln_b = [10.0 + i.to_f64(), 0.0, 0.0, 0.0]
+    }
+    assert strongest_looks(looks, 9.0) == [(1u64, 0u64)]
+    // Another planet keeps its own.
+    looks[0].subject.planet.target.name = "Y b"
+    assert strongest_looks(looks, 9.0).len() == 2
+}
+
+test "a look is shown with its line, its cautions and a flat line beside it" {
+    // The four points and the evidence of numpy from "the likelihood of a segment, by brute force".
+    let seen: Vec<(f64, f64)> = [(1010.0, 20.0), (1050.0, 30.0), (990.0, 25.0), (1100.0, 40.0)]
+    let points = seen.map { s => Bin { wave: 3.0, width: 0.05, depth: s.0, err: s.1 } }
+    let lib = toy()?
+    let sound = version("a", "1", some_spectrum()[0].bins)
+    let doubted = Version { name: "b", transits: "2", caution: "Its noise is in dispute.", ..sound.clone() }
+    let l = Look { data: [points], used: [0, 1], ln_b: [9.1, 8.9, 9.5, 0.0], whole: Evidence { ln_z: -15.059838, err: 0.1, best: [], best_ln_l: 0.0, tried: 1 }, ..looking([sound, doubted], lib)[0].clone() }
+    let f = shown(l, lib, 9.0)
+    assert_near(f.ln_b_flat, 17.103956 - 15.059838, 1.0e-5)
+    assert f.points == 4 && f.versions == ["a", "b"] && f.cautions == ["b: Its noise is in dispute."]
+    // Best first. Only a gas that the best model holds can be found, and only over the line.
+    assert f.gases.map { g => (g.gas.clone(), g.used, g.found) } == [("TWIN", false, false), ("A", true, true), ("B", true, false), ("NONE", false, false)]
+}
