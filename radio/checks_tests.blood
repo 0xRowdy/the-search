@@ -29,11 +29,12 @@ priv fn at(chan: f64, steps: f64) -> Signal {
 /// A tone in scan `i` that starts at `chan` and drifts `steps` in each scan of 15 rows of 18.253611 s.
 priv fn drifting(chan: f64, steps: f64, i: u64) -> Signal { at(chan + steps * 320.0 * i.to_f64() / 273.804165, steps) }
 
-priv fn quiet() -> Heard { Heard { snr: 1.0, ln_p: .Some(-0.3) } }
+/// A scan as long as those of the target: it would show a third of the power that three of them do.
+priv fn quiet() -> Heard { Heard { snr: 1.0, ln_p: .Some(-0.3), expected: 30.0 } }
 
 /// The track of a tone that starts at channel 5 million.
 priv fn track(steps: f64) -> Track {
-    Track { on: [drifting(5.0e6, steps, i) for i in 0..6 if TURNS[i]], off: [quiet(), quiet(), quiet()], together: .Some(-0.3), snr: 52.0, ln_p: -400.0, looks: 1.0e9 }
+    Track { on: [drifting(5.0e6, steps, i) for i in 0..6 if TURNS[i]], off: [quiet(), quiet(), quiet()], together: .Some(-0.3), snr: 52.0, shape: 50_000.0, ln_p: -400.0, looks: 1.0e9 }
 }
 
 /// The verdict on a tone drifting `steps` a scan when `others` are heard too: a start channel, a drift,
@@ -199,8 +200,10 @@ test "too narrow a band cannot rule copies out" {
 }
 
 priv fn elsewhere(p: Vec<Option<f64>>) -> evidence.Outcome {
-    let off = [Heard { snr: 2.0, ln_p: match x { .Some(v) => .Some(std.f64.ln(v)), .None => .None } } for x in p]
-    off_source(Track { off, ..track(9.0) }).outcome
+    let off = [Heard { snr: 2.0, ln_p: match x { .Some(v) => .Some(std.f64.ln(v)), .None => .None }, expected: 30.0 } for x in p]
+    // On the target before each of them, and once more.
+    let on = Vec.from_fn(2 * p.len() + 1) { i => i % 2 == 0 }
+    off_source(Track { off, ..track(9.0) }, on, [16 for _ in on]).outcome
 }
 
 test "scans of other places are judged one by one and together" {
@@ -226,12 +229,71 @@ test "a scan without data on the track was not listened to" {
     assert elsewhere([.Some(1.0e-9), .None, .Some(0.9)]) is .Explained
     assert elsewhere([]) is .NotRun(_)
     // Other signals hide the path through all of them.
-    assert off_source(Track { together: .None, ..track(9.0) }).outcome is .NotRun(_)
+    assert off_source(Track { together: .None, ..track(9.0) }, std.slice.to_vec(TURNS), even()).outcome is .NotRun(_)
 }
 
 test "what no single scan shows counts when all of them together do" {
-    assert off_source(Track { together: .Some(std.f64.ln(0.011)), ..track(9.0) }).outcome is .Survived
-    assert off_source(Track { together: .Some(std.f64.ln(0.009)), ..track(9.0) }).outcome is .Explained
+    assert off_source(Track { together: .Some(std.f64.ln(0.011)), ..track(9.0) }, std.slice.to_vec(TURNS), even()).outcome is .Survived
+    assert off_source(Track { together: .Some(std.f64.ln(0.009)), ..track(9.0) }, std.slice.to_vec(TURNS), even()).outcome is .Explained
+}
+
+/// The verdict of the ON-OFF test on a tone of S/N `each` in every scan of the target, all of 107 spectra, and nothing heard
+/// in the others: o has 18 spectra, s has 8, and t has 2.
+priv fn scans(order: str, each: f64) -> evidence.Outcome {
+    let on: Vec<bool> = []
+    let rows: Vec<u64> = []
+    let off: Vec<Heard> = []
+    for c in order.chars() {
+        on.push(c == 'T')
+        rows.push(if c == 'T' { 107 } else if c == 'o' { 18 } else if c == 's' { 8 } else { 2 })
+        // As its power adds up, spectrum by spectrum, against noise that grows with the square root.
+        if c != 'T' { off.push(Heard { expected: each * std.f64.sqrt(rows[rows.len() - 1].to_f64() / 107.0), ..quiet() }) }
+    }
+    let n = on.len() - off.len()
+    let k = Track { on: [at(5.0e6, 9.0) for _ in 0..n], off, snr: each * std.f64.sqrt(n.to_f64()), shape: 64.0 * 107.0 * n.to_f64(), ..track(9.0) }
+    off_source(k, on, rows).outcome
+}
+
+test "silence elsewhere counts only after two turns away between sightings" {
+    // Loud enough for any scan of 18 spectra.
+    for order in ["ToToT", "ToToToTo", "oToToT", "TToooToooT"] { assert scans(order, 60.0) == .Survived }
+    // A transmitter that stops once, or stops once and starts again, does the same.
+    for order in ["TTTo", "TTTooo", "oTTT", "oTTTo", "ToTT", "TTooT", "ToTTo"] { assert scans(order, 60.0) is .NotRun(_) }
+    // The cadence of Proxima Centauri with blc1: S/N 17.7 in each scan on average.
+    assert scans("ToTooToTo", 17.7) == .Survived
+}
+
+test "a scan too short to hear the tone is not silent" {
+    // S/N 20 in 107 spectra is 8.2 in 18, 5.5 in 8 and 2.7 in 2. Any of 25 paths is loud by chance once in 100 times
+    // at S/N 3.4 and more, and what is there scatters by 1: so 5.8 is needed to miss it no more often than that.
+    assert scans("ToToT", 20.0) == .Survived
+    for order in ["TsTsT", "TtTtT"] { assert scans(order, 20.0) is .NotRun(_) }
+    // 2.7 in each is 7.7 in eight of them together.
+    assert scans("TttttTttttTttttT", 20.0) == .Survived
+    // One turn away tells as much as many if the others are too short, for a transmitter may be off just then.
+    assert scans("ToTtT", 20.0) is .NotRun(_) && scans("ToTtTo", 20.0) == .Survived
+    // S/N 12 is 4.9 in 18 spectra, and 7.0 in 36.
+    assert scans("ToToT", 12.0) is .NotRun(_) && scans("TooTooT", 12.0) == .Survived
+}
+
+/// Whether copies were looked for of a tone of S/N 30 in each scan of the target, of 107 spectra, where no other line was
+/// found and the scans elsewhere have `short` spectra.
+priv fn copies_with(short: u64) -> evidence.Outcome {
+    let none: Vec<Vec<Signal>> = [[] for _ in 0..6]
+    let h = Header { tsamp: 16.777216, nsamples: 107, ..band(1400.0) }
+    let when: Vec<f64> = [2000.0 * i.to_f64() for i in 0..6]
+    let off = [Heard { expected: 30.0 * std.f64.sqrt(short.to_f64() / 107.0), ..quiet() } for _ in 0..3]
+    let k = Track { on: [moving(5.0e6, 0.01, 2 * i, 0.0) for i in 0..3], off, snr: 30.0 * std.f64.sqrt(3.0), ..track(9.0) }
+    lookalikes(k, none, std.slice.to_vec(TURNS), when, [107, short, 107, short, 107, short], whole(h), h, 8.0).outcome
+}
+
+test "copies are not ruled out by scans too short to show them" {
+    for long in [107u64, 200, 96, 87] { assert copies_with(long) == .Survived }
+    // A copy is found above S/N 8. In 18 spectra that takes S/N 8 * sqrt(107 / 18) = 19.5 in 107.
+    let .NotRun(why) = copies_with(18) else { assert false; return }
+    assert why.contains("S/N 19.5 in the longest scan of the target")
+    // 0.9 of the S/N takes 0.81 of the 107 spectra, or 86.7.
+    for short in [86u64, 80, 2] { assert copies_with(short) is .NotRun(_) }
 }
 
 test "a tone has to be there in three scans of the target" {

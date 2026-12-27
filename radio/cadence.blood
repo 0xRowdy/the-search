@@ -35,6 +35,8 @@ pub struct Track {
     pub together: Option<f64>
     /// S/N of all the ON scans added up.
     pub snr: f64
+    /// (mean / standard deviation)^2 of that sum when there is only noise.
+    pub shape: f64
     /// ln of the chance that noise alone does this well at one place.
     pub ln_p: f64
     /// Places noise had to do it: start channels, drifts, and choices of partner in later scans.
@@ -49,6 +51,8 @@ pub struct Heard {
     /// ln of the chance that noise alone is as loud somewhere on the track. `.None` if that cannot be told:
     /// the track is outside the band or in dropped data, or it is only loud where another signal crosses it.
     pub ln_p: Option<f64>
+    /// The S/N a tone would have here if it were as loud as on the target.
+    pub expected: f64 = 0.0
 }
 
 /// ln of a chance so small that noise is no explanation.
@@ -197,8 +201,32 @@ priv fn judge(on: Vec<Signal>, looks: Vec<Look>, seen: Vec<Found>, ons: Vec<u64>
     }
     let (snr, shape) = added(parts)
     let ln_p = evidence.ln_power_sf(snr, shape)
-    let off: Vec<Heard> = [listen(on, looks, ons, looks[i], seen[i], axis, min_snr) for i in offs]
-    Track { on: on.clone(), off, together: all_together(on, looks, seen, axis, min_snr), snr, ln_p, looks: choices }
+    let path = places(on, [l.on for l in looks], [l.start for l in looks], span(axis, looks[0].s))
+    let rows: u64 = 0
+    let noise = 0.0
+    for i in ons { rows += looks[i].s.rows; noise += looks[i].s.rows.to_f64() * spread_at(looks[i], path[i].chan) }
+    let one = snr / std.f64.sqrt(rows.to_f64())
+    let off: Vec<Heard> = []
+    for i in offs {
+        off.push(Heard { expected: would_have(looks[i], path[i].chan, one, noise / rows.to_f64()), ..listen(on, looks, ons, looks[i], seen[i], axis, min_snr) })
+    }
+    Track { on: on.clone(), off, together: all_together(on, looks, seen, axis, min_snr), snr, shape, ln_p, looks: choices }
+}
+
+/// The S/N in the scan `l`, at channel `chan`, of a tone that has S/N `one` in a single spectrum on the target, where
+/// the noise in one sample has a spread of `noise`. It grows with the square root of the number of spectra, and
+/// falls if there is more noise. Less noise than on the target does not count in its favour: the receiver may have been
+/// turned down instead, and the tone with it.
+priv fn would_have(l: Look, chan: f64, one: f64, noise: f64) -> f64 {
+    let there = shrunk(l.noise.lost, l.noise.mid.len(), block_at(l, chan))
+    one * std.f64.sqrt(l.s.rows.to_f64()) * there * std.f64.min(1.0, noise / spread_at(l, chan))
+}
+
+/// The spread of the noise in one sample near a channel.
+priv fn spread_at(l: Look, chan: f64) -> f64 { l.noise.sigma[block_at(l, chan)] / std.f64.sqrt(l.s.rows.to_f64()) }
+
+priv fn block_at(l: Look, chan: f64) -> u64 {
+    std.num.clamp(std.f64.round(chan).to_i64(), 0, l.s.width.to_i64() - 1).to_u64() / l.noise.span
 }
 
 /// Scans added up: the S/N, shape and number of spectra of each give the S/N and shape of all. Each S/N counts by the
@@ -278,12 +306,27 @@ priv fn all_together(on: Vec<Signal>, looks: Vec<Look>, seen: Vec<Found>, axis: 
     if is_loud(q) { .Some(q) } else { .None }
 }
 
+/// How far, in channels, a line `wide` channels wide may be from its path at either end of a cadence.
+priv fn give(wide: u64) -> u64 { 1 + wide }
+
+/// The least S/N at which a tone is loud in OFF scans added up along its path, when every path that is tried is one
+/// more chance for noise. `shape` is that of the sum.
+priv fn least_loud(wide: u64, shape: f64) -> f64 {
+    let paths = (2 * give(wide) + 1).to_f64()
+    let (lo, hi) = (0.0f64, 100.0f64)
+    for _ in 0..50 {
+        let mid = 0.5 * (lo + hi)
+        if is_loud(evidence.ln_p_global(evidence.ln_power_sf(mid, shape), paths * paths)) { hi = mid } else { lo = mid }
+    }
+    hi
+}
+
 /// The loudest path through all the OFF scans, without the samples of `lines` in each: ln of the chance that noise
 /// does as well, and the path's line in each scan. `.None` if no OFF scan holds enough of the path.
 priv fn sum_along(on: Vec<Signal>, looks: Vec<Look>, lines: Vec<Vec<Hit>>, axis: Axis) -> Option<(f64, Vec<Option<Hit>>)> {
     let path = places(on, [l.on for l in looks], [l.start for l in looks], span(axis, looks[0].s))
     let wide = on[0].line.wide
-    let more = (1 + wide).to_i64()
+    let more = give(wide).to_i64()
     let first = looks[0].start
     let whole = looks[looks.len() - 1].start - first
     let held: Vec<Option<Running>> = []
