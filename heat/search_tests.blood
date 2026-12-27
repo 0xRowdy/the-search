@@ -1,0 +1,245 @@
+namespace heat
+
+/// A star like the Sun at 100 pc with a warm swarm: closest to 275 K and 15% (see fit_tests).
+priv fn swarmed() -> Star { star_of([4.95, 5.2, 4.45, 3.9, 3.6, 3.5, 3.45, 3.1, -1.55, -3.4], .None) }
+
+priv fn cut_of(s: Star, models: Models, usual: Usual) -> Option<Cut> {
+    match judge(s, models, usual) { .Ok(_) => .None, .Err(why) => .Some(why) }
+}
+
+test "each published cut drops the star it is meant for" {
+    provide { std.tasks.PoolTasks } {
+        let models = build(two_templates(), coarse_grid())
+        let usual = usual_flicker(Vec.filled(20, swarmed()))
+        let good = swarmed()
+        assert cut_of(good, models, usual) is .None
+        let s = good
+        s.clean = false
+        assert cut_of(s, models, usual) == .Some(Cut.NoHeat)
+        s = good
+        s.snr4 = 0.0
+        assert cut_of(s, models, usual) == .Some(Cut.NoHeat)
+        s = good
+        s.mag[9] = 3.27
+        assert cut_of(s, models, usual) == .Some(Cut.Misfit)
+        s = good
+        s.ext_flag = 1
+        assert cut_of(s, models, usual) == .Some(Cut.Extended)
+        s = good
+        s.flicker = 0.021
+        assert cut_of(s, models, usual) == .Some(Cut.Variable)
+        s = good
+        s.ruwe = 1.41
+        assert cut_of(s, models, usual) == .Some(Cut.BadAstrometry)
+        s = good
+        s.star_prob = 0.9
+        assert cut_of(s, models, usual) == .Some(Cut.NotAStar)
+        // Object G of Hephaistos II has S/N 3.5 in W4 and is a published candidate, so 3.5 must pass.
+        s = good
+        s.snr4 = 3.5
+        assert cut_of(s, models, usual) is .None
+        s.snr4 = 3.49
+        assert cut_of(s, models, usual) == .Some(Cut.Faint)
+        s = good
+        s.snr3 = 3.49
+        assert cut_of(s, models, usual) == .Some(Cut.Faint)
+        // Emission needs three standard deviations.
+        s = good
+        s.halpha = .Some((-0.29, 0.1))
+        assert cut_of(s, models, usual) is .None
+        s.halpha = .Some((-0.31, 0.1))
+        assert cut_of(s, models, usual) == .Some(Cut.Young)
+        let all = sift([good, s.clone(), s], models, usual)
+        assert all.kept.len() == 1 && all.dropped[7].1 == 2 && all.dropped[0].1 == 0
+    }
+}
+
+test "flicker is compared with stars of the same brightness" {
+    let bright = star_of([4.0f64; 10], .None)
+    let dim = star_of([12.0f64; 10], .None)
+    let stars: Vec<Star> = []
+    for i in 0..11 {
+        bright.flicker = 0.001 * (i + 1).to_f64()
+        dim.flicker = 0.1
+        stars.push(bright.clone())
+        stars.push(dim.clone())
+    }
+    let usual = usual_flicker(stars)
+    // The middle one of 0.001 to 0.011 is 0.006.
+    bright.flicker = 0.012
+    assert near(usual.variability(bright).get()?, 2.0, 1.0e-9)
+    assert near(usual.variability(dim).get()?, 1.0, 1.0e-9)
+    assert usual.variability(star_of([8.0f64; 10], .None)) is .None
+}
+
+test "the control turns a missing infrared into an excess of the same size" {
+    // The Sun-like template two magnitudes fainter, then 0.1, 0.2 and 1 magnitude too faint in W1, W2 and W4.
+    let s = star_of([6.67, 6.99, 6.18, 5.67, 5.32, 5.27, 5.36, 5.48, 5.26, 6.27], .None)
+    let t = turned_around(s, two_templates())
+    assert near(t.mag[6], 5.16, 1.0e-9) && near(t.mag[7], 5.08, 1.0e-9)
+    assert near(t.mag[8], 5.26, 1.0e-9) && near(t.mag[9], 4.27, 1.0e-9) && t.mag[0] == s.mag[0]
+}
+
+test "a made-up swarm is found around a bright star and lost around one WISE cannot see" {
+    provide { std.tasks.PoolTasks } {
+        let models = build(two_templates(), coarse_grid())
+        let stars: Vec<Star> = []
+        for i in 0..200 {
+            let s = two_templates()[0]
+            s.id = i.to_i64() + 1
+            s.snr3 = 200.0
+            s.snr4 = 100.0
+            stars.push(s)
+        }
+        let usual = usual_flicker(stars)
+        let all = recovered(stars, two_templates(), models, usual, 0.3, 250.0, 7)
+        assert all.hits == 200 && all.n == 200
+        // Hiding 90% of the red dwarf leaves it as faint as a white dwarf. That must not drop it.
+        let dwarfs = two_templates()
+        dwarfs[1].snr3 = 200.0
+        dwarfs[1].snr4 = 100.0
+        assert recovered([dwarfs[1].clone()], two_templates(), models, usual, 0.9, 250.0, 7).hits == 1
+        // No swarm at all: nothing to find.
+        assert recovered(stars, two_templates(), models, usual, 0.0, 250.0, 7).hits == 0
+        // The same stars, but WISE's limits are 8 magnitudes brighter than the star.
+        for i in 0..200 {
+            stars[i].snr3 = 0.0
+            stars[i].snr4 = 0.0
+            stars[i].mag[8] = -5.0
+            stars[i].mag[9] = -8.0
+        }
+        assert recovered(stars, two_templates(), models, usual, 0.3, 250.0, 7).hits < 20
+    }
+}
+
+test "injected noise has the size WISE reports" {
+    let rng = std.rand.seeded(3)
+    let sum: f64 = 0.0
+    let squares: f64 = 0.0
+    let snrs: f64 = 0.0
+    let seen: u64 = 0
+    for i in 0..20_000 {
+        // A magnitude 5 star seen at S/N 20 that is really magnitude 5 has noise of 5% of its flux.
+        let (mag, snr) = measured(5.0, 5.0, 20.0, mut rng)
+        snrs += snr
+        let x = std.f64.pow(10.0, -0.4 * (mag - 5.0))
+        sum += x
+        squares += (x - 1.0) * (x - 1.0)
+        // Ten times fainter than a star seen at S/N 10 is S/N 1. WISE lists nothing below 2, and a normal
+        // distribution is more than one standard deviation above its mean 15.87% of the time.
+        let (_, faint) = measured(7.5, 5.0, 10.0, mut rng)
+        assert faint == 0.0 || faint >= 2.0
+        if faint > 0.0 { seen += 1 }
+    }
+    assert near(sum / 20_000.0, 1.0, 0.002)
+    assert near(std.f64.sqrt(squares / 20_000.0), 0.05, 0.001)
+    assert near(snrs / 20_000.0, 20.0, 0.05)
+    assert near(seen.to_f64() / 20_000.0, 0.1587, 0.01)
+}
+
+/// The Sun-like template `fainter` magnitudes down, seen so well in W3 and W4 that noise does not matter.
+priv fn sunlike(fainter: f64) -> Star {
+    let s = two_templates()[0].clone()
+    for b in 0..10 { s.mag[b] += fainter }
+    s.snr3 = 1.0e6
+    s.snr4 = 1.0e6
+    s
+}
+
+priv fn injected(s: Star, usual: Usual, cover: f64) -> Star {
+    let rng = std.rand.seeded(1)
+    with_fake_swarm(s, two_templates(), usual, cover, 250.0, mut rng)
+}
+
+// A swarm sends out what it takes, so around a star 2 magnitudes fainter everything is 2 magnitudes fainter.
+test "a made-up swarm gets its light from its own star" {
+    let usual = usual_flicker([])
+    let sun = injected(sunlike(0.0), usual, 0.3)
+    let faint = injected(sunlike(2.0), usual, 0.3)
+    for b in 0..10 { assert near(faint.mag[b] - sun.mag[b], 2.0, 1.0e-4) }
+    // Whatever heat the star had before does not count: the swarm is the only one.
+    let hot = sunlike(0.0)
+    hot.mag[8] -= 3.0
+    hot.mag[9] -= 5.0
+    let again = injected(hot, usual, 0.3)
+    assert near(again.mag[8], sun.mag[8], 1.0e-3) && near(again.mag[9], sun.mag[9], 1.0e-3)
+}
+
+// AllWISE's limit is two standard deviations, so half of all sources exactly that bright are seen above it.
+test "a star WISE does not see has the noise of its limit" {
+    let rng = std.rand.seeded(5)
+    let seen: u64 = 0
+    for i in 0..10_000 {
+        let (_, snr) = measured(5.0, 5.0, 0.0, mut rng)
+        if snr > 0.0 { seen += 1 }
+    }
+    assert near(seen.to_f64() / 10_000.0, 0.5, 0.02)
+}
+
+test "half of the swarms at the limit of W4 are found" {
+    provide { std.tasks.PoolTasks } {
+        let models = build(two_templates(), coarse_grid())
+        let usual = usual_flicker(Vec.filled(20, sunlike(0.0)))
+        let gain = to_flux(injected(sunlike(0.0), usual, 0.3).mag[9] - sunlike(0.0).mag[9])
+        let stars: Vec<Star> = []
+        for i in 0..1000 {
+            let s = sunlike(0.0)
+            s.id = i.to_i64() + 1
+            // S/N 3.5 once the swarm is there, on average. The search asks for 3.5.
+            s.snr4 = 3.5 / gain
+            stars.push(s)
+        }
+        let half = recovered(stars, two_templates(), models, usual, 0.3, 250.0, 11)
+        assert half.n == 1000 && near(half.hits.to_f64(), 500.0, 50.0)
+    }
+}
+
+// By hand from Skrutskie et al. 2006: S/N 10 at J 15.8, H 15.1 and Ks 14.3 is S/N 7 at 0.387 magnitudes and
+// S/N 5 at 0.753 magnitudes fainter.
+test "a star too faint for Gaia or 2MASS is never searched" {
+    // At 10 pc absolute magnitudes are those we see.
+    let s = star_of([20.9, 0.0, 0.0, 16.18, 20.0, 20.0, 0.0, 0.0, 0.0, 0.0], .None)
+    s.pc = 10.0
+    assert listed(s)
+    s.mag[3] = 16.20
+    assert !listed(s)
+    s.mag[5] = 14.68
+    assert listed(s)
+    s.mag[0] = 21.1
+    assert !listed(s)
+    s.mag = [20.9, 0.0, 0.0, 16.54, 15.84, 15.04, 0.0, 0.0, 0.0, 0.0]
+    assert listed(s)
+    s.mag[4] = 15.86
+    assert !listed(s)
+    // Farther away the same star is fainter.
+    s.mag[4] = 15.84
+    s.pc = 11.0
+    assert !listed(s)
+}
+
+test "a swarm that hides its star from 2MASS is lost" {
+    provide { std.tasks.PoolTasks } {
+        let models = build(two_templates(), coarse_grid())
+        let usual = usual_flicker(Vec.filled(20, sunlike(0.0)))
+        let s = two_templates()[1].clone()
+        s.snr3 = 1.0e6
+        s.snr4 = 1.0e6
+        // The red dwarf has absolute J 7.7. At 200 pc that is 14.2, and 16.7 with 90% of it hidden.
+        s.pc = 200.0
+        assert found(s, two_templates(), models, usual, 0.5, 250.0, 7) is .Some(_)
+        assert found(s, two_templates(), models, usual, 0.9, 250.0, 7) is .None
+    }
+}
+
+test "a dimmed star is no steadier than before" {
+    // Fainter stars flicker more in the catalogue, because they are measured less well.
+    let bright = sunlike(0.0)
+    let dim = sunlike(2.5)
+    dim.flicker = 0.05
+    let stars = Vec.filled(20, bright.clone())
+    for i in 0..20 { stars.push(dim.clone()) }
+    let usual = usual_flicker(stars)
+    bright.flicker = 0.021
+    assert near(usual.variability(bright).get()?, 2.1, 1.0e-9)
+    assert near(usual.variability(injected(bright, usual, 0.9)).get()?, 2.1, 1.0e-9)
+}

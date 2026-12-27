@@ -1,0 +1,80 @@
+namespace heat
+
+const HEAD: str = "source_id,ra,dec,pmra,pmdec,r_med_geo,phot_g_mean_mag,phot_bp_mean_mag,phot_rp_mean_mag,j_m,h_m,ks_m,w1mpro,w2mpro,w3mpro,w4mpro,w3mpro_error,w4mpro_error,cc_flags,ext_flag,w1mjd_mean,w3mjd_mean,ruwe,classprob_dsc_combmod_star,phot_g_mean_flux_over_error,phot_g_n_obs,ew_espels_halpha,ew_espels_halpha_uncertainty,lum_flame"
+
+priv fn row(id: str, w3_error: str, ks: str) -> str {
+    "$id,191.3,-26.8,-5.7,-88.7,100.0,16.0,17.5,14.7,13.0,12.4,$ks,12.0,11.8,10.0,6.8,$w3_error,0.066,0000,0,55400.0,55300.0,1.03,0.99,1600.0,400,0.24,0.07,"
+}
+
+priv fn reason(move e: Bad) -> str {
+    match e { .Column { name } => name, .Row { why, .. } => why, .RoundedIds => "rounded ids", .Image { why } => why }
+}
+
+priv fn stars_error(csv: str) -> str {
+    match try read_stars(csv) { .Ok(_) => "read", .Err(e) => reason(e.clone()) }
+}
+
+test "a row becomes a star with its exact id" {
+    // A made-up star with the id and the W3 and W4 errors of object A of Hephaistos II.
+    let (stars, gaps) = read_stars("$HEAD\n${row("3496509309189181184", "0.048", "12.2")}\n")?
+    assert stars.len() == 1 && gaps == 0
+    let s = stars[0]
+    assert s.id == 3496509309189181184
+    // AllWISE prints S/N 22.5 and 16.6 for these errors, and so does the paper's table of candidates.
+    assert near(s.snr3, 22.5, 0.2) && near(s.snr4, 16.6, 0.2)
+    // At 100 pc the absolute magnitude is 5 lower.
+    assert near(s.mag[0], 11.0, 1.0e-12) && near(s.mag[9], 1.8, 1.0e-12)
+    // Modified Julian Dates 55300 and 55400 are 2010 April 14 and July 23.
+    assert near(s.epoch3, 2010.28, 0.01) && near(s.epoch1, 2010.56, 0.01)
+    // sqrt(400) / 1600.
+    assert near(s.flicker, 0.0125, 1.0e-12)
+    assert s.lum is .None
+    assert s.clean
+    assert s.ruwe == 1.03 && s.star_prob == 0.99
+}
+
+test "an upper limit is no detection and a missing magnitude is never filled in" {
+    let (limit, _) = read_stars("$HEAD\n${row("3496509309189181184", "", "12.2")}")?
+    assert limit[0].snr3 == 0.0
+    let usual = row("3496509309189181184", "0.048", "12.2")
+    let (fourth, _) = read_stars("$HEAD\n${usual.replace(",0.066,", ",,")}")?
+    assert fourth[0].snr4 == 0.0 && fourth[0].snr3 > 0.0
+    // A letter in cc_flags means that an image fault, here a diffraction spike in W4, touches the star.
+    let (spike, _) = read_stars("$HEAD\n${usual.replace(",0000,", ",000d,")}")?
+    assert !spike[0].clean
+    let (none, gaps) = read_stars("$HEAD\n${row("3496509309189181184", "0.048", "")}")?
+    assert none.is_empty() && gaps == 1
+}
+
+test "a table without a needed column is refused, and one without H-alpha is not" {
+    let full = "$HEAD\n${row("3496509309189181184", "0.048", "12.2")}"
+    let why = stars_error(full.replace("ruwe", "rowe"))
+    assert why == "ruwe"
+    let (stars, _) = read_stars(full.replace(",ew_espels_halpha,", ",x,").replace("ew_espels_halpha_uncertainty", "y"))?
+    assert stars[0].halpha is .None
+}
+
+test "ids that went through a float are refused" {
+    let hand_made = stars_error("$HEAD\n${row("3.496509309189181e18", "0.048", "12.2")}")
+    assert hand_made == "source_id 3.496509309189181e18 is not a positive whole number"
+    // The three ids Hephaistos III prints rounded, twice over.
+    let text = HEAD.clone()
+    for id in ["3496509309189181440", "4649396037451459584", "2660349163149053952", "3496509309189181440", "4649396037451459584", "2660349163149053952"] {
+        text.push("\n${row(id, "0.048", "12.2")}")
+    }
+    let rounded = stars_error(text)
+    assert rounded == "rounded ids"
+}
+
+test "the sample query covers every parallax once" {
+    let q = query_sample(300.0)
+    assert q.len() > 50
+    let next = "3.2000"
+    for one in q {
+        assert one.contains("g.parallax>=$next and ")
+        let at = one.find("g.parallax<")?
+        let rest = one[at + 11..one.len()]
+        next = rest[0..rest.find(" ")?].clone()
+    }
+    assert next == "800.0000"
+}
