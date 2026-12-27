@@ -1,0 +1,133 @@
+namespace radio
+
+/// Where the decoys are. A copy cannot fit both its own track and one of these, so they show how many signals
+/// fit by chance.
+const DECOYS: [f64; 8] = [-4.0, -3.0, -2.0, -1.0, 1.0, 2.0, 3.0, 4.0]
+
+/// Where a track is in one scan: the channel it starts from and the steps it drifts.
+@derive(Copy)
+priv struct Place {
+    chan: f64
+    steps: f64
+}
+
+/// Where the track is in each scan: as seen in the ON scans, and in between or after them on a line.
+priv fn places(seen_on: Vec<Signal>, on: Vec<bool>, starts: Vec<f64>, t: f64) -> Vec<Place> {
+    let when = [starts[i] for i in 0..on.len() if on[i]]
+    let seen: u64 = 0
+    let out: Vec<Place> = []
+    for i in 0..on.len() {
+        if on[i] {
+            out.push(Place { chan: seen_on[seen].line.chan.to_f64(), steps: seen_on[seen].line.steps.to_f64() })
+            seen += 1
+            continue
+        }
+        // The sightings around this scan, or the nearest one alone.
+        let b = std.num.min(seen, when.len() - 1)
+        let a = seen.saturating_sub(1)
+        let (from, to) = (seen_on[a].line, seen_on[b].line)
+        let rate = if a == b { from.steps.to_f64() / t } else { (to.chan.to_f64() - from.chan.to_f64()) / (when[b] - when[a]) }
+        out.push(Place { chan: from.chan.to_f64() + rate * (starts[i] - when[a]), steps: rate * t })
+    }
+    out
+}
+
+/// How many signals at other frequencies move from scan to scan as the track does and are there when
+/// the telescope points elsewhere, and how many would fit by chance. A copy may drift by as many hertz as the
+/// track, or in proportion to its frequency, and may drift the other way.
+priv fn copies(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>, axis: Axis, h: Header) -> (u64, f64) {
+    let path = places(k.on, on, starts, span(axis, h.nsamples))
+    let mhz = h.freq(k.on[0].line.chan)
+    let wide = k.on[0].line.wide
+    // Three scans must agree, if there are three.
+    let need = std.num.min(on.len(), 3)
+    let others = without_track(heard, k, on)
+    // The thousands of channels where one was found: at its own place first, then at each decoy.
+    let found: Vec<std.Set<u64>> = Vec.from_fn(1 + DECOYS.len()) { _ => std.Set.new() }
+    for i in 0..on.len() {
+        if on[i] { continue }
+        for g in others[i] {
+            let same = h.freq(g.line.chan) / mhz
+            // Its brightest line may cross a broad signal from side to side.
+            let turn = (1 + wide + breadth(g)).to_f64()
+            let ways = [r for r in [1.0f64, same, -1.0, -same] if (g.line.steps.to_f64() - r * path[i].steps).abs() <= turn]
+            if ways.is_empty() { continue }
+            // Far enough apart that a broad signal does not fit two of them.
+            let apart = std.f64.max(40.0, 2.0 * (breadth(g).to_f64() + play(g, wide)))
+            for j in 0..found.len() {
+                let off = if j == 0 { 0.0 } else { DECOYS[j - 1] * apart }
+                let fits = ways.any { r =>
+                    let n = agree(g, i, path, others, r, off, wide)
+                    // Something that stands still fits a slow track in scans that are close in time.
+                    n >= need && n > agree(g, i, path, others, 0.0, off, wide)
+                }
+                if fits { let _ = found[j].insert(g.line.chan / 1000) }
+            }
+        }
+    }
+    let decoys: u64 = 0
+    for j in 1..found.len() { decoys += found[j].len() }
+    (found[0].len(), decoys.to_f64() / DECOYS.len().to_f64())
+}
+
+/// What each scan holds besides the track itself.
+priv fn without_track(heard: Vec<Vec<Signal>>, k: Track, on: Vec<bool>) -> Vec<Vec<Signal>> {
+    let seen: u64 = 0
+    let out: Vec<Vec<Signal>> = []
+    for i in 0..on.len() {
+        if !on[i] { out.push(heard[i].clone()); continue }
+        let own = k.on[seen]
+        seen += 1
+        out.push([g for g in heard[i] if g.high < own.low || g.low > own.high])
+    }
+    out
+}
+
+/// How well, in channels, the place of `g` is known from scan to scan. The sides of a broad signal are less sharp.
+priv fn play(g: Signal, wide: u64) -> f64 { (2 + wide + g.line.wide + std.num.min((g.high - g.low) / 8, 8)).to_f64() }
+
+/// In how many scans there is a signal like `g`, seen in scan `i`, where it would be if it moved `r` times as
+/// far as the track. In the other scans the place is moved by `off` channels.
+priv fn agree(g: Signal, i: u64, path: Vec<Place>, heard: Vec<Vec<Signal>>, r: f64, off: f64, wide: u64) -> u64 {
+    let n: u64 = 1
+    for j in 0..path.len() {
+        if j != i && is_there(heard[j], g, r * (path[j].chan - path[i].chan) + off, play(g, wide)) { n += 1 }
+    }
+    n
+}
+
+/// Whether one of the signals is `g`, moved by `by` channels. `seen` is in the order of the brightest lines.
+priv fn is_there(seen: Vec<Signal>, g: Signal, by: f64, far: f64) -> bool {
+    let lo: u64 = 0
+    let hi = seen.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if seen[mid].line.chan.to_f64() < g.low.to_f64() + by - far { lo = mid + 1 } else { hi = mid }
+    }
+    while lo < seen.len() && seen[lo].line.chan.to_f64() <= g.high.to_f64() + by + far {
+        if (moved_by(g, seen[lo]).to_f64() - by).abs() <= far { return true }
+        lo += 1
+    }
+    false
+}
+
+/// How many channels a signal moved from `a` to `b`. The brightest line of a broad signal may be anywhere in
+/// it, so its sides count too.
+priv fn moved_by(a: Signal, b: Signal) -> i64 {
+    middle(b.line.chan.to_i64() - a.line.chan.to_i64(), b.low.to_i64() - a.low.to_i64(), b.high.to_i64() - a.high.to_i64())
+}
+
+priv fn middle(a: i64, b: i64, c: i64) -> i64 { std.num.max(std.num.min(a, b), std.num.min(std.num.max(a, b), c)) }
+
+/// Whether `found` is hard to explain when `chance` are expected: less likely than `evidence.NOISE_P`
+/// in Poisson's distribution. With no chance match at all, one copy is enough.
+priv fn more_than_chance(found: u64, chance: f64) -> bool {
+    if chance <= 0.0 { return true }
+    let term = std.f64.exp(-chance)
+    let below = 0.0
+    for i in 0..found {
+        below += term
+        term *= chance / (i + 1).to_f64()
+    }
+    1.0 - below < evidence.NOISE_P
+}

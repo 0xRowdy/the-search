@@ -1,0 +1,50 @@
+namespace radio
+
+/// A radio scan in either of the formats Breakthrough Listen publishes.
+pub enum File {
+    Fil { header: Header, bytes: [u8] }
+    H5 { file: Hdf5 }
+}
+
+/// Recognises the format by its first bytes and reads the header.
+pub fn File.open(bytes: [u8]) -> File fails { Bad } {
+    if bytes.len() > 4 && bytes[0] == 0x89 { return File.H5 { file: Hdf5.open(bytes)? } }
+    File.Fil { header: read_header(bytes)?, bytes }
+}
+
+pub fn File.header(f: File) -> Header {
+    match f {
+        .Fil { header, .. } => header.clone()
+        .H5 { file } => file.header.clone()
+    }
+}
+
+/// Channels `from..to` of every spectrum.
+pub fn File.read(f: File, from: u64, to: u64) -> Grid
+    needs { std.tasks.Tasks }
+    fails { Bad }
+    requires from < to
+{
+    if to > f.header().nchans { fail Bad.Truncated }
+    match f {
+        .H5 { file } => file.read(from, to)?
+        .Fil { header, bytes } => {
+            let w = to - from
+            let grid = Grid { rows: header.nsamples, width: w, power: Vec.filled(header.nsamples * w, 0.0) }
+            std.tasks.par_for_chunks_mut(mut grid.power, w) { row, mut out =>
+                copy_floats(mut out, bytes, header.data_at + (row * header.nchans + from) * 4)
+            }
+            grid
+        }
+    }
+}
+
+/// Fine channels per coarse channel, for a Green Bank recording: its coarse channels are
+/// 187.5 / 64 MHz wide (Lebofsky et al. 2019, arXiv:1906.07391). If that is not a whole number of
+/// channels here, the answer is wider than the file, so that no channel is taken for a DC spike.
+pub fn Header.coarse(h: Header) -> u64 {
+    let n = 187.5 / 64.0 / h.foff.abs()
+    let whole = std.f64.round(n)
+    if (n - whole).abs() > 1.0e-3 || whole < 2.0 || h.nchans % whole.to_u64() != 0 { return 2 * h.nchans }
+    whole.to_u64()
+}

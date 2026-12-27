@@ -9,13 +9,18 @@ wrong. Written in [Blood](https://blood-lang.org).
 
 | Channel | Looks for | Known answer | State |
 |---|---|---|---|
-| Radio | narrow, drifting radio tones | Voyager 1 | being built |
+| Radio | narrow, drifting radio tones | Voyager 1 | `the-search radio FILE...` |
 | Heat | stars with too much infrared light | Project Hephaistos | `the-search heat` |
-| Sky | stars that dim or vanish in odd ways | ZTF dippers | works on ZTF and live Rubin alerts |
+| Sky | stars that dim or vanish in odd ways | ZTF dippers | `the-search sky` searches recent Rubin alerts |
 | Air | gases in the air of other planets | CO2 on WASP-39 b | `the-search air` fits models of the air, says which gases they need and what else would fit |
 
 `the-search targets` says where to look first: known planets and nearby stars, grouped by which telescope
 could study them. It ranks how well we could look, not how likely life is.
+
+Save a report with `--json`, then turn one or more of them into a web page:
+
+    the-search radio on1.h5 off1.h5 on2.h5 off2.h5 on3.h5 off3.h5 --json > radio.json
+    the-search page radio.json > page.html
 
 `the-search roman 1018` joins the first public catalogues of the Roman Space Telescope into light curves of
 about 100,000 stars.

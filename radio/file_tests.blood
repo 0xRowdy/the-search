@@ -1,0 +1,35 @@
+namespace radio
+
+test "both formats are recognised, and part of a band is that part of the whole" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for bytes in [file_of(32, 3).view_of().to_vec(), std.sys.Fs.read(PACKED)?] {
+            let f = File.open(bytes)?
+            let h = f.header()
+            let all = f.read(0, h.nchans)?
+            let part = f.read(1, h.nchans - 1)?
+            assert all.rows == h.nsamples && part.width == h.nchans - 2
+            for t in 0..h.nsamples {
+                for c in 0..part.width { assert part.power[t * part.width + c] == all.power[t * h.nchans + c + 1] }
+            }
+            assert (try f.read(1, h.nchans + 1)) is .Err(_)
+        }
+    }
+}
+
+test "bytes in neither format are refused" {
+    let rubbish: Vec<[u8]> = [b"", b"\x89", b"\x89HDF\r\n and then nothing", b"hello, this is not a scan at all"]
+    for bad in rubbish {
+        assert (try File.open(bad)) is .Err(_)
+    }
+}
+
+test "coarse channels are 187.5 / 64 MHz wide at Green Bank" {
+    let h = read_header(file_of(32, 1))?
+    h.foff = -2.7939677238464355e-06
+    h.nchans = 64 * 1_048_576
+    // The public Voyager 1 files, which hold a single coarse channel each, have this many.
+    assert h.coarse() == 1_048_576
+    // Not a whole number of them in this file: no channel may be taken for a DC spike.
+    h.nchans = 1_000_000
+    assert h.coarse() > h.nchans
+}
