@@ -3,8 +3,17 @@ namespace cli
 const PREAMBLE: str = "Where to look first. A high place means only that: it is not evidence of anything."
 const TERMS: str = """
     Habitable zone: where a rocky planet with the right air could have surface water. Many there will not.
-    TSM and ESM: how well JWST could see the planet's air and its heat, supposing clear air.
+    Its narrow limits come from climate models, its wide ones from what Venus and Mars were once like.
+    Whether a planet has air is not known here, and nothing below says that one does.
+    TSM: how well JWST could study the air, if there is any and no clouds hide it. ESM: the same for heat.
     Sizes and starlight are in Earths. A range holds the true value about 95% of the time.
+    """
+const HWO: str = """
+    Nearby stars for the planned Habitable Worlds Observatory
+      Mamajek & Stapelfeldt (2024) supposed twelve planets in each star's habitable zone, and graded the 164
+      stars around which at least six would be wide and bright enough. The tiers below are theirs. They
+      checked the planet's own brightness (its magnitude) for these stars. The planets above were not
+      checked for it.
     """
 const CREDIT: str = "Data: NASA Exoplanet Archive, doi:10.26133/NEA13, and its HWO ExEP Precursor Science Stars (Mamajek & Stapelfeldt 2024)."
 
@@ -22,6 +31,7 @@ struct Listed {
 @derive(std.Json)
 struct Tier {
     tier: str
+    rule: str
     stars: Vec<targets.Star>
 }
 
@@ -44,17 +54,14 @@ struct Explained {
     sources: Vec<evidence.Source>
 }
 
-/// `targets [NAME] [--json]`, with the name in one argument or several.
-priv fn show_targets(args: Vec<str>) -> u8
+/// `targets [NAME]`, with the name in one argument or several.
+priv fn show_targets(words: Vec<str>, json: bool) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process }
-    fails { archive.Error, std.sys.IoError, std.json.Bad }
+    fails { archive.Error, std.sys.IoError, std.json.Bad, targets.Empty }
 {
-    let json = args.contains("--json")
-    let words = [args[i].clone() for i in 1..args.len() if args[i] != "--json"]
     for w in words { if w.starts_with("--") { return complain("no option $w; there is only --json") } }
     let got = archive.fetch_live(CACHE, targets.planets_url(), MAX_BYTES, false)?
-    let planets = [targets.planet(r) for r in std.json.decode_bytes<Vec<targets.PlanetRow>>(std.sys.Fs.read(got.path)?)?]
-    if planets.is_empty() { return complain("the archive sent an empty table") }
+    let planets = targets.read_planets(std.sys.Fs.read(got.path)?)?
     if !words.is_empty() {
         let name = std.text.join(words, " ")
         if targets.find_planet(planets, name) is .Some(p) {
@@ -69,21 +76,21 @@ priv fn show_targets(args: Vec<str>) -> u8
         return complain("no known planet is called \"$name\"$hint")
     }
     let got_stars = archive.fetch_live(CACHE, targets.stars_url(), MAX_BYTES, false)?
-    let stars: Vec<targets.Star> = []
-    for r in std.json.decode_bytes<Vec<targets.StarRow>>(std.sys.Fs.read(got_stars.path)?)? {
-        if targets.star(r) is .Some(s) { stars.push(s.clone()) }
-    }
-    let all = Listing {
+    let all = lists(planets, targets.read_stars(std.sys.Fs.read(got_stars.path)?)?, [got.source.clone(), got_stars.source.clone()])
+    std.sys.Stdio.write_out(if json { "${std.json.encode(all)}\n" } else { listing(all) })?
+    0
+}
+
+priv fn lists(planets: Vec<targets.Planet>, stars: Vec<targets.Star>, sources: Vec<evidence.Source>) -> Listing {
+    Listing {
         about: PREAMBLE,
         groups: [Listed { group: g, title: g.title(), rule: g.rule(), planets: targets.ranked(planets, g) } for g in targets.GROUPS],
-        star_tiers: [Tier { tier: t.clone(), stars: targets.ranked_stars(stars, t) } for t in ["A", "B", "C"]],
+        star_tiers: [Tier { tier: t.0.clone(), rule: t.1.clone(), stars: targets.ranked_stars(stars, t.0) } for t in targets.TIERS],
         in_no_group: targets.ranked(planets, .Other).len(),
         cannot_be_judged: targets.ranked(planets, .Unknown).len(),
         credit: CREDIT,
-        sources: [got.source.clone(), got_stars.source.clone()],
+        sources: sources.clone(),
     }
-    std.sys.Stdio.write_out(if json { "${std.json.encode(all)}\n" } else { listing(all) })?
-    0
 }
 
 priv fn listing(all: Listing) -> str {
@@ -93,8 +100,9 @@ priv fn listing(all: Listing) -> str {
         for i in 0..std.num.min(SHOWN, g.planets.len()) { out.push(row(g.planets[i], g.group)) }
         more(mut out, g.planets.len())
     }
+    out.push("\n$HWO\n")
     for t in all.star_tiers {
-        out.push("\nNearby stars for the Habitable Worlds Observatory, tier ${t.tier} (${t.stars.len()})\n")
+        out.push("\nTier ${t.tier} (${t.stars.len()})\n  ${t.rule}\n")
         out.push("  Where an Earth would be, if there were one: angle from its star, and its light over the star's.\n")
         for i in 0..std.num.min(SHOWN, t.stars.len()) {
             let s = t.stars[i]
@@ -112,12 +120,13 @@ priv fn more(mut out: str, n: u64) { if n > SHOWN { out.push("  and ${n - SHOWN}
 
 priv fn row(p: targets.Planet, group: targets.Group) -> str {
     let key = match group {
-        .Air | .FaintAir | .NearZone => "TSM ${metric(p.tsm)}",
+        .Jwst | .JwstFaint | .NearZone => "TSM ${metric(p.tsm)}",
         .Image | .Hidden => "${metric(p.separation_mas)} mas",
         .HotRock => "ESM ${metric(p.esm)}",
         _ => if p.distance_pc is .Some(d) { "${number(d)} pc" } else { "distance not known" },
     }
-    let line = "  ${pad(p.name, 18)} ${pad(key, 26)} size ${fact(p.size, "")}; starlight ${fact(p.light, "")}\n"
+    let zone = match p.zone { .Narrow => "narrow zone; ", .Wide => "wide zone only; ", _ => "" }
+    let line = "  ${pad(p.name, 18)} ${pad(key, 26)} ${zone}size ${fact(p.size, "")}; starlight ${fact(p.light, "")}\n"
     if !p.notes.is_empty() { line.push("  ${pad("", 18)} but: ${std.text.join(p.notes, "; ")}\n") }
     line
 }
@@ -136,6 +145,9 @@ priv fn explain(p: targets.Planet) -> str {
         ("size", fact(p.size, " Earth radii")),
         ("mass", "${if p.mass_is_minimum { "at least " } else { "" }}${fact(p.mass, " Earth masses")}"),
         ("starlight", fact(p.light, " times Earth's")),
+        ("  which value", p.light_from.clone()),
+        ("  along its orbit", if p.swing is .Some(s) { "${number(s.least)} to ${number(s.most)} times Earth's" } else { "no swing known" }),
+        ("eccentricity", fact(p.eccentricity, "")),
         ("star's temperature", fact(p.star_k, " K")),
         ("distance", if p.distance_pc is .Some(d) { "${number(d)} pc" } else { "not known" }),
         ("habitable zone", "$zone${edges(p)}"),
@@ -143,7 +155,7 @@ priv fn explain(p: targets.Planet) -> str {
         ("TSM", metric(p.tsm)),
         ("ESM", metric(p.esm)),
         ("angle from star", fact(p.separation_mas, " mas")),
-        ("light over star's", if p.contrast is .Some(c) { "${tiny(c.lo)} to ${tiny(c.hi)}" } else { "not known" }),
+        ("light over star's", if p.contrast is .Some(c) { "${tiny(c.lo)} to ${tiny(c.hi)}, if it reflects a fifth of its light" } else { "not known" }),
     ]
     for l in lines {
         let (what, value) = l
@@ -161,15 +173,18 @@ priv fn edges(p: targets.Planet) -> str {
     "; for this star, starlight ${at[0]} to ${at[1]}, or ${at[2]} to ${at[3]} at the widest"
 }
 
-/// A quantity as known: a guess is shown as a range only, so it cannot pass for a measurement.
+/// A quantity and how it is known. A guess is shown as a range only, so it cannot pass for a measurement.
 priv fn fact(a: Option<targets.Amount>, unit: str) -> str {
     let .Some(x) = a else { return "not known" }
     let range = "${number(x.lo)} to ${number(x.hi)}"
     match x.how {
         .Measured => "${number(x.best)}$unit ($range)",
+        .Calculated => "${number(x.best)}$unit ($range, worked out)",
         .NoError => "${number(x.best)}$unit (no error given)",
         .Conflict => "${number(x.best)}$unit ($range, sources disagree)",
         .Estimated => "$range$unit (estimated)",
+        .AtMost => "at most ${number(x.hi)}$unit",
+        .AtLeast => "at least ${number(x.lo)}$unit",
     }
 }
 
@@ -178,12 +193,7 @@ priv fn metric(a: Option<targets.Amount>) -> str {
     if a is .Some(x) { "${number(x.best)} (${number(x.lo)} to ${number(x.hi)})" } else { "not known" }
 }
 
-/// Three digits or so.
-priv fn number(x: f64) -> str {
-    if x >= 1.0e6 { return std.text.fmt_f64_sci(x, 2) }
-    let decimals: u64 = if x >= 100.0 { 0 } else if x >= 10.0 { 1 } else if x >= 0.1 { 2 } else { 4 }
-    std.text.fmt_f64_fixed(x, decimals)
-}
+priv fn number(x: f64) -> str { targets.number(x) }
 
 priv fn tiny(x: f64) -> str { std.text.fmt_f64_sci(x, 1) }
 
@@ -199,13 +209,16 @@ priv fn known_targets() -> Vec<Known> fails { std.json.Bad } {
     let warm = targets.exact(targets.equilibrium_k(3270.0, 16.54))
     let esm = targets.esm(targets.exact(0.0455), warm, targets.exact(3270.0), 8.322)
     // Mamajek & Stapelfeldt 2024, section 3. Contrast falls as 1 / luminosity.
+    let at_230_k = std.f64.pow(230.0 / targets.warmth(one).best, 4.0)
     let suns = targets.contrast(one, one, std.f64.HALF_PI).best / 2.5e-11
     [
         near("ESM of GJ 1132 b", esm.best, 7.5, 0.005),
-        // Kempton et al. 2018, Table 2: mass, size, starlight, star's radius, J. The printed inputs are
-        // rounded, so 10% is all they can give.
-        table_2("TSM of TRAPPIST-1 f", 0.69, 1.05, 0.36, 0.12, 11.35, 23.3),
-        table_2("TSM of LHS 1140 b", 6.98, 1.73, 0.39, 0.19, 9.61, 9.8),
+        // Kempton et al. 2018, Table 2 rounds its inputs, so take them from the papers it cites. Star's and
+        // planet's radius: Gillon et al. 2017 (arXiv:1703.01424), Table 1. Mass and starlight as in Table 2.
+        near("TSM of TRAPPIST-1 f", table_2(0.69, 1.045, 0.36, 0.117, 11.354), 23.3, 0.005),
+        // Star's radius and 230 K: Dittmann et al. 2017 (arXiv:1704.05556). Planet's mass and radius, and J:
+        // Ment et al. 2018 (arXiv:1808.00485).
+        near("TSM of LHS 1140 b", table_2(6.98, 1.727, at_230_k, 0.186, 9.612), 9.8, 0.005),
         near("Brightest star, in Suns, whose Earth is above contrast 2.5e-11", suns, 4.6287, 1.0e-4),
         zones()?,
         hwo_stars()?,
@@ -218,10 +231,9 @@ priv fn near(name: str, got: f64, want: f64, within: f64) -> Known {
     Known { name: name.clone(), ok: off <= within, detail }
 }
 
-priv fn table_2(name: str, mass: f64, size: f64, light: f64, radius: f64, j: f64, want: f64) -> Known {
-    let x = targets.exact(0.0)
+priv fn table_2(mass: f64, size: f64, light: f64, radius: f64, j: f64) -> f64 {
     let got = targets.tsm(targets.exact(size), targets.exact(mass), targets.exact(light), targets.exact(radius), j)
-    near(name, (got ?? x).best, want, 0.10)
+    (got ?? targets.exact(0.0)).best
 }
 
 /// Gillon et al. 2017 (arXiv:1703.01424): TRAPPIST-1 e, f and g could have oceans, b, c and d are too

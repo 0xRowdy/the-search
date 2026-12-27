@@ -9,6 +9,46 @@ priv fn planets() -> Vec<Planet> fails { std.json.Bad } {
     [planet(r) for r in std.json.decode<Vec<PlanetRow>>(SOME_PLANETS)?]
 }
 
+priv fn notes_of(name: str) -> Vec<str> fails { std.json.Bad, std.NotFound } { planet(row_of(name)?).notes }
+
+/// An Earth twin 10 pc away, with every value known well. It never crosses its star.
+priv fn twin() -> PlanetRow {
+    PlanetRow {
+        pl_name: "twin b", hostname: "twin", sy_dist: .Some(10.0),
+        pl_rade: .Some(1.0), pl_radeerr1: .Some(0.01), pl_radeerr2: .Some(-0.01), pl_radelim: .Some(0), pl_rade_reflink: .Some("A paper"),
+        pl_bmasse: .Some(1.0), pl_bmasseerr1: .Some(0.01), pl_bmasseerr2: .Some(-0.01), pl_bmasselim: .Some(0), pl_bmassprov: .Some("Mass"),
+        pl_orbsmax: .Some(1.0), pl_orbsmaxerr1: .Some(0.001), pl_orbsmaxerr2: .Some(-0.001), pl_orbsmaxlim: .Some(0),
+        pl_insol: .Some(1.0), pl_insolerr1: .Some(0.01), pl_insolerr2: .Some(-0.01), pl_insollim: .Some(0), pl_insol_reflink: .Some("A paper"),
+        pl_orbeccen: .Some(0.02), pl_orbeccenerr1: .Some(0.001), pl_orbeccenerr2: .Some(-0.001), pl_orbeccenlim: .Some(0),
+        st_teff: .Some(5780.0), st_tefferr1: .Some(10.0), st_tefferr2: .Some(-10.0),
+        st_rad: .Some(1.0), st_raderr1: .Some(0.01), st_raderr2: .Some(-0.01),
+        st_lum: .Some(0.0), st_lumerr1: .Some(0.001), st_lumerr2: .Some(-0.001),
+        sy_jmag: .Some(9.5), sy_kmag: .Some(9.5), tran_flag: 0, cb_flag: 0, pl_controv_flag: 0,
+    }
+}
+
+// The twin with one thing changed.
+priv fn sized(radii: f64) -> Planet { planet(PlanetRow { pl_rade: .Some(radii), ..twin() }) }
+priv fn weighed(masses: f64) -> Planet {
+    planet(PlanetRow { pl_rade: .None, pl_bmasse: .Some(masses), pl_bmasseerr1: .None, ..twin() })
+}
+priv fn at_distance(pc: f64) -> Planet { planet(PlanetRow { sy_dist: .Some(pc), ..twin() }) }
+priv fn eccentric(e: f64, err: f64) -> Planet {
+    planet(PlanetRow { pl_orbeccen: .Some(e), pl_orbeccenerr1: .Some(err), pl_orbeccenerr2: .Some(-err), ..twin() })
+}
+/// Its starlight, known to 1%.
+priv fn lit(light: f64) -> PlanetRow {
+    PlanetRow {
+        pl_insol: .Some(light), pl_insolerr1: .Some(0.01 * light), pl_insolerr2: .Some(-0.01 * light), st_lum: .None,
+        pl_orbeccen: .Some(0.001), ..twin()
+    }
+}
+/// The same, crossing a star so bright that any planet has a high TSM.
+priv fn lit_crossing(light: f64) -> Planet { planet(PlanetRow { tran_flag: 1, sy_jmag: .Some(0.0), ..lit(light) }) }
+priv fn star_error(k: f64) -> Planet {
+    planet(PlanetRow { st_teff: .Some(2700.0), st_tefferr1: .Some(k), st_tefferr2: .Some(-k), ..twin() })
+}
+
 priv fn row_of(name: str) -> PlanetRow fails { std.json.Bad, std.NotFound } {
     let rows = std.json.decode<Vec<PlanetRow>>(SOME_PLANETS)?
     let found = [r.clone() for r in rows if r.pl_name == name]
@@ -90,23 +130,28 @@ test "ESM: Kempton et al. 2018, Table 4" {
     }
 }
 
-test "TSM: Kempton et al. 2018, Tables 2 and 3" {
-    // TSM, Mp, Rp, Rs, starlight, mJ. Rounded inputs reproduce all 24 rows within 8.1%, 11 of them
-    // within 3%. LHS 1140 b is the odd one: 9.03 for a printed 9.8, and rounding explains at most 7%.
-    // Tables 2 and 3 agree with each other, so some input is not the one printed.
+test "TSM: Kempton et al. 2018, from the inputs the paper used" {
+    // Table 2 prints 23.3 and 9.8, from unrounded inputs in the papers it cites. TRAPPIST-1 f: both radii
+    // from Gillon et al. 2017 (arXiv:1703.01424), Table 1; mass and starlight as printed.
+    if tsm(exact(1.045), exact(0.69), exact(0.36), exact(0.117), 11.354) is .Some(t) { assert_close(t.best, 23.3, 0.002) } else { assert false }
+    // LHS 1140 b: the star's radius and 230 K from Dittmann et al. 2017 (arXiv:1704.05556), the rest from
+    // Ment et al. 2018 (arXiv:1808.00485). 230 K is (230 / 278.33)^4 = 0.4663 times Earth's starlight.
+    if tsm(exact(1.727), exact(6.98), exact(0.4663), exact(0.186), 9.612) is .Some(t) { assert_close(t.best, 9.8, 0.005) } else { assert false }
+}
+
+test "TSM: Kempton et al. 2018, simulated planets of Tables 2 and 3" {
+    // TSM, Mp, Rp, Rs, starlight, mJ. Allowed: half a unit in the last printed digit of every input.
     let table: Vec<(f64, f64, f64, f64, f64, f64)> = [
         (27.9, 0.39, 0.77, 0.24, 1.27, 7.91), (26.8, 4.35, 1.92, 0.17, 1.00, 10.00),
         (26.5, 4.42, 1.94, 0.16, 0.45, 9.78), (23.2, 2.83, 1.49, 0.25, 1.15, 7.97),
         (19.4, 3.11, 1.58, 0.38, 1.61, 6.85), (16.8, 3.99, 1.82, 0.16, 1.79, 11.34),
-        (15.8, 3.67, 1.74, 0.16, 0.39, 10.53), (9.8, 6.98, 1.73, 0.19, 0.39, 9.61),
-        (23.3, 0.69, 1.05, 0.12, 0.36, 11.35), (10.5, 11.10, 1.92, 0.17, 1.00, 10.00),
-        (9.15, 7.50, 1.73, 0.19, 0.39, 9.61), (13.7, 1.05, 1.05, 0.12, 0.36, 11.35),
+        (15.8, 3.67, 1.74, 0.16, 0.39, 10.53), (16.2, 3.36, 1.39, 0.12, 1.17, 11.26),
+        (11.2, 5.40, 1.58, 0.38, 1.61, 6.85), (10.5, 11.10, 1.92, 0.17, 1.00, 10.00),
     ]
     for t in table {
         let (want, mass, size, radius, light, j) = t
-        let got = tsm(exact(size), exact(mass), exact(light), exact(radius), j)
-        assert got.is_some()
-        if got is .Some(g) { assert_close(g.best, want, 0.09) }
+        let rounding = 0.005 * (3.0 / size + 1.0 / mass + 2.0 / radius + 0.25 / light + 0.46) + 0.05 / want
+        if tsm(exact(size), exact(mass), exact(light), exact(radius), j) is .Some(g) { assert_close(g.best, want, rounding) } else { assert false }
     }
 }
 
@@ -114,8 +159,9 @@ test "TSM: the scale factor follows size and warmth" {
     // The same planet and star, so ratios of TSM are ratios of the scale factors in Kempton et al.
     // 2018, Table 1, times size cubed. The factor for small temperate planets is under Table 2.
     let at = [
-        (1.4f64, 5.0f64, 0.190f64), (1.6, 5.0, 1.26), (3.0, 5.0, 1.28), (5.0, 5.0, 1.15),
-        (1.4, 1.0, 0.167), (1.9, 1.0, 0.167), (2.1, 1.0, 1.26),
+        (1.49f64, 5.0f64, 0.190f64), (1.50, 5.0, 1.26), (2.74, 5.0, 1.26), (2.75, 5.0, 1.28),
+        (3.99, 5.0, 1.28), (4.00, 5.0, 1.15), (9.99, 5.0, 1.15),
+        (1.99, 1.0, 0.167), (2.00, 1.0, 1.26), (1.4, 0.199, 0.190), (1.4, 0.2, 0.167), (1.4, 2.0, 0.167), (1.4, 2.01, 0.190),
     ]
     for a in at {
         let (size, light, scale) = a
@@ -124,7 +170,7 @@ test "TSM: the scale factor follows size and warmth" {
         let want = scale * size * size * size * 278.3299 * std.f64.pow(light, 0.25)
         if got is .Some(g) { assert_close(g.best, want, 1.0e-5) }
     }
-    assert tsm(exact(10.5), exact(100.0), exact(5.0), exact(1.0), 0.0).is_none()
+    assert tsm(exact(10.0), exact(100.0), exact(5.0), exact(1.0), 0.0).is_none()
 }
 
 test "contrast: an Earth is at the 2.5e-11 limit around a star of 4.6287 Suns" {
@@ -185,9 +231,22 @@ test "mass from size and back" {
     let m = estimate_mass(exact(1.92))
     assert m.how == .Estimated
     assert_close(m.hi / m.best, std.f64.exp(2.0 * 0.146 * 1.70), 1.0e-9)
-    // Chen & Kipping 2017, Table 1: the two laws meet at 2.04 Earth masses.
-    assert_close(estimate_size(exact(2.0399), false).best, estimate_size(exact(2.0401), false).best, 0.001)
+    // Kempton et al. 2018, Eq. 2, changes law at 1.23 Earth radii: 0.9718 R^3.58 and 1.436 R^1.70.
+    assert_close(estimate_mass(exact(1.22)).best, 1.98036, 1.0e-4)
+    assert_close(estimate_mass(exact(1.24)).best, 2.07000, 1.0e-4)
+    // Chen & Kipping 2017, Table 1, changes law at 2.04 Earth masses: the best values meet, and the
+    // scatter of real planets jumps from 4% to 15%.
+    let below = estimate_size(exact(2.03), false)
+    let above = estimate_size(exact(2.05), false)
+    assert_close(above.best, below.best, 0.01)
+    assert_close(below.hi / below.best, 1.08394, 1.0e-4)
+    assert_close(above.hi / above.best, 1.33910, 1.0e-4)
+    // From 131.6 Earth masses up, size no longer grows.
+    assert estimate_size(exact(300.0), false).best == estimate_size(exact(131.6), false).best
+    assert_close(estimate_size(exact(300.0), false).best / estimate_size(exact(128.0), false).best, 1.01647, 1.0e-4)
     assert_close(estimate_size(exact(1.0), false).best, 1.008, 1.0e-9)
+    // Seen at the middle tilt, 60 degrees, a minimum mass of 1 means 1 / 0.866: 1.008 * 1.1547^0.279.
+    assert_close(estimate_size(exact(1.0), true).best, 1.04928, 1.0e-4)
 }
 
 test "a planet with only a minimum mass gets a range of sizes" {
@@ -245,7 +304,7 @@ test "errors: products carry them in quadrature" {
         assert_close(s.best, 10.0, 1.0e-9)
         assert_close(std.f64.ln(s.hi / s.best), 0.12199, 1.0e-4)
         assert_close(std.f64.ln(s.best / s.lo), 0.12199, 1.0e-4)
-        assert s.how == .Measured
+        assert s.how == .Calculated
     } else { assert false }
     // Dividing by something between 1/2 and 3 of its best value: the ends swap.
     let lopsided = Amount { best: 1.0, lo: 0.5, hi: 3.0, how: .Estimated }
@@ -262,7 +321,7 @@ test "errors: TSM of TRAPPIST-1 e" {
         assert_close(t.best, 17.69, 0.003)
         assert_close(t.lo, 15.79, 0.01)
         assert_close(t.hi, 19.82, 0.01)
-        assert t.how == .Measured
+        assert t.how == .Calculated
     } else { assert false }
 }
 
@@ -284,14 +343,83 @@ test "starlight that contradicts itself is shown as a range that covers both" {
     if p.light is .Some(l) {
         assert l.how == .Conflict && l.best == 0.75 && l.lo < 0.75 && l.hi > 1.22
     } else { assert false }
+    assert p.light_from == "published, but its star's light and its orbit give 1.23, so the range covers both"
+    assert p.notes.contains("published starlight does not match its star and orbit; the range covers both")
+}
+
+test "starlight published without an error is not trusted over star and orbit" {
+    // TOI-1860 b: 877 published, without an error. Its star's light and orbit give 1932, and its star's
+    // radius and temperature nearly the same: 0.94^2 (5752 / 5772)^4 / 0.0204^2 = 2094.
+    let p = planet(row_of("TOI-1860 b")?)
+    if p.light is .Some(l) {
+        assert l.how == .Conflict && l.lo < 877.0 && l.hi > 1932.0
+        assert_close(l.best, 1931.92, 1.0e-4)
+    } else { assert false }
+    assert p.light_from.contains("because the published 877 has no error. They do not match")
+    assert p.group == .HotRock && p.notes.contains("ESM may be under 7.5")
+    // Kepler-62 f the other way round: 0.50 published, 10^-0.678 / 0.718^2 = 0.407 worked out.
+    if planet(row_of("Kepler-62 f")?).light is .Some(l) { assert l.how == .Conflict && l.lo < 0.35 && l.hi == 0.5 } else { assert false }
+    // When they do match, ours is used for its error.
+    let q = planet(PlanetRow { pl_insol: .Some(1.001), pl_insolerr1: .None, pl_insolerr2: .None, ..twin() })
+    if q.light is .Some(l) { assert l.how == .Calculated && l.best == 1.0 && l.hi > 1.001 } else { assert false }
+    assert q.light_from == "worked out from its star's light and its orbit, because the published 1.00 has no error"
+    // Nothing to check it against.
+    let alone = planet(row_of("TOI-6255 b")?)
+    if alone.light is .Some(l) { assert l.how == .NoError && l.best == 588.9944 } else { assert false }
+    assert alone.light_from == "published" && alone.notes.contains("starlight given without an error, so its range is too narrow")
+}
+
+test "starlight the archive worked out is not called published" {
+    let p = planet(row_of("HD 20794 f")?)
+    if p.light is .Some(l) { assert l.how == .Calculated } else { assert false }
+    assert p.light_from == "worked out from its star's light and its orbit, because nobody published it"
+    let calculated: Option<str> = .Some("<a refstr=CALCULATED_VALUE>Calculated Value</a>")
+    let q = planet(PlanetRow { pl_insol_reflink: calculated, st_lum: .None, ..twin() })
+    if q.light is .Some(l) { assert l.how == .Calculated && l.best == 1.0 } else { assert false }
+    assert q.light_from == "worked out by the archive, because nobody published it"
+    let e = planet(row_of("TRAPPIST-1 e")?)
+    if e.light is .Some(l) { assert l.how == .Measured } else { assert false }
+    assert e.light_from == "published"
+}
+
+test "eccentric orbits: the starlight swings, and may leave the zone" {
+    // HD 20794 f, e = 0.45 +0.10 -0.11: 0.3746 / 1.45^2 and 0.3746 / 0.55^2, by hand.
+    let f = planet(row_of("HD 20794 f")?)
+    if f.swing is .Some(s) { assert_close(s.least, 0.1782, 0.001); assert_close(s.most, 1.2383, 0.001) } else { assert false }
+    if f.eccentricity is .Some(e) { assert_close(e.lo, 0.23, 1.0e-9); assert_close(e.hi, 0.65, 1.0e-9) } else { assert false }
+    assert f.notes.contains("starlight swings from 0.18 to 1.24 along its orbit, across the edge of the habitable zone")
+    // The Sun's wide zone is 0.32 to 1.776: 1 / (1 - e)^2 leaves it at e = 0.2496.
+    let may = "starlight may swing across the edge of the habitable zone along its orbit"
+    assert eccentric(0.249, 0.0001).notes.is_empty()
+    assert eccentric(0.249, 0.0005).notes == [may]
+    assert eccentric(0.250, 0.0001).notes == ["starlight swings from 0.64 to 1.78 along its orbit, across the edge of the habitable zone"]
+    // Into the zone from outside: 1.62 / 1.24^2 = 1.05.
+    assert notes_of("Gliese 12 b")?.contains("starlight swings from 1.05 to 2.80 along its orbit, across the edge of the habitable zone")
+}
+
+test "eccentricity: missing, assumed and limits are told apart" {
+    let missing = "eccentricity not known, so its starlight may swing"
+    let assumed = "eccentricity given as 0 without an error, so probably assumed"
+    assert planet(PlanetRow { pl_orbeccen: .None, ..twin() }).notes == [missing.clone()]
+    assert notes_of("GJ 887 d")?.contains(missing) && notes_of("Proxima Cen b")?.contains(assumed)
+    // It does not matter far from the zone.
+    assert !notes_of("GJ 1132 b")?.contains(missing) && notes_of("LHS 3844 b")?.is_empty()
+    // Kepler-296 e: under 0.33. Kepler-440 b: over 0.34.
+    let e = planet(row_of("Kepler-296 e")?)
+    if e.eccentricity is .Some(x) { assert x == Amount { best: 0.33, lo: 0.0, hi: 0.33, how: .AtMost } } else { assert false }
+    assert e.notes.contains("starlight may swing across the edge of the habitable zone along its orbit")
+    let b = planet(row_of("Kepler-440 b")?)
+    if b.eccentricity is .Some(x) { assert x == Amount { best: 0.34, lo: 0.34, hi: 1.0, how: .AtLeast } } else { assert false }
+    assert b.notes.contains("starlight swings from 0.67 to 2.75 along its orbit, across the edge of the habitable zone")
 }
 
 test "groups: known planets land where their rule says" {
     let want: Vec<(str, Group)> = [
-        ("TRAPPIST-1 d", .Air), ("TRAPPIST-1 e", .Air), ("TRAPPIST-1 f", .Air), ("TRAPPIST-1 g", .Air),
-        ("LHS 1140 b", .FaintAir), ("TOI-700 d", .FaintAir), ("Gliese 12 b", .NearZone), ("HD 20794 f", .Image),
+        ("TRAPPIST-1 d", .Jwst), ("TRAPPIST-1 e", .Jwst), ("TRAPPIST-1 f", .Jwst), ("TRAPPIST-1 g", .Jwst),
+        ("LHS 1140 b", .JwstFaint), ("TOI-700 d", .JwstFaint), ("Gliese 12 b", .NearZone), ("HD 20794 f", .Image),
         ("Proxima Cen b", .Hidden), ("LHS 3844 b", .HotRock), ("GJ 1132 b", .HotRock), ("Kepler-186 f", .Disputed),
-        // Two stars; 2.37 Earth radii; too warm to be small and temperate, too faint to be a hot rock.
+        ("K2-288 B b", .Ungraded), ("GJ 887 d", .Hidden),
+        // Two stars and large; 2.37 Earth radii; too cold.
         ("Kepler-16 b", .Other), ("K2-18 b", .Other), ("TRAPPIST-1 h", .Other),
     ]
     let known = planets()?
@@ -307,8 +435,8 @@ test "groups: every rule matters" {
     assert planet(PlanetRow { cb_flag: 1, ..e.clone() }).group == .Unknown
     assert planet(PlanetRow { pl_controv_flag: 1, ..e.clone() }).group == .Disputed
     assert planet(PlanetRow { pl_rade: .Some(2.01), ..e.clone() }).group == .Other
-    assert planet(PlanetRow { sy_jmag: .Some(13.0), ..e.clone() }).group == .FaintAir
-    assert planet(PlanetRow { sy_jmag: .None, ..e.clone() }).group == .FaintAir
+    assert planet(PlanetRow { sy_jmag: .Some(13.0), ..e.clone() }).group == .JwstFaint
+    assert planet(PlanetRow { sy_jmag: .None, ..e.clone() }).group == .Ungraded
     // Neither published starlight nor a way to work it out.
     assert planet(PlanetRow { pl_insol: .None, st_lum: .None, ..e.clone() }).group == .Unknown
     assert planet(PlanetRow { st_teff: .None, ..e.clone() }).group == .Unknown
@@ -321,41 +449,127 @@ test "groups: the brightness limits are TSM 10 and ESM 7.5" {
     // Both fall by 10^(-1/5) per magnitude. TRAPPIST-1 g has TSM 13.535 at J = 11.354, GJ 1132 b has
     // ESM 9.749 at K = 8.322, so the limits are at J = 12.011 and K = 8.892.
     let g = row_of("TRAPPIST-1 g")?
-    assert planet(PlanetRow { sy_jmag: .Some(12.00), ..g.clone() }).group == .Air
-    assert planet(PlanetRow { sy_jmag: .Some(12.02), ..g.clone() }).group == .FaintAir
+    assert planet(PlanetRow { sy_jmag: .Some(12.009), ..g.clone() }).group == .Jwst
+    assert planet(PlanetRow { sy_jmag: .Some(12.013), ..g.clone() }).group == .JwstFaint
     let b = row_of("GJ 1132 b")?
-    assert planet(PlanetRow { sy_kmag: .Some(8.88), ..b.clone() }).group == .HotRock
-    assert planet(PlanetRow { sy_kmag: .Some(8.90), ..b.clone() }).group == .Other
+    assert planet(PlanetRow { sy_kmag: .Some(8.890), ..b.clone() }).group == .HotRock
+    assert planet(PlanetRow { sy_kmag: .Some(8.894), ..b.clone() }).group == .Other
 }
 
-test "groups: doubts are named, and only where they apply" {
-    let outside = "may lie outside the habitable zone"
+test "groups: both sides of every other limit" {
+    assert planet(twin()).group == .Image
+    assert sized(1.999).group == .Image && sized(2.0).group == .Other
+    // 1 au is 65 mas wide at 1000 / 65 = 15.385 pc.
+    assert at_distance(15.38).group == .Image && at_distance(15.39).group == .Hidden
+    // An Earth at 1 au has contrast 1.1572e-10 (astropy, above), so 2.5e-11 is at 0.4648 Earth radii.
+    assert sized(0.465).group == .Image && sized(0.4645).group == .Hidden
+    // Known only by its mass, a planet counts by the low end of its size: 0.808 M^0.589 e^(-0.292) = 2 at 7.6487.
+    assert weighed(7.64).group == .Image && weighed(7.66).group == .Other
+    // Hot rocks.
+    let b = row_of("GJ 1132 b")?
+    assert planet(PlanetRow { pl_rade: .Some(1.499), ..b.clone() }).group == .HotRock
+    assert planet(PlanetRow { pl_rade: .Some(1.5), ..b.clone() }).group == .Other
+    // Near the zone: 0.2 to 2 times Earth's light. A star this bright gives any planet a high TSM.
+    assert lit_crossing(0.199).group == .Other && lit_crossing(0.2).group == .NearZone && lit_crossing(2.0).group == .NearZone && lit_crossing(2.01).group != .NearZone
+    // The habitable zone is known for 2600 to 7200 K, give or take the star's error.
+    assert covered_k(Amount { best: 2500.0, lo: 2400.0, hi: 2600.0, how: .Measured }) == .Some(2600.0)
+    assert covered_k(Amount { best: 2500.0, lo: 2400.0, hi: 2599.0, how: .Measured }).is_none()
+    assert covered_k(Amount { best: 7300.0, lo: 7200.0, hi: 7400.0, how: .Measured }) == .Some(7200.0)
+    assert covered_k(Amount { best: 7300.0, lo: 7201.0, hi: 7400.0, how: .Measured }).is_none()
+    assert covered_k(exact(5000.0)) == .Some(5000.0)
+}
+
+test "groups: a range across a limit is a doubt" {
+    // Without any, and with the limits far away, nothing is said.
+    assert planet(twin()).notes.is_empty()
+    // GJ 887 d: 64.5 mas (59.8 to 68.9). LHS 1140 b: TSM 8.93 (7.85 to 10.1).
+    assert notes_of("GJ 887 d")?.contains("angle from its star may be 65 mas or more")
+    assert notes_of("LHS 1140 b")? == ["TSM may be 10 or more"]
+    assert notes_of("Gliese 12 b")?.contains("TSM may be under 10")
+    assert !notes_of("TRAPPIST-1 g")?.contains("TSM may be under 10")
+    assert sized(1.99).notes == ["size may be 2 Earth radii or more"] && sized(2.01).notes == ["size may be under 2 Earth radii"]
+    assert sized(1.97).notes.is_empty() && sized(2.03).notes.is_empty()
+    assert sized(0.47).notes == ["light over its star's may be under 2.5e-11"] && sized(0.46).notes == ["light over its star's may be 2.5e-11 or more"]
+    assert at_distance(15.37).notes == ["angle from its star may be under 65 mas"]
+    // GJ 1132 b, 9% more light than ESM 7.5 needs, then 1% less.
+    let b = row_of("GJ 1132 b")?
+    assert planet(PlanetRow { sy_kmag: .Some(8.70), ..b.clone() }).notes == ["ESM may be under 7.5"]
+    assert planet(PlanetRow { sy_kmag: .Some(8.90), ..b.clone() }).notes == ["ESM may be 7.5 or more"]
+    assert planet(PlanetRow { pl_rade: .Some(1.45), ..b.clone() }).notes == ["size may be 1.5 Earth radii or more"]
+    // 1.50 is no limit for a planet in the habitable zone.
+    assert sized(1.50).notes.is_empty()
+    assert lit_crossing(1.99).notes.contains("starlight may be 2 times Earth's or more")
+    assert lit_crossing(0.202).notes.contains("starlight may be under 0.2 times Earth's")
+}
+
+test "groups: the zone's edges are doubts too" {
+    // The Sun: wide 0.32 to 1.776, narrow 0.356 to 1.107. The error here is 2% each way.
+    let out = "may lie outside the habitable zone"
+    let into = "may lie inside the habitable zone"
+    assert planet(lit(1.75)).notes == [out.clone()] && planet(lit(1.80)).notes == [into.clone()] && planet(lit(0.325)).notes == [out.clone()] && planet(lit(0.315)).notes == [into.clone()]
+    assert planet(lit(1.09)).notes == ["may be in the wide zone only"] && planet(lit(1.12)).notes == ["may be in the narrow zone"]
+    assert planet(lit(1.4)).notes.is_empty() && planet(lit(0.6)).notes.is_empty()
+    // The star's temperature moves the edges: 1.7760 at 5780 K, 1.7347 at 5580 K by the paper's polynomial.
+    let cool = planet(PlanetRow { pl_insol: .Some(1.75), pl_insolerr1: .Some(0.0001), pl_insolerr2: .Some(-0.0001), st_lum: .None, pl_orbeccen: .Some(0.001), st_tefferr1: .Some(100.0), st_tefferr2: .Some(-100.0), ..twin() })
+    assert cool.notes == [out.clone()]
+    // And the cold edge: 0.3200 at 5780 K, 0.3311 at 5980 K.
+    let hot = planet(PlanetRow { pl_insol: .Some(0.325), pl_insolerr1: .Some(0.0001), pl_insolerr2: .Some(-0.0001), st_lum: .None, pl_orbeccen: .Some(0.001), st_tefferr1: .Some(100.0), st_tefferr2: .Some(-100.0), ..twin() })
+    assert hot.notes == [out]
+}
+
+test "groups: other doubts are named, and only where they apply" {
     let bright = "star so bright that JWST loses time, so the TSM is too high"
-    // TOI-700 e: 1.27 +- 0.14 times Earth's light, with the wide zone ending at 1.49.
-    assert planet(row_of("TOI-700 e")?).notes.contains(outside)
-    assert !planet(row_of("TRAPPIST-1 e")?).notes.contains(outside)
-    // J is 8.62 for Gliese 12, 9.61 for LHS 1140 and 9.25 for GJ 1132.
-    assert planet(row_of("Gliese 12 b")?).notes.contains(bright)
-    assert planet(row_of("Gliese 12 b")?).notes.contains("may lie inside the habitable zone")
-    assert planet(row_of("LHS 1140 b")?).notes.is_empty()
-    assert planet(row_of("GJ 1132 b")?).notes.is_empty()
     let e = row_of("TRAPPIST-1 e")?
-    let no_errors = planet(PlanetRow { pl_insol: .None, pl_orbsmaxerr1: .None, st_lumerr1: .None, pl_radeerr1: .None, ..e.clone() })
-    assert no_errors.notes.contains("starlight published without an error")
-    assert no_errors.notes.contains("size published without an error")
+    // J is 8.62 for Gliese 12.
+    assert notes_of("Gliese 12 b")?.contains(bright)
+    assert planet(PlanetRow { sy_jmag: .Some(8.99), ..e.clone() }).notes.contains(bright)
+    assert !planet(PlanetRow { sy_jmag: .Some(9.0), ..e.clone() }).notes.contains(bright)
+    assert !notes_of("GJ 1132 b")?.contains(bright)
+    // 2 sigma below 2700 K is 2601.9 K, then 2599.9 K.
+    let edge = "its star may be just outside the 2600 to 7200 K the habitable zone is computed for"
+    assert star_error(50.0).notes.is_empty() && star_error(51.0).notes == [edge.clone()]
+    assert planet(PlanetRow { st_teff: .Some(7190.0), ..twin() }).notes == [edge.clone()]
+    assert planet(e).notes == ["its star is just outside the 2600 to 7200 K the habitable zone is computed for"]
+    let no_errors = planet(PlanetRow { pl_insol: .None, pl_orbsmaxerr1: .None, pl_radeerr1: .None, ..twin() })
+    assert no_errors.notes == ["size published without an error", "starlight given without an error, so its range is too narrow"]
+    assert notes_of("Kepler-186 f")?.contains("a published paper questions whether it exists")
+    assert planet(PlanetRow { cb_flag: 1, ..twin() }).notes == ["orbits two stars, so the habitable zone formula does not apply"]
+}
+
+test "groups: what is not known is never called too faint" {
+    let e = row_of("TRAPPIST-1 e")?
+    let blind = planet(PlanetRow { sy_jmag: .None, ..e.clone() })
+    assert blind.group == .Ungraded && blind.notes.contains("its star's J magnitude is not known")
+    let no_radius = planet(PlanetRow { st_rad: .None, ..e.clone() })
+    assert no_radius.group == .Ungraded && no_radius.notes.contains("its star's radius is not known")
+    assert notes_of("K2-288 B b")?.contains("its star's J magnitude is not known")
+    let lost = planet(PlanetRow { sy_dist: .None, ..twin() })
+    assert lost.group == .Ungraded && lost.notes == ["its distance is not known"]
+    assert planet(PlanetRow { pl_orbsmax: .None, ..twin() }).group == .Ungraded
+    let hot = planet(PlanetRow { sy_kmag: .None, ..row_of("GJ 1132 b")? })
+    assert hot.group == .Unknown && hot.reason.contains("its ESM cannot be worked out") && hot.notes == ["its star's K magnitude is not known"]
+    let near = planet(PlanetRow { sy_jmag: .None, ..row_of("Gliese 12 b")? })
+    assert near.group == .Unknown && near.reason.contains("its TSM cannot be worked out")
+}
+
+test "groups: no title says that a planet has air" {
+    for g in GROUPS { if g.title().contains("air") { assert g.title().contains("If it has air") } }
+    for g in [Group.Jwst, .JwstFaint, .NearZone] { assert g.title().contains("If it has air") }
 }
 
 test "groups: a planet in none says why" {
     let e = row_of("TRAPPIST-1 e")?
     assert planet(row_of("K2-18 b")?).reason.starts_with("Too large")
     // 2.37 +- 0.22 Earth radii reaches below 2.
-    assert planet(row_of("K2-18 b")?).notes.contains("may be under 2 Earth radii")
-    assert planet(row_of("TRAPPIST-1 h")?).reason.starts_with("Too cold")
-    assert planet(row_of("TRAPPIST-1 b")?).reason.starts_with("Too warm")
+    assert notes_of("K2-18 b")?.contains("size may be under 2 Earth radii")
+    assert planet(row_of("TRAPPIST-1 h")?).reason == "Too cold for the habitable zone."
+    assert planet(row_of("TRAPPIST-1 b")?).reason == "Too warm for the habitable zone, and its ESM is under 7.5."
+    assert planet(PlanetRow { pl_rade: .Some(1.6), ..row_of("GJ 1132 b")? }).reason == "Too warm for the habitable zone, and not under 1.5 Earth radii."
+    assert planet(PlanetRow { pl_insol: .Some(5.0), ..twin() }).reason == "Too warm for the habitable zone, and never seen to cross its star."
     assert planet(PlanetRow { cb_flag: 1, ..e.clone() }).reason.starts_with("The habitable zone of its star")
     assert planet(PlanetRow { pl_insol: .None, st_lum: .None, ..e.clone() }).reason == "Its starlight is not known."
     assert planet(PlanetRow { pl_rade: .None, pl_bmasse: .None, ..e.clone() }).reason.starts_with("Its size is not known")
-    assert planet(e).reason == Group.Air.rule()
+    assert planet(e).reason == Group.Jwst.rule()
 }
 
 test "rubbish in the table stays out of the numbers and off the terminal" {
@@ -377,19 +591,21 @@ test "groups: starlight is worked out when nobody published it" {
     let p = planet(PlanetRow { pl_insol: .None, ..e.clone() })
     // Agol et al. 2021 give 0.646 for the same star and orbit.
     if p.light is .Some(l) { assert_close(l.best, 0.646, 0.002) } else { assert false }
-    assert p.group == .Air
+    assert p.group == .Jwst
 }
 
 test "ranking: best first, unknown last" {
     let known = planets()?
-    let air = [p.name.clone() for p in ranked(known, .Air)]
+    let air = [p.name.clone() for p in ranked(known, .Jwst)]
     assert air == ["TRAPPIST-1 d", "TRAPPIST-1 e", "TRAPPIST-1 f", "TRAPPIST-1 g"]
     let hot = [p.name.clone() for p in ranked(known, .HotRock)]
-    assert hot == ["LHS 3844 b", "GJ 1132 b"]
+    assert hot == ["LHS 3844 b", "TOI-6255 b", "GJ 1132 b", "TOI-1860 b"]
     let e = row_of("TRAPPIST-1 e")?
-    let blind = planet(PlanetRow { pl_name: "blind", sy_jmag: .None, ..e.clone() })
-    let faint = planet(PlanetRow { pl_name: "faint", sy_jmag: .Some(18.0), ..e.clone() })
-    assert [p.name.clone() for p in ranked([blind, faint], .FaintAir)] == ["faint", "blind"]
+    // The groups without a number of their own go by distance.
+    let lost = planet(PlanetRow { pl_name: "lost", sy_jmag: .None, sy_dist: .None, ..e.clone() })
+    let far = planet(PlanetRow { pl_name: "far", sy_jmag: .None, sy_dist: .Some(99.0), ..e.clone() })
+    let near = planet(PlanetRow { pl_name: "near", sy_jmag: .None, ..e.clone() })
+    assert [p.name.clone() for p in ranked([lost, far, near], .Ungraded)] == ["near", "far", "lost"]
 }
 
 test "ranking: stars by how far an Earth would be from them" {
@@ -400,6 +616,14 @@ test "ranking: stars by how far an Earth would be from them" {
     let hips = [s.hip.clone() for s in ranked_stars(stars, "A")]
     assert hips == ["HIP 108870", "HIP 19849", "HIP 104214", "HIP 105090"]
     assert star(StarRow { hostname: "x", hip_name: "x", sy_dist: 0.0, st_lum: 0.0, st_lumerr: .None, target_group: "A", sy_planets_flag: "N" }).is_none()
+}
+
+test "an empty table is an error" {
+    let nothing = "[]"
+    let planets_say = try { read_planets(std.bytes.of_str(nothing))?; "read" } catch { Empty { table } => table.clone(), std.json.Bad { .. } => "bad" }
+    let stars_say = try { read_stars(std.bytes.of_str(nothing))?; "read" } catch { Empty { table } => table.clone(), std.json.Bad { .. } => "bad" }
+    assert planets_say == "planet" && stars_say == "star"
+    assert read_stars(std.bytes.of_str(SOME_STARS))?.len() == 10 && read_planets(std.bytes.of_str(SOME_PLANETS))?.len() == 33
 }
 
 test "names are found whatever their capitals and spaces" {

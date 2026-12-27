@@ -548,10 +548,17 @@ If mass is unknown: 0.9718·R^3.58 below 1.23 R⊕, and 1.436·R^1.70 from 1.23 
 mK = 8.322 ([2MASS via Gaia archive](https://gea.esac.esa.int/archive/)) we get **7.49**, with Teq 568.5 K
 **[computed]**.
 
-TSM reproduces less well from the rounded table inputs: TRAPPIST-1 f 22.5 against a printed 23.3,
-LHS 1140 b 9.03 against 9.8. Allow 10%, or use the unrounded inputs. All 24 rows of Tables 2 and 3 come out
-within 8.1%, 11 of them within 3% **[computed]**. Rounding explains at most 7% for LHS 1140 b, so one of its
-inputs is not the one printed; we do not know which.
+TSM reproduces too, once the inputs are the unrounded ones of the papers Kempton et al. cite **[computed]**:
+
+| Planet | Ours | Printed | Inputs |
+|---|---|---|---|
+| LHS 1140 b | 9.796 | 9.8 | R* = 0.186 and Teq = 230 K from [Dittmann et al. 2017](https://arxiv.org/abs/1704.05556); 1.727 R⊕, 6.98 M⊕ and J = 9.612 from [Ment et al. 2018](https://arxiv.org/abs/1808.00485) |
+| TRAPPIST-1 f | 23.32 | 23.3 | R* = 0.117 and 1.045 R⊕ from [Gillon et al. 2017](https://arxiv.org/abs/1703.01424); 0.69 M⊕ and starlight 0.36 as printed by Kempton et al. |
+
+From the rounded inputs of Table 2 they come out at 9.03 and 22.5. Two details do not follow from the papers
+alone. Gillon et al. give TRAPPIST-1 f 0.68 M⊕ and starlight 0.382, which would make its TSM 24.0. And the mass of
+1.05 M⊕ that Table 3 prints for it is not the one used: the rule in the text gives 1.17, and with that the TSM is
+13.8 against a printed 13.7. The 20 simulated planets of Tables 2 and 3 agree within the rounding of their inputs.
 
 **Trap:** `Tp` in their Table 4 is already the dayside temperature, 1.10·Teq. Multiplying it by 1.10 again
 makes the ESM 15 to 36% too high. Used as it is, it gives 20 of the printed ESMs within about 4%
@@ -587,8 +594,15 @@ Counted in `pscomppars` on 2026-12-27 **[computed]**:
 - 1,557 of 6,488 radii were not measured. The archive worked them out from the mass and says so only in
   `pl_rade_reflink` ("Calculated Value"). Masses with `pl_bmassprov` = "M-R relationship" are the reverse.
 - 46 values of `pl_insol` are exactly 0, meaning unknown.
-- Some published `pl_insol` contradict the star's luminosity over the orbit squared: 0.75 against 1.22 for
-  Kepler-1649 c, and 0.0003 against 0.44 for TOI-6478 b.
+- 1,329 values of `pl_insol` were worked out by the archive from the star's luminosity and the orbit. Only
+  `pl_insol_reflink` says so.
+- Some published `pl_insol` contradict the star's luminosity over the orbit squared: 0.75 against 1.23 for
+  Kepler-1649 c, 131.8 against 19.0 for TOI-270 b, and 0.0003 against 0.44 for TOI-6478 b. We asked the star's radius
+  and temperature, with the same orbit, which is nearer. Without a published error, `pl_insol` loses 268 of 306
+  times. With one, it is close to a toss-up: it loses 294 of 524. So a published value wins only when it has an
+  error, and the range always covers both.
+- 3,149 eccentricities are exactly 0 without an error. That is usually a paper's assumption, not a measurement. 1,074
+  are missing and 300 are only a limit.
 
 The larger community list, [TSS25](https://arxiv.org/abs/2509.20544), has tiers of 164, 495 and 12,285 stars.
 A [2026 paper](https://arxiv.org/abs/2606.04105) ranks the 164 by chance of hosting a temperate rocky planet.
