@@ -227,6 +227,7 @@ test "errors: missing, zero, negative and limits are not values" {
     assert measured(.Some(1.5), .None, .None, .Some(-1)).is_none()
     // 46 planets have a starlight of 0.0000, rounded from something small.
     assert measured(.Some(0.0), .Some(0.1), .Some(-0.1), .Some(0)).is_none()
+    assert measured(.Some(0.0), .None, .None, .Some(0)).is_none()
     assert measured(.Some(std.f64.NAN), .None, .None, .None).is_none()
     // A missing error is not a perfect measurement.
     let errors: Vec<Option<f64>> = [.None, .Some(0.0)]
@@ -246,6 +247,13 @@ test "errors: products carry them in quadrature" {
         assert_close(std.f64.ln(s.best / s.lo), 0.12199, 1.0e-4)
         assert s.how == .Measured
     } else { assert false }
+    // Dividing by something between 1/2 and 3 of its best value: the ends swap.
+    let lopsided = Amount { best: 1.0, lo: 0.5, hi: 3.0, how: .Estimated }
+    let q = product(1.0, [(lopsided, -1.0), (exact(1.0), 1.0)])
+    assert_close(q.lo, 1.0 / 3.0, 1.0e-9)
+    assert_close(q.hi, 2.0, 1.0e-9)
+    // One guess makes the whole product a guess.
+    assert q.how == .Estimated
 }
 
 test "errors: TSM of TRAPPIST-1 e" {
@@ -307,6 +315,34 @@ test "groups: every rule matters" {
     assert planet(PlanetRow { pl_rade: .None, pl_bmasse: .None, ..e.clone() }).group == .Unknown
     // Far outside the 2600 to 7200 K the zone is known for.
     assert planet(PlanetRow { st_teff: .Some(2000.0), ..e.clone() }).group == .Unknown
+}
+
+test "groups: the brightness limits are TSM 10 and ESM 7.5" {
+    // Both fall by 10^(-1/5) per magnitude. TRAPPIST-1 g has TSM 13.535 at J = 11.354, GJ 1132 b has
+    // ESM 9.749 at K = 8.322, so the limits are at J = 12.011 and K = 8.892.
+    let g = row_of("TRAPPIST-1 g")?
+    assert planet(PlanetRow { sy_jmag: .Some(12.00), ..g.clone() }).group == .Air
+    assert planet(PlanetRow { sy_jmag: .Some(12.02), ..g.clone() }).group == .FaintAir
+    let b = row_of("GJ 1132 b")?
+    assert planet(PlanetRow { sy_kmag: .Some(8.88), ..b.clone() }).group == .HotRock
+    assert planet(PlanetRow { sy_kmag: .Some(8.90), ..b.clone() }).group == .Other
+}
+
+test "groups: doubts are named, and only where they apply" {
+    let outside = "may lie outside the habitable zone"
+    let bright = "star so bright that JWST loses time, so the TSM is too high"
+    // TOI-700 e: 1.27 +- 0.14 times Earth's light, with the wide zone ending at 1.49.
+    assert planet(row_of("TOI-700 e")?).notes.contains(outside)
+    assert !planet(row_of("TRAPPIST-1 e")?).notes.contains(outside)
+    // J is 8.62 for Gliese 12, 9.61 for LHS 1140 and 9.25 for GJ 1132.
+    assert planet(row_of("Gliese 12 b")?).notes.contains(bright)
+    assert planet(row_of("Gliese 12 b")?).notes.contains("may lie inside the habitable zone")
+    assert planet(row_of("LHS 1140 b")?).notes.is_empty()
+    assert planet(row_of("GJ 1132 b")?).notes.is_empty()
+    let e = row_of("TRAPPIST-1 e")?
+    let no_errors = planet(PlanetRow { pl_insol: .None, pl_orbsmaxerr1: .None, st_lumerr1: .None, pl_radeerr1: .None, ..e.clone() })
+    assert no_errors.notes.contains("starlight published without an error")
+    assert no_errors.notes.contains("size published without an error")
 }
 
 test "groups: a planet in none says why" {
@@ -375,12 +411,15 @@ test "names are found whatever their capitals and spaces" {
     assert planets_of(known, "toi-700") == ["TOI-700 b", "TOI-700 c", "TOI-700 d", "TOI-700 e"]
 }
 
-test "the query asks for every field, or a missing one would look unmeasured" {
-    let row = std.json.encode(row_of("TRAPPIST-1 e")?)
-    let query = planets_url()
-    let list = query[query.find("select+")? + 7..query.find("+from")?].clone()
-    let columns = list.split(",")
-    for c in columns { assert row.contains("\"$c\":") }
-    assert row.split("\":").len() - 1 == columns.len()
-    for u in [query, stars_url()] { assert u.starts_with("https://exoplanetarchive.ipac.caltech.edu/") && !u.contains(" ") }
+test "the queries ask for every field, or a missing one would look unmeasured" {
+    let stars = std.json.decode<Vec<StarRow>>(SOME_STARS)?
+    let pairs = [(std.json.encode(row_of("TRAPPIST-1 e")?), planets_url()), (std.json.encode(stars.get(0)?), stars_url())]
+    for pair in pairs {
+        let (row, query) = pair
+        let list = query[query.find("select+")? + 7..query.find("+from")?].clone()
+        let columns = list.split(",")
+        for c in columns { assert row.contains("\"$c\":") }
+        assert row.split("\":").len() - 1 == columns.len()
+        assert query.starts_with("https://exoplanetarchive.ipac.caltech.edu/") && !query.contains(" ")
+    }
 }
