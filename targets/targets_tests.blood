@@ -245,37 +245,75 @@ test "mass from size and back" {
     assert_close(estimate_mass(exact(1.24)).best, 2.07000, 1.0e-4)
     // Chen & Kipping 2017, Table 1, changes law at 2.04 Earth masses: the best values meet, and the
     // scatter of real planets jumps: 10^(2 * 0.0403) and 10^(2 * 0.146).
-    let below = estimate_size(exact(2.03), false)
-    let above = estimate_size(exact(2.05), false)
-    assert_close(above.best, below.best, 0.01)
+    let below = estimate_size(exact(1.44), false)
+    let above = estimate_size(exact(2.71), false)
+    assert_close(estimate_size(exact(2.05), false).best, estimate_size(exact(2.03), false).best, 0.01)
     assert_close(below.hi / below.best, 1.20393, 1.0e-4)
     assert_close(above.hi / above.best, 1.95884, 1.0e-4)
-    // From 131.6 Earth masses up, size no longer grows.
-    assert estimate_size(exact(300.0), false).best == estimate_size(exact(131.6), false).best
-    assert_close(estimate_size(exact(300.0), false).best / estimate_size(exact(128.0), false).best, 1.01647, 1.0e-4)
+    // And at 131.6, from where the scatter is 0.0737: 10^(2 * 0.0737).
+    let giant = estimate_size(exact(300.0), false)
+    assert_close(giant.hi / giant.best, 1.40410, 1.0e-4)
+    assert_close(giant.best / giant.lo, 1.40410, 1.0e-4)
+    // From 131.6 Earth masses up, size falls a little: (300 / 131.6)^-0.044. `forecaster` puts the middle at 13.70 Earth radii.
+    assert_close(giant.best / estimate_size(exact(131.6), false).best, 0.96439, 1.0e-4)
+    assert_close(giant.best, 13.70, 0.01)
     assert_close(estimate_size(exact(1.0), false).best, 1.008, 1.0e-9)
     // Seen at the middle tilt, 60 degrees, a minimum mass of 1 means 1 / 0.866: 1.008 * 1.1547^0.279.
     assert_close(estimate_size(exact(1.0), true).best, 1.04928, 1.0e-4)
 }
 
 test "a planet with only a minimum mass gets a range of sizes" {
-    // Proxima b: m sin i = 1.055 +- 0.055. By hand from Chen & Kipping 2017, Table 1: the low end is
-    // 0.95 Earth masses seen edge on, less 20% scatter. The high end is 1.17 over sin i = 0.312, which
-    // 95% of random orbits exceed, times 1.96 for scatter. The archive prints 1.02 and no range.
+    // Proxima b: m sin i = 1.055 +- 0.055. By hand from Chen & Kipping 2017, Table 1: the high end is 1.17
+    // over sin i = 0.312, which 95% of random orbits exceed, times 1.96 for scatter. Neptune's law less its scatter
+    // would let it be smaller than iron, so the low end is 0.95 Earth masses of iron. Fortney et al. 2007, Table 1, has 0.55 for 0.316 Earth
+    // masses and 0.77 for 1: 0.77 - 0.0446 * 0.22. The archive prints 1.02 and no range.
     let p = planet(row_of("Proxima Cen b")?)
     if p.size is .Some(s) {
         assert s.how == .Estimated
-        assert_close(s.lo, 0.826, 0.001)
+        assert_close(s.lo, 0.760, 0.001)
         assert_close(s.hi, 3.448, 0.001)
     } else { assert false }
     assert p.group == .Hidden && p.notes.contains("size never measured, estimated from its minimum mass")
-    // GJ 581 c: 6.81 +0.21 -1.16, a real mass, so no allowance for tilt.
+    // GJ 581 c: 6.81 +0.21 -1.16, a real mass, so no allowance for tilt. 4.84 Earth masses of iron: 1.04 + 0.368 * 0.32.
     let c = planet(row_of("GJ 581 c")?)
     if c.size is .Some(s) {
-        assert_close(s.lo, 1.045, 0.001)
+        assert_close(s.lo, 1.158, 0.001)
         assert_close(s.hi, 5.080, 0.001)
     } else { assert false }
     assert c.notes.contains("size never measured, estimated from its mass")
+}
+
+test "a range of sizes holds 95% of the planets that Chen and Kipping's own program draws" {
+    // 200,000 draws for each mass from the posterior of `forecaster` (fitting_parameters.h5), the way its `piece_linear` does: the
+    // ends that leave 2.5% on each side. Ours may be wider, where two laws may hold, but hardly narrower. For 1.5 to 3
+    // Earth masses that program goes down to 0.81, 0.75, 0.74 and 0.81, which is smaller than iron. The low ends here are iron's
+    // (Fortney et al. 2007, Table 1).
+    let drawn: Vec<(f64, f64, f64)> = [
+        (0.5, 0.68, 1.02), (1.0, 0.81, 1.25), (1.5, 0.87, 1.64), (2.0, 0.93, 2.22), (2.3, 0.97, 2.52), (3.0, 1.03, 3.02),
+        (10.0, 1.58, 6.17), (50.0, 4.12, 16.15), (100.0, 6.22, 23.28), (140.0, 8.35, 22.58), (200.0, 9.92, 19.53), (400.0, 9.69, 18.94),
+        (1000.0, 9.29, 18.19), (4000.0, 8.69, 17.24),
+    ]
+    for (mass, lo, hi) in drawn {
+        let s = estimate_size(exact(mass), false)
+        assert s.lo < 1.06 * lo && s.hi > 0.96 * hi && s.lo > 0.9 * lo && s.hi < 1.3 * hi
+    }
+}
+
+test "Neptune's law does not reach the heaviest giants" {
+    // It would give 0.808 * 3000^0.589 * 1.96 = 177 Earth radii. It ends at 149.7 Earth masses: 0.808 * 149.7^0.589 * 1.96.
+    let s = estimate_size(Amount { best: 1000.0, lo: 100.0, hi: 3000.0, how: .Measured }, false)
+    assert_close(s.hi, 30.23, 0.005)
+}
+
+test "a mass known less well never gives a narrower range of sizes" {
+    for mass in [1.0f64, 1.4, 2.0, 2.3, 2.8, 100.0, 125.0, 155.0] {
+        let last = estimate_size(exact(mass), false)
+        for error in [0.01f64, 0.05, 0.1, 0.2, 0.5, 1.0, 3.0] {
+            let s = estimate_size(Amount { best: mass, lo: mass / (1.0 + error), hi: mass * (1.0 + error), how: .Measured }, false)
+            assert s.lo <= last.lo && s.hi >= last.hi && s.best == last.best
+            last = s
+        }
+    }
 }
 
 test "errors: a range is two sigma each way and never reaches zero" {
