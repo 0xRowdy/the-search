@@ -362,7 +362,7 @@ stars in ZTF.
 2. Deviation δᵢ = (mᵢ − R)/√(σᵢ² + S²), with R and S the biweight centre and scale (Eq. 1).
 3. Peaks with δ > 3, at least 50 detections apart, matched in g within two days.
 4. A score built from depth, width, number of points and fit quality (Eq. 2). It favours symmetric dips,
-   which matters if odd shapes are the goal. What we reproduced: [05](05-sky-channel.md).
+   which matters if odd shapes are the goal. What we reproduced: [10](10-sky-channel.md).
 5. Keep log₁₀(score) > 3, at least 3 points in the dip, skewness > 0.6.
 
 **Funnel:** 63 million → 57,729 → 21,607 → **81**. Dips per star: 62 have one, 11 two, 8 three.

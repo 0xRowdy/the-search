@@ -79,7 +79,7 @@ priv fn resolution(rows: str) -> Vec<u8> { bytes("{\"resolvedCoordinate\":[$rows
 test "MAST's name search gives one place, several, or none" {
     provide { std.sys.Host } {
         let .One(star) = read_resolver(recorded("resolver-ross128.json")?)? else { fail Bad { why: "not one star" } }
-        assert star.name == "Ross 128" && star.by == "SIMBADCFA through MAST, as type HighPM*"
+        assert star.name == "Ross 128" && star.by == "SIMBADCFA through MAST, as type HighPM*" && !star.maybe_no_star
         let p = star.place ?? Point { ra: 0.0, dec: 0.0 }
         assert near(p.ra, ROSS_128.ra, 1.0e-5) && near(p.dec, ROSS_128.dec, 1.0e-5)
     }
@@ -87,6 +87,18 @@ test "MAST's name search gives one place, several, or none" {
     // An arcsecond apart is one star in two catalogues, a degree is not.
     assert read_resolver(resolution("${resolved("A", "20.0")},${resolved("A", "20.0002")}"))? is .One(_)
     assert read_resolver(resolution("${resolved("A", "20.0")},${resolved("B", "21.0")}"))? == .Several(["A (SIMBAD through MAST, as type Star)", "B (SIMBAD through MAST, as type Star)"])
+}
+
+test "what may be no star is marked, by the type and the name that SIMBAD gives" {
+    // As MAST answered on 2026-12-27.
+    let all: Vec<(str, str, bool)> = [
+        ("M  31", "AGN", true), ("M  13", "GlobCluster", true), ("3C 273", "BLLac", true), ("NAME Sgr A*", "X", true),
+        ("HD 209458", "Star", false), ("Kepler-16", "**", false), ("* omi Cet", "Mira", false), ("V* VY CMa", "RedSG", false),
+    ]
+    for (name, kind, marked) in all {
+        let .One(star) = read_resolver(resolution(resolved(name, "20.0").replace("\"Star\"", "\"$kind\"")))? else { assert false; continue }
+        assert star.maybe_no_star == marked && star.by.ends_with("as type $kind")
+    }
 }
 
 test "a name is percent-encoded in an address and escaped in a query" {
