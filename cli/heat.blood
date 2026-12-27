@@ -1,0 +1,275 @@
+namespace cli
+
+/// What every heat run needs: ordinary stars to compare with, and the models built on them.
+struct HeatTools {
+    templates: Vec<heat.Star>
+    /// The ten published candidates.
+    known: Vec<heat.Star>
+    coarse: heat.Models
+    fine: heat.Models
+    source: evidence.Source
+}
+
+/// Hephaistos II's candidates A to G and Hephaistos III's H, I and J, in that order.
+const CANDIDATES: [i64; 10] = [
+    3496509309189181184, 4843191593270342656, 4649396037451459712, 2660349163149053824, 3190232820489766656,
+    2956570141274256512, 2644370304260053376, 2437221214075471744, 3854090071297359616, 651765552072217216,
+]
+
+/// Hephaistos III prints these three rounded, as a 64-bit float keeps them. Gaia has no such stars.
+const ROUNDED: [i64; 3] = [3496509309189181440, 4649396037451459584, 2660349163149053952]
+
+/// SHA-256 of Gaia's answer about the templates, the candidates and the rounded ids.
+const REFERENCE_SHA: str = "f32970cbbd4f520e58eec983e6ec1b7a1636facb954f32cf4f41f5e5b21cbc9f"
+
+priv fn heat_tools() -> HeatTools
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, heat.Bad }
+{
+    let ids: Vec<i64> = []
+    for i in heat.TEMPLATE_IDS { ids.push(i) }
+    for i in CANDIDATES { ids.push(i) }
+    for i in ROUNDED { ids.push(i) }
+    let got = ask_gaia(heat.query_ids(ids))?
+    if got.source.sha256 != REFERENCE_SHA {
+        fail archive.Error.Digest { url: "Gaia's answer about the template stars", want: REFERENCE_SHA.clone(), got: got.source.sha256.clone() }
+    }
+    let (stars, _) = heat.read_stars(std.sys.Fs.read_text(got.path) ?? "")?
+    let templates: Vec<heat.Star> = []
+    let known: Vec<heat.Star> = []
+    for s in stars { if (std.slice.any(CANDIDATES) { c => c == s.id }) { known.push(s.clone()) } else { templates.push(s.clone()) } }
+    let coarse = heat.build(templates, heat.coarse_grid())
+    let fine = heat.build(templates, heat.fine_grid())
+    HeatTools { templates: move templates, known: move known, coarse: move coarse, fine: move fine, source: got.source }
+}
+
+/// Asks several questions, five at a time.
+priv fn ask_all(questions: Vec<str>) -> Vec<archive.Fetched>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { archive.Error }
+{
+    let n = questions.len()
+    let answers = std.tasks.for_n_bounded(n, 5) { i =>
+        let got: std.Result<archive.Fetched, (str, str)> = try {
+            let f = ask_gaia(questions[i])?
+            .Ok(f)
+        } catch {
+            archive.Error.Transfer { url, detail } => .Err((url, detail))
+            archive.Error.Digest { url, .. } => .Err((url, "changed since it was last fetched"))
+            std.sys.IoError { path, kind } => .Err((path, "$kind"))
+        }
+        std.sys.Stdio.eprintln("  Gaia question ${i + 1} of $n")
+        got
+    }
+    let out: Vec<archive.Fetched> = []
+    for a in answers {
+        match a {
+            .Ok(f) => out.push(f.clone())
+            .Err((url, detail)) => fail archive.Error.Transfer { url: url.clone(), detail: detail.clone() }
+        }
+    }
+    out
+}
+
+/// Reads the stars closer than `max_pc` out of several answers, each star once: a few have two 2MASS
+/// entries and come back twice.
+priv fn stars_within(answers: Vec<archive.Fetched>, max_pc: f64) -> Vec<heat.Star>
+    needs { std.sys.Fs }
+    fails { heat.Bad }
+{
+    let out: Vec<heat.Star> = []
+    let seen: std.Set<i64> = std.Set.new()
+    for a in answers {
+        let (stars, _) = heat.read_stars(std.sys.Fs.read_text(a.path) ?? "")?
+        for s in stars { if s.pc < max_pc && seen.insert(s.id) { out.push(s.clone()) } }
+    }
+    out
+}
+
+const RANDOM_ROWS: f64 = 2.0e6
+
+/// `RANDOM_ROWS` random Gaia sources, in halves that fit the archive's time limit.
+priv fn random_questions() -> Vec<str> {
+    [heat.query_random(heat.MAX_PC, 0, 1_000_000), heat.query_random(heat.MAX_PC, 1_000_000, 2_000_000)]
+}
+
+const TILES: str = "https://irsa.ipac.caltech.edu/TAP/sync?FORMAT=csv&QUERY=select+coadd_id,crval1,crval2+from+allwise_p3am_cdd+where+band=3+order+by+coadd_id"
+const TILES_SHA: str = "9c35faf3a92024ebb5e780fe87f9a92454adfc592dbe52083b2f14d58d89d546"
+
+priv fn all_tiles() -> Vec<heat.Tile> needs { std.sys.Fs, std.sys.Process } fails { archive.Error, std.sys.IoError, heat.Bad } {
+    heat.read_tiles(std.sys.Fs.read_text(archive.fetch_pinned(CACHE, TILES, TILES_SHA, 2_000_000)?.path) ?? "")?
+}
+
+/// Asks IRSA for pictures and dust, and VizieR for catalogued sources, at a star's place. What does not
+/// answer stays `None`, and the checks then say they could not run.
+priv fn look_around(s: heat.Star, tiles: Vec<heat.Tile>) -> (heat.Surroundings, Vec<evidence.Source>)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+{
+    let tile = heat.nearest_tile(tiles, s.ra, s.dec)
+    let ra = fixed(s.ra, 6)
+    let dec = fixed(s.dec, 6)
+    let signed = if s.dec < 0.0 { dec.clone() } else { "%2B$dec" }
+    let atlas = "https://irsa.ipac.caltech.edu/ibe/data/wise/allwise/p3am_cdd/${tile[0..2]}/${tile[0..4]}/$tile/$tile"
+    let cut = "int-3.fits?center=$ra,$dec&size=60arcsec&gzip=false"
+    let sources: Vec<evidence.Source> = []
+    let haze = ask("https://irsa.ipac.caltech.edu/cgi-bin/DUST/nph-dust?locstr=$ra+$signed+equ+j2000&regSize=2", mut sources) { file =>
+        try heat.read_haze(std.text.from_utf8_lossy(file))
+    }
+    if heat.too_hazy(haze) { return (heat.Surroundings { w3: .None, w4: .None, near: .None, haze }, move sources) }
+    let around = heat.Surroundings {
+        haze,
+        w3: ask("$atlas-w3-$cut", mut sources) { file => try heat.read_image(file) },
+        w4: ask("$atlas-w4-$cut", mut sources) { file => try heat.read_image(file) },
+        near: ask("https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=${std.text.join(heat.near_catalogues(), ",")}&-c=$ra%20$signed&-c.rs=${fixed(heat.NEAR_ARCSEC, 0)}&-out.add=_r&-sort=_r&-out.max=20", mut sources) { file =>
+            try heat.read_near(std.text.from_utf8_lossy(file))
+        },
+    }
+    (move around, move sources)
+}
+
+/// Fetches one answer and reads it. An unreadable answer in the cache is asked for once more: services
+/// sometimes send an error page as if all were well.
+priv fn ask<T>(url: str, mut sources: Vec<evidence.Source>, parse: |[u8]| -> std.Result<T, heat.Bad>) -> Option<T>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+{
+    for reuse in [true, false] {
+        let got = archive.fetch_live(CACHE, url, 10_000_000, reuse) ?? continue
+        let file = std.sys.Fs.read(got.path) ?? continue
+        match parse(file) {
+            .Ok(read) => { sources.push(got.source.clone()); return .Some(read) }
+            .Err(_) => {}
+        }
+    }
+    std.sys.Stdio.eprintln("  no usable answer from $url")
+    .None
+}
+
+/// Injected swarms: share of the star hidden, and temperature.
+const FAKE_COVERS: [f64; 4] = [0.03, 0.1, 0.5, 0.9]
+const FAKE_KELVINS: [f64; 4] = [100.0, 200.0, 300.0, 600.0]
+
+/// Searches every star closer than `max_pc`: download, cuts, control, completeness, checks.
+priv fn heat_search(max_pc: f64) -> evidence.Report
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, heat.Bad }
+    requires max_pc > 0.0 && max_pc <= 300.0
+{
+    let tools = heat_tools()?
+    let sources: Vec<evidence.Source> = [tools.source.clone()]
+    let random_answers = ask_all(random_questions())?
+    let random_300 = stars_within(random_answers, heat.MAX_PC)?
+    let random = stars_within(random_answers, max_pc)?
+    let answers = ask_all(heat.query_sample(max_pc))?
+    for a in random_answers { sources.push(a.source.clone()) }
+    for a in answers { sources.push(a.source.clone()) }
+    let stars = stars_within(answers, max_pc)?
+    let usual = heat.usual_flicker(random_300)
+    // The chance to be fooled is that of every star out there, not only of those WISE detects.
+    let searched = std.f64.round(random.len().to_f64() * heat.GAIA_ROWS / RANDOM_ROWS)
+
+    let first = heat.sift(stars, tools.coarse, usual)
+    let mirrored: Vec<heat.Star> = []
+    for s in stars { mirrored.push(heat.turned_around(s, tools.templates)) }
+    let control = heat.sift(mirrored, tools.coarse, usual)
+
+    // H-alpha for whatever is left, and the last cut with it.
+    let left: Vec<i64> = []
+    for c in first.kept { left.push(c.star.id) }
+    let follow_ups = ask_all(id_questions(left))?
+    for a in follow_ups { sources.push(a.source.clone()) }
+    let last = heat.sift(stars_within(follow_ups, max_pc)?, tools.coarse, usual)
+    // Which answer each star came from, for its sources.
+    let from: std.Map<i64, u64> = std.Map.new()
+    for i in 0..follow_ups.len() { for s in stars_within([follow_ups[i].clone()], max_pc)? { from.insert(s.id, i) } }
+    let control_ids: Vec<i64> = []
+    for c in control.kept { control_ids.push(c.star.id) }
+    let control_stars: Vec<heat.Star> = []
+    for s in stars_within(ask_all(id_questions(control_ids))?, max_pc)? { control_stars.push(heat.turned_around(s, tools.templates)) }
+    let fooled = heat.sift(control_stars, tools.coarse, usual).kept.len()
+
+    let recovered: Vec<evidence.Recovery> = []
+    for cover in FAKE_COVERS {
+        for kelvin in FAKE_KELVINS {
+            let rate = heat.recovered(random, tools.templates, tools.coarse, usual, cover, kelvin, 2024)
+            recovered.push(evidence.Recovery { signal: "swarm at ${fixed(kelvin, 0)} K taking ${fixed(cover * 100.0, 0)}% of the light", rate })
+        }
+    }
+
+    let tiles = all_tiles()?
+    let n = last.kept.len()
+    let looks = std.tasks.for_n_bounded(n, 5) { i =>
+        let c = last.kept[i]
+        let (around, seen) = look_around(c.star, tiles)
+        seen.push(follow_ups[from.get(c.star.id) ?? 0].source.clone())
+        std.sys.Stdio.eprintln("  looked around star ${i + 1} of $n")
+        heat.report_on(c, tools.fine.fit(c.star.mag), tools.templates, around, usual, searched, seen)
+    }
+    let detections: Vec<evidence.Detection> = []
+    for d in looks { detections.push(d.clone()) }
+
+    let steps = "${stars.len()} are detected cleanly in W3 and W4. Dropped:"
+    for (why, count) in first.dropped { if count > 0 { steps.push(" $count ${why.words()},") } }
+    steps.push(" ${last.dropped[7].1} ${heat.Cut.Young.words()}. $n are left")
+    evidence.Report {
+        channel: .Heat,
+        origin: .Real,
+        searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. About ${fixed(searched, 0)} stars, estimated from ${fixed(RANDOM_ROWS, 0)} random Gaia sources. Of these $steps.",
+        targets: searched.to_u64(),
+        detections: move detections,
+        controls: [evidence.Control { what: "the same stars with their surprise in W1 to W4 turned around, so that too faint becomes too bright", passed: fooled }],
+        recovered: move recovered,
+        terms: ["Gaia data: CC BY-NC 3.0 IGO, non-commercial use only", "2MASS and AllWISE: NASA/IPAC, cite the surveys"],
+        sources: move sources,
+    }
+}
+
+/// `query_ids` for many stars, as few questions as fit in a URL.
+priv fn id_questions(ids: Vec<i64>) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < ids.len() {
+        let end = std.num.min(at + 100, ids.len())
+        out.push(heat.query_ids(ids.view_of()[at..end]))
+        at = end
+    }
+    out
+}
+
+/// The report as text: what was searched, what could have been found, and every candidate not explained.
+priv fn show_heat(r: evidence.Report, json: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if json {
+        std.sys.Stdio.write_out("${std.json.encode(r)}\n")?
+        return 0
+    }
+    let out = "HEAT: real data\n\n${r.searched}\n"
+    for c in r.controls { out.push("\nFalse alarms: ${c.passed} passed in the control, ${c.what}.\n") }
+    out.push("\nMade-up swarms put around the random stars, and how many came through every cut:\n")
+    for k in r.recovered {
+        let some = 100.0 * k.rate.hits.to_f64() / std.num.max(k.rate.n, 1).to_f64()
+        out.push("  ${fixed(some, 1)}%  (${k.rate.hits} of ${k.rate.n}, 95% range ${fixed(100.0 * k.rate.lo, 1)} to ${fixed(100.0 * k.rate.hi, 1)}%)  ${k.signal}\n")
+    }
+    let open: Vec<evidence.Detection> = []
+    for d in r.detections { if !(r.status(d) is .Rejected) { open.push(d.clone()) } }
+    let n = r.detections.len()
+    out.push("\n$n detections. ${n - open.len()} have an ordinary explanation, some more than one:\n")
+    // Every detection has the same checks in the same order.
+    for i in 0..(if n == 0 { 0 } else { r.detections[0].checks.len() }) {
+        let count: u64 = 0
+        for d in r.detections { if d.checks[i].outcome is .Explained { count += 1 } }
+        if count > 0 { out.push("  $count  ${r.detections[0].checks[i].name}\n") }
+    }
+    out.push("\n${open.len()} are not explained yet. None of them is a finding: WISE cannot see a galaxy right behind a star.\n")
+    for d in open {
+        out.push("\n${d.target.name}  ${r.status(d)}  at ${fixed(d.target.ra, 5)}, ${fixed(d.target.dec, 5)}\n  ${d.summary}\n")
+        for c in d.checks {
+            match c.outcome {
+                .Survived => out.push("  passed   ${c.name}: ${c.detail}\n")
+                .Explained => out.push("  EXPLAINS ${c.name}: ${c.detail}\n")
+                .NotRun { why } => out.push("  not run  ${c.name}: $why${if c.detail.is_empty() { "" } else { ". ${c.detail}" }}\n")
+            }
+        }
+    }
+    out.push("\nConditions on reuse: ${std.text.join(r.terms, "; ")}\n")
+    std.sys.Stdio.write_out(out)?
+    0
+}

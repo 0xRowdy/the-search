@@ -1,0 +1,121 @@
+namespace cli
+
+/// What the papers print about one candidate: T_DS and gamma from Contardo et al. (Hephaistos III,
+/// arXiv:2607.25701, Table 1), S/N from there, G_var from Hephaistos II, Table 4 (0 where not given).
+struct Printed {
+    letter: str
+    id: i64
+    kelvin: f64
+    kelvin_error: f64
+    cover: f64
+    cover_error: f64
+    variability: f64
+}
+
+priv fn printed() -> Vec<Printed> {
+    let rows: [(str, f64, f64, f64, f64, f64); 10] = [
+        ("A", 138.0, 6.0, 0.080, 0.009, 1.03), ("B", 275.0, 40.0, 0.068, 0.008, 0.94), ("C", 187.0, 16.0, 0.143, 0.016, 0.90),
+        ("D", 178.0, 20.0, 0.163, 0.028, 0.97), ("E", 180.0, 26.0, 0.081, 0.020, 0.90), ("F", 137.0, 16.0, 0.030, 0.008, 0.93),
+        ("G", 100.0, 9.0, 0.131, 0.028, 0.99), ("H", 130.0, 21.0, 0.103, 0.027, 0.0), ("I", 99.0, 20.0, 0.147, 0.046, 0.0),
+        ("J", 114.0, 28.0, 0.058, 0.048, 0.0),
+    ]
+    Vec.from_fn(10) { i =>
+        let (letter, kelvin, kelvin_error, cover, cover_error, variability) = rows[i]
+        Printed { letter: letter.clone(), id: CANDIDATES[i], kelvin, kelvin_error, cover, cover_error, variability }
+    }
+}
+
+priv fn fixed(x: f64, places: u64) -> str { std.text.fmt_f64_fixed(x, places) }
+
+/// How many combined errors two measurements are apart.
+priv fn apart(a: f64, a_error: f64, b: f64, b_error: f64) -> f64 { (a - b) / std.f64.hypot(a_error, b_error) }
+
+/// Reproduces what Hephaistos II, III and later papers say about the ten published candidates.
+priv fn heat_answers() -> Vec<Known>
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, heat.Bad }
+{
+    let tools = heat_tools()?
+    let random = stars_within(ask_all(random_questions())?, heat.MAX_PC)?
+    let usual = heat.usual_flicker(random)
+
+    let fits = Known { name: "Hephaistos II and III: temperature and cover of the ten candidates", ok: true, detail: "" }
+    let cuts = Known { name: "Hephaistos II and III: A to G pass every cut; H, I and J have too little signal", ok: true, detail: "" }
+    let steady = Known { name: "Hephaistos II: how much A to G vary", ok: true, detail: "" }
+    for p in printed() {
+        let s = tools.known[std.slice.find_index(tools.known) { k => k.id == p.id } ?? 0].clone()
+        let .Some(f) = tools.fine.fit(s.mag) else { fits.ok = false; continue }
+        let dt = apart(f.mean_kelvin, f.sd_kelvin, p.kelvin, p.kelvin_error)
+        let dc = apart(f.mean_cover, f.sd_cover, p.cover, p.cover_error)
+        fits.detail.push("\n    ${p.letter}: ${fixed(f.mean_kelvin, 0)} +- ${fixed(f.sd_kelvin, 0)} K, cover ${fixed(f.mean_cover, 3)} +- ${fixed(f.sd_cover, 3)}; printed ${fixed(p.kelvin, 0)} +- ${fixed(p.kelvin_error, 0)}, ${fixed(p.cover, 3)} +- ${fixed(p.cover_error, 3)}; apart ${fixed(dt, 1)} and ${fixed(dc, 1)} errors")
+        if dt.abs() > 2.0 || dc.abs() > 2.0 { fits.ok = false }
+        let why = match heat.judge(s, tools.coarse, usual) { .Ok(_) => "kept", .Err(e) => "dropped ${e.words()}" }
+        cuts.detail.push("\n    ${p.letter}: $why, S/N ${fixed(s.snr3, 1)} and ${fixed(s.snr4, 1)}")
+        if p.variability > 0.0 {
+            let v = usual.variability(s) ?? 0.0
+            steady.detail.push("\n    ${p.letter}: ${fixed(v, 2)}; printed ${fixed(p.variability, 2)}")
+        }
+    }
+    let sizes = [tools.coarse.size(), tools.fine.size()]
+    let models = Known {
+        name: "Hephaistos II: number of models, coarse and fine, and what hiding 10, 50 and 90% costs", ok: sizes[0] == 220_745 && sizes[1] == 6_216_900,
+        detail: "\n    ${sizes[0]} and ${sizes[1]} models; ${fixed(heat.dimming(0.1), 4)}, ${fixed(heat.dimming(0.5), 4)} and ${fixed(heat.dimming(0.9), 4)} mag",
+    }
+    [move models, move fits, move cuts, move steady, rounded_ids(tools), funnel(random), pictures(tools)?]
+}
+
+/// Gaia has no star with an id that went through a 64-bit float: 278 asked, 275 answered.
+priv fn rounded_ids(tools: HeatTools) -> Known {
+    let ok = tools.known.len() == CANDIDATES.len() && tools.templates.len() == heat.TEMPLATE_IDS.len()
+    let detail = "\n    asked for ${heat.TEMPLATE_IDS.len() + CANDIDATES.len() + ROUNDED.len()} stars, 3 with rounded ids; Gaia knows ${tools.known.len() + tools.templates.len()}"
+    Known { name: "The three ids Hephaistos III prints rounded match no star", ok, detail }
+}
+
+/// Hephaistos II, Table 2: about 5 million stars within 300 pc, about 320,000 with W3 and W4 detected and
+/// no image fault. Both are printed to two digits at best.
+priv fn funnel(random: Vec<heat.Star>) -> Known {
+    let seen: u64 = 0
+    for s in random { if s.clean && s.snr3 > 0.0 && s.snr4 > 0.0 { seen += 1 } }
+    let scale = heat.GAIA_ROWS / RANDOM_ROWS
+    let all = random.len().to_f64() * scale
+    let hot = seen.to_f64() * scale
+    let hot_error = std.f64.sqrt(seen.to_f64()) * scale
+    let detail = "\n    ${fixed(all / 1.0e6, 2)} million stars within 300 pc; printed about 5\n    ${fixed(hot / 1000.0, 0)} +- ${fixed(hot_error / 1000.0, 0)} thousand with clean W3 and W4 detections; printed about 320"
+    Known { name: "Hephaistos II: size of the sample, from 2 million random Gaia sources", ok: (all / 5.0e6 - 1.0).abs() < 0.05 && (hot - 3.2e5).abs() < 2.0 * hot_error, detail }
+}
+
+/// Where the heat of candidates A to F sits in W3 (Ren et al. 2026, arXiv:2607.03619, Tables 3 to 5), and
+/// which candidates have a radio source beside them (Ren et al. 2024, arXiv:2405.14921, Table 1).
+priv fn pictures(tools: HeatTools) -> Known
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { archive.Error, std.sys.IoError, heat.Bad }
+{
+    let out = Known { name: "Ren et al. 2024 and 2026: heat and radio beside the candidates", ok: true, detail: "" }
+    let tiles = all_tiles()?
+    // Offset and error in arcseconds; whether there is a radio source.
+    let want: [(f64, f64, bool); 7] = [
+        (0.81, 0.17, true), (2.68, 0.25, true), (3.77, 0.27, false), (1.31, 0.22, false), (1.15, 0.24, false),
+        (0.70, 0.34, false), (0.0, 0.0, true),
+    ]
+    let rows = printed()
+    for i in 0..7 {
+        let s = tools.known[std.slice.find_index(tools.known) { k => k.id == rows[i].id } ?? 0].clone()
+        let (around, _) = look_around(s, tiles)
+        let (offset, error, radio) = want[i]
+        let heard = heat.radio_source(around)
+        out.detail.push("\n    ${rows[i].letter}: ")
+        if heat.heat_offset(s, around) is .Some((r, e)) {
+            out.detail.push("W3 ${fixed(r, 2)} +- ${fixed(e, 2)} arcseconds off")
+            if error > 0.0 {
+                out.detail.push(", printed ${fixed(offset, 2)} +- ${fixed(error, 2)}")
+                if apart(r, e, offset, error).abs() > 2.0 { out.ok = false }
+            }
+        } else {
+            out.detail.push("no W3 picture")
+            out.ok = false
+        }
+        out.detail.push(if heard is .Some(n) { "; radio source ${fixed(n.arcsec, 1)} arcseconds away" } else { "; no radio source" })
+        if heard is .None == radio { out.ok = false }
+    }
+    out
+}

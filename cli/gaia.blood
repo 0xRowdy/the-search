@@ -1,0 +1,52 @@
+namespace cli
+
+const GAIA: str = "https://gea.esac.esa.int/tap-server/tap"
+
+/// Asks the ESA Gaia archive a question and gives its CSV answer. The quick `sync` service refuses most
+/// questions, so this starts a job and waits for it. Answers are kept, so a run can be repeated offline.
+/// `source.url` is the `sync` form of the question: a job's own address expires after a day or so.
+priv fn ask_gaia(sql: str) -> archive.Fetched
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    fails { archive.Error, std.sys.IoError }
+{
+    let question = "?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY="
+    std.enc.push_percent(mut question, sql, .Component)
+    let tries: u64 = 0
+    loop {
+        let got = try { gaia_job("$GAIA/async$question&PHASE=RUN", tries == 0)? } catch {
+            archive.Error.Transfer { url, detail } => {
+                tries += 1
+                if tries == 6 { fail archive.Error.Transfer { url, detail } }
+                std.time.sleep(std.time.seconds(15))
+                continue
+            }
+            _ => ?
+        }
+        return archive.Fetched { path: got.path, source: evidence.Source { url: "$GAIA/sync$question", ..got.source } }
+    }
+}
+
+/// One job, from its start or from wherever an earlier run left it.
+priv fn gaia_job(start: str, reuse: bool) -> archive.Fetched
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    fails { archive.Error, std.sys.IoError }
+{
+    let job = text_of(start, reuse)?
+    let at = job.find("<uws:jobId><![CDATA[") ?? job.len()
+    let end = job.find_from("]]>", at) ?? fail archive.Error.Transfer { url: start.clone(), detail: "no job id in the answer" }
+    let here = "$GAIA/async/${job[at + 20..end]}"
+    let phase = text_of("$here/phase", true)?
+    while phase == "PENDING" || phase == "QUEUED" || phase == "EXECUTING" {
+        std.time.sleep(std.time.seconds(5))
+        phase = text_of("$here/phase", false)?
+    }
+    if phase != "COMPLETED" { fail archive.Error.Transfer { url: "$here/error", detail: "the job ended as $phase" } }
+    archive.fetch_live(CACHE, "$here/results/result", 100_000_000, true)?
+}
+
+priv fn text_of(url: str, reuse: bool) -> str
+    needs { std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError }
+{
+    std.sys.Fs.read_text(archive.fetch_live(CACHE, url, 1_000_000, reuse)?.path) ?? ""
+}
