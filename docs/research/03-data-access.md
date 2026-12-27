@@ -202,7 +202,7 @@ JPL's Fair Use Policy allows **one request at a time** and asks automated client
 |---|---|---|---|
 | L2 calibrated image | `*_cal.asdf` | ASDF | 207 MB |
 | L3 coadd | `*_coadd.asdf` | ASDF | 3 to 10 MB |
-| **L4 source catalog** | `*_cat.parquet` | **Parquet, uncompressed** | 2 to 9 MB |
+| **L4 source catalog** | `*_cat.parquet` | **Parquet, uncompressed** | 2 to 9 MB; 44 MB in crowded fields |
 | L4 segmentation | `*_segm.asdf` | ASDF | 69 MB |
 | Preview | `*_preview.png` | PNG | 2.4 MB |
 | Association | `*_asn.json` | JSON | 1.2 KB |
@@ -231,6 +231,23 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
 | J: Galactic Bulge time series | 1054 | Sep 15 to 30 | All before final focus; some unguided |
 | L: M13 time series | 1055 | Oct 2 to Nov 5 | Some before final focus |
 | M: LMC crowded-field time series | 1018 | Nov 17 to 30 | Neither problem |
+
+**What the catalogues of 1018 and 1055 hold** (detector 1, filter F146, measured on 2026-12-27 with
+`the-search roman`)
+
+- 1018 has 865 exposures in two runs, of 7 and 21 hours, with 12 days between them. Each lists about 100,000
+  sources. Light curves need 4 of each file's 44 MB.
+- 69 of the 865 are not on the [visit list](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/high-cadence-time-series-datasets)
+  of dataset M. They look the same (same number of sources, no quality remark), and STScI does not say why
+  they are missing. The known answer in `the-search verify` uses listed visits only.
+- 1055 has 1,468 exposures of two different fields, half of them each.
+- Positions of stars of AB magnitude 18 to 20 repeat to 1.0 mas per axis in 1018 and 1.3 mas in 1055.
+- Brightness repeats to 0.65% to 0.75% at AB 17 to 19 in 1018, 1.0% at 20 and 1.9% at 22. That is 2 to 2.5
+  times the errors in the catalogues at AB 19 to 20 and 1.4 times at 22, so those errors alone cannot tell
+  whether a star varies.
+- **STScI publishes no such numbers for catalogues.** The nearest is how still the telescope holds: about
+  [3 mas per axis](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/commissioning-data-considerations)
+  by December, against a requirement of 8.
 
 **Derived products from real Roman data**
 

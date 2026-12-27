@@ -1,0 +1,91 @@
+namespace cli
+
+priv fn asked(line: str) -> Option<RomanAsk> { roman_ask([w.clone() for w in line.split(" ")]) }
+
+test "roman: options are read in any order, and nonsense is refused" {
+    assert asked("1018") == .Some(RomanAsk { programme: 1018, detector: 1, filter: "f146", exposures: 100 })
+    assert asked("--filter F087 1055 --exposures 7 --detector 18")
+        == .Some(RomanAsk { programme: 1055, detector: 18, filter: "f087", exposures: 7 })
+    for line in [
+        "", "M13", "0", "1018 1055", "1018 --detector 19", "1018 --detector 0", "1018 --detector", "1018 --exposures 0", "1018 --exposures all", "1018 --filter",
+        "1018 --filters f146", "--detector 1",
+    ] { assert asked(line) is .None }
+}
+
+test "roman: the exposures read are spread evenly over those that fit" {
+    let files: Vec<roman.Listed> = []
+    for k in 0..10 {
+        for (detector, filter) in [(1u64, "f146"), (2, "f146"), (1, "f087")] {
+            files.push(roman.Listed { url: "$k $detector $filter", visit: "", detector, filter: filter.clone(), size: 5, tag: "t" })
+        }
+    }
+    let ask = RomanAsk { programme: 1018, detector: 1, filter: "f146", exposures: 4 }
+    let (listed, picked) = roman_pick(files, ask)
+    assert listed == 10 && [p.url.clone() for p in picked] == ["0 1 f146", "2 1 f146", "5 1 f146", "7 1 f146"]
+    assert picked[0].size == 5 && picked[0].tag == "t"
+    assert roman_pick(files, RomanAsk { exposures: 99, ..ask.clone() }).1.len() == 10
+    assert roman_pick(files, RomanAsk { detector: 3, ..ask }).0 == 0
+}
+
+/// SYNTHETIC: 51 stars of AB 19.65 a tenth of a degree apart, and 60 of AB 23.9 on another meridian. A fifth of
+/// them is steady, the others wobble by 1% or 2%, and star 7 by 30%. Positions wobble by 3 mas, or 9 mas for the
+/// faint ones. Star 50 is seen in the first 5 exposures only, and star 3 has a neighbour in the second.
+priv fn field(exposures: u64) -> RomanRun fails { roman.Bad } {
+    let run = RomanRun { field: roman.Field.new("F146", ROMAN_RADIUS_MAS), sources: [], skipped: ["somewhere: no quality"] }
+    for k in 0..exposures {
+        let sign = if k % 2 == 0 { 1.0f64 } else { -1.0 }
+        let seen: Vec<roman.Seen> = []
+        for i in 0..111 {
+            if i == 50 && k >= 5 { continue }
+            let (ra, dec, flux, wobble) = if i < 51 { (80.0f64, i, 50000.0f64, 3.0f64) } else { (81.0f64, i - 51, 1000.0f64, 9.0f64) }
+            let part = if i == 7 { 0.3 } else { [0.0f64, 0.01, -0.01, 0.02, -0.02][i % 5] }
+            seen.push(roman.Seen {
+                ra, dec: dec.to_f64() / 10.0 + sign * wobble / 3.6e6, flux: (flux * (1.0 + sign * part)).to_f32(), err: (flux / 500.0).to_f32()
+                image_flags: 0, psf_flags: i.to_i32(), warning_flags: 4
+            })
+        }
+        if k == 1 { seen.push(roman.Seen { dec: 0.3 + 20.0 / 3.6e6, ..seen[3] }) }
+        run.field.add(roman.Exposure { at: 61000.0 + k.to_f64(), program: "1018", detector: "WFI01", filter: "F146", seen, unmeasured: 0 })?
+    }
+    run
+}
+
+test "roman: the summary counts what was joined and ranks it" {
+    let s = roman_summary(field(12)?, 1018, 3, 40)
+    assert (s.programme, s.detector, s.listed, s.used) == (1018, 3, 40, 12) && s.origin == .Real && s.skipped.len() == 1
+    assert (s.first_mjd_utc, s.last_mjd_utc) == (61000.0, 61011.0)
+    // 111 stars 12 times, less the 7 times that star 50 is not seen. It has too few points to be ranked.
+    assert [s.measurements, s.sources, s.light_curves, s.min_points, s.crowded] == [1325, 111, 110, 10, 1]
+    // At least 50 make a line of the table.
+    assert [(b.ab_mag, b.light_curves) for b in s.brightness] == [(19, 50), (23, 60)]
+    let top = s.least_steady[0]
+    // 1.4826 times 30%, where the middle one of the others has 1.4826 times 1%.
+    assert s.least_steady.len() == 10 && (top.dec - 0.7).abs() < 1.0e-5
+    assert (top.scatter - 0.44478).abs() < 1.0e-4 && (top.ratio - 30.0).abs() < 0.01
+    assert top.points.len() == 12 && top.points[3].mjd_utc == 61003.0 && top.points[3].psf_flags == 7 && top.points[3].warning_flags == 4
+    assert (top.points[0].flux_njy - 65000.0).abs() < 0.01 && top.points[0].err_njy == 100.0
+    assert s.most_steady[0].scatter == 0.0
+    // 3 mas to each side of the middle: 1.4826 times 3, over the square root of 2 for one axis. The faint stars do not count.
+    assert ((s.position_scatter_mas ?? 0.0) - 3.1451).abs() < 0.01
+    // Two fifths of 30 and of 31, rounded up.
+    assert roman_summary(field(30)?, 1018, 3, 40).min_points == 12 && roman_summary(field(31)?, 1018, 3, 40).min_points == 13
+
+    let text = roman_text(s)
+    assert text.contains("Roman programme 1018, detector 3, filter F146. Real data.\n12 of 40 exposures, MJD 61000.000 to 61011.000\n1 more could not be used")
+    assert text.contains("1325 measurements of 111 sources\n110 light curves with at least 10 points and a steady position\n")
+    assert text.contains("repeat to 3.1 mas per axis") && text.contains("None has been checked here.")
+    // STScI, "Roman Acknowledgements and Citation Guidelines", as read on 2026-12-27.
+    assert text.contains("Roman is supported by NASA's Science Mission Directorate. The data were obtained from the Mikulski Archive for Space Telescopes at the Space Telescope Science Institute, which is operated by the Association of Universities for Research in Astronomy, Inc., under NASA contract NAS5-26555 for Roman. These observations are associated with the Commissioning Program, PID 1018.")
+    assert text.contains("\nAB mag  light curves  typical scatter\n19                50            1.48%\n23                60            1.48%\n")
+    let head = "\nLeast steady, against sources of the same brightness\n        RA        Dec  AB mag  points  scatter  times typical\n"
+    assert text.contains("$head  80.00000    0.70000   19.65      12    44.5%           30.0\n")
+}
+
+test "roman: too few exposures leave nothing to rank, and say so" {
+    let run = RomanRun { field: roman.Field.new("F146", ROMAN_RADIUS_MAS), sources: [], skipped: [] }
+    run.field.add(roman.Exposure { at: 61000.0, program: "1018", detector: "WFI01", filter: "F146", seen: [], unmeasured: 0 })?
+    let s = roman_summary(run, 1018, 1, 1)
+    assert s.light_curves == 0 && s.position_scatter_mas is .None && s.brightness.is_empty() && s.least_steady.is_empty()
+    let text = roman_text(s)
+    assert text.contains("0 light curves with at least 10 points") && !text.contains("could not be used")
+}
