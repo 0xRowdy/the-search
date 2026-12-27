@@ -19,3 +19,133 @@ test "the JSON holds the report under its own name, with a status for each detec
     assert std.json.decode<Reread>(text)?.report == r
     assert text.ends_with("\"statuses\":[\"Rejected\"]}")
 }
+
+/// Stands in for curl: writes the answer of the first host whose name is in the address, or fails like a dead
+/// host if that answer is empty or there is none.
+layer FakeCurl(move answers: Vec<(str, str)>): std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let url = cmd.args[cmd.args.len() - 1]
+        let body = ""
+        for (host, answer) in answers { if body.is_empty() && url.contains(host) { body = answer.clone() } }
+        if body.is_empty() { return std.sys.Output { status: .Code(6), stdout: "", stderr: "curl: (6) Could not resolve host\n" } }
+        for i in 0..cmd.args.len() {
+            if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], body)? }
+        }
+        std.sys.Output { status: .Code(0), stdout: "200", stderr: "" }
+    }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+priv fn vizier(idia: str, cfa: str) -> Vec<(str, str)> { [("https://vizier.idia.ac.za/", idia.clone()), ("https://vizier.cfa.harvard.edu/", cfa.clone())] }
+
+test "gaps in one copy of VizieR are filled from the other, and a cached answer with gaps is asked for again" {
+    provide { std.sys.Host } {
+        // See heat/checks_tests.blood: a real answer without NVSS and VLASS.
+        let half = std.sys.Fs.read_text("heat/testdata/vizier_incomplete.tsv")?
+        let whole = "$half\n#Name: VIII/65/nvss\n#Name: J/ApJS/255/30/comp\n#Name: J/AJ/153/165/table4\n"
+        provide { std.sys.MemFs } {
+            let sources: Vec<evidence.Source> = []
+            provide { FakeCurl(vizier(half, half)) } {
+                assert ask_vizier("/q", mut sources).missing() == ["VIII/65/nvss", "J/ApJS/255/30/comp", "J/AJ/153/165/table4"]
+                assert sources.len() == 1
+            }
+            // Both answers are in the cache now, gaps and all. The copies have recovered.
+            sources.clear()
+            provide { FakeCurl(vizier(whole, whole)) } {
+                assert ask_vizier("/q", mut sources).missing().is_empty()
+                assert sources.len() == 2
+            }
+            // Whole answers are kept, and need no network.
+            provide { FakeCurl(vizier("", "")) } { assert ask_vizier("/q", mut sources).missing().is_empty() }
+            // One that lists every catalogue but not the star is no answer.
+            let blank = whole.replace("\n 0.002\n", "\n")
+            provide { FakeCurl(vizier(blank, whole)) } { assert ask_vizier("/u", mut sources).missing().is_empty() }
+            provide { FakeCurl(vizier(blank, blank)) } { assert ask_vizier("/v", mut sources) == heat.nothing_searched() }
+            provide { FakeCurl(vizier(half, whole)) } { assert ask_vizier("/r", mut sources).missing().is_empty() }
+            provide { FakeCurl(vizier("", whole)) } { assert ask_vizier("/s", mut sources).missing().is_empty() }
+            provide { FakeCurl(vizier("", "")) } { assert ask_vizier("/t", mut sources) == heat.nothing_searched() }
+        }
+    }
+}
+
+priv fn keep(s: str) needs { std.sys.Fs } { let _ = try std.sys.write_text("out", "${std.sys.Fs.read_text("out") ?? ""}$s") }
+
+/// Keeps what is printed in the file `out`.
+layer KeepOutput: std.sys.Stdio needs { std.sys.Fs } {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { 0 }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { keep(std.text.from_utf8_lossy(bytes)) }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { keep(std.text.from_utf8_lossy(bytes)) }
+    fn eprintln(s: str) { keep("$s\n") }
+    fn is_tty(fd: i32) -> bool { false }
+}
+
+test "with every archive down, verify still prints the answers that need none, and names the parts that failed" {
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        assert verify(true) == 1
+        let out = std.sys.Fs.read_text("out")?
+        assert out.contains("ok   ESM of GJ 1132 b")
+        for part in ["radio", "heat", "heat-offsets", "heat-radio"] { assert out.contains("failed: verify $part\n") }
+        assert !out.contains("failed: verify targets")
+    }
+}
+
+test "a Gaia job that never starts is given up after ten minutes" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, FakeCurl([("/phase", "QUEUED"), ("/async?", "<uws:jobId><![CDATA[1]]></uws:jobId>")]) } {
+        let why = try { ask_gaia("select 1")?.path } catch {
+            archive.Error.Transfer { detail, .. } => detail
+            archive.Error.Digest { .. } => "changed"
+            std.sys.IoError { path, kind } => "$path: $kind"
+        }
+        assert why == "no answer in 10 minutes"
+    }
+}
+
+const COLUMNS: str = "source_id,ra,dec,pmra,pmdec,r_med_geo,phot_g_mean_mag,phot_bp_mean_mag,phot_rp_mean_mag,j_m,h_m,ks_m,w1mpro,w2mpro,w3mpro,w4mpro,w3mpro_error,w4mpro_error,cc_flags,ext_flag,w1mjd_mean,w3mjd_mean,ruwe,classprob_dsc_combmod_star,phot_g_mean_flux_over_error,phot_g_n_obs,ew_espels_halpha,ew_espels_halpha_uncertainty,lum_flame"
+
+/// Gaia's answer about `n` made-up stars like the Sun, 100 pc away.
+priv fn suns(n: u64) -> str {
+    let out = COLUMNS.clone()
+    for i in 0..n { out.push("\n349650930918918${1201 + 2 * i},10.0,20.0,0.0,0.0,100.0,9.67,9.99,9.18,8.67,8.32,8.27,8.26,8.28,8.26,8.27,0.001,0.001,0000,0,55400.0,55300.0,1.0,0.99,1000.0,100,,,1.0") }
+    out
+}
+
+test "rows that lack a value are counted, and a star that comes twice counts once" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("a", "${suns(3)}\n${suns(1).replace(COLUMNS, "").trim()}\n${suns(1).replace(COLUMNS, "").trim().replace(",8.27,8.26,", ",,8.26,")}\n")?
+        let answer = archive.Fetched { path: "a", source: evidence.Source { url: "https://example.org/a", sha256: "", bytes: 0 } }
+        let (stars, gaps) = stars_within([answer.clone(), answer.clone()], 300.0)?
+        assert stars.len() == 3 && gaps == 2
+        assert stars_within([answer], 99.0)?.0.is_empty()
+    }
+}
+
+test "a swarm counts as found only if the checks do not explain it away, and not at all if nobody answers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let whole = "${std.sys.Fs.read_text("heat/testdata/vizier_incomplete.tsv")?}\n#Name: VIII/65/nvss\n#Name: J/ApJS/255/30/comp\n#Name: J/AJ/153/165/table4\n"
+        let (stars, _) = heat.read_stars(suns(20))?
+        let coarse = heat.build([stars[0].clone()], heat.coarse_grid())
+        let fine = heat.build([], heat.coarse_grid())
+        let tools = HeatTools { templates: [stars[0].clone()], known: [], coarse: move coarse, fine: move fine, source: evidence.Source { url: "", sha256: "", bytes: 0 } }
+        let usual = heat.usual_flicker(stars)
+        let dust = "100 Micron Emission <refPixelValue> 1.0 (MJy/sr)"
+        let cases: Vec<(str, str, u64, u64)> = [
+            (dust.clone(), whole.clone(), 20, 20),
+            // Another Gaia source in the beam, and a bright nebula.
+            (dust.clone(), whole.replace("\n 0.002\n", "\n 0.002\n 3.000\n"), 0, 20), (dust.replace("1.0", "9.0"), whole.clone(), 0, 20),
+            ("", whole.clone(), 0, 0), (dust.clone(), "", 0, 0),
+        ]
+        for (haze, near, hits, n) in cases {
+            provide { std.sys.MemFs, FakeCurl([("nph-dust", haze.clone()), ("vizier", near.clone())]) } {
+                let rate = through_checks(stars, tools, usual, 5.0e6, []).rate
+                assert rate.hits == hits && rate.n == n
+                // Behind bright dust nobody is asked.
+                let (around, _) = look_around(stars[0], [], false)
+                assert around.near.searched.is_empty() == (haze.contains("9.0") || near.is_empty())
+            }
+        }
+    }
+}

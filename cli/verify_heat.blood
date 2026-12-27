@@ -34,20 +34,21 @@ const MAX_APART: f64 = 1.2
 /// How many combined errors two measurements are apart.
 priv fn apart(a: f64, a_error: f64, b: f64, b_error: f64) -> f64 { (a - b) / std.f64.hypot(a_error, b_error) }
 
-/// Reproduces what Hephaistos II, III and later papers say about the ten published candidates.
-priv fn heat_answers() -> Vec<Known>
+/// Reproduces what Hephaistos II and III say about their ten candidates, from recorded answers or, with `live`,
+/// from new ones.
+priv fn heat_answers(live: bool) -> Vec<Known>
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, heat.Bad }
 {
-    let tools = heat_tools()?
-    let random = stars_within(ask_all(random_questions())?, heat.MAX_PC)?
+    let tools = heat_tools(live)?
+    let (random, _) = stars_within(random_answers(live)?, heat.MAX_PC)?
     let usual = heat.usual_flicker(random)
 
     let fits = Known { name: "Hephaistos II and III: temperature and cover of the ten candidates", ok: true, detail: "" }
     let cuts = Known { name: "Hephaistos II and III: A to G pass every cut; H, I and J have too little signal", ok: true, detail: "" }
     let steady = Known { name: "Hephaistos II: how much A to G vary, within 20%", ok: true, detail: "" }
     for p in printed() {
-        let s = tools.known[std.slice.find_index(tools.known) { k => k.id == p.id } ?? 0].clone()
+        let s = star_named(tools.known, p.id)
         let .Some(f) = tools.fine.fit(s.mag) else { fits.ok = false; continue }
         let dt = apart(f.mean_kelvin, f.sd_kelvin, p.kelvin, p.kelvin_error)
         let dc = apart(f.mean_cover, f.sd_cover, p.cover, p.cover_error)
@@ -74,7 +75,7 @@ priv fn heat_answers() -> Vec<Known>
         name: "Hephaistos II: number of models, coarse and fine, and what hiding 10, 50 and 90% costs", ok: sizes[0] == 220_745 && sizes[1] == 6_216_900,
         detail: "\n    ${sizes[0]} and ${sizes[1]} models; ${fixed(heat.dimming(0.1), 4)}, ${fixed(heat.dimming(0.5), 4)} and ${fixed(heat.dimming(0.9), 4)} mag",
     }
-    [move models, move fits, move cuts, move steady, rounded_ids(tools), funnel(random), pictures(tools)?]
+    [move models, move fits, move cuts, move steady, rounded_ids(tools), funnel(random)]
 }
 
 /// Gaia has no star with an id that went through a 64-bit float: 278 asked, 275 answered.
@@ -97,38 +98,73 @@ priv fn funnel(random: Vec<heat.Star>) -> Known {
     Known { name: "Hephaistos II: size of the sample, from 2 million random Gaia sources", ok: (all / 5.0e6 - 1.0).abs() < 0.05 && (hot - 3.2e5).abs() < 2.0 * hot_error, detail }
 }
 
-/// Where the heat of candidates A to F sits in W3 (Ren et al. 2026, arXiv:2607.03619, Tables 3 to 5), and
-/// which candidates have a radio source beside them (Ren et al. 2024, arXiv:2405.14921, Table 1).
-priv fn pictures(tools: HeatTools) -> Known
-    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+/// Recorded W3 pictures around candidates A to F, and their SHA-256.
+const PICTURES: [(str, str); 6] = [
+    ("a-w3.fits", "a4b611bdfadb625e909a57ee1b90db43893583a0ab98d0801092c1823c87dd00"),
+    ("b-w3.fits", "2bc2855c5fea047716c1aa3d0fa34a593b0eaadc14fa3c3ae952d969cd681c1d"),
+    ("c-w3.fits", "5684ef065ca72ad263bf76528b04131cb1d92e390d9c2e8d403127255666b208"),
+    ("d-w3.fits", "fb8ec81d6126313c99a0730aeb8e4e5db4e4ea620fb79720ba3777cf373deb47"),
+    ("e-w3.fits", "a1c3014ac1438b3f1f4aba63f2209fdcc9f92ba7ca68c7d81b0e48e829bf69a6"),
+    ("f-w3.fits", "24cac3566bc3707f349d3f62c7803cdfa46a2a9064b646a8be2e9654af2f4d9f"),
+]
+
+/// Where the heat of candidates A to F sits in W3 (Ren et al. 2026, arXiv:2607.03619, Tables 3 to 5).
+priv fn heat_places(live: bool) -> Known
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock }
     fails { archive.Error, std.sys.IoError, heat.Bad }
 {
-    let out = Known { name: "Ren et al. 2024 and 2026: heat and radio beside the candidates", ok: true, detail: "" }
-    let tiles = all_tiles()?
-    // Offset and error in arcseconds; whether there is a radio source.
-    let want: [(f64, f64, bool); 7] = [
-        (0.81, 0.17, true), (2.68, 0.25, true), (3.77, 0.27, false), (1.31, 0.22, false), (1.15, 0.24, false),
-        (0.70, 0.34, false), (0.0, 0.0, true),
-    ]
+    let out = Known { name: "Ren et al. 2026: where the heat of A to F sits", ok: true, detail: "" }
+    // Offset and error, arcseconds.
+    let want: [(f64, f64); 6] = [(0.81, 0.17), (2.68, 0.25), (3.77, 0.27), (1.31, 0.22), (1.15, 0.24), (0.70, 0.34)]
+    let (stars, _) = heat.read_stars(std.sys.Fs.read_text(reference(false)?.path) ?? "")?
     let rows = printed()
-    for i in 0..7 {
-        let s = tools.known[std.slice.find_index(tools.known) { k => k.id == rows[i].id } ?? 0].clone()
-        let (around, _) = look_around(s, tiles, true)
-        let (offset, error, radio) = want[i]
-        let heard = heat.radio_source(around)
+    let tiles: Vec<heat.Tile> = if live { all_tiles()? } else { [] }
+    for i in 0..6 {
+        let s = star_named(stars, rows[i].id)
+        let around = if live { look_around(s, tiles, true).0 } else {
+            let (name, sha256) = PICTURES[i]
+            let file = std.sys.Fs.read(archive.fetch_pinned(CACHE, "$RECORDED/$name", sha256, 100_000)?.path)?
+            heat.Surroundings { w3: .Some(heat.read_image(file)?), w4: .None, near: heat.nothing_searched(), haze: .None }
+        }
+        let (offset, error) = want[i]
         out.detail.push("\n    ${rows[i].letter}: ")
         if heat.heat_offset(s, around) is .Some((r, e)) {
-            out.detail.push("W3 ${fixed(r, 2)} +- ${fixed(e, 2)} arcseconds off")
-            if error > 0.0 {
-                out.detail.push(", printed ${fixed(offset, 2)} +- ${fixed(error, 2)}")
-                if apart(r, e, offset, error).abs() > 2.0 { out.ok = false }
-            }
+            out.detail.push("${fixed(r, 2)} +- ${fixed(e, 2)} arcseconds off, printed ${fixed(offset, 2)} +- ${fixed(error, 2)}")
+            if apart(r, e, offset, error).abs() > 2.0 { out.ok = false }
         } else {
             out.detail.push("no W3 picture")
             out.ok = false
         }
-        out.detail.push(if heard is .Some(n) { "; radio source ${fixed(n.arcsec, 1)} arcseconds away" } else { "; no radio source" })
-        if heard is .None == radio { out.ok = false }
     }
     out
+}
+
+/// Which candidates have a radio source beside them (Ren et al. 2024, arXiv:2405.14921, Table 1). VizieR does
+/// not say whether its answers may be passed on, so there are no recorded ones and this always asks.
+priv fn radio_sources() -> Known
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { archive.Error, std.sys.IoError, heat.Bad }
+{
+    let out = Known { name: "Ren et al. 2024: radio sources beside A, B and G only", ok: true, detail: "" }
+    let (stars, _) = heat.read_stars(std.sys.Fs.read_text(reference(false)?.path) ?? "")?
+    let rows = printed()
+    for i in 0..7 {
+        let (around, _) = look_around(star_named(stars, rows[i].id), [], false)
+        out.detail.push("\n    ${rows[i].letter}: ")
+        // No answer is not the same as no source.
+        let gaps = around.near.missing()
+        if !gaps.is_empty() {
+            out.detail.push("not known, because VizieR did not search ${std.text.join(gaps, ", ")}")
+            out.ok = false
+            continue
+        }
+        let heard = heat.radio_source(around)
+        out.detail.push(if heard is .Some(n) { "radio source ${fixed(n.arcsec, 1)} arcseconds away" } else { "no radio source" })
+        if (heard is .None) == "ABG".contains(rows[i].letter) { out.ok = false }
+    }
+    out
+}
+
+priv fn star_named(stars: Vec<heat.Star>, id: i64) -> heat.Star {
+    stars[std.slice.find_index(stars) { s => s.id == id } ?? 0].clone()
 }

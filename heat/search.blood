@@ -55,7 +55,7 @@ pub struct Usual {
 const FLICKER_BINS: u64 = 44
 
 priv fn flicker_bin(s: Star) -> u64 {
-    let g = s.mag[0] + 5.0 * std.f64.log10(s.pc) - 5.0
+    let g = s.mag[0] + modulus(s)
     std.f64.clamp(g * 2.0, 0.0, (FLICKER_BINS - 1).to_f64()).to_u64()
 }
 
@@ -142,8 +142,11 @@ priv fn bare(s: Star, templates: [Star]) -> ([f64; 10], f64) {
 }
 
 /// The control: the same star with its infrared surprise turned around, so that one too faint in W1 to W4
-/// becomes one too bright by as much. No swarm, dust or neighbour makes a star too faint in infrared, so
-/// whatever passes shows how often noise and poor templates fool the search.
+/// becomes one too bright by as much. No swarm, dust or neighbour makes a star too faint in infrared.
+///
+/// This can only catch magnitudes that are wildly wrong. To pass, a star must be 2.5 magnitudes too faint in
+/// W4 and still have S/N 3.5 there, so noise alone would have to take away 32 standard deviations. It says
+/// nothing about chance alignments with galaxies, the false alarm that matters most.
 pub fn turned_around(s: Star, templates: [Star]) -> Star {
     let (plain, _) = bare(s, templates)
     let out = s.clone()
@@ -153,8 +156,10 @@ pub fn turned_around(s: Star, templates: [Star]) -> Star {
 
 /// The same star with a made-up swarm, as WISE would have measured it. W3 and W4 are the bare star and the
 /// swarm plus fresh noise. Where WISE saw nothing it gives a limit of two standard deviations or more, so
-/// half the limit is at least the noise.
-pub fn with_fake_swarm(s: Star, templates: [Star], cover: f64, kelvin: f64, mut rng: std.rand.Rng) -> Star
+/// half the limit is at least the noise. A dimmed star flickers as much more than usual as it did before.
+///
+/// Not made up: that Gaia measures the distance of a dimmed star less well.
+priv fn with_fake_swarm(s: Star, templates: [Star], usual: Usual, cover: f64, kelvin: f64, mut rng: std.rand.Rng) -> Star
     requires cover >= 0.0 && cover < 1.0 && kelvin > 0.0
 {
     let (plain, lum) = bare(s, templates)
@@ -169,7 +174,27 @@ pub fn with_fake_swarm(s: Star, templates: [Star], cover: f64, kelvin: f64, mut 
     out.mag[W4] = mag4
     out.snr3 = snr3
     out.snr4 = snr4
+    if usual.variability(s) is .Some(v) { out.flicker = v * usual.middle[flicker_bin(out)] }
     out
+}
+
+/// Faintest G that Gaia lists, about (https://www.cosmos.esa.int/web/gaia/dr3).
+const GAIA_LIMIT: f64 = 21.0
+/// Where 2MASS reaches S/N 10 in J, H and Ks, or better (Skrutskie et al. 2006, AJ 131, 1163, abstract).
+const TMASS_LIMIT: [f64; 3] = [15.8, 15.1, 14.3]
+
+/// Whether Gaia and 2MASS would list a star this faint: a star they do not list is never searched. 2MASS keeps
+/// what has S/N 7 in one band or 5 in all three (its Explanatory Supplement, V.3.b). In most of the sky it goes
+/// deeper than its limits, so this loses too many: 6% of the real stars are fainter.
+priv fn listed(s: Star) -> bool {
+    let best: f64 = 0.0
+    let worst = std.f64.INFINITY
+    for i in 0..3 {
+        let snr = 10.0 * to_flux(s.mag[J_BAND + i] + modulus(s) - TMASS_LIMIT[i])
+        best = std.num.max(best, snr)
+        worst = std.num.min(worst, snr)
+    }
+    s.mag[0] + modulus(s) <= GAIA_LIMIT && (best >= 7.0 || worst >= 5.0)
 }
 
 /// A noisy magnitude and its signal-to-noise. Below 2 AllWISE gives no detection.
@@ -180,16 +205,22 @@ priv fn measured(truth: f64, was: f64, was_snr: f64, mut rng: std.rand.Rng) -> (
     if snr < 2.0 { (was, 0.0) } else { (to_mag(flux), snr) }
 }
 
-/// Completeness: gives every star of a fair sample a made-up swarm and counts how many come through every
-/// cut. The first cut is WISE seeing it at all.
+/// What the search would find if this star had a made-up swarm, or `None` if it would miss it.
+pub fn found(s: Star, templates: [Star], models: Models, usual: Usual, cover: f64, kelvin: f64, seed: u64) -> Option<Excess>
+    requires cover >= 0.0 && cover < 1.0 && kelvin > 0.0
+{
+    let rng = std.rand.seeded(seed ^ s.id.to_u64())
+    let star = with_fake_swarm(s, templates, usual, cover, kelvin, mut rng)
+    if !listed(star) { return .None }
+    match judge(star, models, usual) { .Ok(fit) => .Some(Excess { star, fit }), .Err(_) => .None }
+}
+
+/// Completeness: gives every star of a fair sample a made-up swarm and counts how many the search would find.
 pub fn recovered(stars: [Star], templates: [Star], models: Models, usual: Usual, cover: f64, kelvin: f64, seed: u64) -> evidence.Rate
     needs { std.tasks.Tasks }
     requires cover >= 0.0 && cover < 1.0 && kelvin > 0.0
 {
-    let back = std.tasks.par_map_dynamic(stars, 64) { s =>
-        let rng = std.rand.seeded(seed ^ s.id.to_u64())
-        judge(with_fake_swarm(s, templates, cover, kelvin, mut rng), models, usual) is .Ok(_)
-    }
+    let back = std.tasks.par_map_dynamic(stars, 64) { s => found(s, templates, models, usual, cover, kelvin, seed) is .Some(_) }
     let hits: u64 = 0
     for b in back { if b { hits += 1 } }
     evidence.Rate.of(hits, stars.len())
