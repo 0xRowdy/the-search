@@ -4,11 +4,12 @@ priv fn sample(checks: Vec<Check>, ln_p: f64) -> Detection {
     Detection {
         id: "t-1",
         channel: .Radio,
-        target: "test",
+        target: Target { name: "test", ra: 10.0, dec: -5.0 },
         summary: "",
         ln_p_local: ln_p,
         trials: 1.0e6,
         checks: checks.clone(),
+        refute: "It is also there in the OFF scan.",
         sources: [Source { url: "https://example.org/x", sha256: "00", bytes: 1 }],
     }
 }
@@ -39,7 +40,7 @@ test "status: follow-up needs every check survived" {
     assert sample([check_of(.Survived)], -500.0).status() == .FollowUp
 }
 
-test "status: impossible statistics or missing sources are never follow-up" {
+test "status: impossible statistics, missing sources or no way to refute it are never follow-up" {
     let good = sample([check_of(.Survived)], -500.0)
     for ln_p in [std.f64.NAN, std.f64.NEG_INFINITY, 1.0] {
         assert Detection { ln_p_local: ln_p, ..good.clone() }.status() == .Unvetted
@@ -48,6 +49,7 @@ test "status: impossible statistics or missing sources are never follow-up" {
         assert Detection { trials, ..good.clone() }.status() == .Unvetted
     }
     assert Detection { sources: [], ..good.clone() }.status() == .Unvetted
+    assert Detection { refute: "", ..good.clone() }.status() == .Unvetted
 }
 
 test "ln_normal_sf matches published normal tail values" {
@@ -89,6 +91,15 @@ test "Rate.of is the Wilson interval and stays inside [0, 1]" {
     }
     assert Rate.of(0, 10).lo == 0.0 && Rate.of(10, 10).hi == 1.0
     assert Rate.of(0, 0).lo == 0.0 && Rate.of(0, 0).hi == 1.0
+}
+
+test "largest_share: finding nothing limits how common a signal can be" {
+    // Zuckerman et al. 2024, arXiv:2312.07903: nothing in 218 systems is under 1.4% at 95%.
+    let all = Rate { hits: 1, n: 1, lo: 1.0, hi: 1.0 }
+    assert_close(largest_share(218, all), 0.0137, 5.0e-3)
+    assert_close(largest_share(218, Rate { lo: 0.5, ..all }), 0.0275, 5.0e-3)
+    assert largest_share(2, all) == 1.0
+    assert largest_share(1000, Rate.of(0, 0)) == 1.0
 }
 
 test "a detection survives a JSON round trip" {

@@ -9,9 +9,10 @@ description: Add a new search channel to The Search, such as a new telescope, wa
 2. Find the known answer first: a published detection in public data, with numbers. If there is none,
    stop and say so. A channel that cannot be checked is not added.
 3. Create `<name>/package.blood` with `caps: []` and add it to `workspace.blood`. The channel takes
-   bytes or values and returns `Vec<evidence.Detection>`.
+   bytes or values and returns an `evidence.Report`.
 4. Write the known-answer test, watch it fail, then write the search.
 5. List every mundane explanation you can think of. Implement each as a `Check`, or have it return
    `NotRun` with the reason it cannot be tested.
-6. Add injection and recovery. Report `evidence.Rate` against signal strength.
-7. Wire it into `cli`, `the-search verify` and the README table. Run `tools/gate.sh`.
+6. Give every detection a `refute`: the observation that would show it has an ordinary cause.
+7. Add injection and recovery. Fill `Report.recovered` with one `Rate` per signal strength.
+8. Wire it into `cli`, `the-search verify` and the README table. Run `tools/gate.sh`.
