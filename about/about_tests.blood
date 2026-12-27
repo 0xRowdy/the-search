@@ -298,16 +298,25 @@ test "Breakthrough Listen's scans of Ross 128 are found by place and by name" {
         assert called == ["GJ447"] && page.scans.all { x => x.is_on(ROSS_128, called, NOW) } && page.scans.all { x => x.is_on(ROSS_128, [], NOW) }
         // The beam at 1.4 GHz is 0.14 degrees wide (Enriquez et al. 2017): at 0.04 degrees the star is in it, at 0.06 nearly not.
         assert at(0.04).is_on(ROSS_128, [], NOW) && !at(0.06).is_on(ROSS_128, [], NOW)
-        // What is a little north or south of the star is in doubt, but not under a name that says why it is there.
-        assert at(0.06).is_doubtful(ROSS_128, [], NOW) && at(-2.0).is_doubtful(ROSS_128, [], NOW) && !at(2.3).is_doubtful(ROSS_128, [], NOW)
-        assert !at(0.0).is_doubtful(ROSS_128, [], NOW) && !Scan { ra: ROSS_128.ra + 0.1, ..at(1.0) }.is_doubtful(ROSS_128, [], NOW)
-        for name in ["GJ447_R", "GJ447_OFF", "G283.03-32.67"] { assert !Scan { target: name.clone(), ..at(1.0) }.is_doubtful(ROSS_128, [], NOW) }
         assert [n.0.to_u64() for n in nights(page.scans)] == [57695, 57532]
-        // So wide that such a file is in the answer.
-        assert scans_url(ROSS_128, "HDF5", NOW).contains("&ra=176.9395&ra_range=0.0500&decl=0.7954&decl_range=2.2&")
+        assert scans_url(ROSS_128, "HDF5", NOW).contains("&ra=176.9395&ra_range=0.0500&decl=0.7954&decl_range=0.05&")
         // RA 359.99 is beside RA 0, which the archive does not know.
         assert scans_url(still(0.01, 0.0), "HDF5", NOW).contains("&ra=180.0000&ra_range=180.0000&") && scans_url(still(359.99, 0.0), "HDF5", NOW).contains("&ra=180.0000&")
     }
+}
+
+test "a scan near a southern star may be of it, because the archive gives those places wrong" {
+    // Of 7 southern targets with a Hipparcos number 6 were wrong, by up to 1.98 degrees, and of 71 northern ones none
+    // (docs/research/08).
+    let star = still(259.738, -34.99)
+    assert scans_url(star, "HDF5", NOW).contains("&decl=-34.9900&decl_range=2.2&")
+    // HIP 84709 is listed at Dec -33.01028.
+    let wrong = Scan { ra: 259.73833, dec: -33.01028, ..at(0.0) }
+    assert wrong.is_doubtful(star, [], NOW) && !Scan { dec: -32.7, ..wrong.clone() }.is_doubtful(star, [], NOW) && !Scan { ra: 259.9, ..wrong.clone() }.is_doubtful(star, [], NOW)
+    // What is known to be the star is in no doubt, and neither is a name that says why the scan is there.
+    assert !wrong.is_doubtful(star, ["X"], NOW) && !Scan { dec: -34.98, ..wrong.clone() }.is_doubtful(star, [], NOW)
+    for name in ["HIP84709_R", "HIP84709_OFF", "G283.03-32.67"] { assert !Scan { target: name.clone(), ..wrong.clone() }.is_doubtful(star, [], NOW) }
+    assert !at(1.0).is_doubtful(ROSS_128, [], NOW)
 }
 
 test "a star is found under the names that Breakthrough Listen gives it" {
@@ -328,6 +337,11 @@ test "a star is found under the names that Breakthrough Listen gives it" {
         let night = read_scans(text_of("listen-night-57803.html")?)?.scans
         let .Some(c) = cadence(night, gj_1, called, NOW) else { fail Bad { why: "no cadence" } }
         assert c.on == 3 && [s.target.clone() for s in c.scans] == ["GJ1_S", "GJ1_R", "GJ1_S", "GJ1_R", "GJ1_S", "GJ1_R"]
+        // In January 2017 no scan has a usable place, and the names alone tell the star from its reference place.
+        let nowhere = [Scan { ra: 0.0, dec: 0.0, ..s.clone() } for s in night]
+        assert (cadence(nowhere, gj_1, called, NOW) ?? Cadence { scans: [], on: 0 }).on == 3
+        // Asked for from before the first scan of the star to after the scan that follows the last: 57803.1834 to 57803.2328.
+        assert night_url("Parkes", "HDF5", 57803.1884, 57803.2050).contains("project=Parkes&file_type=HDF5&mjd=57803.2081&mjd_range=0.0247&")
         // A scan with no usable place and an unknown name is neither of the star nor of another place.
         let lost = [if s.target == "GJ1_R" { Scan { target: "X", ra: 0.0, dec: 0.0, ..s.clone() } } else { s.clone() } for s in night]
         assert cadence(lost, gj_1, called, NOW) == .None

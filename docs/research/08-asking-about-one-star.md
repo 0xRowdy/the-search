@@ -10,10 +10,11 @@ answer at some time that day, among them CDS, MAST for some questions, and Break
 
 | Service | What it gives | What to know |
 |---|---|---|
-| [NASA Exoplanet Archive, name lookup](https://exoplanetarchive.ipac.caltech.edu/docs/sysaliases.html) | other names, planets, the TESS Input Catalog number | 3 to 13 s. Knows some stars without planets too. `GJ 667` comes back as several stars |
+| [NASA Exoplanet Archive, name lookup](https://exoplanetarchive.ipac.caltech.edu/docs/sysaliases.html) | other names, the other stars of the system, the TESS Input Catalog number | 3 to 13 s. Knows some stars without planets too. `GJ 667` comes back as several stars |
+| The same archive, table `ps` | planets | The name lookup also knows planets that were withdrawn (`alf Cen B b`, `GJ 667 C d`). Only those in `ps` are called planets, and `pl_controv_flag` marks the disputed ones |
 | MAST, `Mast.Name.Lookup` ([services](https://mast.stsci.edu/api/v0/_services.html)) | the J2000 place, from SIMBAD | 0.6 s, or 10 s for a name that nobody knows. SIMBAD writes Greek letters as `bet Pic` |
 | [CDS Sesame](https://cds.unistra.fr/cgi-bin/Sesame) | the same, first hand | Did not answer that day, nor did its copies. So SIMBAD is asked through MAST |
-| [TESS Input Catalog](https://mast.stsci.edu/vo-tap/api/v0.1/tic/), table `dbo.catalogrecord` | place, motion, distance, WISE brightness | Fast by number. By place it does not answer within 25 s. Has no distance for TRAPPIST-1 |
+| [TESS Input Catalog](https://mast.stsci.edu/vo-tap/api/v0.1/tic/), table `dbo.catalogrecord` | place, motion, distance | Fast by number. By place it does not answer within 25 s. Has no distance for TRAPPIST-1 |
 | [ESA Gaia archive](https://gea.esac.esa.int/tap-server/tap/), `gaiadr3.gaia_source` | place in 2016, motion, parallax | About 13 s by place. Asked if there is no number or no distance |
 
 A parallax is turned into a distance by 1/parallax only if it is at least 5 times its error: beyond that the plain
@@ -45,8 +46,8 @@ MAST has a [search of its own](https://mast.stsci.edu/search/ui/#/roman_wfi) for
 
 - It takes 6 to more than 30 s and says of every file whether it is public. All we saw were.
 - It matches the outline of a file. A mosaic is drawn as a full square with parts that were never exposed: programme
-  1018 has 216 mosaic files around S Doradus and no exposure that holds it. So the page counts exposures and mosaics
-  apart, and says that such a place is probably blank.
+  1018 has 216 mosaic files around S Doradus and no exposure that holds it. So the page counts files of single exposures
+  and files put together from several apart, and says that such a place is probably blank.
 - `dbo.obspointing` gives only the centres of mosaics, so it cannot tell whether one holds a star.
 - Whether a catalogue has a row for the star is not asked: that takes a file of hundreds of MB.
 
@@ -54,13 +55,12 @@ Ross 128, TRAPPIST-1 and WASP-39 are in no public file. KIC 8462852 is in one ex
 
 ## Rubin
 
-Only alerts are public. They come from the brokers that the sky channel uses:
-[Fink](https://api.lsst.fink-portal.org/) first, and [ALeRCE](https://api-lsst.alerce.online/object_api/docs) if Fink fails.
+Only alerts are public. They come from the broker [Fink](https://api.lsst.fink-portal.org/), which the sky channel asks too.
 
 - Fink answers `[]` for a place without alerts.
 - No alert does not mean that Rubin never looked. An alert needs a difference between two images.
 - An alert need not be of anything in the sky. In the one place we looked at closely, within an arcminute of RA 62,
-  Dec -48, ALeRCE's classifier calls 37 of 39 objects "bogus".
+  Dec -48, the classifier of another broker, [ALeRCE](https://api-lsst.alerce.online/object_api/docs), calls 37 of 39 objects "bogus".
 - The Data Previews [DP1](https://dp1.lsst.io/) and DP2 are for people with
   [data rights](https://rubinobservatory.org/for-scientists/data-products/data-policy) only. They are never asked. The
   page says that they exist.
@@ -72,22 +72,48 @@ Only alerts are public. They come from the brokers that the sky channel uses:
 - ZTF lists a star that moves fast as several. All pieces that lie on its way are joined.
 - **TESS and Kepler** from the MAST table above. `sequence_number` is the sector or campaign. For Kepler it was 0
   in every row we saw, so it is not shown. They are listed, and no channel reads them yet.
+- Light curves that others made from the same images are in other collections, and are not asked for.
 
 ## Radio
 
 [Breakthrough Listen's archive](https://breakthroughinitiatives.org/opendatasearch) answers with a web page of 100
 files at most. Its other interface, `http://seti.berkeley.edu/opendata/api/`, has no HTTPS, so it is not used.
 
-- The names in it are the observers' own: Ross 128 is `GJ447`. So we ask by place and compare the names after that.
-- Whether a file has frequencies fine enough for the radio channel is in the file's name (`0000`).
+**Names.** The search by name takes one name, and only the exact one: Proxima Centauri is `PROXCEN_S`, GJ 1 is `GJ1_S`, Ross
+128 is `GJ447`. Any other finds nothing. But every page of results holds the list of all 12,086 names, for the web form.
+So the page compares the star's names with that list first, and then asks for those that fit. At Parkes `_S` is the
+source and `_R` a reference place half a degree away
+([Price et al. 2020](https://arxiv.org/abs/1906.07750), section 2). The list was read through for names that no
+catalogue has: `PROXCEN`, `ALPHACEN`, `XAP125-EPSIND` (eps Ind) and `SO0253` (Teegarden's Star).
+
+**Places.** Those of southern stars are mostly wrong. We compared the 78 targets with a Hipparcos number that our questions
+had brought with [Hipparcos](https://arxiv.org/abs/0708.1752), as ESA's Gaia archive has it:
+
+| | Targets | Declination wrong by more than 0.06 degrees in some file or all |
+|---|---|---|
+| North (all from Green Bank) | 71 | 0 |
+| South (Green Bank and Parkes) | 7 | 6 |
+
+HIP 84709 is wrong by 1.98 degrees, the most: it is 34 degrees and 59 minutes south, and is listed at -34 degrees
+*plus* 59 minutes. Such a fault of the sign cannot happen in the north. It is known for
+[Green Bank](https://github.com/UCBerkeleySETI/breakthrough/issues/19) too. The right ascensions were right. Some scans
+have the place 0, 0. So around a southern star the page asks 2.2 degrees wide. What lies there under another name "may be
+this star", and then the answer is "not known" and not "no file".
+
+**Files.**
+
+- Frequencies fine enough for the radio channel are in the files with `0000` in their name (Green Bank), with `_fine`
+  (Parkes, channels of 2.8 Hz by their header), and in the folder `PKSUWL` (Parkes since 2019, 3.8 Hz).
+- Some listed files are gone. Of two that we tried at `http://blpd8.ssl.berkeley.edu/dl2/` both answered 404.
 - Some files are on `blpd0.ssl.berkeley.edu`, whose certificate is for another name. Those addresses stay `http`, as
   the archive gives them.
 - Scans of the star are found first. For the latest three nights we then ask what else the telescope looked at, to
-  find the scans that pointed away.
+  find the scans that pointed away. One scan follows another within 40 minutes: most take 5, but those of Proxima
+  Centauri in 2019 took 30 ([Smith et al. 2021](https://arxiv.org/abs/2111.08007)).
 
 Ross 128 has two full cadences from Green Bank: 2016-05-24 around 1475 MHz (92.8 GB) and 2016-11-03 around 2300 MHz
-(104.2 GB). TRAPPIST-1 was looked at on 2017-02-23. The page prints the commands that fetch and search a cadence. It
-never fetches one.
+(104.2 GB). TRAPPIST-1 was looked at on 2017-02-23. The page prints the addresses of a cadence and the
+command that searches it. It never fetches one.
 
 ## Heat
 

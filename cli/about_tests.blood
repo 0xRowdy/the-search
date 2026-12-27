@@ -87,6 +87,25 @@ test "about: a star whose files have another name and a wrong place is found, an
         assert radio.contains("public 12 files of 2 nights that the radio channel can read, of GJ1_S in the archive's list. A file that is listed can be gone")
         assert radio.contains("2017-02-19, only the band around 3093 MHz: 3 scans of the star, in turn with GJ1_R.")
     }
+    // The name that was typed is the star's too, when only MAST answers and has another for it. And NASA's archive may know
+    // the star by that other one.
+    let place = "\"ra\":1.351785,\"decl\":-37.357363}]}"
+    let unknown_name = provide { std.sys.Host } { answered("lookup-unknown.json")? }
+    for (typed, theirs, nasa) in [("GJ 1", "HD 225213", false), ("Bob's star", "GJ 1", true)] {
+        let some = but(all, "nph-aliaslookup", "")
+        some.push(("Mast.Name.Lookup", "{\"resolvedCoordinate\":[{\"canonicalName\":\"$theirs\",$place"))
+        if nasa { some = [("objname=Bob", unknown_name.clone()), ("objname=GJ%201", all[0].1.clone())]; some.append_cloned(all); some.push(("Mast.Name.Lookup", "{\"resolvedCoordinate\":[{\"canonicalName\":\"$theirs\",$place")) }
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let page = said(["about", typed.clone()], some)?.1
+            assert section(page, "Breakthrough").contains("12 files of 2 nights that the radio channel can read, of GJ1_S") && page.contains("none in NASA's table") == nasa
+        }
+    }
+    // Without a name that is known, its files may still be the star's.
+    let nameless = all[3].1.replace("<td>GJ1_S</td>", "<td>HIP99999</td>")
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let radio = section(said(["about", "GJ 1"], [all[0].clone(), all[1].clone(), ("&ra=", nameless), ("breakthroughinitiatives", all[5].1.clone())])?.1, "Breakthrough")
+        assert radio.contains("public not known: HIP99999 in the archive's list may be this star.")
+    }
     let none = Scans { files: [], more: false, listed: 12086, targets: [], doubtful: [], beside: [], cadences: [], not_looked: [] }
     assert no_file(none).starts_with("no file that the radio channel can read (HDF5 or filterbank) within 3 arcminutes of the star, and none of the archive's 12086 targets has a name of the star that this page knows.")
     assert no_file(Scans { targets: ["GJ1_S"], ..none.clone() }).ends_with(", though GJ1_S in the archive's list is this star")
@@ -98,14 +117,16 @@ test "about: a star whose files have another name and a wrong place is found, an
 test "about: files, nights and pages that were not read are counted" {
     let all = provide { std.sys.Host } { ross()? }
     let page = all[10].1.clone()
-    // The same night 100 and 200 days earlier. 57332 is 2015-11-06 (Python: date(1858, 11, 17) + 57332 days).
+    // The same night again, 100 to 1000 days earlier. 56532 is 2013-08-28 and 57432 is 2016-02-14 (Python: date(1858, 11, 17) + days).
     let rows = [r.clone() for r in page.split("<tr class") if r.contains("57532")]
-    let older = std.text.join([std.text.join([" class$r" for r in rows], "<tr"), std.text.join([" class$r" for r in rows], "<tr").replace("57532", "57432")], "<tr")
-    let many = page.replace("</table>", "<tr${older.replace("57532", "57332")}</table>")
-    let four = but(but(all, "file_type=HDF5&ra=", many), "target=GJ447", many)
+    let older = ""
+    for i in 1..11 { for r in rows { older.push("<tr class${r.replace("57532", "${57532 - 100 * i}")}") } }
+    let many = page.replace("</table>", "$older</table>")
     provide { std.sys.MemFs, std.tasks.PoolTasks } {
-        let radio = section(said(["about", "Ross 128"], four)?.1, "Breakthrough")
-        assert radio.contains("public 36 files of 4 nights") && radio.contains("not looked at for scans of other places: 1 earlier night, from 2015-11-06 to 2015-11-06")
+        let radio = section(said(["about", "Ross 128"], but(but(all, "file_type=HDF5&ra=", many), "target=GJ447", many))?.1, "Breakthrough")
+        assert radio.contains("public 108 files of 12 nights") && radio.contains(" 2 earlier nights are in the JSON (--json)")
+        // Those of 2016-11-03, 2016-05-24 and 2016-02-14 are looked at.
+        assert radio.contains("not looked at for scans of other places: 9 earlier nights, from 2013-08-28 to 2015-11-06")
     }
     // More pages than one, of the star's files and of a night's.
     let links = "<a href=\"x?page=2\">2</a></table>"
@@ -122,12 +143,15 @@ test "about: files, nights and pages that were not read are counted" {
 }
 
 test "about: planets are those of NASA's table, and without NASA nobody says that there are none" {
-    let (star, place, table, spectra) = provide { std.sys.Host } { (answered("lookup-gj667c.json")?, answered("tic-gj667c.json")?, answered("planets-gj667c.json")?, answered("spectra-wasp39b.json")?) }
-    let all: Vec<(str, str)> = [("nph-aliaslookup", star), ("tic/sync", place), ("from%20ps", table), ("from%20spectra", spectra)]
+    let (star, place, table, spectra, none) = provide { std.sys.Host } { (answered("lookup-gj667c.json")?, answered("tic-gj667c.json")?, answered("planets-gj667c.json")?, answered("spectra-wasp39b.json")?, answered("listen-none.html")?) }
+    // Listen names some stars after a planet of theirs, such as KEPLER1053B.
+    let listen = none.replace("<option>GJ447<", "<option>GJ667CB<")
+    let all: Vec<(str, str)> = [("nph-aliaslookup", star), ("tic/sync", place), ("from%20ps", table), ("from%20spectra", spectra), ("breakthroughinitiatives", listen)]
     provide { std.sys.MemFs, std.tasks.PoolTasks } {
         let page = said(["about", "GJ 667 C"], all)?.1
         assert page.contains("  planets     GJ 667 C b, GJ 667 C c, GJ 667 C e (disputed), GJ 667 C f (disputed), GJ 667 C g (disputed). Not in the table, though NASA has the name: GJ 667 C d\n")
         assert page.contains("              not HIP 84709 or WDS J17190-3459 B, of the same system. Each has a page of its own\n")
+        assert section(page, "Breakthrough").contains("though GJ667CB in the archive's list is this star the archive also has scans of HIP 84709, of the same system")
         // Spectra are asked for only of those in the table.
         assert page.contains("from%20spectra") && !page.contains("GJ%20667%20C%20g%27%2C%27GJ%20667%20C%20d%27%29%20order%20by%20spec_path")
     }

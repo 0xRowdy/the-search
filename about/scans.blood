@@ -34,7 +34,8 @@ pub const FORMATS: [str; 2] = ["HDF5", "filterbank"]
 /// A scan is of the star if it points this close to it, in degrees. The beam of Green Bank is 0.14 degrees wide at 1.5
 /// GHz and gets narrower as the frequency goes up.
 pub const ON_DEGREES: f64 = 0.05
-/// Some files give the wrong declination, by up to about 2 degrees (docs/research/08), so the search is that wide.
+/// Many files of southern stars give the wrong declination, by up to 2 degrees, and those of northern ones the right one
+/// (docs/research/08), so in the south the search is that wide.
 const WRONG_BY: f64 = 2.2
 /// A scan that points farther away than this is one of another place.
 const OFF_DEGREES: f64 = 0.15
@@ -45,7 +46,8 @@ pub fn scans_url(p: Place, format: str, now: f64) -> str {
     let near = ON_DEGREES / std.f64.max(std.f64.cos(here.dec * std.f64.PI / 180.0), 0.001)
     // The archive does not know that RA 359.99 is beside RA 0, so near there it is asked for every RA.
     let (ra, across): (f64, f64) = if here.ra < near || here.ra + near > 360.0 { (180.0, 180.0) } else { (here.ra, near) }
-    "$LISTEN?project=all&file_type=$format&ra=${fixed(ra, 4)}&ra_range=${fixed(across, 4)}&decl=${fixed(here.dec, 4)}&decl_range=$WRONG_BY&perPage=100&search=Search"
+    let along = if here.dec < 0.0 { WRONG_BY } else { ON_DEGREES }
+    "$LISTEN?project=all&file_type=$format&ra=${fixed(ra, 4)}&ra_range=${fixed(across, 4)}&decl=${fixed(here.dec, 4)}&decl_range=$along&perPage=100&search=Search"
 }
 
 /// Asks for the files of one target, by the archive's own name for it: any other finds nothing.
@@ -150,11 +152,12 @@ pub fn targets_of(targets: Vec<str>, names: Vec<str>) -> Vec<str> {
 /// Whether it points at the star, by its place or because its target is one of `called`, the star's.
 pub fn Scan.is_on(s: Scan, p: Place, called: Vec<str>, now: f64) -> bool { called.contains(s.target) || (degrees_off(s, p, now) ?? 180.0) <= ON_DEGREES }
 
-/// Whether it may be of the star, though its place and name say otherwise: it lies north or south of it by no more than
-/// the archive's places are wrong. Targets such as `G283.03-32.67` are named after their place, so theirs is not in doubt.
+/// Whether it may be of the star, though its place and name say otherwise: the star is a southern one, and it lies north
+/// or south of it by no more than the archive's places are wrong. Targets such as `G283.03-32.67` are named after their place, so theirs is not in doubt.
 pub fn Scan.is_doubtful(s: Scan, p: Place, called: Vec<str>, now: f64) -> bool {
     let of_a_place = is_reference(s) || (s.target.starts_with("G") && s.target.split(".").len() == 3)
-    !s.is_on(p, called, now) && !of_a_place && Scan { dec: p.at(now).dec, ..s.clone() }.is_on(p, called, now) && (s.dec - p.at(now).dec).abs() <= WRONG_BY
+    let dec = p.at(now).dec
+    dec < 0.0 && !s.is_on(p, called, now) && !of_a_place && (s.dec - dec).abs() <= WRONG_BY && Scan { dec, ..s.clone() }.is_on(p, called, now)
 }
 
 /// Whether its name says that it is of the empty place beside a target.
