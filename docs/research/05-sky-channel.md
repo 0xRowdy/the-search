@@ -224,7 +224,8 @@ error, so the workflow turns red. Without ALeRCE's list there is no report at al
 
 On 2026-12-27 it searched strip 10 of 16. ALeRCE listed 1980 certain stars there, 285 of them with ten nights in two
 bands: 142 in the Euclid Deep Field South, 131 in COSMOS and 12 in ELAIS-S1. Fink sent all 285 light curves, and 267
-still had ten nights in two bands after unusable measurements were left out.
+were searched. Of the other 18, six have fewer than ten nights at Fink, and twelve do once unusable measurements are
+left out.
 
 **16 changes passed the cuts, and all 16 stars were measured off-centre on the nights when they looked faint.** All
 are dips in February 2026 (MJD 61090 to 61098). 14 of the stars were then measured 0.5 to 1.4 arcsec from where
@@ -288,6 +289,8 @@ sent an alert.
   nothing, because known galaxies get it too.
 - **A broken answer is an error, not a quiet sky.** If an answer holds no stars or no brightness, it is asked for
   once more, and then counts as a failure.
+- **The brokers do not hold the same nights.** For most stars they differ by a few. Counting each band by itself,
+  six of the 285 stars had at least 35 fewer nights at Fink than at ALeRCE. We do not know why.
 - **Only things that changed are in it.** Rubin sends alerts only for differences from the reference image, so these
   are not typical stars.
 - `scienceFlux` is the star itself. `psfFlux` is only the difference, so a depth cannot be read from it.
