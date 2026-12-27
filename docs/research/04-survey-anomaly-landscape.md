@@ -538,6 +538,10 @@ ESM = 4.29e6 · B(7.5µm, 1.10·Teq)/B(7.5µm, Ts) · (Rp/Rs)² · 10^(−mK/5)
 | scale | 0.190 | 1.26 | 1.28 | 1.15 |
 | suggested TSM cut | 12 | 92 | 84 | 96 |
 
+The table's scales and cuts are for the general sample. For small temperate planets (under 2 R⊕, 0.2 to 2
+times Earth's starlight) the paper uses a scale of **0.167** (footnote of its Tables 2 and 3) and a cut of
+TSM 10 (section 4.2).
+
 If mass is unknown: 0.9718·R^3.58 below 1.23 R⊕, and 1.436·R^1.70 from 1.23 to 14.26.
 
 **Known answer:** GJ 1132 b, published ESM **7.5**. With Rp/Rs = 0.0455, a/Rs = 16.54, Ts = 3270 K and
@@ -545,7 +549,13 @@ mK = 8.322 ([2MASS via Gaia archive](https://gea.esac.esa.int/archive/)) we get 
 **[computed]**.
 
 TSM reproduces less well from the rounded table inputs: TRAPPIST-1 f 22.5 against a printed 23.3,
-LHS 1140 b 9.03 against 9.8. Allow 10%, or use the unrounded inputs.
+LHS 1140 b 9.03 against 9.8. Allow 10%, or use the unrounded inputs. All 24 rows of Tables 2 and 3 come out
+within 8.1%, 11 of them within 3% **[computed]**. Rounding explains at most 7% for LHS 1140 b, so one of its
+inputs is not the one printed; we do not know which.
+
+**Trap:** `Tp` in their Table 4 is already the dayside temperature, 1.10·Teq. Multiplying it by 1.10 again
+makes the ESM 15 to 36% too high. Used as it is, it gives 20 of the printed ESMs within about 4%
+**[computed]**.
 
 ### Habitable Worlds Observatory stars
 
@@ -562,7 +572,23 @@ r = 1 au · sqrt(L/L_sun)          θ(mas) = 1000 · sqrt(L/L_sun) / d_pc
 C = p·φ(α)·(Rp/r)²                φ(α) = ( sin α + (π − α)·cos α ) / π
 ```
 
-**Known answer:** for C = 2.5×10⁻¹¹, albedo 0.2, 1 R⊕, α = 90°, the paper gets L = 4.6287 L☉. So do we.
+**Known answer:** for C = 2.5×10⁻¹¹, albedo 0.2, 1 R⊕, α = 90°, the paper gets L = 4.6287 L☉. We get 4.6288:
+the paper takes 6378 km for Earth's radius, we take 6378.1 **[computed]**.
+
+**Not reproduced:** the paper's tiers count how many of twelve cases (two planet sizes, three orbits, two
+phases) a star passes. From the archive's columns, using the full separation, 8 stars pass all twelve in tier A
+where the paper names 7; the extra one is 107 Piscium. Using the projected separation gives the 7, but then 3 of
+the 164 stars pass fewer than six **[computed]**. We therefore print the paper's own tier and do not work it out.
+
+### Traps in the archive's planet table
+
+Counted in `pscomppars` on 2026-12-27 **[computed]**:
+
+- 1,557 of 6,488 radii were not measured. The archive worked them out from the mass and says so only in
+  `pl_rade_reflink` ("Calculated Value"). Masses with `pl_bmassprov` = "M-R relationship" are the reverse.
+- 46 values of `pl_insol` are exactly 0, meaning unknown.
+- Some published `pl_insol` contradict the star's luminosity over the orbit squared: 0.75 against 1.22 for
+  Kepler-1649 c, and 0.0003 against 0.44 for TOI-6478 b.
 
 The larger community list, [TSS25](https://arxiv.org/abs/2509.20544), has tiers of 164, 495 and 12,285 stars.
 A [2026 paper](https://arxiv.org/abs/2606.04105) ranks the 164 by chance of hosting a temperate rocky planet.

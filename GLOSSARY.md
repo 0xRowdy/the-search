@@ -36,6 +36,13 @@ _Avoid_: smoke test, demo.
 
 **Limit**: what a null result rules out, such as the weakest transmitter that would have been seen.
 
+**Target**: a planet or star worth pointing a telescope at. A high place says it can be studied well, never
+that anything was found there. _Avoid_: candidate, habitable planet.
+
+**Habitable zone**: the range of starlight in which a rocky planet with the right air could have liquid water
+on its surface. The _narrow_ limits come from climate models, the _wide_ ones from what Venus and Mars were once
+like.
+
 **Source**: the URL and SHA-256 of the exact bytes a number came from.
 
 **Technosignature**: evidence of technology. **Biosignature**: evidence of biology.
