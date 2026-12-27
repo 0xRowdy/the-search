@@ -1,0 +1,176 @@
+namespace heat
+
+/// Why catalogue text was refused.
+@derive(Eq, Show)
+pub enum Bad {
+    Column { name: str }
+    Row { line: u64, why: str }
+    /// Every id is one a 64-bit float can hold, so they were rounded somewhere on the way.
+    RoundedIds
+    Image { why: str }
+}
+
+/// One star: Gaia DR3 with its 2MASS and AllWISE matches.
+pub struct Star {
+    /// Gaia DR3 source_id. An integer always: a float cannot hold it.
+    pub id: i64
+    /// Degrees at epoch 2016.0, and proper motion in mas per year.
+    pub ra: f64
+    pub dec: f64
+    pub pm_ra: f64
+    pub pm_dec: f64
+    /// Bailer-Jones et al. 2021 geometric distance, parsecs.
+    pub pc: f64
+    /// Absolute magnitudes in the order of `BANDS`.
+    pub mag: [f64; 10]
+    /// Signal-to-noise in W3 and W4. Zero when AllWISE gives only an upper limit.
+    pub snr3: f64
+    pub snr4: f64
+    /// WISE found no image fault near it in any band.
+    pub clean: bool
+    pub ext_flag: i64
+    /// Mean time of the W1 and W3 pictures, as years.
+    pub epoch1: f64
+    pub epoch3: f64
+    pub ruwe: f64
+    /// Gaia's probability that this is a single star.
+    pub star_prob: f64
+    /// Relative scatter of the G-band measurements: flux error times sqrt(n) over flux.
+    pub flicker: f64
+    /// Gaia's H-alpha pseudo-equivalent width in nm and its error. Negative is emission.
+    pub halpha: Option<(f64, f64)>
+    /// Gaia FLAME luminosity, Suns.
+    pub lum: Option<f64>
+}
+
+/// What to add to a star's absolute magnitudes to get those we see.
+priv fn modulus(s: Star) -> f64 { 5.0 * std.f64.log10(s.pc) - 5.0 }
+
+/// H-alpha and luminosity. Joining these for a whole slice of the sky breaks the archive's 60 second limit,
+/// so `query_sample` goes without.
+const MORE: str = "a.ew_espels_halpha,a.ew_espels_halpha_uncertainty,a.lum_flame"
+const MORE_FROM: str = "left join gaiadr3.astrophysical_parameters as a on a.source_id=g.source_id"
+
+/// What every question asks for.
+const ASKED: str = "g.source_id,g.ra,g.dec,g.pmra,g.pmdec,d.r_med_geo,g.phot_g_mean_mag,g.phot_bp_mean_mag,g.phot_rp_mean_mag,t.j_m,t.h_m,t.ks_m,w.w1mpro,w.w2mpro,w.w3mpro,w.w4mpro,w.w3mpro_error,w.w4mpro_error,w.cc_flags,w.ext_flag,w.w1mjd_mean,w.w3mjd_mean,g.ruwe,g.classprob_dsc_combmod_star,g.phot_g_mean_flux_over_error,g.phot_g_n_obs"
+/// The joins that match Gaia, 2MASS, AllWISE and distances.
+const FROM: str = "from gaiadr3.gaia_source as g join gaiadr3.allwise_best_neighbour as n on n.source_id=g.source_id join gaiadr1.allwise_original_valid as w on w.allwise_oid=n.allwise_oid join gaiadr3.tmass_psc_xsc_best_neighbour as m on m.source_id=g.source_id join gaiadr3.tmass_psc_xsc_join as j on j.clean_tmass_psc_xsc_oid=m.clean_tmass_psc_xsc_oid join gaiadr1.tmass_original_valid as t on t.designation=j.original_psc_source_id join external.gaiaedr3_distance as d on d.source_id=g.source_id"
+
+/// Distance limit of Hephaistos II, parsecs.
+pub const MAX_PC: f64 = 300.0
+
+/// Asks the ESA Gaia archive for these stars.
+pub fn query_ids(ids: [i64]) -> str {
+    let list = ""
+    for i in 0..ids.len() {
+        if i > 0 { list.push(",") }
+        list.push("${ids[i]}")
+    }
+    "select $ASKED,$MORE $FROM $MORE_FROM where g.source_id in ($list) order by g.source_id"
+}
+
+/// Asks for every star closer than `max_pc` that WISE detects cleanly in W3 and W4, in pieces small
+/// enough for the archive's 60 second limit. The answers hold some farther stars too: asking the archive
+/// to leave those out makes it read its whole table of distances.
+pub fn query_sample(max_pc: f64) -> Vec<str> requires max_pc > 0.0 && max_pc <= 300.0 {
+    let out: Vec<str> = []
+    // No star's distance came out below 0.98 / parallax in a random 5,501.
+    let lo = 960.0 / max_pc
+    while lo < 800.0 {
+        // Sources per mas of parallax go as its inverse fourth power: 1.16e7 at 3.5 mas.
+        let step = 75_000.0 / (1.16e7 * std.f64.pow(3.5 / lo, 4.0))
+        let hi = if lo > 25.0 { 800.0 } else { lo + step }
+        let a = std.text.fmt_f64_fixed(lo, 4)
+        let b = std.text.fmt_f64_fixed(hi, 4)
+        out.push("select $ASKED $FROM where g.parallax>=$a and g.parallax<$b and w.w3mpro_error is not null and w.w4mpro_error is not null and w.cc_flags='0000'")
+        lo = hi
+    }
+    out
+}
+
+/// Gaia's `random_index` runs over 0..1,811,709,771 in no particular order, so a range of it is a fair
+/// sample of the whole catalogue.
+pub const GAIA_ROWS: f64 = 1_811_709_771.0
+
+/// Asks for every star closer than `max_pc` in a range of `random_index`, detected in W3 and W4 or not.
+pub fn query_random(max_pc: f64, from: u64, to: u64) -> str requires max_pc > 0.0 && max_pc <= 300.0 {
+    let lo = std.text.fmt_f64_fixed(960.0 / max_pc, 4)
+    "select $ASKED,$MORE $FROM $MORE_FROM where g.random_index>=$from and g.random_index<$to and g.parallax>=$lo and d.r_med_geo<$max_pc"
+}
+
+/// Reads the archive's CSV. Stars without a magnitude in some band are left out and counted: a gap is
+/// never filled in.
+pub fn read_stars(csv: str) -> (Vec<Star>, u64) fails { Bad } {
+    let end = csv.find_from("\n", 0) ?? csv.len()
+    let names = std.text.split(csv[0..end].clone(), ",")
+    let col: Vec<u64> = []
+    for want in std.text.split_views(COLUMNS, ",") {
+        let at: Option<u64> = .None
+        for i in 0..names.len() { if names[i].trim() == want { at = .Some(i) } }
+        // H-alpha and luminosity come last, and `query_sample` does not ask for them.
+        if at is .None && col.len() < 26 { fail Bad.Column { name: want.to_owned() } }
+        col.push(at ?? names.len())
+    }
+    let out: Vec<Star> = []
+    let gaps: u64 = 0
+    let exact: u64 = 0
+    let rows: u64 = 0
+    let line: u64 = 1
+    let start = end + 1
+    while start < csv.len() {
+        let stop = csv.find_from("\n", start) ?? csv.len()
+        let all = std.text.split(csv[start..stop].clone(), ",")
+        start = stop + 1
+        line += 1
+        if all.len() == 1 && all[0].trim().is_empty() { continue }
+        if all.len() != names.len() { fail Bad.Row { line, why: "${all.len()} columns, not ${names.len()}" } }
+        let text = all[col[0]].trim()
+        let id = std.num.parse_i64(text) ?? 0
+        if id <= 0 { fail Bad.Row { line, why: "source_id $text is not a positive whole number" } }
+        rows += 1
+        if id.to_f64().to_i64() == id { exact += 1 }
+        match read_star(id, all, col) {
+            .Some(s) => out.push(s)
+            .None => { gaps += 1 }
+        }
+    }
+    // One true id in 64 or more survives a round trip through f64. Six in a row do not.
+    if rows >= 6 && exact == rows { fail Bad.RoundedIds }
+    (out, gaps)
+}
+
+const COLUMNS: str = "source_id,ra,dec,pmra,pmdec,r_med_geo,phot_g_mean_mag,phot_bp_mean_mag,phot_rp_mean_mag,j_m,h_m,ks_m,w1mpro,w2mpro,w3mpro,w4mpro,w3mpro_error,w4mpro_error,cc_flags,ext_flag,w1mjd_mean,w3mjd_mean,ruwe,classprob_dsc_combmod_star,phot_g_mean_flux_over_error,phot_g_n_obs,ew_espels_halpha,ew_espels_halpha_uncertainty,lum_flame"
+
+priv fn read_star(id: i64, all: Vec<str>, col: Vec<u64>) -> Option<Star> {
+    let v = [0.0f64; 29]
+    for i in 1..29 {
+        let text = if col[i] < all.len() { all[col[i]].trim() } else { "" }
+        v[i] = std.num.parse_f64(text) ?? std.f64.NAN
+    }
+    // Only the detection errors, H-alpha and the luminosity may be missing.
+    for i in 1..26 {
+        if i != 16 && i != 17 && i != 18 && !v[i].is_finite() { return .None }
+    }
+    let modulus = 5.0 * std.f64.log10(v[5]) - 5.0
+    let mag = [0.0f64; 10]
+    for b in 0..10 { mag[b] = v[6 + b] - modulus }
+    .Some(Star {
+        id, ra: v[1], dec: v[2], pm_ra: v[3], pm_dec: v[4], pc: v[5], mag,
+        snr3: snr(v[16]), snr4: snr(v[17]),
+        clean: all[col[18]].trim() == "0000",
+        ext_flag: v[19].to_i64(),
+        epoch1: year(v[20]), epoch3: year(v[21]),
+        ruwe: v[22], star_prob: v[23],
+        flicker: std.f64.sqrt(v[25]) / v[24],
+        halpha: if v[26].is_finite() && v[27].is_finite() { .Some((v[26], v[27])) } else { .None },
+        lum: if v[28].is_finite() { .Some(v[28]) } else { .None },
+    })
+}
+
+/// AllWISE gives the error as 1.0857 / snr mag (Explanatory Supplement II.1.a, w3sigmpro).
+priv fn snr(error: f64) -> f64 {
+    if error.is_finite() && error > 0.0 { 2.5 / std.f64.ln(10.0) / error } else { 0.0 }
+}
+
+/// Modified Julian Date to a Julian year.
+priv fn year(mjd: f64) -> f64 { 2000.0 + (mjd - 51544.5) / 365.25 }

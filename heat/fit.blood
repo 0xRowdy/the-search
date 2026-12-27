@@ -1,0 +1,157 @@
+namespace heat
+
+/// Largest misfit a star may have, magnitudes, root mean square over the ten bands (Hephaistos II,
+/// section 3.2).
+pub const MAX_RMSE: f64 = 0.2
+
+/// The swarms to try.
+pub struct Grid {
+    pub kelvins: Vec<f64>
+    pub covers: Vec<f64>
+}
+
+/// 49 temperatures from 100 to 700 K and 17 covers from 0.1 to 0.9: 220,745 models with 265 stars
+/// (Hephaistos II, Appendix A).
+pub fn coarse_grid() -> Grid {
+    Grid { kelvins: spaced(49, 100.0, 700.0), covers: spaced(17, 0.1, 0.9) }
+}
+
+/// 391 temperatures from 10 to 400 K and 60 covers from 0.0001 to 0.4: 6,216,900 models with 265 stars
+/// (Hephaistos II, section 4.3). The paper does not say how it spaced the covers; evenly is our guess.
+pub fn fine_grid() -> Grid {
+    Grid { kelvins: spaced(391, 10.0, 400.0), covers: spaced(60, 0.0001, 0.4) }
+}
+
+priv fn spaced(n: u64, from: f64, to: f64) -> Vec<f64> {
+    Vec.from_fn(n) { i => from + (to - from) * i.to_f64() / (n - 1).to_f64() }
+}
+
+/// Every template star with every swarm of a grid around it, as absolute magnitudes.
+pub struct Models {
+    pub grid: Grid
+    pub stars: u64
+    /// Temperatures rounded up to whole SIMD registers. The extra ones never fit.
+    wide: u64
+    /// G, BP and RP, which no swarm lights up, for each star and cover.
+    optical: Vec<f32>
+    /// The other seven bands for each star, cover, band and temperature.
+    infrared: Vec<f32>
+}
+
+/// How many models there are.
+pub fn Models.size(m: Models) -> u64 { m.stars * m.grid.kelvins.len() * m.grid.covers.len() }
+
+/// Builds the models. A template without a luminosity cannot be used and is left out.
+pub fn build(templates: [Star], grid: Grid) -> Models needs { std.tasks.Tasks } {
+    let glow = Vec.from_fn(grid.kelvins.len()) { i => swarm_flux(grid.kelvins[i]) }
+    let usable: Vec<Star> = []
+    for t in templates { if t.lum is .Some(_) { usable.push(t.clone()) } }
+    let wide = (grid.kelvins.len() + 7) / 8 * 8
+    let parts = std.tasks.par_map_dynamic(usable, 1) { t => one_star(t, grid, glow, wide) }
+    let optical: Vec<f32> = []
+    let infrared: Vec<f32> = []
+    for (o, i) in parts {
+        optical.append_copy(o)
+        infrared.append_copy(i)
+    }
+    Models { stars: usable.len(), wide, optical: move optical, infrared: move infrared, grid: Grid { kelvins: grid.kelvins.clone(), covers: grid.covers.clone() } }
+}
+
+priv fn one_star(t: Star, grid: Grid, glow: Vec<[f64; 10]>, wide: u64) -> (Vec<f32>, Vec<f32>) {
+    let lum = t.lum ?? 0.0
+    let optical: Vec<f32> = []
+    let infrared: Vec<f32> = []
+    for cover in grid.covers {
+        for b in 0..3 { optical.push((t.mag[b] + dimming(cover)).to_f32()) }
+        for b in 3..10 {
+            let star = (1.0 - cover) * to_flux(t.mag[b])
+            for k in 0..wide {
+                infrared.push(if k < glow.len() { to_mag(star + cover * lum * glow[k][b]).to_f32() } else { 1.0e9 })
+            }
+        }
+    }
+    (move optical, move infrared)
+}
+
+/// How a star compares with the models.
+@derive(Show)
+pub struct Fit {
+    /// The closest model: its misfit, and which template, temperature and cover it has.
+    pub rmse: f64
+    pub template: u64
+    pub kelvin: f64
+    pub cover: f64
+    /// Mean and standard deviation over all models within `MAX_RMSE`. These, and not the closest model,
+    /// are what Hephaistos II prints as "T_DS" and "gamma" with their errors: see
+    /// docs/research/05-reproducing-hephaistos.md.
+    pub models: u64
+    pub mean_kelvin: f64
+    pub sd_kelvin: f64
+    pub mean_cover: f64
+    pub sd_cover: f64
+}
+
+/// Compares absolute magnitudes with every model. `None` if no model comes within `MAX_RMSE`.
+pub fn Models.fit(m: Models, mag: [f64; 10]) -> Option<Fit> {
+    let limit = (MAX_RMSE * MAX_RMSE * 10.0).to_f32()
+    let seen: [f32; 10] = [0.0; 10]
+    for b in 0..10 { seen[b] = mag[b].to_f32() }
+    let covers = m.grid.covers.len()
+    let best = std.f32.INFINITY
+    let at: (u64, u64, u64) = (0, 0, 0)
+    let n: u64 = 0
+    // Sums of T, T^2, cover and cover^2.
+    let sums = [0.0f64; 4]
+    for s in 0..m.stars {
+        for c in 0..covers {
+            let row = s * covers + c
+            // The optical bands alone rule out nearly every template.
+            let base: f32 = 0.0
+            for b in 0..3 {
+                let d = m.optical[row * 3 + b] - seen[b]
+                base += d * d
+            }
+            if base > limit { continue }
+            let k: u64 = 0
+            while k < m.wide {
+                let sum = std.simd.f32x8.splat(base)
+                for b in 0..7 {
+                    let d = std.simd.f32x8.sub(
+                        std.simd.f32x8.load_slice(m.infrared.view_of(), (row * 7 + b) * m.wide + k),
+                        std.simd.f32x8.splat(seen[b + 3]),
+                    )
+                    sum = std.simd.f32x8.fma(d, d, sum)
+                }
+                if std.simd.f32x8.reduce_min(sum) <= limit {
+                    let each = std.simd.f32x8.to_array(sum)
+                    for i in 0..8 {
+                        if each[i] > limit { continue }
+                        let kelvin = m.grid.kelvins[k + i]
+                        let cover = m.grid.covers[c]
+                        n += 1
+                        sums[0] += kelvin
+                        sums[1] += kelvin * kelvin
+                        sums[2] += cover
+                        sums[3] += cover * cover
+                        if each[i] < best {
+                            best = each[i]
+                            at = (s, c, k + i)
+                        }
+                    }
+                }
+                k += 8
+            }
+        }
+    }
+    if n == 0 { return .None }
+    let (template, c, k) = at
+    let count = n.to_f64()
+    let mean_kelvin = sums[0] / count
+    let mean_cover = sums[2] / count
+    .Some(Fit {
+        rmse: std.f64.sqrt(best.to_f64() / 10.0), template, kelvin: m.grid.kelvins[k], cover: m.grid.covers[c],
+        models: n, mean_kelvin, mean_cover,
+        sd_kelvin: std.f64.sqrt(std.num.max(sums[1] / count - mean_kelvin * mean_kelvin, 0.0)),
+        sd_cover: std.f64.sqrt(std.num.max(sums[3] / count - mean_cover * mean_cover, 0.0)),
+    })
+}
