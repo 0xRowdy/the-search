@@ -29,6 +29,7 @@ Things that cost us time in Blood 0.0.24. The compiler and `blood guide` win if 
 - A `catch` over several error types needs an arm for each, or `_ => ?` to pass the rest on.
 - A generic closure parameter cannot say `fails { X }`. Let the closure return `std.Result<T, X>`.
 - `provide { std.sys.Host }` belongs in `main` or in a `test`. Everything else says `needs { .. }`.
+- `provide { std.sys.SystemFs }` gives a test the real disk and nothing else, so `test_caps: [.Fs]` is enough.
 - A `catch` cannot take a closure's own error type apart. Pass `try f()`, a `Result`, instead.
 - `test_caps` covers `test` blocks. Test helper functions say `needs { .. }`.
 - `priv fn Type.method` is visible in its own file only. Use a free `priv fn` to share it in the package.
