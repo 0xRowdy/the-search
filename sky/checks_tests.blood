@@ -70,6 +70,13 @@ test "camera: explained when the neighbours dim too, not run with four" {
     assert outcome(checks(s, e, others(4, [(200.0, 0.6, 10.0)])), name) is .NotRun(_)
     // Neighbours that dimmed at another time explain nothing.
     assert outcome(checks(s, e, others(10, [(100.0, 0.6, 10.0)])), name) is .Survived
+    // Neighbours that dimmed in one band explain that band.
+    let (steady, dimmed) = (made_up(400, []), dipper())
+    for points in [two_bands(steady, dimmed).points, two_bands(dimmed, steady).points] {
+        let half = others(10, [])
+        for i in 0..10 { half[i].points = points.clone() }
+        assert outcome(checks(s, e, half), name) is .Explained
+    }
     // The star is not its own neighbour.
     let field = others(4, [(200.0, 0.6, 10.0)])
     field.push(s.clone())
@@ -89,6 +96,14 @@ test "camera: a third of the neighbours, half the depth, within 10 arcmin" {
     let blind = others(16, [])
     for i in 0..16 { blind[i].points = if i < 5 { made_up(400, [(200.0, 0.6, 10.0)]).points } else { [] } }
     assert outcome(checks(s, e, blind), name) is .Explained
+    // Nor do those measured on only two of them.
+    let brief = others(12, [(200.0, 0.6, 10.0)])
+    for i in 0..12 { brief[i].points = [p for p in brief[i].points if (p.mjd - 58600.0).abs() > 60.0 || (p.mjd > 58599.0 && p.mjd < 58604.0)] }
+    assert outcome(checks(s, e, brief), name) is .NotRun(_)
+    // Nor do places where there is usually no light at all: nothing can be lost there.
+    let empty = others(12, [])
+    for i in 0..12 { for j in 0..empty[i].points.len() { empty[i].points[j].flux = if (empty[i].points[j].mjd - 58600.0).abs() < 26.0 { 0.0 } else { -1.0 } } }
+    assert outcome(checks(s, e, empty), name) is .NotRun(_)
     // Only the 30 nearest are asked. Here the 25 after them dimmed.
     let crowd = others(55, [])
     for i in 30..55 { crowd[i].points = made_up(400, [(200.0, 0.6, 10.0)]).points }
@@ -284,6 +299,10 @@ test "outburst: a star has to be at its usual brightness for a year outside the 
     }
     let quiet = Event { kind: .Fade, first: .R, second: .G, from: 60399.0, to: 60500.0, depth: 0.9, faint: ([], []), summary: "" }
     assert outcome(checks(dwarf, quiet, []), name) is .NotRun(_)
+    // With only one bright night of each outburst measured, two nights a year apart are still two nights.
+    let pair = dwarf.clone()
+    pair.points = [p for p in dwarf.points if p.mjd == 60000.0 || p.mjd == 60390.0]
+    assert outcome(checks(pair, quiet, []), name) is .NotRun(_)
     for i in 0..dwarf.points.len() { if i / 2 < 70 { dwarf.points[i].flux = 100.0 } }
     assert outcome(checks(dwarf, quiet, []), name) is .Survived
     // Nights too shallow to show it are no sign that it was faint.
@@ -322,6 +341,12 @@ test "off centre: one Rubin pixel, 0.2 arcsec, explains a dip" {
         for i in 0..s.points.len() { s.points[i].place = .Some((10.0, 20.0)) }
         let moved = during(s) { p => Point { place: .Some((10.0, 20.0 + shift / 3600.0)), ..p } }
         let o = alone(moved, "high proper motion or off-centre measurement")?
+        if explained { assert o is .Explained } else { assert o is .Survived }
+        // The same to the east, but for one night. A degree of right ascension is shorter by cos(dec).
+        let east = during(s) { p => Point { place: .Some((10.0 + shift / 3600.0 / std.f64.cos(20.0 * std.f64.PI / 180.0), 20.0)), ..p } }
+        let first = event_of(dipper())?.from
+        for i in 0..east.points.len() { if (east.points[i].mjd - first).abs() < 1.0 { east.points[i].place = .Some((10.0, 20.0)) } }
+        let o = alone(east, "high proper motion or off-centre measurement")?
         if explained { assert o is .Explained } else { assert o is .Survived }
         // One or two positions are too few on either side.
         let few = moved.clone()
@@ -366,12 +391,18 @@ test "off centre: each band is compared with itself" {
         // Nobody knows where it was, during the change or at other times.
         assert alone(placed(s, second, true, 20.0), name)? is .NotRun(_)
         assert alone(placed(s, second, false, 20.0), name)? is .NotRun(_)
-        // One place at another time, or two, are too few.
+        // Two places are too few, at another time (from night 0) or during the dip (from night 200).
         for (n, run) in [(2u64, false), (3u64, true)] {
-            let few = placed(s, second, true, 20.0)
-            for k in 0..n { for i in [2 * k, 2 * k + 1] { if few.points[i].band == second { few.points[i].place = .Some((10.0, 20.0)) } } }
-            assert (alone(few, name)? is .Survived) == run
+            for (at, known) in [(0u64, true), (200u64, false)] {
+                let few = placed(s, second, known, 20.0)
+                for k in at..at + n { for i in [2 * k, 2 * k + 1] { if few.points[i].band == second { few.points[i].place = .Some((10.0, 20.0)) } } }
+                assert (alone(few, name)? is .Survived) == run
+            }
         }
+        // The nights after the dip are other times too.
+        let later = placed(placed(s, second, true, 20.0 + half), second, false, 20.0)
+        for i in 0..later.points.len() { if later.points[i].band == second && later.points[i].mjd < 58570.0 { later.points[i].place = .None } }
+        assert alone(later, name)? is .Explained
     }
 }
 
@@ -426,6 +457,10 @@ test "dust: explained when blue dims more, survived when both dim alike" {
     let s = reddened(1.42)
     assert outcome(checks(s, event_of(s)?, []), "dust") is .Explained
     assert alone(dipper(), "dust")? is .Survived
+    // A dip is measured from the other nights, whatever the reference image says.
+    let referenced = dipper()
+    referenced.references = long_faded(0.0, 0.5).references
+    assert alone(referenced, "dust")? is .Survived
     // Between the two within the errors: nobody can say.
     let shallow = made_up(400, [(200.0, 0.06, 10.0)])
     assert alone(shallow, "dust")? is .NotRun(_)
