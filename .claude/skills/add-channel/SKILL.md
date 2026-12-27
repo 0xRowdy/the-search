@@ -18,4 +18,4 @@ description: Add a new search channel to The Search, such as a new telescope, wa
    you cannot compute one, use `None`. Read statuses with `Report.status`, never `Detection.status`.
 8. Add a `Control`: the same search where nothing real can be found.
 9. Add injection and recovery. Fill `Report.recovered` with one `Rate` per signal strength.
-10. Wire it into `cli`, `the-search verify` and the README table. Run `tools/gate.sh`.
+10. Wire it into `cli`, `the-search verify` and the README table. Print and save its report with `show` in `cli/text.blood`. Run `tools/gate.sh`.

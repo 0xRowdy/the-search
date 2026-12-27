@@ -1,0 +1,193 @@
+namespace cli
+
+priv fn a_report(outcome: evidence.Outcome, ln_p: f64) -> evidence.Report {
+    let source = evidence.Source { url: "https://example.org/x", sha256: "0".repeat(64), bytes: 1 }
+    let d = evidence.Detection {
+        id: "x", channel: .Air, origin: .Real, target: evidence.Target { name: "p", ra: 62.0, dec: -48.0 },
+        summary: "A bump.", ln_p_local: .Some(ln_p), trials: 52.0,
+        checks: [evidence.Check { name: "Star", outcome: outcome.clone(), detail: "the detail" }],
+        refute: "No bump next time.", sources: [source.clone()],
+    }
+    evidence.Report {
+        channel: .Air, origin: .Real, searched: "Some spectra.", targets: 9, detections: [d],
+        controls: [evidence.Control { what: "dips", passed: 2 }],
+        recovered: [
+            evidence.Recovery { signal: "CO2 band of p, no bump", rate: evidence.Rate.of(0, 400) },
+            evidence.Recovery { signal: "CO2 band of p, 60 ppm", rate: evidence.Rate.of(200, 400) },
+            evidence.Recovery { signal: "CH4 band of p, no bump", rate: evidence.Rate.of(0, 400) },
+        ],
+        terms: ["cite them"], sources: [source],
+    }
+}
+
+/// As `the-search page` reads a saved report.
+@derive(std.Json)
+struct Reread {
+    report: evidence.Report
+}
+
+test "a printed report says in words what each check did" {
+    // 95% limits after Wilson, by hand: 0 of 400 is 0 to 1.0%, 200 of 400 is 45.1 to 54.9%. p = e^-20 = 2.1e-9.
+    let want = """
+        Air channel, real data
+
+        Some spectra.
+
+        Targets searched: 9
+
+        1 Unvetted: not explained, but not fully checked
+
+          p  RA 62.00000  Dec -48.00000
+          A bump.
+            not run   Star (needs a model): the detail
+            Chance that noise alone does this in one place: 2.1e-9, if the noise is as assumed. Places searched: 52.
+            Would refute it: No bump next time.
+
+        The same search where nothing real can be found
+          found 2: dips
+
+        Completeness: simulated signals put in and found again, with 95% limits
+          CO2 band of p: no bump 0 of 400 (0.0% to 1.0%), 60 ppm 200 of 400 (45.1% to 54.9%)
+          CH4 band of p: no bump 0 of 400 (0.0% to 1.0%)
+
+        Sources
+          https://example.org/x
+            SHA-256 0000000000000000000000000000000000000000000000000000000000000000
+
+        Conditions on reuse
+          cite them
+
+        The most a result can say is that a person should look. Nothing here says that life was found.
+
+        """
+    assert text_of(a_report(.NotRun("needs a model"), -20.0)) == want
+}
+
+test "a printed status is the one the evidence supports" {
+    let cases: Vec<(evidence.Outcome, f64, str, str)> = [
+        (.Survived, -20.0, "1 FollowUp: survived every check, so a person should look", "    survived  Star: the detail"),
+        (.NotRun("no model"), -20.0, "1 Unvetted: not explained, but not fully checked", "    not run   Star (no model): the detail"),
+        (.Explained, -20.0, "1 Rejected: explained by something ordinary", "    EXPLAINED Star: the detail"),
+        // e^-5 in each of 52 places is expected by chance.
+        (.Survived, -5.0, "1 Noise: no stronger than noise in a search this size", "    survived  Star: the detail"),
+    ]
+    for (outcome, ln_p, status, line) in cases {
+        let text = text_of(a_report(outcome, ln_p))
+        for (_, _, other, _) in cases { assert text.contains("\n$other\n") == (other == status) }
+        if !text.contains("\n$line\n") { std.test.fail_msg("no '$line' in:\n$text") }
+    }
+}
+
+test "a detection that counts too few places is not printed or saved as worth a look" {
+    // Alone it would be. Among 53 targets, 52 places are too few.
+    let r = evidence.Report { targets: 53, ..a_report(.Survived, -20.0) }
+    let why = "    Not fully checked, because its checks, its chance of being noise, "
+    assert text_of(r).contains("\n1 Unvetted: not explained, but not fully checked\n") && text_of(r).contains(why)
+    assert statuses_of(r) == [evidence.Status.Unvetted]
+    assert !text_of(a_report(.NotRun("no model"), -20.0)).contains(why)
+}
+
+test "a printed report never passes off a missing number or simulated data" {
+    let r = a_report(.Survived, -20.0)
+    let unmeasured = text_of(evidence.Report { recovered: [], detections: [], ..r.clone() })
+    assert unmeasured.contains("\nNothing found.\n") && unmeasured.contains("Completeness was not measured, so finding nothing means nothing.")
+    let untried = evidence.Recovery { signal: "CO2 band of p, 60 ppm", rate: evidence.Rate.of(0, 0) }
+    assert text_of(evidence.Report { recovered: [untried.clone()], detections: [], ..r.clone() }) == unmeasured
+    assert text_of(evidence.Report { controls: [], ..r.clone() }).contains("False alarms were not measured.")
+    let empty = text_of(evidence.Report { targets: 0, detections: [], ..r.clone() })
+    assert empty.contains("Nothing was searched") && !empty.contains("Nothing found.")
+
+    // One that was tried does not hide one that was not.
+    let half = text_of(evidence.Report { recovered: [untried, r.recovered[0].clone()], ..r.clone() })
+    assert half.contains("\n  CO2 band of p: 60 ppm not measured, no bump 0 of 400 (0.0% to 1.0%)\n")
+    // What `Detection.status` does not take for a chance is not printed as one.
+    let unusable: Vec<Option<f64>> = [.None, .Some(std.f64.NAN), .Some(0.5), .Some(std.f64.NEG_INFINITY)]
+    for ln_p in unusable {
+        let d = evidence.Detection { ln_p_local: ln_p, ..r.detections[0].clone() }
+        assert text_of(evidence.Report { detections: [d], ..r.clone() }).contains("in one place: not known. Places searched: 52.")
+    }
+    // Simulated data is named at the top, and a simulated detection wherever it is.
+    assert text_of(evidence.Report { origin: .Simulated, ..r.clone() }).starts_with("Air channel, SIMULATED data\n")
+    let made_up = evidence.Detection { origin: .Simulated, ..r.detections[0].clone() }
+    assert text_of(evidence.Report { detections: [made_up], ..r.clone() }).contains("\n  SIMULATED. A bump.\n")
+    // The place of a file from the user is not known.
+    let lost = evidence.Detection { target: evidence.Target { name: "p", ra: std.f64.NAN, dec: std.f64.NAN }, ..r.detections[0].clone() }
+    assert text_of(evidence.Report { detections: [lost], ..r }).contains("\n  p\n  A bump.\n")
+}
+
+test "a number of places has no more digits than it can mean" {
+    for (x, want) in [(52.0f64, "52"), (4930568.0, "4930568"), (17932352882217957982208.0, "1.8e22"), (std.f64.NAN, "not known"), (std.f64.INFINITY, "not known")] {
+        assert count_text(x) == want
+    }
+}
+
+test "a name from a file cannot steer the terminal" {
+    let r = a_report(.Survived, -20.0)
+    r.detections[0].target.name = "GJ\u{1b}[2J 4\r4\u{9b}7 é"
+    assert text_of(r).contains("\n  GJ[2J 447 é  RA 62.00000")
+}
+
+test "every status is listed from the top, and only settled lists and sources are cut" {
+    let good = a_report(.Survived, -20.0)
+    let first = good.detections[0].clone()
+    let open = evidence.Detection { checks: [evidence.Check { name: "Moon", outcome: .NotRun("no picture"), detail: "" }], ..first.clone() }
+    let star = evidence.Detection { checks: [evidence.Check { name: "Star", outcome: .Explained, detail: "" }, evidence.Check { name: "Moon", outcome: .Survived, detail: "" }], ..first.clone() }
+    let moon = evidence.Detection { checks: [evidence.Check { name: "Star", outcome: .Survived, detail: "" }, evidence.Check { name: "Moon", outcome: .Explained, detail: "" }], ..first.clone() }
+    let all: Vec<evidence.Detection> = [moon, open]
+    for _ in 0..11 {
+        all.push(star.clone())
+        all.push(first.clone())
+    }
+    let text = text_of(evidence.Report { detections: all, sources: Vec.from_fn(12) { _ => good.sources[0].clone() }, ..good.clone() })
+    let top = text.split("\n11 FollowUp: survived every check, so a person should look\n")
+    assert top.len() == 2 && top[1].contains("\n1 Unvetted: ")
+    assert top[1].contains("\n12 Rejected: explained by something ordinary\n  1 by Moon\n  11 by Star\n\n")
+    assert text.split("    survived  Star: the detail").len() == 12 && text.contains("    not run   Moon (no picture)\n")
+    assert text.split("  and 2 more: use --json\n").len() == 3
+}
+
+test "a long list is cut, but never one of detections that nobody has explained" {
+    let explained = a_report(.Explained, -20.0).detections[0]
+    let twice = evidence.Detection {
+        checks: [explained.checks[0].clone(), evidence.Check { name: "Moon", outcome: .Explained, detail: "" }, evidence.Check { name: "Sun", outcome: .Survived, detail: "" }],
+        ..explained.clone()
+    }
+    let open = a_report(.NotRun("no model"), -20.0).detections[0]
+    let many: Vec<evidence.Detection> = [twice]
+    for _ in 0..11 { many.push(explained.clone()) }
+    for _ in 0..12 { many.push(open.clone()) }
+    // e^-5 in each of 52 places is expected by chance.
+    for _ in 0..13 { many.push(a_report(.Survived, -5.0).detections[0].clone()) }
+    let text = text_of(evidence.Report { detections: many, ..a_report(.Survived, -20.0) })
+    assert text.split("(no model)").len() == 13
+    assert text.contains("\n12 Rejected: explained by something ordinary\n  12 by Star\n  1 by Moon\n  Some have more than one explanation.\n") && text.contains("\n  and 2 more: use --json\n") && text.contains("\n  and 3 more: use --json\n")
+    // 10 are shown. What did not explain them is left out.
+    assert text.split("    EXPLAINED Star").len() == 11 && text.split("    EXPLAINED Moon").len() == 2 && !text.contains("Sun")
+}
+
+test "signals share a line only if they differ in their last part" {
+    let rate = evidence.Rate.of(5, 10)
+    let recovered = [evidence.Recovery { signal: s.clone(), rate } for s in ["dip, 10% deep, 3 days", "dip, 10% deep, 9 days", "dip, 20% deep, 9 days", "warm swarm", "cold swarm"]]
+    let text = text_of(evidence.Report { recovered, ..a_report(.Survived, -20.0) })
+    // Wilson, by hand: 5 of 10 is 23.7 to 76.3%.
+    let of = "5 of 10 (23.7% to 76.3%)"
+    assert text.contains("\n  dip, 10% deep: 3 days $of, 9 days $of\n  dip, 20% deep: 9 days $of\n  warm swarm: $of\n  cold swarm: $of\n\nSources\n")
+}
+
+test "a long address is cut, but never inside a letter" {
+    // Byte 160 falls inside the é.
+    let url = "https://example.org/${"0".repeat(139)}é${"0".repeat(500)}"
+    let source = evidence.Source { url: url.clone(), sha256: "0".repeat(64), bytes: 1 }
+    let text = text_of(evidence.Report { sources: [source], ..a_report(.Survived, -20.0) })
+    assert text.contains("\n  ${url[0..159]}…\n    SHA-256 0")
+}
+
+test "the JSON holds the report under its own name, with a status for each detection" {
+    let r = a_report(.Explained, -20.0)
+    provide { std.sys.MemFs, KeepOutput } {
+        assert show(r, true)? == 0
+        let text = std.sys.Fs.read_text("out")?
+        assert std.json.decode<Reread>(text)?.report == r
+        assert text.ends_with("\"statuses\":[\"Rejected\"]}\n")
+    }
+}
