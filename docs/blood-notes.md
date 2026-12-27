@@ -18,6 +18,9 @@ Things that cost us time in Blood 0.0.24. The compiler and `blood guide` win if 
 - An endless loop is `loop { }`. A function that ends in `while true` returns `()`.
 - `requires` may only use simple expressions: no method calls such as `is_finite`, no loops, no closures.
 - `/* */` comments are refused. Use `//`.
+- A trait cannot extend another. Ask for both, `<T: A + B>`, and then say which one a call means: `A.size<T>()`.
+- A closure that uses local variables can only be passed straight to a call. Otherwise write a `priv fn`.
+- `let (a, b) = f()` works, `(a, b) = f()` does not.
 
 **Errors and services**
 
@@ -25,6 +28,7 @@ Things that cost us time in Blood 0.0.24. The compiler and `blood guide` win if 
 - A `catch` over several error types needs an arm for each, or `_ => ?` to pass the rest on.
 - `provide { std.sys.Host }` belongs in `main` or in a `test`. Everything else says `needs { .. }`.
 - `provide { std.sys.SystemFs }` gives a test the real disk and nothing else, so `test_caps: [.Fs]` is enough.
+- A `catch` cannot take a closure's own error type apart. Pass `try f()`, a `Result`, instead.
 - `test_caps` covers `test` blocks. Test helper functions say `needs { .. }`.
 - `priv fn Type.method` is visible in its own file only. Use a free `priv fn` to share it in the package.
 
