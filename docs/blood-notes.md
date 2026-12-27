@@ -1,0 +1,34 @@
+# Blood notes
+
+Things that cost us time in Blood 0.0.24. The compiler and `blood guide` win if they disagree.
+
+**Finding things**
+
+- `blood map --sig NAME` lists signatures in a namespace, `blood show NAME` prints one definition.
+- `blood check` first: `blood test` can pass while an untested definition is refused.
+
+**Writing**
+
+- `let` bindings can be reassigned. There is no `let mut`. Parameters are changed only with `mut`, at the
+  call too: `sort(mut v)`.
+- Annotate empty lists and float literals: `let v: Vec<f64> = []`, `let sum: f64 = 0.0`, `[0.0f64, 1.0]`.
+- Optional values are `Option<T>`, with `.Some(x)` and `.None`.
+- A trailing closure in a `for` or `if` header needs parentheses, or bind the result with `let` first.
+- `slice_mut(..)[0] = v` is refused. Bind the slice, then assign.
+- An endless loop is `loop { }`. A function that ends in `while true` returns `()`.
+- `requires` may only use simple expressions: no method calls such as `is_finite`, no loops, no closures.
+- `/* */` comments are refused. Use `//`.
+
+**Errors and services**
+
+- `f()?` passes an error on, `f() ?? x` replaces it, `try f()` gives a `Result` when there is one error type.
+- A `catch` over several error types needs an arm for each, or `_ => ?` to pass the rest on.
+- `provide { std.sys.Host }` belongs in `main` or in a `test`. Everything else says `needs { .. }`.
+- `test_caps` covers `test` blocks. Test helper functions say `needs { .. }`.
+- `priv fn Type.method` is visible in its own file only. Use a free `priv fn` to share it in the package.
+
+**Speed**
+
+- `std.simd.f32x8` has `load`, `load_slice`, `store_slice`, `select`. `a > b` compares lane by lane.
+- `std.tasks.par_map_dynamic(items, 1) { x => .. }` spreads work over cores and keeps the order.
+- `std.sys.Fs.mmap_ro_os` maps a large file without reading it.
