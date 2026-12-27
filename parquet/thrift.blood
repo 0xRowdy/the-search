@@ -1,0 +1,152 @@
+namespace parquet
+
+/// Why a file could not be read.
+@derive(Eq, Show)
+pub enum Bad {
+    /// The bytes end before the structure does.
+    Truncated
+    /// The bytes contradict the format or themselves.
+    Corrupt { detail: str }
+    /// A part of Parquet this reader does not know, or no such column.
+    Unsupported { detail: str }
+    /// More memory than the caller allowed, or than any real file needs.
+    TooBig { detail: str }
+}
+
+/// Reads Thrift's compact protocol, which holds Parquet's metadata
+/// (https://github.com/apache/thrift/blob/master/doc/specs/thrift-compact-protocol.md).
+/// Whatever it is told to read, it moves forward, so hostile input ends.
+@derive(Copy) priv struct Thrift { d: [u8], at: u64 }
+
+/// A struct field, or an item of a list, about to be read. `kind` is `STOP` after a struct's last field.
+@derive(Copy) priv struct Field { id: i64, kind: u8 }
+
+const STOP: u8 = 0
+const TRUE: u8 = 1
+const FALSE: u8 = 2
+const BYTE: u8 = 3
+const I64: u8 = 6
+const DOUBLE: u8 = 7
+const BINARY: u8 = 8
+const LIST: u8 = 9
+const SET: u8 = 10
+const MAP: u8 = 11
+const STRUCT: u8 = 12
+
+/// Parquet's own metadata is nested about 6 deep.
+const MAX_DEPTH: u64 = 16
+
+priv fn take(mut t: Thrift, n: u64) -> [u8] fails { Bad } {
+    if n > t.d.len() - t.at { fail Bad.Truncated }
+    let got = t.d[t.at..t.at + n]
+    t.at += n
+    got
+}
+
+priv fn byte(mut t: Thrift) -> u8 fails { Bad } { take(mut t, 1)?[0] }
+
+/// An unsigned LEB128 number of at most 64 bits.
+priv fn varint(mut t: Thrift) -> u64 fails { Bad } {
+    let v: u64 = 0
+    let shift: u32 = 0
+    while shift < 64 {
+        let b = byte(mut t)?
+        if shift == 63 && b > 1 { break }
+        v |= (b & 0x7f).to_u64() << shift
+        if b < 0x80 { return v }
+        shift += 7
+    }
+    fail Bad.Corrupt("a number of more than 64 bits")
+}
+
+/// Signed numbers are stored as 0, -1, 1, -2, 2 and so on.
+priv fn zigzag(v: u64) -> i64 { (v >> 1).to_i64() ^ (if v & 1 == 1 { -1 } else { 0 }) }
+
+/// The next field of a struct. `last` is the id of the one before it, 0 at the start.
+priv fn field(mut t: Thrift, mut last: i64) -> Field fails { Bad } {
+    let b = byte(mut t)?
+    if b & 15 == STOP { return Field { id: 0, kind: STOP } }
+    if b >> 4 == 0 {
+        let id = zigzag(varint(mut t)?)
+        if id < 0 || id > 32767 { fail Bad.Corrupt("Thrift field $id") }
+        last = id
+    } else {
+        last += (b >> 4).to_i64()
+    }
+    Field { id: last, kind: b & 15 }
+}
+
+priv fn expect(f: Field, kind: u8) fails { Bad } {
+    if f.kind != kind { fail Bad.Corrupt("Thrift field ${f.id} has type ${f.kind}, not $kind") }
+}
+
+priv fn integer(mut t: Thrift, f: Field) -> i64 fails { Bad } {
+    if f.kind == BYTE { return (byte(mut t)?.to_i8()).to_i64() }
+    if f.kind < BYTE || f.kind > I64 { expect(f, I64)? }
+    zigzag(varint(mut t)?)
+}
+
+/// An integer that counts something.
+priv fn count(mut t: Thrift, f: Field) -> u64 fails { Bad } {
+    let n = integer(mut t, f)?
+    if n < 0 { fail Bad.Corrupt("Thrift field ${f.id} is $n") }
+    n.to_u64()
+}
+
+priv fn boolean(f: Field) -> bool fails { Bad } {
+    if f.kind != TRUE { expect(f, FALSE)? }
+    f.kind == TRUE
+}
+
+priv fn binary(mut t: Thrift, f: Field) -> [u8] fails { Bad } {
+    expect(f, BINARY)?
+    let n = varint(mut t)?
+    take(mut t, n)?
+}
+
+/// Starts a list: what each item looks like, and how many there are. The count may be a lie, so read
+/// items one by one and never reserve room for them all.
+priv fn list(mut t: Thrift, f: Field) -> (Field, u64) fails { Bad } {
+    if f.kind != SET { expect(f, LIST)? }
+    let b = byte(mut t)?
+    let n = (b >> 4).to_u64()
+    if n == 15 { n = varint(mut t)? }
+    (Field { id: f.id, kind: b & 15 }, n)
+}
+
+/// Passes over a field nobody asked for.
+priv fn skip(mut t: Thrift, f: Field, depth: u64) fails { Bad } {
+    if depth > MAX_DEPTH { fail Bad.Corrupt("Thrift nested more than $MAX_DEPTH deep") }
+    if f.kind == TRUE || f.kind == FALSE { return () }
+    if f.kind >= BYTE && f.kind <= I64 { let _ = integer(mut t, f)?; return () }
+    if f.kind == DOUBLE { let _ = take(mut t, 8)?; return () }
+    if f.kind == BINARY { let _ = binary(mut t, f)?; return () }
+    if f.kind == LIST || f.kind == SET {
+        let (item, n) = list(mut t, f)?
+        for _ in 0..n { skip_item(mut t, item.kind, depth)? }
+        return ()
+    }
+    if f.kind == MAP {
+        let n = varint(mut t)?
+        if n == 0 { return () }
+        let kinds = byte(mut t)?
+        for _ in 0..n {
+            skip_item(mut t, kinds >> 4, depth)?
+            skip_item(mut t, kinds & 15, depth)?
+        }
+        return ()
+    }
+    expect(f, STRUCT)?
+    let last: i64 = 0
+    loop {
+        let inner = field(mut t, mut last)?
+        if inner.kind == STOP { return () }
+        skip(mut t, inner, depth + 1)?
+    }
+}
+
+/// Unlike a field, a true or false in a list takes a byte. So every item takes at least one.
+priv fn skip_item(mut t: Thrift, kind: u8, depth: u64) fails { Bad } {
+    if kind == TRUE || kind == FALSE { let _ = byte(mut t)?; return () }
+    skip(mut t, Field { id: 0, kind }, depth + 1)?
+}
