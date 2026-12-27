@@ -1,0 +1,67 @@
+namespace radio
+
+/// `rows * width` powers, one row of channels per time step.
+pub struct Grid {
+    pub rows: u64
+    pub width: u64
+    pub power: Vec<f32>
+}
+
+/// Sums `grid` along straight lines of rising channel number, by Taylor tree (Taylor 1974).
+///
+/// Row `d` of the result, channel `f`, is the power along the line that starts at `f` and has moved
+/// `block * (rows - 1) + d` channels by the last row. A larger `block` reaches steeper lines. A line
+/// that leaves the grid sums only the part inside it.
+pub fn dedoppler(grid: Grid, block: u64) -> Grid requires grid.rows > 0 && (grid.rows & (grid.rows - 1)) == 0 && grid.power.len() == grid.rows * grid.width {
+    let n = grid.rows
+    let w = grid.width
+    let from: Vec<f32> = Vec.filled(n * w, 0.0)
+    for t in 0..n {
+        let skip = std.num.min(block * t, w)
+        let _ = std.slice.copy_from(
+            mut from.items.slice_mut(t * w, t * w + (w - skip)),
+            grid.power.view_of()[t * w + skip..(t + 1) * w],
+        )
+    }
+    let to: Vec<f32> = Vec.filled(n * w, 0.0)
+    let half: u64 = 1
+    while half < n {
+        let base: u64 = 0
+        while base < n {
+            for d in 0..half * 2 {
+                let early = (base + d / 2) * w
+                let late = (base + half + d / 2) * w
+                add_shifted(
+                    mut to.items.slice_mut((base + d) * w, (base + d + 1) * w),
+                    from.view_of()[early..early + w],
+                    from.view_of()[late..late + w],
+                    (d + 1) / 2,
+                )
+            }
+            base += half * 2
+        }
+        std.mem.swap(mut from, mut to)
+        half *= 2
+    }
+    Grid { rows: n, width: w, power: move from }
+}
+
+/// `out[f] = early[f] + late[f + shift]`, where a channel past the end adds nothing.
+priv fn add_shifted(mut out: [f32], early: [f32], late: [f32], shift: u64) {
+    let n = out.len()
+    let both = n - std.num.min(shift, n)
+    let i: u64 = 0
+    while i + 8 <= both {
+        let sum = std.simd.f32x8.add(std.simd.f32x8.load_slice(early, i), std.simd.f32x8.load_slice(late, i + shift))
+        std.simd.f32x8.store_slice(sum, mut out, i)
+        i += 8
+    }
+    while i < both {
+        out[i] = early[i] + late[i + shift]
+        i += 1
+    }
+    while i < n {
+        out[i] = early[i]
+        i += 1
+    }
+}

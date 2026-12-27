@@ -1,0 +1,70 @@
+namespace radio
+
+priv fn put_str(mut b: std.bytes.Bytes, s: str) {
+    b.push_u32_le(s.len().to_u32())
+    b.push_str(s)
+}
+
+priv fn put_f64(mut b: std.bytes.Bytes, key: str, v: f64) {
+    put_str(mut b, key)
+    b.push_u64_le(v.to_bits())
+}
+
+priv fn put_int(mut b: std.bytes.Bytes, key: str, v: u32) {
+    put_str(mut b, key)
+    b.push_u32_le(v)
+}
+
+/// A file laid out by hand from the SIGPROC manual, with `samples` spectra of 4 channels.
+priv fn file_of(nbits: u32, samples: u64) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    put_str(mut b, "HEADER_START")
+    put_str(mut b, "source_name")
+    put_str(mut b, "Voyager1")
+    put_f64(mut b, "src_raj", 171210.0)
+    put_f64(mut b, "src_dej", -123045.0)
+    put_f64(mut b, "tstart", 57650.78)
+    put_f64(mut b, "tsamp", 18.25)
+    put_f64(mut b, "fch1", 8421.0)
+    put_f64(mut b, "foff", -0.5)
+    put_int(mut b, "nchans", 4)
+    put_int(mut b, "nbits", nbits)
+    put_int(mut b, "nifs", 1)
+    put_str(mut b, "HEADER_END")
+    for _ in 0..samples * 4 { b.push_u32_le(1.0f32.to_bits()) }
+    b
+}
+
+test "a header is read with its units" {
+    let h = read_header(file_of(32, 3))?
+    assert h.source_name == "Voyager1"
+    assert (h.ra_deg - 258.0416666667).abs() < 1.0e-9
+    assert (h.dec_deg + 12.5125).abs() < 1.0e-9
+    assert h.nchans == 4 && h.nsamples == 3
+    assert h.freq(2) == 8420.0
+}
+
+test "a file cut anywhere in its header is refused, never a crash" {
+    let whole = file_of(32, 1)
+    let end = read_header(whole)?.data_at
+    for n in 0..end {
+        assert (try read_header(whole.view_of()[0..n])) is .Err(_)
+    }
+}
+
+test "any single corrupted header byte gives an answer or an error" (seed: u64) {
+    let whole = file_of(32, 1)
+    let end = read_header(whole)?.data_at
+    for i in 0..end {
+        let copy = std.bytes.Bytes.new()
+        copy.push_bytes(whole.view_of()[0..i])
+        copy.push_byte((seed * 37 + 255).to_u8())
+        copy.push_bytes(whole.view_of()[i + 1..])
+        let _ = (try read_header(copy)).is_ok()
+        assert copy.len() == whole.len()
+    }
+}
+
+test "samples that are not 32-bit floats are refused" {
+    assert (try read_header(file_of(8, 4))) is .Err(.Unsupported(_))
+}
