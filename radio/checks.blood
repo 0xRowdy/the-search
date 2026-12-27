@@ -1,0 +1,75 @@
+namespace radio
+
+priv fn repeats(k: Track) -> evidence.Check {
+    let name = "seen-every-time"
+    if k.on.len() < 3 {
+        return evidence.Check { name, outcome: .NotRun("fewer than three scans of the target"), detail: "" }
+    }
+    evidence.Check { name, outcome: .Survived, detail: "Present in all ${k.on.len()} scans of the target, on one track." }
+}
+
+priv fn off_source(k: Track) -> evidence.Check {
+    let name = "off-source"
+    if k.off.is_empty() {
+        return evidence.Check { name, outcome: .NotRun("no scan of a place away from the target"), detail: "" }
+    }
+    let worst = std.f64.NEG_INFINITY
+    let deaf: u64 = 0
+    for h in k.off { if h.ln_p.is_none() { deaf += 1 } else { worst = std.f64.max(worst, h.snr) } }
+    let of = "${k.off.len()} scans that point elsewhere"
+    if k.also_elsewhere() {
+        return evidence.Check { name, outcome: .Explained, detail: "Also there, in one or all of $of together, up to S/N ${fixed(worst, 1)}." }
+    }
+    if deaf > 0 {
+        return evidence.Check { name, outcome: .NotRun("in $deaf of $of the track has no usable data, or another signal crosses it"), detail: "" }
+    }
+    if k.together.is_none() {
+        return evidence.Check { name, outcome: .NotRun("other signals cross the track in the $of"), detail: "" }
+    }
+    evidence.Check { name, outcome: .Survived, detail: "Nothing above noise on the same track in $of (at most S/N ${fixed(worst, 1)})." }
+}
+
+/// A transmitter fixed to the ground, like the telescope, does not drift. Something in the sky drifts
+/// because the Earth turns, unless it was tuned for this one telescope.
+priv fn stands_still(k: Track, on: Vec<bool>, starts: Vec<f64>, axis: Axis, rows: u64) -> evidence.Check {
+    let name = "fixed-to-the-ground"
+    let a = k.on[0]
+    let b = k.on[k.on.len() - 1]
+    let t = span(axis, rows)
+    let first = starts[0]
+    let last = starts[0]
+    for i in 0..on.len() { if on[i] { last = starts[i] } }
+    // The start channel of a line is known to within its width, and one channel more.
+    let still = 1 + std.num.max(a.line.wide, b.line.wide)
+    let by = if k.on.len() == 1 { a.line.steps.abs().to_u64() } else {
+        moved_by(a, b).abs().to_u64()
+    }
+    let seconds = if k.on.len() == 1 { t } else { last - first }
+    let detail = "It moved by ${fixed(by.to_f64() * axis.width, 1)} Hz in ${fixed(seconds / 60.0, 0)} minutes."
+    evidence.Check { name, outcome: if by <= still { .Explained } else { .Survived }, detail }
+}
+
+/// Interference made inside one device often shows up at many frequencies that drift alike. Finding a
+/// copy that is also there when pointing elsewhere unmasked blc1 (Sheikh et al. 2021, arXiv:2111.06350).
+///
+/// `axis.channels` counts the channels with data in every scan, and `heard` holds the signals above `min_snr`.
+priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>, axis: Axis, h: Header, min_snr: f64) -> evidence.Check {
+    let name = "lookalikes"
+    let mhz = axis.channels * axis.width / 1.0e6
+    if k.off.is_empty() {
+        return evidence.Check { name, outcome: .NotRun("no scan of a place away from the target"), detail: "" }
+    }
+    // Known to within `play` of a thin tone. Less movement than that looks like standing still.
+    if moved_by(k.on[0], k.on[k.on.len() - 1]).abs().to_u64() <= 3 + k.on[0].line.wide {
+        return evidence.Check { name, outcome: .NotRun("it moves too little to tell a copy from a tone that stands still"), detail: "" }
+    }
+    let (found, chance) = copies(k, heard, on, starts, axis, h)
+    let detail = "Tones elsewhere in the ${fixed(mhz, 1)} MHz searched that move the same way and are also there when pointing elsewhere: $found. By chance: about ${fixed(chance, 1)}. Copies weaker than S/N ${fixed(min_snr, 1)} in a scan are not seen."
+    if found > 0 && more_than_chance(found, chance) { return evidence.Check { name, outcome: .Explained, detail } }
+    if found > 0 { return evidence.Check { name, outcome: .NotRun("too much interference to tell copies from chance"), detail } }
+    // blc1's copies sat megahertz apart, so a narrow band cannot rule them out.
+    if mhz < 100.0 {
+        return evidence.Check { name, outcome: .NotRun("only ${fixed(mhz, 1)} MHz of the band was searched"), detail }
+    }
+    evidence.Check { name, outcome: .Survived, detail }
+}

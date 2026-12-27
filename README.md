@@ -9,9 +9,9 @@ wrong. Written in [Blood](https://blood-lang.org).
 
 | Channel | Looks for | Known answer | State |
 |---|---|---|---|
-| Radio | narrow, drifting radio tones | Voyager 1 | being built |
+| Radio | narrow, drifting radio tones | Voyager 1 | `the-search radio FILE...` |
 | Heat | stars with too much infrared light | Project Hephaistos | `the-search heat` |
-| Sky | stars that dim or vanish in odd ways | ZTF dippers | works on ZTF, and searches live Rubin alerts every night |
+| Sky | stars that dim or vanish in odd ways | ZTF dippers | `the-search sky` searches live Rubin alerts, and runs every night |
 | Air | gases in the air of other planets | CO2 on WASP-39 b | `the-search air` finds bumps where gases absorb; naming the gas is next |
 
 `the-search targets` says where to look first: known planets and nearby stars, grouped by which telescope

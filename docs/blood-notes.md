@@ -5,7 +5,8 @@ Things that cost us time in Blood 0.0.24. The compiler and `blood guide` win if 
 **Finding things**
 
 - `blood map --sig NAME` lists signatures in a namespace, `blood show NAME` prints one definition.
-- `blood check` first: `blood test` can pass while an untested definition is refused.
+- `blood check` first: `blood test` can pass while an untested definition is refused. `blood build` can
+  still refuse what `check` accepts, mostly about views, so build before you believe it.
 
 **Writing**
 
@@ -25,6 +26,7 @@ Things that cost us time in Blood 0.0.24. The compiler and `blood guide` win if 
 
 **Errors and services**
 
+- A broken `requires` stops the program. Anything that comes from a file needs an error instead.
 - `f()?` passes an error on, `f() ?? x` replaces it, `try f()` gives a `Result` when there is one error type.
 - A `catch` over several error types needs an arm for each, or `_ => ?` to pass the rest on.
 - A generic closure parameter cannot say `fails { X }`. Let the closure return `std.Result<T, X>`.
