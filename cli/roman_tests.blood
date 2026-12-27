@@ -72,8 +72,8 @@ test "roman: the summary counts what was joined and ranks it" {
     assert [s.measurements, s.sources, s.light_curves, s.min_points, s.crowded] == [1330, 112, 110, 10, 1]
     // The days before October 12, 2026, which is MJD 61325 (astropy 7).
     assert s.unfocused == 5
-    // One row without a position more in each exposure, 5 without light in the second, 3 without an error in the third.
-    let rows = [[x.mjd_utc.to_u64(), x.measured, x.without_position, x.without_light, x.without_error] for x in s.exposures]
+    // One row without a fitted position more in each exposure, 5 with no flux above zero in the second, 3 without an error in the third.
+    let rows = [[x.mjd_utc.to_u64(), x.measured, x.no_fitted_position, x.fitted_flux_not_above_zero, x.no_usable_error] for x in s.exposures]
     assert rows.len() == 12 && rows[1] == [61321, 113, 1, 5, 0] && rows[2] == [61322, 111, 2, 0, 3]
     // Star 50 is not in the last three exposures.
     let f = field(12, 1.0)?.field
@@ -104,13 +104,18 @@ test "roman: the summary counts what was joined and ranks it" {
 
     let text = roman_text(s)
     assert text.contains("Roman programme 1018, detector 3, filter F146. Real data.\n12 of 40 exposures, MJD 61320.000 to 61331.000\n30 of the 40 are on STScI's lists of recommended visits; only those are read\n1 more could not be used")
-    assert text.contains("1330 measurements of 112 sources\n74 more rows have no usable measurement and are left out: 66 without a position, 5 without light, 3 without a usable flux or error\n110 light curves with at least 10 points and a steady position\n")
+    assert text.contains("1330 measurements of 112 sources\n74 more rows have no usable fit and are left out: 66 without a fitted position, 5 with a fitted flux of zero or below, 3 without a usable flux or error\n110 light curves with at least 10 points and a steady position\n")
     assert !roman_text(RomanSummary { exposures: [], ..s.clone() }).contains("left out")
+    // One of the three is enough.
+    for i in [0u64, 1, 2] {
+        let one = RomanExposure { mjd_utc: 61320.0, measured: 9, no_fitted_position: if i == 0 { 1 } else { 0 }, fitted_flux_not_above_zero: if i == 1 { 1 } else { 0 }, no_usable_error: if i == 2 { 1 } else { 0 } }
+        assert roman_text(RomanSummary { exposures: [one], ..s.clone() }).contains("\n1 more rows have no usable fit")
+    }
     assert text.contains("\n5 of those used are from before the telescope's final focus on October 12, 2026: ")
     assert !roman_text(RomanSummary { unfocused: 0, ..s.clone() }).contains("final focus")
     assert text.contains("repeat to 3.1 mas per axis") && !text.contains("point elsewhere")
     // What the reader has to know comes with both forms.
-    for says in ["not detections", "None has been checked", "does not show short dips", "all that shows here is a missing point", "1018 (filter F146, two runs 12 days apart)", "up to about 1%", "4% to 7% through F062"] {
+    for says in ["not detections", "None has been checked", "does not show short dips", "at most as a missing point", "1018 (filter F146, two runs 12 days apart)", "up to about 1%", "4% to 7% through F062"] {
         assert text.contains(says) && s.note.contains(says)
     }
     // STScI, "Roman Acknowledgements and Citation Guidelines", as read on 2026-12-27.
