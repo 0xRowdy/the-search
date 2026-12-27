@@ -15,6 +15,13 @@ const SEED: u64 = 1987
 /// Searches real light curves, tries to explain what it finds, repeats the search on the same light
 /// curves turned upside down, and measures what it would have missed.
 pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report needs { std.tasks.Tasks } {
+    let (r, quiet) = found(stars, limits, about)
+    r.recovered = completeness(quiet, stars, limits, .AnyDay)
+    r
+}
+
+/// The report before its slowest part, what the search would have missed, and the light curves to measure that in.
+priv fn found(stars: Vec<Star>, limits: Limits, about: About) -> (evidence.Report, Vec<Star>) needs { std.tasks.Tasks } {
     let searched = [s.clone() for s in stars if limits.can_search(s)]
     // A dip can start on any night of any star.
     let trials: f64 = 0.0
@@ -34,17 +41,18 @@ pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report
     } else {
         "Made-up signals were hidden in the ${quiet.len()} light curves where nothing was found and that are not known to be galaxies, $PER_SIGNAL of each kind. A made-up dip is deepest on any day between the first and the last measurement of its light curve, whether the star was measured on that day or not. One counts as found if it passes the search and no check explains it away. The ranges given are those of one try on each light curve."
     }
-    evidence.Report {
+    let r = evidence.Report {
         channel: .Sky,
         origin: .Real,
         searched: "${about.searched} Passed the cuts, before any check: $passed.${not_shown(searched, limits)} $hidden",
         targets: searched.len(),
         detections: move detections,
         controls: controls(searched, events, limits),
-        recovered: completeness(quiet, stars, limits, .AnyDay),
+        recovered: [],
         terms: about.terms.clone(),
         sources: about.sources.clone(),
     }
+    (move r, move quiet)
 }
 
 /// For how many of these stars the data could not have shown a fade or a vanished star, and why. Empty if it
@@ -52,7 +60,7 @@ pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report
 priv fn not_shown(searched: Vec<Star>, limits: Limits) -> str {
     let out = ""
     for (kind, why) in [
-        (Kind.Fade, "a band has no reference image, and fewer than three stretches of ${places(STRETCH_DAYS, 0)} days to compare with instead"),
+        (Kind.Fade, "a band has no usable brightness from a reference image, and fewer than three stretches of ${places(STRETCH_DAYS, 0)} days to compare with instead"),
         (.Vanished, "they list only what was seen, not the nights that missed it"),
     ] {
         let n = searched.count { s => !can_show(s, kind, limits) }

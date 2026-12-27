@@ -204,14 +204,21 @@ test "channels without usable data are counted as not searched" {
         let a = recording(1420.0, 0.0, [], 1)
         let h = read_header(a)?
         let v = a.view_of().to_vec()
-        // A quarter of the band is dropped data.
-        for t in 0..16 {
-            let row = h.data_at + t * SMALL * 4
-            for i in 0..SMALL { v[row + i] = 0 }
+        // A part of the band is dropped data, or all of it. A channel is 4 bytes.
+        for (quarters, share) in [(1u64, "25.0%"), (3, "75.0%"), (4, "100.0%")] {
+            for t in 0..16 {
+                let row = h.data_at + t * SMALL * 4
+                for i in 0..quarters * SMALL { v[row + i] = 0 }
+            }
+            let r = survey([v.view_of()], [true], [source()], .Real, EASY)?
+            assert r.searched.contains(" $share of the band had no usable data in a scan of the target and was not searched.")
+            assert !r.searched.contains("a scan of another place") && r.detections.is_empty() && r.targets == if quarters == 4 { 0 } else { 1 }
         }
-        let r = survey([v.view_of()], [true], [source()], .Real, EASY)?
-        assert r.searched.contains("25.0% of the band had no usable data")
-        assert r.detections.is_empty() && r.targets == 1
+        // The same in four coarse channels, which are searched one by one.
+        for (to, targets) in [(SMALL, 0u64), (SMALL - 16_384, 1)] {
+            let file = holed(wider(1410.0, 187.5 / 64.0 / 16384.0, 0.0, [], 1), 16, 0, to)?
+            assert survey([file.view_of()], [true], [source()], .Real, EASY)?.targets == targets
+        }
     }
 }
 
@@ -277,8 +284,9 @@ test "a scan of another place that lost a quarter of its spectra was not listene
             assert r.detections.len() == 1
             assert (outcome(r.detections[0], "off-source") is .Survived) == heard
             assert (outcome(r.detections[0], "off-source") is .NotRun(_)) == !heard
-            assert r.searched.contains("100.0% of the band had no usable data") == !heard
-            assert r.targets == if heard { 1 } else { 0 }
+            assert r.searched.contains("100.0% of the band had no usable data in a scan of another place, so less") == !heard
+            // The star was searched all the same.
+            assert r.targets == 1 && !r.searched.contains("was not searched")
             // 3 of 16 spectra in half of the scans.
             assert r.searched.contains(" 9.4% of the samples in the rest were left out,") == heard
         }
@@ -302,7 +310,7 @@ test "spectra lost in a part of the band are noticed at its edge too" {
             assert (outcome(r.detections[0], "off-source") is .NotRun(_)) == !heard
             // 17 blocks of 1024 channels are touched, of 64. 3 of 16 spectra in half of the scans: 2.5%.
             assert r.searched.contains(" 2.5% of the samples in the rest were left out,") == heard
-            assert r.searched.contains(" 26.6% of the band had no usable data") == !heard
+            assert r.searched.contains(" 26.6% of the band had no usable data in a scan of another place,") == !heard
         }
     }
 }
