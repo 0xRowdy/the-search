@@ -49,6 +49,23 @@ priv fn followed(power: Vec<Vec<f32>>, axis: Axis) -> Vec<Track> needs { std.tas
 /// Whether noise alone cannot be as loud as this scan.
 priv fn loud(h: Heard) -> bool { (h.ln_p ?? 0.0) < std.f64.ln(evidence.NOISE_P) }
 
+/// How many tracks there are if a signal of 88 channels, in which the brightest line stands still, begins in these channels in the three
+/// scans of the target. The scans hold noise.
+priv fn blocks_followed(places: [u64]) -> u64 {
+    let looks: Vec<Look> = []
+    let seen: Vec<Found> = []
+    let none: Vec<Fake> = []
+    let power = [scan(0.0, none, 40 + i) for i in 0..6]
+    for i in 0..6 {
+        let s = Spectra { rows: 16, width: WIDE, power: power[i] }
+        looks.push(Look { on: i % 2 == 0, start: 320.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+        let c = places[i / 2]
+        let g = Signal { line: Hit { chan: c, steps: 0, wide: 1, snr: 30.0 }, from: c, to: c + 87, low: c, high: c + 87 }
+        seen.push(Found { lines: [], signals: if i % 2 == 0 { [g] } else { [] } })
+    }
+    follow(looks, seen, axis(), LIMITS).len()
+}
+
 /// 12 steps in a scan: slow enough not to be smeared.
 const TONE: Fake = Fake { at: 3000.0, rate: 12.0 / 273.804165, bend: 0.0, level: 40.0 }
 
@@ -69,7 +86,9 @@ test "a tone in every scan of the target and no other is followed, and the other
         assert (k.ln_p + 1540.2).abs() < 8.0
         // Every channel, and 60 drifts each way, was a chance to be fooled. So was every channel and drift
         // that would have passed for the same tone in the later scans.
-        assert k.looks > 8192.0 * 120.0
+        // By hand: 22.94 channels each way 640 s later (its own width and one more, 4.67 for a drift known to 2 steps and 16.27 for the
+        // turning Earth) and then 36.53 (2 for each of the two moves and 32.53 for the Earth), and 15.92 steps each time.
+        assert (k.looks / (8192.0 * 120.0 * 46.88 * 32.84 * 74.07 * 32.84) - 1.0).abs() < 1.0e-3
         let twice = six_in([[TONE], [], [TONE], [], [TONE], []], Axis { channels: 2.0 * 8192.0, ..axis() })
         assert (twice[0].looks / k.looks - 2.0).abs() < 1.0e-9
     }
@@ -302,6 +321,28 @@ test "a solid block of power is followed though its brightest line drifts anothe
             assert !k.also_elsewhere()
         }
     }
+}
+
+test "broad signals that no one drift could have put there are not followed" {
+    assert blocks_followed([3000, 3000, 3000]) == 1
+    // A line may cross the signal from side to side in one scan of 274 s, so it tells the drift to within 88 channels, and one more.
+    // The next scan of the target begins after 640 s. By then that is 208 channels, and a thin line that does not drift may be 18 off:
+    // its own width, one channel, and 16 for the turning Earth. So there may be 226 between the upper edge and the lower.
+    assert blocks_followed([3000, 3087 + 226, 3000 + 2 * 313]) == 1
+    assert blocks_followed([3000, 3087 + 227, 3000 + 2 * 314]) == 0
+    // It has one drift. After it was in one place twice, it has moved by at most its 87 channels and 2. In the next 640 s it may do
+    // so once more and be another 2 off, and by then the Earth may have changed its drift by 2 * 16: 123 in all.
+    assert blocks_followed([3000, 3000, 3087 + 123]) == 1
+    assert blocks_followed([3000, 3000, 3087 + 124]) == 0
+    // After it moved as far as its line and the Earth allow, 208 and 16, it may do so once more, be 2 off, and 2 * 16 for the Earth.
+    assert blocks_followed([3000, 3313, 3313 + 87 + 258]) == 1
+    assert blocks_followed([3000, 3313, 3313 + 87 + 259]) == 0
+    // The same the other way, and there and back.
+    assert blocks_followed([3000, 3000, 3000 - 87 - 123]) == 1
+    assert blocks_followed([3000, 3000, 3000 - 87 - 124]) == 0
+    assert blocks_followed([3000, 2687, 2687 - 87 - 258]) == 1
+    assert blocks_followed([3000, 2687, 2687 - 87 - 259]) == 0
+    assert blocks_followed([3000, 3250, 3000]) == 0
 }
 
 test "a broad signal does not loosen the test for a narrow one" {
