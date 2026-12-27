@@ -1,0 +1,48 @@
+namespace satellites
+
+const NAME: str = "IRIDIUM 98 [S]"
+const FIRST: str = "1 27451U 02031B   16159.50385740  .00000008  00000-0 -43087-5 0  9995"
+const SECOND: str = "2 27451  86.3970 178.8411 0002264  84.3542  78.4577 14.34218747737606"
+
+priv fn why(text: str) -> str {
+    match try read_list(text) { .Ok(l) => "read ${l.len()}", .Err(b) => "${b.line}: ${b.why}" }
+}
+
+test "the columns are read as the format says" {
+    let e = read_list("$NAME\r\n$FIRST\r\n$SECOND\r\n\r\n")?[0].clone()
+    let rad = std.f64.PI / 180.0
+    assert e.name == NAME && e.number == "27451"
+    // Day 159.5038574 of 2016: 7 June, 12:05:33 UTC. MJD of 2016 June 7 is 57546 (US Naval Observatory).
+    assert (e.epoch - 57546.5038574).abs() < 1.0e-10
+    assert (e.drag + 0.43087e-5).abs() < 1.0e-15
+    assert (e.inclination / rad - 86.397).abs() < 1.0e-12 && (e.node / rad - 178.8411).abs() < 1.0e-11
+    assert (e.eccentricity - 0.0002264).abs() < 1.0e-15
+    assert (e.perigee / rad - 84.3542).abs() < 1.0e-11 && (e.anomaly / rad - 78.4577).abs() < 1.0e-11
+    assert (e.motion * 1440.0 / (2.0 * std.f64.PI) - 14.34218747).abs() < 1.0e-12
+}
+
+test "years up to 56 are in this century" {
+    // The first satellite flew in 1957. MJD of 2000 January 1 is 51544, and of 1958 January 1 is 36204.
+    assert new_year(2000.0) == 51544.0 && new_year(1958.0) == 36204.0 && new_year(2056.0) == 71998.0
+    let old = "1 00005U 58002B   00179.78495062  .00000023  00000-0  28098-4 0  4753\n2 00005  34.2682 348.7242 1859667 331.7664  19.3264 10.82419157413667"
+    let e = read_list(old)?[0].clone()
+    assert e.name == "" && (e.epoch - 51722.78495062).abs() < 1.0e-9
+    // The same with 56 for the year, which adds 11 to the checksum.
+    let late = read_list(old.replace("00179.", "56179.").replace("0  4753", "0  4754"))?[0].clone()
+    assert (late.epoch - 72176.78495062).abs() < 1.0e-9
+}
+
+test "a damaged list is refused and says where" {
+    assert why("$NAME\n$FIRST\n$SECOND\n$FIRST\n$SECOND") == "read 2"
+    assert why("$NAME\n$FIRST\n${SECOND.replace("86.3970", "86.3971")}") == "3: the checksum is wrong"
+    assert why("$NAME\n$FIRST") == "2: a satellite without its two lines"
+    assert why("$NAME\n$SECOND\n$FIRST") == "2: not line 1 of a two-line element set"
+    assert why("$NAME\n${FIRST[0..60]}\n$SECOND") == "2: not line 1 of a two-line element set"
+    assert why("<html>\n<body>\nNot found") == "2: not line 1 of a two-line element set"
+    // Both lines are sound, but not of one satellite.
+    assert why("$FIRST\n2 00005  34.2682 348.7242 1859667 331.7664  19.3264 10.82419157413667") == "2: the two lines are of different satellites"
+    assert why("$FIRST\n${SECOND.replace("0002264", "00é264")}") == "2: a letter that does not belong there"
+    // The checksum counts a space as nought, so it does not see this.
+    assert why("$FIRST\n${SECOND.replace("0002264", "0 02264")}") == "2: 0 02264 is not a number"
+    assert why("") == "read 0"
+}

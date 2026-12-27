@@ -39,6 +39,12 @@ have been written down.
 **Copy**: a tone at another frequency that moves as a track does. One that is also there in the OFF scans
 explains the track as interference. The papers on blc1 call it a lookalike.
 
+**Burst**: what a transmitter sends in one go, a few thousandths of a second long and many channels wide. A straight line
+through several of them can look like a **track**.
+
+**Wrong time**: a control for satellites. They are moved to where they were some minutes before or after a scan. What fits as
+well then says nothing.
+
 **S/N**: how far a signal stands above the noise, in standard deviations of that noise. Tools measure the
 noise differently, so S/N values from two tools are not comparable (docs/adr/0004).
 
