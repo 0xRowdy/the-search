@@ -75,7 +75,8 @@ Consequences:
   Voyager 1's cadence a slow one needs an S/N of about 15 in each of the three scans to be found nine times
   in ten. `tools/check/recovery.py` simulates the same thing wave by wave, as an independent check.
 - Simulated tones are counted in three kinds, by their drift. The slowest move at most a quarter of a channel per spectrum. In
-  a crowded band they come back least often, because a short scan cannot tell them from the many lines that stand still. A
+  a crowded band they come back least often, because a short scan cannot tell them from the many lines that stand still: in the band and
+  cadence of blc1, 44 of 80 with S/N 30, against 63 of 72 slow ones and 142 of 144 faster ones. blc1 is one of the slowest. A
   strength is that in the longest scan of the target; in a shorter scan the tone has less.
 - Tones added at one place in the band are found or lost together. So the interval of a rate allows for how much the places
   differ, by the method of Korn and Graubard (1998), which the [CDC writes
