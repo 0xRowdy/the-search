@@ -185,7 +185,7 @@ priv fn passing(tracks: Vec<Track>, on: Vec<bool>, rows: Vec<u64>, h: Header) ->
 ///
 /// Where one such tone has to be expected less than once in 100 times, as `evidence.NOISE_P` asks of noise, one is seen less than
 /// once in 100 times. So a single one is enough to say that this tone may be chance. It does not say that it is.
-priv fn false_alarms_nearby(mhz: f64, on: Vec<bool>, rows: Vec<u64>, here: Vec<f64>, there: Vec<f64>) -> evidence.Check {
+priv fn false_alarms_nearby(k: Track, mhz: f64, on: Vec<bool>, rows: Vec<u64>, here: Vec<f64>, there: Vec<f64>, min_snr: f64) -> evidence.Check {
     let name = "false-alarms-nearby"
     if !take_turns(on, rows) {
         return evidence.Check { name, outcome: .NotRun("the scans of the target and those elsewhere are not alike, so false alarms cannot be counted: that takes three or more of each, in turn and equally long"), detail: "" }
@@ -197,12 +197,19 @@ priv fn false_alarms_nearby(mhz: f64, on: Vec<bool>, rows: Vec<u64>, here: Vec<f
     if elsewhere > 0 {
         return evidence.Check { name, outcome: .NotRun("interference in this band comes and goes with the telescope too, so this tone may be chance"), detail }
     }
+    // A false alarm has to be found by itself in each scan elsewhere, as the tone was in each of the target.
+    let one = k.snr / std.f64.sqrt(k.on.len().to_f64())
+    let least = one
+    for x in k.off { if !(x.expected >= least) { least = x.expected } }
+    if !(least >= min_snr) {
+        return evidence.Check { name, outcome: .NotRun("a false alarm as loud as this tone would have S/N ${fixed(least, 1)} in one of the scans elsewhere, and needs ${fixed(min_snr, 1)} to be counted"), detail }
+    }
     // In Poisson's distribution 0 comes up once in 20 times if 3.0 are expected.
-    evidence.Check { name, outcome: .Survived, detail: "$detail None seen still allows as many as 3 to be expected, so this does not show that the band is quiet." }
+    evidence.Check { name, outcome: .Survived, detail: "$detail None seen still allows as many as 3 to be expected, and more of a kind that depends on where the telescope points, so this does not show that the band is quiet. Elsewhere only those are counted that would have S/N ${fixed(min_snr * one / least, 1)} or more in a scan of the target." }
 }
 
 /// Whether swapping the roles of target and elsewhere leaves a cadence as good as it was: then interference that does not care where
-/// the telescope points is heard only in the one as often as only in the other.
+/// the telescope points, and neither dies away nor builds up, is heard only in the one as often as only in the other.
 priv fn take_turns(on: Vec<bool>, rows: Vec<u64>) -> bool {
     for i in 1..on.len() { if on[i] == on[i - 1] || rows[i] != rows[0] { return false } }
     on.len() >= 6 && on.len() % 2 == 0

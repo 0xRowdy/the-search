@@ -2,7 +2,8 @@
 every straight line. Written for docs/adr/0005 to compare with the check `false-alarms-nearby`.
 
 Among the satellite phones it does not find the same tones as our search, nor as many. So it shows that a search written by other
-rules is fooled there in both roles too. It does not confirm our counts.
+rules is fooled there in both roles too. It does not confirm our counts. Its own are too high: it keeps only the best line that starts
+in each channel, so a copy beneath a brighter line passes for silence.
 
     pip install numpy
     python3 -I on_off_counts.py lines SCAN.fil OUT.npy      once for each scan, side by side: a minute for 12 MHz

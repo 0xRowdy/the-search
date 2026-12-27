@@ -65,8 +65,9 @@ from the target. So what passes is a false alarm, and `false-alarms-nearby` give
 reasons for each choice:
 
 - *What it means.* Take a transmitter that goes on and off by itself, and scans T o T o T o. Run backwards, "on in each T and off in each o"
-  is "on in each o and off in each T". So if it does not care where the telescope points, the one is as likely as the other, however
-  long it stays on. This needs as many scans of each, in turn and equally long. T o T o T is not so: a line that is on in a share *p* of
+  is "on in each o and off in each T". So if it does not care where the telescope points, and neither dies away nor builds up, the one
+  is as likely as the other, however long it stays on. If its odds of being on halve from each scan to the next, it is heard only on the target
+  8 times as often as only elsewhere, and a cadence always begins with the target. This needs as many scans of each, in turn and equally long. T o T o T is not so: a line that is on in a share *p* of
   the scans is heard only on the target with a chance of p³(1-p)², and only elsewhere with p²(1-p)³. Nor are short scans elsewhere, or
   two places in a row. There the check is `NotRun`. If it said nothing instead, a tone would gain by the loss of the last scan.
 - *How wide.* The band of the FCC's table that `known-transmitters` uses, or the gap between two of them. That was fixed before any scan was
@@ -80,6 +81,9 @@ reasons for each choice:
 - *`Survived` is weak.* None seen still allows as many as 3 to be expected (95% limit: Particle Data Group, Statistics, Poisson
   limits), and the report says so. To show that a band is quiet to 1 in 100 takes some 300 cadences without a false alarm. If the check were
   `NotRun` until then, nothing could ever reach `FollowUp`, and that would tell a reader nothing about any one tone.
+- *A scan that hears less.* A false alarm has to be found by itself in each scan elsewhere. If one as loud as the tone would be too weak for that,
+  the check is `NotRun`. Weaker ones can be missed, and the report says from which S/N on they count. We do not ask for scans that hear equally well: in the
+  cadence of Voyager 1 the levels differ by a factor of two, and that cannot be told from more noise.
 - *Only `off-source` is asked.* A false alarm that another check would explain counts too, which errs on the side of caution. A tone counts on
   neither side if the scans that should be silent have no data there, or another signal crosses it.
 - *Tones that belong together.* Lines of one broad signal count one by one, so the numbers can be compared with the tones in
@@ -110,8 +114,10 @@ real tone loses nothing by it outside the protected bands, because it cannot rea
   from 1518 to 1559 MHz. That is no more than chance allows, and satellites transmit there too, so it stays `Unvetted`. No status changes.
 - *How firm the counts are.* For Voyager 1 in 2020 they are 3 and 0, as with turboSETI. Among the satellite phones it hangs on details which tones a search
   finds. If ours does not look again behind what it has found, it has 6 and 9. A plain sum along every line, written without our code
-  (`tools/check/on_off_counts.py`), has 35 and 22, and hardly the same ones: 1 of our 14 and none of our 21. All three
-  find that the band fools a search in both roles. None confirms a number.
+  (`tools/check/on_off_counts.py`), has 35 and 22, and hardly the same ones: 1 of our 14 and none of our 21. Both
+  are too high. It keeps one line for each channel, so a copy beneath a brighter line passes for silence, and a reviewer who summed along the same
+  tracks found 9 and 4 of them loud on the other side. Where the scans are cut matters too: from 1615.7 to 1627.4 MHz ours are 12 and 20.
+  All of these find that the band fools a search in both roles. None confirms a number.
 - *What the count cannot see.* Interference that depends on where the telescope points, and comes in from the side. The target is one place, and the others are
   often three. A transmitter that never stops and is heard from one place in ten is heard only on the target 81 times as often as only
   elsewhere (0.1 × 0.9³ against 0.1³ × 0.9). So no false alarm elsewhere does not mean none on the target.
