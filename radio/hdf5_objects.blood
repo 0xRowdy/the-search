@@ -59,9 +59,12 @@ priv fn sealed(file: [u8], at: u64, len: u64, signature: str) -> [u8] fails { Ba
     checksummed(file, at, len)?
 }
 
+/// Whether this is what HDF5 data starts with.
+priv fn is_signature(d: [u8]) -> bool { std.bytes.eq(d, b"\x89HDF\r\n\x1a\n") }
+
 /// The address of the root group's object header (section II.A).
 priv fn root_group(file: [u8]) -> u64 fails { Bad } {
-    if !std.bytes.eq(part(file, 0, 8)?, b"\x89HDF\r\n\x1a\n") { fail Bad.Header("no HDF5 signature") }
+    if !is_signature(part(file, 0, 8)?) { fail Bad.Header("no HDF5 signature") }
     let version = le(file, 8, 1)?
     if version == 3 { fail Bad.Unsupported("superblock version 3, of files written with libver=\"latest\"") }
     let modern = version == 2
@@ -71,8 +74,10 @@ priv fn root_group(file: [u8]) -> u64 fails { Bad } {
     if top[sizes] != 8 || top[sizes + 1] != 8 {
         fail Bad.Unsupported("${top[sizes]}-byte offsets, ${top[sizes + 1]}-byte lengths")
     }
-    if le(top, base, 8)? != 0 { fail Bad.Unsupported("a file inside another file") }
-    if le(top, base + 16, 8)? > file.len() { fail Bad.Truncated }
+    // Where the data started when it was written. All addresses but that of the end count from its start, wherever that
+    // is now: h5py 3.16.0 reads files that were moved.
+    let (start, end) = (le(top, base, 8)?, le(top, base + 16, 8)?)
+    if end < start || end - start > file.len() { fail Bad.Truncated }
     // An extension may hold a "metadata cache image" (message 0x18, H5Cimage.c in the HDF5 library; the specification
     // leaves it out). That replaces older headers and indexes which are still in the file, so reading on could give
     // samples that were overwritten since.
