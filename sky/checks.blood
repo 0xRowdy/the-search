@@ -26,7 +26,7 @@ pub fn checks(s: Star, e: Event, field: [Star]) -> Vec<evidence.Check> {
         outburst(s, bands, e),
         moving(s, bands),
         in_both("saturation", "nights too bright for the camera, of those that say so", bands, { b => saturation(b) }),
-        in_both("high proper motion or off-centre measurement", "typical distance from its place at other times", bands, { b => off_centre(b) }),
+        in_both("high proper motion or off-centre measurement", "distance from its place at other times", bands, { b => off_centre(b) }),
         in_catalogue("known galaxy or active nucleus", s.catalogue.galaxy),
     ]
 }
@@ -163,9 +163,12 @@ priv fn off_centre(b: Side) -> (evidence.Outcome, str) {
     if during.len() < MIN_NIGHTS || other.len() < MIN_NIGHTS {
         return (not_run("too few nights with a measured place to compare"), "unknown with ${during.len()} night(s) during the change and ${other.len()} at other times")
     }
-    // Both ways, because a place that jumps about can have its middle anywhere.
-    let moved = std.f64.max(typical_distance(during, other), typical_distance(other, during))
-    (if moved > PIXEL_ARCSEC { .Explained } else { .Survived }, "${places(moved, 2)} arcsec")
+    let (now, usual) = (middle(during), middle(other))
+    let moved = arcsec_between(now.0, now.1, usual.0, usual.1)
+    let jumps = std.f64.max(typical_distance(during, now), typical_distance(other, usual))
+    let detail = "${places(moved, 2)} arcsec, and it jumps about by ${places(jumps, 2)}"
+    if moved > PIXEL_ARCSEC { return (.Explained, detail) }
+    (if jumps > PIXEL_ARCSEC { not_run("the measured place jumps about too much to compare") } else { .Survived }, detail)
 }
 
 priv fn places_of(nights: Vec<Night>) -> Vec<(f64, f64)> {
@@ -174,10 +177,10 @@ priv fn places_of(nights: Vec<Night>) -> Vec<(f64, f64)> {
     out
 }
 
-/// How far a typical one of these places is from the middle of the others.
-priv fn typical_distance(these: Vec<(f64, f64)>, others: Vec<(f64, f64)>) -> f64 {
-    let (ra, dec) = (median([p.0 for p in others]), median([p.1 for p in others]))
-    median([arcsec_between(p.0, p.1, ra, dec) for p in these])
+priv fn middle(places: Vec<(f64, f64)>) -> (f64, f64) { (median([p.0 for p in places]), median([p.1 for p in places])) }
+
+priv fn typical_distance(places: Vec<(f64, f64)>, from: (f64, f64)) -> f64 {
+    median([arcsec_between(p.0, p.1, from.0, from.1) for p in places])
 }
 
 /// Supernovae fade within months, and even the slowest outbursts rarely stay bright for a year.
