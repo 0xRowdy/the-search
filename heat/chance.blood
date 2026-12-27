@@ -1,0 +1,209 @@
+namespace heat
+
+/// What AllWISE lists at some place: apparent magnitudes in W1 to W4, and signal-to-noise in W3 and W4.
+@derive(Copy)
+pub struct Stray {
+    mag: [f64; 4]
+    snr3: f64
+    snr4: f64
+}
+
+/// Radius of the circle `query_strays` asks about, degrees.
+const FIELD: f64 = 0.5
+
+const STRAYS: str = "w1mpro,w2mpro,w3mpro,w4mpro,w3mpro_error,w4mpro_error"
+
+/// Asks for everything that AllWISE sees in both W3 and W4 around a place.
+pub fn query_strays(ra: f64, dec: f64) -> str {
+    "select $STRAYS from gaiadr1.allwise_original_valid where 1=contains(point('ICRS',ra,dec),circle('ICRS',${show(ra, 6)},${show(dec, 6)},$FIELD)) and w3mpro_error is not null and w4mpro_error is not null and cc_flags='0000'"
+}
+
+/// The archive gives the rows in another order each time, so they are sorted: the same sources have to give the
+/// same pairs.
+pub fn read_strays(csv: str) -> Vec<Stray> fails { Bad } {
+    let rows = body(csv, STRAYS)?
+    std.slice.sort(mut rows)
+    let out: Vec<Stray> = []
+    for r in rows {
+        let v = numbers(r, 6)?
+        out.push(Stray { mag: [v[0], v[1], v[2], v[3]], snr3: snr(v[4]), snr4: snr(v[5]) })
+    }
+    out
+}
+
+/// Where AllWISE puts a star: how far from Gaia's place, and the error of its own, arcseconds.
+@derive(Copy)
+pub struct Place {
+    apart: f64
+    error: f64
+}
+
+const PLACES: str = "source_id,angular_distance,ra_error,dec_error"
+
+/// Asks for the places of the stars `query_random` finds.
+pub fn query_places(from: u64, to: u64) -> str {
+    "select g.source_id,n.angular_distance,w.ra_error,w.dec_error from gaiadr3.gaia_source as g join gaiadr3.allwise_best_neighbour as n on n.source_id=g.source_id join gaiadr1.allwise_original_valid as w on w.allwise_oid=n.allwise_oid where g.random_index>=$from and g.random_index<$to and g.parallax>=${show(960.0 / MAX_PC, 4)}"
+}
+
+pub fn read_places(csv: str) -> Vec<(i64, Place)> fails { Bad } {
+    let out: Vec<(i64, Place)> = []
+    for r in body(csv, PLACES)? {
+        let cut = r.find(",") ?? 0
+        let id = std.num.parse_i64(r[0..cut]) ?? fail Bad.Row { line: 0, why: "no star id in $r" }
+        let v = numbers(r[cut + 1..r.len()], 3)?
+        out.push((id, Place { apart: v[0], error: std.num.max(v[1], v[2]) }))
+    }
+    out
+}
+
+/// The rows of a table whose first line must be `names`.
+priv fn body(csv: str, names: str) -> Vec<str> fails { Bad } {
+    let lines = csv.lines()
+    if lines.is_empty() || lines[0].trim() != names { fail Bad.Column { name: names.clone() } }
+    [l.trim().clone() for l in lines.slice(1, lines.len())]
+}
+
+priv fn numbers(row: str, n: u64) -> Vec<f64> fails { Bad } {
+    let v = [std.num.parse_f64(cell.trim()) ?? std.f64.NAN for cell in row.split(",")]
+    if v.len() != n || (std.slice.any(v) { x => !x.is_finite() }) { fail Bad.Row { line: 0, why: "not $n numbers: $row" } }
+    v
+}
+
+/// How far from a star we put a stray source at most, arcseconds: one W3 beam.
+pub const REACH: f64 = 6.5
+
+/// Gaia matches AllWISE's source with a star if the two places are at most this many errors apart (Marrese et al.
+/// 2019, A&A 621, A144, second filter: 0.9999994267 of a chi-square with 2 degrees of freedom). So a star whose
+/// light is pulled farther by what lies beside it is hardly ever in the search: `tools/heat_check/places.py`
+/// finds 1 in 90. Gaia uses another procedure where it sees several stars in AllWISE's one (DR3 documentation, 15.2).
+const MATCHED: f64 = 5.361
+
+/// What the search would make of a star with a stray source beside it.
+@derive(Copy, Eq)
+priv enum Pair {
+    Dropped
+    /// It looks like a swarm, and the pictures show no shift.
+    Hidden
+    /// It looks like a swarm, but the pictures show the heat beside the star, no farther than `REACH`.
+    Beside
+}
+
+/// Puts a real stray source beside a real star `tries` times, both and the distance drawn at random. Counts how
+/// many pairs look like a swarm with no sign that the heat is beside the star, and how many do with one. The
+/// sources come from several places on the sky, and each has its own two numbers.
+pub fn chance_alignments(stars: [(Star, Place)], templates: [Star], strays: [Vec<Stray>], models: Models, usual: Usual, tries: u64, seed: u64) -> Vec<(u64, u64)>
+    needs { std.tasks.Tasks }
+    requires stars.len() > 0
+{
+    let all: Vec<(u64, Stray)> = []
+    for i in 0..strays.len() { for s in strays[i] { all.push((i, s)) } }
+    let hits: Vec<(u64, u64)> = Vec.filled(strays.len(), (0u64, 0u64))
+    if all.is_empty() { return hits }
+    let back = std.tasks.par_map_dynamic(Vec.from_fn(tries) { i => i }, 256) { i =>
+        let rng = std.rand.seeded(std.rand.splitmix_word(seed, i))
+        let (s, place) = stars[rng.below(stars.len())]
+        let (from, stray) = all[rng.below(all.len())]
+        let r = REACH * std.f64.sqrt(rng.unit())
+        (from, pair(s, bare(s, templates).0, place, stray, r, models, usual, mut rng))
+    }
+    for (from, p) in back {
+        if p == .Hidden { hits[from].0 += 1 }
+        if p == .Beside { hits[from].1 += 1 }
+    }
+    hits
+}
+
+/// Judges a star with a stray source `arcsec` beside it. AllWISE would list the two as
+/// one point at the star's place, holding what of the stray light falls under it there. In W3 and W4 the star
+/// is as bright as a bare one of its kind, because WISE does not see most stars there.
+priv fn pair(s: Star, plain: [f64; 10], place: Place, stray: Stray, arcsec: f64, models: Models, usual: Usual, mut rng: std.rand.Rng) -> Pair {
+    let far = modulus(s)
+    let both = s.clone()
+    // Where the light of the two is centred, from the star.
+    let centre = [0.0f64; 4]
+    let gain = [0.0f64; 4]
+    for b in 0..4 {
+        let sigma = FWHM[b] / 2.3548
+        let own = to_flux((if b < 2 { s.mag[W1 + b] } else { plain[W1 + b] }) + far)
+        let other = to_flux(stray.mag[b])
+        let sum = own + other * under(arcsec, sigma)
+        both.mag[W1 + b] = to_mag(sum) - far
+        centre[b] = settled(own, other, arcsec, sigma)
+        gain[b] = sum / other
+    }
+    // The star's own place is off in some direction already.
+    let turn = 2.0 * std.f64.PI * rng.unit()
+    if std.f64.hypot(centre[0] + place.apart * std.f64.cos(turn), place.apart * std.f64.sin(turn)) > MATCHED * place.error { return .Dropped }
+    // The noise is that of the stray's place.
+    both.snr3 = stray.snr3 * gain[2]
+    both.snr4 = stray.snr4 * gain[3]
+    if judge(both, models, usual) is .Err(_) { return .Dropped }
+    let (error3, error4) = (offset_error(2, both.snr3), offset_error(3, both.snr4))
+    let r3 = std.f64.hypot(centre[2] + error3 * rng.normal(), error3 * rng.normal())
+    let r4 = std.f64.hypot(centre[3] + error4 * rng.normal(), error4 * rng.normal())
+    if r3 <= SHIFTED * error3 && r4 <= SHIFTED * error4 { return .Hidden }
+    if r3 < REACH { .Beside } else { .Dropped }
+}
+
+/// The share of a point's light that falls under the point-spread function of a place `arcsec` away.
+priv fn under(arcsec: f64, sigma: f64) -> f64 { std.f64.exp(-0.25 * (arcsec / sigma) * (arcsec / sigma)) }
+
+/// Where `Image.offset` settles if the picture holds a star and another point `arcsec` beside it: arcseconds from
+/// the star, where its search starts. AllWISE's fit of one point to the two settles there too.
+priv fn settled(own: f64, other: f64, arcsec: f64, sigma: f64) -> f64 {
+    let at: f64 = 0.0
+    for _ in 0..300 {
+        let a = own * under(at, sigma)
+        let b = other * under(arcsec - at, sigma)
+        let next = arcsec * b / (a + b)
+        if (next - at).abs() < 1.0e-4 { return next }
+        at = next
+    }
+    at
+}
+
+/// How many stars of a search chance alignments turn into a swarm, and the error of that from counting: how much
+/// the places differ, and on how many stars the share of the sky with little dust rests. If no pair counts, this is
+/// what one would give.
+pub fn expected(searched: f64, clear: u64, answered: u64, strays: u64, hits: [u64], tries: u64) -> (f64, f64)
+    requires hits.len() > 1 && clear > 0 && clear <= answered && tries > 0
+{
+    let places = hits.len().to_f64()
+    let share = clear.to_f64() / answered.to_f64()
+    let all: f64 = 0.0
+    for h in hits { all += h.to_f64() }
+    let spread: f64 = 0.0
+    for h in hits { spread += (h.to_f64() - all / places) * (h.to_f64() - all / places) }
+    all = std.num.max(all, 1.0)
+    let r = REACH / (FIELD * 3600.0)
+    let each = searched * share * strays.to_f64() / places * r * r / tries.to_f64()
+    let counting = std.f64.sqrt(std.num.max(spread * places / (places - 1.0), all))
+    let dust = all * std.f64.sqrt((1.0 - share) / share / answered.to_f64())
+    (each * all, each * std.f64.hypot(counting, dust))
+}
+
+/// What one search shows if chance gives `stars` on average, known to within `error`: the range that holds 95% of
+/// searches, and the share of them with `found` stars or more. The counts scatter as Poisson's do, around an average
+/// drawn from a gamma distribution. Together that is a negative binomial distribution.
+pub fn one_search(stars: f64, error: f64, found: u64) -> (u64, u64, f64)
+    requires stars > 0.0 && error > 0.0
+{
+    let shape = (stars / error) * (stars / error)
+    let rate = stars / error / error
+    let ln_p = shape * std.f64.ln(rate / (1.0 + rate))
+    let lo: u64 = 0
+    let hi: u64 = 0
+    let below = 0.0f64
+    let fewer = 0.0f64
+    let k: u64 = 0
+    while below < 0.975 || k < found {
+        let p = std.f64.exp(ln_p)
+        if below <= 0.025 { lo = k }
+        if below < 0.975 { hi = k }
+        if k < found { fewer += p }
+        below += p
+        ln_p += std.f64.ln((shape + k.to_f64()) / (k.to_f64() + 1.0) / (1.0 + rate))
+        k += 1
+    }
+    (lo, hi, std.num.max(1.0 - fewer, 0.0))
+}

@@ -43,6 +43,7 @@ pub struct Surroundings {
     pub near: Nearby
     /// Glow of cold dust at 100 micrometres, MJy/sr.
     pub haze: Option<f64>
+    pub survey: Option<Survey>
 }
 
 /// Whether the sky is so dusty that this explains any excess, and looking further is a waste of requests.
@@ -190,7 +191,7 @@ priv fn show(x: f64, places: u64) -> str { std.text.fmt_f64_fixed(x, places) }
 pub fn checks(c: Excess, around: Surroundings, usual: Usual, searched: f64) -> Vec<evidence.Check> {
     let s = c.star
     [
-        galaxy(s, searched), shift(s, around), second_star(around), radio(s, around), haze(around), published(s, around), disk(around), young(s),
+        galaxy(s, searched), shift(s, around), second_star(around), seen_beside(s, around), radio(s, around), haze(around), published(s, around), disk(around), young(s),
         if usual.variability(s) is .Some(v) {
             check("variable star", if v > MAX_VARIABILITY { .Explained } else { .Survived },
                 "varies ${show(v, 2)} times as much as usual for its brightness; the limit is $MAX_VARIABILITY")
@@ -296,6 +297,49 @@ priv fn second_star(around: Surroundings) -> evidence.Check {
     }
     if not_searched(around, [GAIA]) is .Some(o) { return check(name, o, "") }
     check(name, .Survived, "Gaia sees nothing else within ${show(FWHM[2], 1)} arcseconds")
+}
+
+/// A galaxy this close to a star, arcseconds, does not show in WISE's pictures. One this bright in z is rare:
+/// tools/heat_check/neighbours.py counts how many random stars have one. Both limits were set after we saw what
+/// lies beside the stars no other check explains.
+const BESIDE: f64 = 3.0
+const BRIGHT_Z: f64 = 21.0
+
+/// Closer than this the survey often lists light of the star itself as a galaxy; the same program counts it.
+const TOO_CLOSE: f64 = 1.0
+
+/// Looks for a galaxy in optical pictures, which are about five times as sharp as WISE's.
+priv fn seen_beside(s: Star, around: Surroundings) -> evidence.Check {
+    let name = "galaxy in sharper pictures"
+    let .Some(survey) = around.survey else { return check(name, .NotRun { why: if too_hazy(around.haze) { TOO_HAZY } else { "the DESI Legacy Surveys did not answer" } }, "") }
+    match survey {
+        .NotCovered => check(name, .NotRun { why: "the DESI Legacy Surveys have no picture of this place" }, "")
+        .PointsOnly => check(name, .NotRun { why: "here the DESI Legacy Surveys list everything as a point, because of something bright nearby" }, "")
+        .Seen { ra, dec, saturated, others } => {
+            let but = if saturated { ". The star is saturated in their z pictures, so what they list close to it is less sure" } else { "" }
+            // The galaxy stays where it is. The star moves, and WISE's W3 pictures are from 2010.
+            let years = s.epoch3 - 2016.0
+            // Magnitude and distance of the brightest one.
+            let found: Option<(f64, f64)> = .None
+            let doubt = ""
+            for o in others {
+                if !o.extended { continue }
+                let east = std.f64.sin((o.ra - ra) * DEGREE) / DEGREE * std.f64.cos(dec * DEGREE) * 3600.0
+                let north = (o.dec - dec) * 3600.0
+                let now = std.f64.hypot(east, north)
+                let then = std.f64.hypot(east - s.pm_ra * years / 1000.0, north - s.pm_dec * years / 1000.0)
+                if o.dark && then < BESIDE { doubt = "the DESI Legacy Surveys list something extended ${show(then, 1)} arcseconds away with less than no light in z, so its brightness is not known" }
+                if o.mag_z >= BRIGHT_Z { continue }
+                if now < TOO_CLOSE { doubt = "the DESI Legacy Surveys list something extended ${show(now, 1)} arcseconds away; that close it may be light of the star itself"; continue }
+                if then < BESIDE && (found is .None || (found is .Some((mag, _)) && o.mag_z < mag)) { found = .Some((o.mag_z, then)) }
+            }
+            if found is .Some((mag, r)) {
+                return check(name, .Explained, "the DESI Legacy Surveys list something extended of magnitude ${show(mag, 1)} in z ${show(r, 1)} arcseconds from where the star was when WISE looked, too close for WISE to tell apart$but")
+            }
+            if !doubt.is_empty() { return check(name, .NotRun { why: doubt }, "") }
+            check(name, .Survived, "the DESI Legacy Surveys list nothing extended and brighter than ${show(BRIGHT_Z, 0)} in z within ${show(BESIDE, 0)} arcseconds. Points are not counted, and something faint or within ${show(TOO_CLOSE, 0)} arcsecond would not show: they miss the galaxy JWST found beside candidate E$but")
+        }
+    }
 }
 
 priv fn radio(s: Star, around: Surroundings) -> evidence.Check {

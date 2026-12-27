@@ -22,6 +22,9 @@ test "the JSON holds the report under its own name, with a status for each detec
 
 const VIZIER: str = "heat/testdata/vizier_made_up.tsv"
 
+/// What the viewer of the DESI Legacy Surveys says about a place without pictures.
+const NOT_COVERED: str = "No catalog sources in layer and RA,Dec box"
+
 /// Stands in for curl: writes the answer of the first host whose name is in the address, or fails like a dead
 /// host if that answer is empty or there is none.
 layer FakeCurl(move answers: Vec<(str, str)>): std.sys.Process needs { std.sys.Fs } {
@@ -51,31 +54,31 @@ test "gaps in one copy of VizieR are filled from the other, and a cached answer 
         provide { std.sys.MemFs } {
             let sources: Vec<evidence.Source> = []
             provide { FakeCurl(vizier(half, half)) } {
-                assert ask_vizier("/q", mut sources).missing() == ["VIII/65/nvss", "J/ApJS/255/30/comp", "J/AJ/153/165/table4"]
+                assert ask_vizier("/q", false, mut sources).missing() == ["VIII/65/nvss", "J/ApJS/255/30/comp", "J/AJ/153/165/table4"]
                 assert sources.len() == 1
             }
             // Both answers are in the cache now, gaps and all. The copies have recovered.
             sources.clear()
             provide { FakeCurl(vizier(whole, whole)) } {
-                assert ask_vizier("/q", mut sources).missing().is_empty()
+                assert ask_vizier("/q", false, mut sources).missing().is_empty()
                 assert sources.len() == 2
             }
             // Whole answers are kept, and need no network.
-            provide { FakeCurl(vizier("", "")) } { assert ask_vizier("/q", mut sources).missing().is_empty() }
+            provide { FakeCurl(vizier("", "")) } { assert ask_vizier("/q", false, mut sources).missing().is_empty() }
             // The neighbour is in Gaia's part of the answer. One copy breaks off before it, the other does not.
             let near = whole.replace("\n 0.002\t1\n", "\n 0.002\t1\n 1.040\t2\n")
             let cut = near[0..near.find(" 1.040")?].clone()
             provide { FakeCurl(vizier(cut, near)) } {
-                let got = ask_vizier("/w", mut sources)
+                let got = ask_vizier("/w", false, mut sources)
                 assert got.missing().is_empty() && got.sources.len() == 2
             }
             // One that lists every catalogue but not the star is no answer.
             let blank = whole.replace("\n 0.002\t1\n", "\n")
-            provide { FakeCurl(vizier(blank, whole)) } { assert ask_vizier("/u", mut sources).missing().is_empty() }
-            provide { FakeCurl(vizier(blank, blank)) } { assert ask_vizier("/v", mut sources) == heat.nothing_searched() }
-            provide { FakeCurl(vizier(half, whole)) } { assert ask_vizier("/r", mut sources).missing().is_empty() }
-            provide { FakeCurl(vizier("", whole)) } { assert ask_vizier("/s", mut sources).missing().is_empty() }
-            provide { FakeCurl(vizier("", "")) } { assert ask_vizier("/t", mut sources) == heat.nothing_searched() }
+            provide { FakeCurl(vizier(blank, whole)) } { assert ask_vizier("/u", false, mut sources).missing().is_empty() }
+            provide { FakeCurl(vizier(blank, blank)) } { assert ask_vizier("/v", false, mut sources) == heat.nothing_searched() }
+            provide { FakeCurl(vizier(half, whole)) } { assert ask_vizier("/r", false, mut sources).missing().is_empty() }
+            provide { FakeCurl(vizier("", whole)) } { assert ask_vizier("/s", false, mut sources).missing().is_empty() }
+            provide { FakeCurl(vizier("", "")) } { assert ask_vizier("/t", false, mut sources) == heat.nothing_searched() }
         }
     }
 }
@@ -96,8 +99,11 @@ test "with every archive down, verify still prints the answers that need none, a
         assert verify(true) == 1
         let out = std.sys.Fs.read_text("out")?
         assert out.contains("ok   ESM of GJ 1132 b")
-        for part in ["radio", "air", "air-gases", "roman", "heat", "heat-offsets", "heat-radio"] { assert out.contains("failed: verify $part\n") }
-        assert !out.contains("failed: verify targets")
+        for part in ["radio", "air", "air-gases", "roman", "heat", "heat-offsets", "heat-radio", "heat-galaxy"] { assert out.contains("failed: verify $part\n") }
+        assert !out.contains("failed: verify targets") && !out.contains("not run")
+        // Two parts have no recorded answers, and are left out by name.
+        assert verify(false) == 1
+        for part in ["heat-radio", "heat-galaxy"] { assert std.sys.Fs.read_text("out")?.contains("not run: $part,") }
     }
 }
 
@@ -140,14 +146,14 @@ test "a swarm counts as found only if the checks do not explain it away, and not
         let tools = HeatTools { templates: [stars[0].clone()], known: [], coarse: move coarse, fine: move fine, source: evidence.Source { url: "", sha256: "", bytes: 0 } }
         let usual = heat.usual_flicker(stars)
         let dust = "100 Micron Emission <refPixelValue> 1.0 (MJy/sr)"
-        let cases: Vec<(str, str, u64, u64)> = [
-            (dust.clone(), whole.clone(), 20, 20),
+        let cases: Vec<(str, str, str, u64, u64)> = [
+            (dust.clone(), whole.clone(), NOT_COVERED.clone(), 20, 20),
             // Another Gaia source in the beam, and a bright nebula.
-            (dust.clone(), whole.replace("\n 0.002\t1\n", "\n 0.002\t1\n 3.000\t2\n"), 0, 20), (dust.replace("1.0", "9.0"), whole.clone(), 0, 20),
-            ("", whole.clone(), 0, 0), (dust.clone(), "", 0, 0),
+            (dust.clone(), whole.replace("\n 0.002\t1\n", "\n 0.002\t1\n 3.000\t2\n"), NOT_COVERED.clone(), 0, 20), (dust.replace("1.0", "9.0"), whole.clone(), "", 0, 20),
+            ("", whole.clone(), NOT_COVERED.clone(), 0, 0), (dust.clone(), "", NOT_COVERED.clone(), 0, 0), (dust.clone(), whole.clone(), "", 0, 0),
         ]
-        for (haze, near, hits, n) in cases {
-            provide { std.sys.MemFs, FakeCurl([("nph-dust", haze.clone()), ("vizier", near.clone())]) } {
+        for (haze, near, survey, hits, n) in cases {
+            provide { std.sys.MemFs, FakeCurl([("nph-dust", haze.clone()), ("vizier", near.clone()), ("legacysurvey", survey.clone())]) } {
                 let rate = through_checks(stars, tools, usual, 5.0e6, []).rate
                 assert rate.hits == hits && rate.n == n
                 // Behind bright dust nobody is asked.
@@ -158,22 +164,38 @@ test "a swarm counts as found only if the checks do not explain it away, and not
     }
 }
 
-test "stars whose heat is displaced as a group are said to be, and only those no check explains" {
-    let open = evidence.Detection {
-        id: "heat-1", channel: .Heat, origin: .Real, target: evidence.Target { name: "a star", ra: 1.0, dec: 2.0 }, summary: "",
-        ln_p_local: .None, trials: 1.0, refute: "", sources: [], checks: [],
-    }
-    let explained = open.clone()
-    explained.checks = [evidence.Check { name: "nebula", outcome: .Explained, detail: "" }]
-    // Three errors in each of ten stars: chi-square 90 for 20. One error in each: 10 for 20, which is ordinary.
-    let far = as_a_group(Vec.filled(10, (open.clone(), Option.Some((3.0f64, 1.0f64)))))
-    assert far.contains("chi-square 90 for 20 degrees of freedom") && far.contains("probably share their beam")
-    let near = Vec.filled(10, (open.clone(), Option.Some((1.0f64, 1.0f64))))
+test "how far off centre the open stars are as a group is always said, with how often chance does that" {
+    let open = detection("nebula", .Survived)
+    let explained = detection("nebula", .Explained)
+    // Tables of chi-square give 31.410 as the 5% point for 20 degrees of freedom, and 37.566 as the 1% point.
+    let far = as_a_group(Vec.filled(10, (open.clone(), Option.Some((std.f64.sqrt(3.7566), 1.0f64)))))
+    assert far.contains("of the 10 stars") && far.contains("chi-square 38 for 20 degrees of freedom") && far.contains("in 1.0% of cases")
+    let near = Vec.filled(10, (open.clone(), Option.Some((std.f64.sqrt(3.1410), 1.0f64))))
     near.push((explained.clone(), .Some((9.0f64, 1.0f64))))
     near.push((open, .None))
     let said = as_a_group(near)
-    assert said.contains("chi-square 10 for 20 degrees of freedom") && !said.contains("probably share their beam")
+    assert said.contains("chi-square 31 for 20 degrees of freedom") && said.contains("in 5.0% of cases")
+    assert far.contains("share their beam") && said.contains("share their beam")
     assert as_a_group([(explained, .Some((9.0f64, 1.0f64)))]) == ""
+}
+
+priv fn detection(name: str, outcome: evidence.Outcome) -> evidence.Detection {
+    evidence.Detection {
+        id: "heat-1", channel: .Heat, origin: .Real, target: evidence.Target { name: "a star", ra: 1.0, dec: 2.0 }, summary: "",
+        ln_p_local: .None, trials: 1.0, refute: "", sources: [], checks: [evidence.Check { name: name.clone(), outcome: outcome.clone(), detail: "" }],
+    }
+}
+
+test "the control is compared with stars where little dust glows, by where their heat is" {
+    let close = Option.Some((5.0f64, 1.0f64))
+    let looks: Vec<(evidence.Detection, Option<(f64, f64)>)> = [
+        (detection("nebula", .Explained), close), (detection("heat beside the star", .Survived), close),
+        (detection("second source in the beam", .Explained), close), (detection("galaxy in sharper pictures", .Explained), Option.None),
+        // Of the heat that is beside the star, the control only knows what is within one W3 beam: 6.5 arcseconds.
+        (detection("heat beside the star", .Explained), close), (detection("heat beside the star", .Explained), Option.Some((6.6f64, 1.0f64))),
+        (detection("heat beside the star", .Explained), Option.None),
+    ]
+    assert by_place(looks) == (3, 1)
 }
 
 test "a recorded answer names the release it was fetched from" {
@@ -200,27 +222,42 @@ test "a question Gaia does not answer stops the search, so no part of the sample
     }
 }
 
-test "with --live a changed answer about the template stars is refused" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, FakeCurl(gaia("source_id\n1\n", "never")) } {
-        let why = try { reference(true)?.path } catch {
-            archive.Error.Digest { want, .. } => want
-            archive.Error.Transfer { detail, .. } => detail
-            archive.Error.Changed { .. } => "changed"
-            std.sys.IoError { path, kind } => "$path: $kind"
-        }
-        assert why == REFERENCE_SHA
+/// What asking again about the template stars gives: the path of the answer, or what is wrong.
+priv fn asked_again() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    try { reference(true)?.path } catch {
+        archive.Error.Digest { want, .. } => want
+        archive.Error.Transfer { detail, .. } => detail
+        archive.Error.Changed { .. } => "changed"
+        std.sys.IoError { path, kind } => "$path: $kind"
     }
 }
 
-/// A picture like IRSA's, as text: 45 by 45 pixels of the letter A, which as a number is 12.08.
-priv fn text_picture() -> str {
+test "with --live a changed answer about the template stars is refused, and an old one does not count" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, std.tasks.PoolTasks } {
+        provide { FakeCurl(gaia("source_id\n1\n", "never")) } { assert asked_again() == REFERENCE_SHA && random_answers(true)?.len() == 2 }
+        provide { FakeCurl([]) } {
+            assert asked_again().contains("Could not resolve host")
+            let random: Option<Vec<archive.Fetched>> = try random_answers(true)
+            assert random is .None
+        }
+    }
+}
+
+/// A picture like IRSA's, as text: 45 by 45 pixels around (ra, 20), with a spot of light some pixels east of the
+/// middle. As numbers the letters A, B and C are 12.08, 48.56 and 195.3.
+priv fn text_picture(ra: f64, east: f64) -> str {
     let out = ""
     for (key, value) in [
         ("SIMPLE", "T"), ("BITPIX", "-32"), ("NAXIS", "2"), ("NAXIS1", "45"), ("NAXIS2", "45"), ("CTYPE1", "'RA---SIN'"), ("CTYPE2", "'DEC--SIN'"),
-        ("CRVAL1", "10.0"), ("CRVAL2", "20.0"), ("CRPIX1", "23.0"), ("CRPIX2", "23.0"), ("CDELT1", "-0.000382"), ("CDELT2", "0.000382"), ("CROTA2", "0.0"),
+        ("CRVAL1", "$ra"), ("CRVAL2", "20.0"), ("CRPIX1", "23.0"), ("CRPIX2", "23.0"), ("CDELT1", "-0.000382"), ("CDELT2", "0.000382"), ("CROTA2", "0.0"),
     ] { out.push("$key${" ".repeat(8 - key.len())}= $value${" ".repeat(70 - value.len())}") }
     out.push("END${" ".repeat(77)}")
-    "$out${" ".repeat(2880 - out.len())}${"A".repeat(45 * 45 * 4)}"
+    out.push(" ".repeat(2880 - out.len()))
+    for i in 0..45 * 45 {
+        let r = std.f64.hypot((i % 45).to_f64() - 22.0 + east, (i / 45).to_f64() - 22.0)
+        out.push(if r <= 2.0 { "CCCC" } else { if r <= 3.0 { "BBBB" } else { "AAAA" } })
+    }
+    out
 }
 
 test "a star's surroundings are asked for where it is, in both bands, and with room for its neighbours" {
@@ -230,12 +267,266 @@ test "a star's surroundings are asked for where it is, in both bands, and with r
         let tiles = heat.read_tiles("coadd_id,crval1,crval2\n0100p196_ac51,10.0,19.6\n")?
         let here = "&-c=10.000000%20%2B20.000000&-c.rs=10&-out.add=_r&-sort=_r&-out.max=20"
         let dust = ("nph-dust?locstr=10.000000+%2B20.000000+equ+j2000", "100 Micron Emission <refPixelValue> 1.0 (MJy/sr)")
+        // 15 arcseconds each way, and 1.0642 times as many in right ascension: 1 / cos(20 degrees).
+        let survey = ("ls-dr11/cat.fits?ralo=9.995566&rahi=10.004434&declo=19.995833&dechi=20.004167", NOT_COVERED.clone())
         for band in ["w3", "w4"] {
-            provide { std.sys.MemFs, FakeCurl([dust.clone(), (here.clone(), whole.clone()), ("0100p196_ac51-$band-int-3.fits?center=10.000000,20.000000", text_picture())]) } {
+            provide { std.sys.MemFs, FakeCurl([dust.clone(), survey.clone(), (here.clone(), whole.clone()), ("0100p196_ac51-$band-int-3.fits?center=10.000000,20.000000", text_picture(10.0, 0.0))]) } {
                 let (around, _) = look_around(stars[0], tiles, true)
-                assert around.near.missing().is_empty() && around.haze == .Some(1.0)
+                assert around.near.missing().is_empty() && around.haze == .Some(1.0) && around.survey is .Some(.NotCovered)
                 assert (around.w3 is .Some(_)) == (band == "w3") && (around.w4 is .Some(_)) == (band == "w4")
             }
         }
     }
+}
+
+priv fn and(some: Vec<(str, str)>, more: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out = some.clone()
+    for m in more { out.push(m.clone()) }
+    out
+}
+
+/// Text as it stands in a question's address.
+priv fn coded(text: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, text, .Component)
+    out
+}
+
+/// A Gaia archive with one answer for each question that holds certain words.
+priv fn gaia_says(answers: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("/phase", "COMPLETED")]
+    for i in 0..answers.len() { out.push(("/async/job$i/results/result", answers[i].1.clone())) }
+    for i in 0..answers.len() { out.push((coded(answers[i].0), "<uws:jobId><![CDATA[job$i]]></uws:jobId>")) }
+    out
+}
+
+const STRAYS: str = "w1mpro,w2mpro,w3mpro,w4mpro,w3mpro_error,w4mpro_error"
+/// A source with the heat of a 250 K swarm that hides a tenth of a star like `suns`.
+const WARM: str = "\n20,20,3.996,1.999,0.1,0.1"
+const PLACES: str = "source_id,angular_distance,ra_error,dec_error"
+const DUST: str = "100 Micron Emission <refPixelValue> 1.0 (MJy/sr)"
+const NEBULA: str = "100 Micron Emission <refPixelValue> 9.0 (MJy/sr)"
+
+priv fn tools_of(sun: heat.Star) -> HeatTools needs { std.tasks.Tasks } {
+    HeatTools { templates: [sun.clone()], known: [], coarse: heat.build([sun.clone()], heat.coarse_grid()), fine: heat.build([], heat.coarse_grid()), source: evidence.Source { url: "", sha256: "", bytes: 0 } }
+}
+
+/// The number in a text between two others.
+priv fn between(text: str, before: str, after: str) -> f64 {
+    let from = (text.find(before) ?? 0) + before.len()
+    std.num.parse_f64(text[from..text.find_from(after, from) ?? text.len()].trim()) ?? -1.0
+}
+
+// From 10 million made-up searches, in heat/testdata/chance.py.
+test "what chance gives is said for the average and for one search" {
+    let (stars, luck) = in_words(20.5, 2.7, 30)
+    assert stars == "15 to 26 stars on average, and 11 to 32 in a single search (95% ranges)"
+    assert luck == "Chance alone gives that many or more in 5.2% of searches"
+}
+
+test "the control for chance alignments scales what it tried to the stars searched, and is absent without data" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // Ten stars in a clear place, ten in a dusty one, and ten about which the dust map says nothing.
+        let more = suns(10).replace(COLUMNS, "")
+        let (stars, _) = heat.read_stars("${suns(10)}${more.replace(",10.0,20.0,", ",30.0,20.0,")}${more.replace(",10.0,20.0,", ",50.0,20.0,")}")?
+        assert stars.len() == 30
+        let tools = tools_of(stars[0])
+        let usual = heat.usual_flicker(stars)
+        let places = PLACES.clone()
+        let more_places = PLACES.clone()
+        // The three groups have the same ten ids. Each of the two questions about places finds some.
+        for s in stars.slice(0, 3) { places.push("\n${s.id},0.05,0.05,0.04") }
+        for s in stars.slice(3, 5) { more_places.push("\n${s.id},0.05,0.05,0.04") }
+        // The archive knows two sources around the clear place, and no others.
+        let sky = gaia_says([("random_index>=0 and", places), ("random_index>=1000000 and", more_places), ("circle('ICRS',10.000000,20.000000,", "$STRAYS$WARM$WARM\n")])
+        sky.push(("locstr=10.0", DUST.clone()))
+        sky.push(("locstr=30.0", NEBULA.clone()))
+        let sources: Vec<evidence.Source> = []
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(sky) } {
+            let .Some(control) = chance_control(stars, tools, usual, 1.0e9, (100_000, 4), mut sources)? else { assert false }
+            assert control.what.contains("20 real sources from 10 places, put beside 15 real stars") && control.what.contains("glows, 50% of the sky")
+            assert control.what.contains("Ours has 100000, before") && control.what.contains("Ours has 4, and")
+            // Two sources in a circle of 1800 arcseconds are 2.6080e-5 within 6.5 of a star. Half of 1e9 stars is 5e8.
+            let hidden = between(control.what, "at random. ", " of 300000") * 5.0e8 * 2.6080e-5 / 300_000.0
+            let beside = between(control.what, "As a test, ", " more pairs") * 5.0e8 * 2.6080e-5 / 300_000.0
+            assert hidden > 400.0 && (control.passed.to_f64() - hidden).abs() < 1.0 && beside > 1.5 * hidden
+            // The range of the average is as wide on both sides.
+            let (lo, hi) = (between(control.what, "that makes ", " to "), between(control.what, "that makes ${between(control.what, "that makes ", " to ").to_u64()} to ", " stars on average"))
+            assert (0.5 * (lo + hi) - hidden).abs() < 1.5 && hi - lo > 0.8 * hidden
+            let aside = (between(control.what, "That makes ", " to "), between(control.what, "That makes ${between(control.what, "That makes ", " to ").to_u64()} to ", " stars on average"))
+            assert (0.5 * (aside.0 + aside.1) - beside).abs() < 1.5
+            // Hundreds of stars on average are never 100,000 in one search, and never as few as 4.
+            assert between(control.what, "other checks. Chance alone gives that many or more in ", "%") == 0.0
+            assert between(control.what, "be a swarm. Chance alone gives that many or more in ", "%") == 100.0
+            assert sources.len() == 12
+        }
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(and([("nph-dust", NEBULA.clone())], gaia("$PLACES\n", "never"))) } { assert chance_control(stars, tools, usual, 1.0e9, (3, 4), mut sources)? is .None }
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(gaia("$PLACES\n", "never")) } { assert chance_control(stars, tools, usual, 1.0e9, (3, 4), mut sources)? is .None }
+    }
+}
+
+/// A row of Gaia's answer about a star 30 pc away with the colours of the Sun and, to look like one of `suns`, 0.09 of
+/// its light. Some columns are changed.
+priv fn sun_row(id: i64, ra: f64, changed: Vec<(str, str)>) -> str {
+    let names = COLUMNS.split(",")
+    let cells = "$id,$ra,20.0,0.0,0.0,30.0,9.67,9.99,9.18,8.67,8.32,8.27,8.26,8.28,8.26,8.27,0.001,0.001,0000,0,55400.0,55300.0,1.0,0.99,1000.0,100,,,0.09".split(",")
+    for i in 0..names.len() { for (name, value) in changed { if name == names[i] { cells[i] = value.clone() } } }
+    "\n${std.text.join(cells, ",")}"
+}
+
+/// All ids are this and a small odd number.
+const FIRST: i64 = 3496509309189180000
+
+// Worked out by hand, from made-up stars. The swarm adds 3.996 in W3 and 1.999 in W4 to a sun of 8.26 and 8.27, which
+// makes 3.975 and 1.996. Turned around, a star that is as much too faint makes one: 12.545 and 14.544.
+test "the whole search, from the archives' answers to what it reports" {
+    let swarm: Vec<(str, str)> = [("w3mpro", "3.975"), ("w4mpro", "1.996")]
+    let faint: Vec<(str, str)> = [("w3mpro", "12.545"), ("w4mpro", "14.544")]
+    let young = swarm.clone()
+    young.push(("ew_espels_halpha", "-2.0"))
+    young.push(("ew_espels_halpha_uncertainty", "0.1"))
+    let far = swarm.clone()
+    far.push(("r_med_geo", "50.0"))
+    // Two pieces of the sample: 960 / 40 is 24.
+    let near_half = "$COLUMNS${sun_row(FIRST + 1, 10.0, swarm)}${sun_row(FIRST + 3, 11.0, swarm)}${sun_row(FIRST + 5, 12.0, swarm)}${sun_row(FIRST + 7, 13.0, [])}${sun_row(FIRST + 9, 14.0, far)}${sun_row(FIRST + 11, 14.0, [("phot_bp_mean_mag", "")])}\n"
+    let far_half = "$COLUMNS${sun_row(FIRST + 13, 15.0, swarm)}${sun_row(FIRST + 15, 16.0, faint)}${sun_row(FIRST + 17, 18.0, swarm)}\n"
+    let again = "$COLUMNS${sun_row(FIRST + 1, 10.0, swarm)}${sun_row(FIRST + 3, 11.0, swarm)}${sun_row(FIRST + 5, 12.0, young)}${sun_row(FIRST + 13, 15.0, swarm)}${sun_row(FIRST + 17, 18.0, swarm)}\n"
+    // Random stars, which WISE does not see in W3 and W4: four in a dusty place, four in a clear one, and 22 too far
+    // away for this search. Those still count for what flicker is usual, which takes ten.
+    let picked = COLUMNS.clone()
+    let places = PLACES.clone()
+    for i in 0..30 {
+        picked.push(sun_row(FIRST + 101 + 2 * i.to_i64(), if i < 4 { 31.0 } else { 30.0 }, [("w3mpro_error", ""), ("w4mpro_error", ""), ("r_med_geo", if i < 8 { "30.0" } else { "100.0" })]))
+        places.push("\n${FIRST + 101 + 2 * i.to_i64()},0.05,0.05,0.04")
+    }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let whole = std.sys.Fs.read_text(VIZIER)?
+        let web = gaia_says([
+            ("g.parallax>=24.0000", near_half), ("g.parallax<800.0000", far_half),
+            ("in (${FIRST + 1},", again), ("in (${FIRST + 15})", "$COLUMNS${sun_row(FIRST + 15, 16.0, faint)}\n"),
+            ("random_index>=0 and", places), ("random_index>=1000000 and", PLACES),
+            ("circle('ICRS',30.000000,20.000000,", "$STRAYS${WARM.repeat(2000)}\n"),
+        ])
+        for (host, answer) in [
+            ("locstr=11.0", NEBULA), ("locstr=31.0", NEBULA), ("nph-dust", DUST), ("vizier", whole), ("legacysurvey", NOT_COVERED),
+            ("center=10.0", text_picture(10.0, 0.0)), ("center=18.0", text_picture(18.0, 0.0)),
+            // 4 pixels of 1.375 arcseconds are 5.5.
+            ("center=15.0", text_picture(15.0, 4.0)),
+        ] { web.push((host.clone(), answer.clone())) }
+        let (stars, _) = heat.read_stars(sun_row(FIRST + 1, 10.0, []).replace("\n", "$COLUMNS\n"))?
+        let tiles = heat.read_tiles("coadd_id,crval1,crval2\n0136p196_ac51,13.6,19.6\n")?
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(web.clone()) } {
+            std.sys.write_text("picked", "$picked\n")?
+            let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
+            let r = search(tools_of(stars[0]), [answer], tiles, 40.0)?
+
+            // 8 of 2 million random sources, among 1,811,709,771.
+            assert r.targets == 7_247 && r.searched.contains("within 40 pc") && r.searched.contains("About 7247 stars")
+            assert r.searched.contains("Of these 7 are detected cleanly in W3 and W4. Dropped: 2 that no swarm model fits, 1 for H-alpha in emission. 4 are left. 1 rows")
+            assert r.searched.contains("W3 light of the 2 stars that no check explains is off centre by chi-square 0 for 4 degrees") && !r.searched.contains("nothing to measure")
+            assert [d.target.name.clone() for d in r.detections] == ["Gaia DR3 ${FIRST + 1}", "Gaia DR3 ${FIRST + 3}", "Gaia DR3 ${FIRST + 13}", "Gaia DR3 ${FIRST + 17}"]
+            assert ["${r.status(d)}" for d in r.detections] == ["Status.Unvetted", "Status.Rejected", "Status.Rejected", "Status.Unvetted"]
+            let shift = [k.clone() for k in r.detections[0].checks if k.name == "heat beside the star"][0].clone()
+            assert shift.outcome is .Survived && shift.detail.contains("W3 is 0.00") && shift.detail.contains("W4 is 0.00")
+            assert [k.name.clone() for k in r.detections[1].checks if k.outcome is .Explained] == ["nebula"] && [k.name.clone() for k in r.detections[2].checks if k.outcome is .Explained] == ["heat beside the star"]
+            for d in r.detections {
+                assert d.trials == 7_247.0 && (std.slice.any(d.sources) { s => s.url.contains(coded("in (${FIRST + 1},")) })
+                assert std.slice.any(d.checks) { k => k.name == "variable star" && k.outcome is .Survived }
+            }
+
+            assert r.controls.len() == 2 && r.controls[0].passed == 1
+            // 2000 sources around each clear place, and half the sky is clear: 2000 * 1.3040e-5 * 0.5 * 7246.8.
+            let chance = r.controls[1].what
+            assert chance.contains("Ours has 2, before the other checks") && chance.contains("Ours has 1, and")
+            let expected = between(chance, "at random. ", " of 300000") / 300_000.0 * 94.50
+            assert expected > 2.0 && (r.controls[1].passed.to_f64() - expected).abs() < 0.6
+
+            // The first grid has no cover under 10%, and nothing hinders a swarm that takes half the light.
+            assert r.recovered.len() == 17
+            let first = r.recovered[0]
+            let middle = r.recovered[9]
+            assert first.signal == "swarm at 100 K taking 3% of the light" && first.rate.hits == 0 && first.rate.n == 8
+            assert middle.signal == "swarm at 200 K taking 50% of the light" && middle.rate.hits == 8 && middle.rate.n == 8
+            assert r.recovered[16].signal.contains("through the checks too") && r.recovered[16].rate.hits == 4 && r.recovered[16].rate.n == 8
+
+            // The tools, the random stars, two pieces of the sample, one question about what was left, two for the places
+            // of the random stars and four circles.
+            assert r.sources.len() == 11 && (std.slice.any(r.sources) { s => s.url.contains(coded("g.parallax<800.0000")) })
+            for owner in ["Gaia", "AllWISE", "Legacy Surveys"] { assert std.slice.any(r.terms) { t => t.contains(owner) } }
+            assert (std.slice.any(r.detections[0].sources) { s => s.url.contains("center=10.0") })
+
+            assert show_heat(r, false)? == 0
+            let out = std.sys.Fs.read_text("out")?
+            assert out.contains("4 detections. 2 have an ordinary explanation") && out.contains("2 are not explained yet. None of them is a finding. The controls above say")
+        }
+        // Without the dust map there is no saying which stars the control is for.
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl([w.clone() for w in web if w.1 != DUST && w.1 != NEBULA]) } {
+            std.sys.write_text("picked", "$picked\n")?
+            let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
+            let r = search(tools_of(stars[0]), [answer], tiles, 40.0)?
+            assert r.controls.len() == 1 && r.searched.ends_with("There was nothing to measure chance alignments with.") && r.recovered[16].rate.n == 0
+        }
+    }
+}
+
+test "with --live nothing comes from the cache" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let whole = std.sys.Fs.read_text(VIZIER)?
+        let (stars, _) = heat.read_stars(suns(1))?
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput } {
+            provide { FakeCurl(and([("nph-dust", DUST.clone()), ("vizier", whole.clone()), ("legacysurvey", NOT_COVERED.clone())], gaia("a,b", "never"))) } {
+                assert look_around(stars[0], [], false).0.near.missing().is_empty() && ask_all(["select 1"])?.len() == 1
+            }
+            provide { FakeCurl([]) } {
+                let (kept, _) = look_around(stars[0], [], false)
+                assert kept.near.missing().is_empty() && kept.haze is .Some(_) && kept.survey is .Some(_) && ask_all(["select 1"])?.len() == 1
+                let (new, _) = look_around(stars[0], [], false, true)
+                assert new.near == heat.nothing_searched() && new.haze is .None && new.survey is .None && (try ask_all(["select 1"], true)) is .Err(_)
+            }
+        }
+    }
+}
+
+// First every archive answers, then none does. An answer from before must not count.
+test "the parts of verify that ask an archive ask it every time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let whole = std.sys.Fs.read_text(VIZIER)?
+        let rows = COLUMNS.clone()
+        let web: Vec<(str, str)> = [("nph-dust", DUST.clone()), ("vizier", whole.clone()), ("legacysurvey", NOT_COVERED.clone())]
+        for i in 0..CANDIDATES.len() {
+            rows.push(sun_row(CANDIDATES[i], 10.0 + i.to_f64(), []))
+            web.push(("center=${10 + i}.0", text_picture(10.0 + i.to_f64(), 1.0)))
+        }
+        let (stars, _) = heat.read_stars(rows)?
+        let tiles = heat.read_tiles("coadd_id,crval1,crval2\n0136p196_ac51,13.6,19.6\n")?
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput } {
+            provide { FakeCurl(web) } {
+                // One pixel is 1.375 arcseconds.
+                assert heat_places(stars, .Some(tiles.clone()))?.detail.split("1.38 +- ").len() == 7
+                assert radio_sources(stars).detail.split("no radio source").len() == 8
+                assert galaxy_of_d(stars).detail.contains("have no use for this place")
+            }
+            provide { FakeCurl([]) } {
+                let places = heat_places(stars, .Some(tiles.clone()))?
+                assert !places.ok && places.detail.split("no W3 picture").len() == 7
+                let radio = radio_sources(stars)
+                assert !radio.ok && radio.detail.split("not known, because").len() == 8
+                let galaxy = galaxy_of_d(stars)
+                assert !galaxy.ok && galaxy.detail.contains("did not answer")
+            }
+        }
+    }
+}
+
+/// What the survey lists if its galaxy is some arcseconds east of JWST's place, and the star 0.81 west of that.
+priv fn beside_d(east: f64, extended: bool) -> Option<heat.Survey> {
+    let scale = 3600.0 * 0.996030
+    .Some(.Seen { ra: 351.9638365 - 0.81 / scale, dec: 5.1074600, saturated: false, others: [heat.Listed { ra: 351.9638365 + east / scale, dec: 5.1074600, extended, mag_z: 20.1, dark: false }] })
+}
+
+// JWST's place for the galaxy is 351.9638365, 5.1074600. The cosine of 5.10746 degrees is 0.996030.
+test "the galaxy behind candidate D has to be within half an arcsecond of JWST's place" {
+    let good = behind_d(beside_d(0.48, true))
+    assert good.ok && good.detail.contains("0.48 arcseconds from JWST's place") && good.detail.contains("they put it 1.29 arcseconds from the star, JWST 0.81")
+    for bad in [beside_d(0.52, true), beside_d(-0.52, true), beside_d(0.1, false), .Some(.NotCovered), .Some(.PointsOnly), .None] { assert !behind_d(bad).ok }
 }

@@ -18,6 +18,7 @@ Anything marked **UNVERIFIED** was not confirmed by a live request or an officia
 | Gaia DR3 and **DR4** | **Yes** | ESA TAP **async**; bulk CDN `https://cdn.gea.esac.esa.int/Gaia/gdr4/` | CSV, JSON, VOTable; bulk is Parquet | **CC BY-NC 3.0 IGO: non-commercial.** Anonymous limits: 60 s, 50,000 rows |
 | 2MASS, AllWISE | **Yes** | HATS / S3 Parquet; IRSA TAP for cones | Parquet, CSV | IRSA TAP cones can take close to a minute |
 | CatWISE2020, unWISE | **Partly** | IRSA TAP and Gator | CSV, IPAC table | No anonymous Parquet copy of CatWISE2020 found |
+| DESI Legacy Surveys DR11 | **Yes** | Sky viewer `https://www.legacysurvey.org/viewer/ls-dr11/cat.fits?ralo=…&rahi=…&declo=…&dechi=…` | FITS table | About 90 KB and 0.6 s for a small box. Without sources it answers with a line of text and status 200. No terms for copies found |
 | SPHEREx | **Yes** | IRSA SIA2; `nasa-irsa-spherex` bucket | Metadata CSV; images FITS only | No API found for extracted spectra |
 | TESS | **Yes** | `https://data.lsdb.io/hats/tess/tess_lightcurve/`; `stpubdata` bucket, `tess/public/tid/` | Parquet snapshot; newest sectors FITS | Parquet copy dates from 2026-01-27 |
 | Breakthrough Listen | **Yes** | `http://seti.berkeley.edu/opendata/api/` | Metadata JSON; data HDF5, filterbank, raw | Files up to about 16 GB; southern declinations can be wrong |
