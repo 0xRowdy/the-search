@@ -60,6 +60,62 @@ if satellites at wrong times hardly ever do as well. That a satellite was up is 
 the check stays `NotRun`, never `Survived`: a satellite missing from our list must not make a tone look better.
 [Research note 07](../research/07-satellites-overhead.md) has the measurements and what the check gets wrong.
 
+**Does interference pass the same test here?** With the roles of target and elsewhere swapped, `off-source` can pass nothing that comes
+from the target. So what passes is a false alarm, and `false-alarms-nearby` gives both numbers for the band around each tone. The
+reasons for each choice:
+
+- *What it means.* Take a transmitter that goes on and off by itself, and scans T o T o T o. Run backwards, "on in each T and off in each o"
+  is "on in each o and off in each T". So if it does not care where the telescope points, the one is as likely as the other, however
+  long it stays on. This needs as many scans of each, in turn and equally long. T o T o T is not so: a line that is on in a share *p* of
+  the scans is heard only on the target with a chance of p³(1-p)², and only elsewhere with p²(1-p)³. Nor are short scans elsewhere, or
+  two places in a row. There the check is `NotRun`. If it said nothing instead, a tone would gain by the loss of the last scan.
+- *How wide.* The band of the FCC's table that `known-transmitters` uses, or the gap between two of them. That was fixed before any scan was
+  searched, and who may transmit decides what comes and goes there. `FollowUp` can only be reached in a protected band, and a false tone
+  could turn up anywhere in one, so all of it counts. Width matters: within 0.1 MHz of the 14 satellite-phone tones below there is
+  no false alarm at all, and within 1 MHz there is one near each of them.
+- *How many.* One is enough. Where fewer than one in 100 cadences has a false alarm, as `evidence.NOISE_P` asks of noise, seeing one is
+  that rare too. "As many as on the target" would let more interference by in a busy band, as the table shows.
+- *Not `Explained`.* A count says what the band does, not what this tone is, and it would reject every real tone in a
+  busy band. `lookalikes` answers `NotRun` for the same reason when chance does as well as the tone.
+- *`Survived` is weak.* None seen still allows as many as 3 to be expected (95% limit: Particle Data Group, Statistics, Poisson
+  limits), and the report says so. To show that a band is quiet to 1 in 100 takes some 300 cadences without a false alarm. If the check were
+  `NotRun` until then, nothing could ever reach `FollowUp`, and that would tell a reader nothing about any one tone.
+- *Only `off-source` is asked.* A false alarm that another check would explain counts too, which errs on the side of caution. A tone counts on
+  neither side if the scans that should be silent have no data there, or another signal crosses it.
+- *Tones that belong together.* Lines of one broad signal count one by one, so the numbers can be compared with the tones in
+  the report. The outcome does not depend on it, because one is enough.
+
+What each rule costs, by Poisson's distribution, if as many false alarms are expected on the target as elsewhere:
+
+| Expected in the band | Cadences with a false tone on the target | "One is enough": it still survives | and a real tone gets `NotRun` | "As many as on the target": it still survives | and a real tone gets `NotRun` |
+|---:|---:|---:|---:|---:|---:|
+| 0.01 | 1.0% | 1.0% | 1.0% | 1.0% | 1.0% |
+| 0.1 | 9.5% | 8.6% | 9.5% | 8.7% | 8.7% |
+| 0.3 | 26% | 19% | 26% | 20% | 20% |
+| 1 | 63% | 23% | 63% | 35% | 35% |
+| 3 | 95% | 4.7% | 95% | 42% | 42% |
+| 10 | 100% | 0.0% | 100% | 46% | 46% |
+
+So the check says little about a band where interference comes and goes once in ten cadences, and much about one where it does so all the time. A
+real tone loses nothing by it outside the protected bands, because it cannot reach `FollowUp` there anyway.
+
+- *Simulated cadences*, 240 of each kind, with lines that go on and off at random (`tools/check/false_alarms.py`). With 0.3, 1 and 3
+  expected, 64, 160 and 223 cadences had a false tone on the target, and 55, 58 and 11 had one that still survived. Both counts were those put in for 64, 152 and
+  197 of them. In the rest the search missed some of the lines.
+- *Simulated tones in the real scans of Ross 128.* In the protected band, 1400 to 1427 MHz, 161 of 240 with S/N 20 were followed and quiet elsewhere. There is
+  no false alarm in either role, and all 161 survive. Among the satellite phones, 1617.8 to 1626.4 MHz, it was 52 of 240, and with S/N 40 109 of 240. All of them
+  get `NotRun`, and none is rejected by the count.
+- *The real scans, 1024 to 1926 MHz.* From 1610 to 1626.5 MHz, the band of the satellite phones, 14 tones pass only on the target and 21 only
+  elsewhere. That is 8 and 15 if lines closer than 1.5 kHz are one signal. All 14 get `NotRun`. One other tone passes, at 1555.5 MHz, with none elsewhere
+  from 1518 to 1559 MHz. That is no more than chance allows, and satellites transmit there too, so it stays `Unvetted`. No status changes.
+- *How firm the counts are.* For Voyager 1 in 2020 they are 3 and 0, as with turboSETI. Among the satellite phones it hangs on details which tones a search
+  finds. If ours does not look again behind what it has found, it has 6 and 9. A plain sum along every line, written without our code
+  (`tools/check/on_off_counts.py`), has 35 and 22, and hardly the same ones: 1 of our 14 and none of our 21. All three
+  find that the band fools a search in both roles. None confirms a number.
+- *What the count cannot see.* Interference that depends on where the telescope points, and comes in from the side. The target is one place, and the others are
+  often three. A transmitter that never stops and is heard from one place in ten is heard only on the target 81 times as often as only
+  elsewhere (0.1 × 0.9³ against 0.1³ × 0.9). So no false alarm elsewhere does not mean none on the target.
+
 **Scans need not be alike.** The scans of Proxima Centauri with blc1 last 30 minutes and those of other places 5.
 Two other places come in a row, and each band is a file of its own ([Sheikh et al.
 2021](https://arxiv.org/abs/2111.06350)). So:
@@ -77,11 +133,12 @@ Two other places come in a row, and each band is a file of its own ([Sheikh et a
 Consequences:
 
 - `FollowUp` is hard to reach on purpose: three or more scans of the target, two turns away between them, at least
-  100 MHz of band with data in every scan, a protected frequency, and nothing else on the track in any scan.
-- **Where the scans of other places are much shorter than the longest of the target, in all turns away or all but one, `FollowUp`
-  cannot be reached at all.** Nor where only one scan of the target is long, unless enough scans elsewhere are: one in each of three
-  turns, say, or two in each of two. blc1 cannot reach it, because the scans elsewhere in its cadence are short. Such a tone is
-  `Unvetted` at best, because a weaker copy could have been missed.
+  100 MHz of band with data in every scan, a protected frequency, nothing else on the track in any scan, and no false alarm in the same
+  band. For that, as many scans elsewhere, in turn and equally long.
+- **Where the scans are not alike, `FollowUp` cannot be reached at all**, because false alarms cannot be counted. blc1 cannot reach it. Its
+  scans elsewhere are also too short for `lookalikes`, because a weaker copy could have been missed. That is so where they are much
+  shorter than the longest of the target, in all turns away or all but one, or where only one scan of the target is long, unless enough
+  scans elsewhere are.
   Adding up all the short scans along the track of a copy, as is done for the tone itself, would change that. It is not built.
 - `lookalikes` can still say `Survived` though there is a copy, if the copy is weaker elsewhere than we reckon. We go by the noise and
   the lost data at the tone's own frequency. An independent reviewer simulated six scans of 107 spectra and a copy as strong as its

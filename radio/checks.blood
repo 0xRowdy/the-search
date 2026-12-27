@@ -174,3 +174,36 @@ priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec
     }
     evidence.Check { name, outcome: .Survived, detail }
 }
+
+/// The frequencies, MHz, of the tones that were there only when the telescope pointed where `on` says, as `off_source` judges it.
+priv fn passing(tracks: Vec<Track>, on: Vec<bool>, rows: Vec<u64>, h: Header) -> Vec<f64> {
+    [h.freq(k.on[0].line.chan) for k in tracks if off_source(k, on, rows).outcome is .Survived]
+}
+
+/// Whether interference in the band around a tone passes `off_source` too. `here` are the tones that do, and `there` those that do
+/// with the roles of target and elsewhere swapped, which nothing from the target can (docs/adr/0005).
+///
+/// Where one such tone has to be expected less than once in 100 times, as `evidence.NOISE_P` asks of noise, one is seen less than
+/// once in 100 times. So a single one is enough to say that this tone may be chance. It does not say that it is.
+priv fn false_alarms_nearby(mhz: f64, on: Vec<bool>, rows: Vec<u64>, here: Vec<f64>, there: Vec<f64>) -> evidence.Check {
+    let name = "false-alarms-nearby"
+    if !take_turns(on, rows) {
+        return evidence.Check { name, outcome: .NotRun("the scans of the target and those elsewhere are not alike, so false alarms cannot be counted: that takes three or more of each, in turn and equally long"), detail: "" }
+    }
+    let (lo, hi) = band_around(mhz)
+    let target = here.count { f => f >= lo && f < hi }
+    let elsewhere = there.count { f => f >= lo && f < hi }
+    let detail = "In what was searched from ${fixed(lo, 1)} to ${fixed(hi, 1)} MHz, tones heard only when the telescope pointed at the target: $target. Only when it pointed elsewhere: $elsewhere."
+    if elsewhere > 0 {
+        return evidence.Check { name, outcome: .NotRun("interference in this band comes and goes with the telescope too, so this tone may be chance"), detail }
+    }
+    // In Poisson's distribution 0 comes up once in 20 times if 3.0 are expected.
+    evidence.Check { name, outcome: .Survived, detail: "$detail None seen still allows as many as 3 to be expected, so this does not show that the band is quiet." }
+}
+
+/// Whether swapping the roles of target and elsewhere leaves a cadence as good as it was: then interference that does not care where
+/// the telescope points is heard only in the one as often as only in the other.
+priv fn take_turns(on: Vec<bool>, rows: Vec<u64>) -> bool {
+    for i in 1..on.len() { if on[i] == on[i - 1] || rows[i] != rows[0] { return false } }
+    on.len() >= 6 && on.len() % 2 == 0
+}

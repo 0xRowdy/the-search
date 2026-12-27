@@ -674,3 +674,70 @@ test "interference in every scan is not called silent where scans elsewhere are 
         assert untested >= 2
     }
 }
+
+/// Enough for the tones below, and quicker.
+const FEW: Limits = Limits { max_steps: 15, min_snr: 10.0, method: .Full }
+
+priv fn details(d: evidence.Detection, name: str) -> str {
+    for c in d.checks { if c.name == name { return c.detail.clone() } }
+    ""
+}
+
+test "a tone is compared with the interference in its own band, and only there" {
+    provide { std.tasks.PoolTasks } {
+        // Two bands: 1420 MHz, where nobody may transmit from 1400 to 1427, and 1448, in 1435 to 1518. The first has a tone that is
+        // only on target and one in every scan. The second has two that are only on target and one that is only elsewhere.
+        let above = 1420.0 + BAND_2 * 2.7939677e-6
+        let files: Vec<std.bytes.Bytes> = []
+        for i in 0..6 {
+            let after = 320.0 * i.to_f64()
+            let low: Vec<(f64, f64, f64)> = [(30_000.0, 5.0, 60.0)]
+            if i % 2 == 0 { low.push((10_000.0, 9.0, 60.0)) }
+            let high: Vec<(f64, f64, f64)> = if i % 2 == 0 { [(20_000.0, -7.0, 60.0), (40_000.0, 13.0, 60.0)] } else { [(50_000.0, -11.0, 60.0)] }
+            files.push(recording(1420.0, after, low, 1 + i))
+            files.push(recording(above, after, high, 11 + i))
+        }
+        let r = survey([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [source() for _ in 0..12], .Real, FEW)?
+        assert r.detections.len() == 4 && r.controls[0].passed == 1
+        for d in r.detections.slice(0, 2) {
+            assert outcome(d, "false-alarms-nearby") == .Survived
+            assert details(d, "false-alarms-nearby") == "In what was searched from 1400.0 to 1427.0 MHz, tones heard only when the telescope pointed at the target: 1. Only when it pointed elsewhere: 0. None seen still allows as many as 3 to be expected, so this does not show that the band is quiet."
+        }
+        for d in r.detections.slice(2, 4) {
+            assert outcome(d, "false-alarms-nearby") == .NotRun("interference in this band comes and goes with the telescope too, so this tone may be chance")
+            assert details(d, "false-alarms-nearby") == "In what was searched from 1435.0 to 1518.0 MHz, tones heard only when the telescope pointed at the target: 2. Only when it pointed elsewhere: 1."
+        }
+    }
+}
+
+test "interference nobody could hear on the target, or elsewhere, is not counted as heard only on one side" {
+    provide { std.tasks.PoolTasks } {
+        // Four coarse channels of 16384, searched one by one. Two tones are in every scan. The scans of other places have no data
+        // where the first is, and those of the target none where the second is, just below an edge. The third is only on target,
+        // and a fourth, in the first coarse channel, only elsewhere.
+        let files: Vec<std.bytes.Bytes> = []
+        for i in 0..6 {
+            let all: Vec<(f64, f64, f64)> = [(20_000.0, 9.0, 60.0), (49_100.0, -7.0, 60.0)]
+            all.push(if i % 2 == 0 { (60_000.0, 5.0, 60.0) } else { (8_000.0, 11.0, 60.0) })
+            let from: u64 = if i % 2 == 0 { 47_104 } else { 18_432 }
+            files.push(holed(wider(1410.0, 187.5 / 64.0 / 16384.0, 320.0 * i.to_f64(), all, 1 + i), 16, from, from + 3072)?)
+        }
+        let r = surveyed_to(files, .Real, FEW)?
+        assert r.detections.len() == 2 && r.controls[0].passed == 2
+        assert outcome(r.detections[0], "off-source") is .NotRun(_) && outcome(r.detections[1], "off-source") is .Survived
+        for d in r.detections { assert details(d, "false-alarms-nearby").ends_with(" pointed at the target: 1. Only when it pointed elsewhere: 1.") }
+    }
+}
+
+test "in a protected band one tone that is only elsewhere keeps a tone from the target from FollowUp" {
+    provide { std.tasks.PoolTasks } {
+        // As in "copies cannot be ruled out in a band that was mostly lost": 104.9 MHz with a tone at 1412 MHz that passes every
+        // check. One that is only elsewhere, and drifts the other way, is at 1399.9 MHz, and then at 1426.9.
+        for (chan, status) in [(18_687.0f64, evidence.Status.FollowUp), (35_562.0, evidence.Status.Unvetted)] {
+            let files = [wider(1370.0, 0.0016, 320.0 * i.to_f64(), if i % 2 == 0 { [(26_250.0, 9.0, 60.0)] } else { [(chan, -12.0, 60.0)] }, 1 + i) for i in 0..6]
+            let r = surveyed_to(files, .Real, FEW)?
+            assert r.detections.len() == 1 && r.controls[0].passed == 1
+            assert r.status(r.detections[0]) == status
+        }
+    }
+}
