@@ -56,7 +56,7 @@ test "about: Ross 128, from what the archives said on 2026-12-27" {
         assert section(page, "Nancy Grace Roman").contains("public none: MAST's Roman search has no file whose outline holds the star's place of today not public none: ")
         assert section(page, "Vera Rubin").contains("Without an alert there is no light curve to search.")
         assert section(page, "Vera Rubin").contains("public none: Fink lists no alert within 6.4 arcsec of the star.") && section(page, "Vera Rubin").contains("DP1 and DP2 are only for people with Rubin data rights")
-        assert section(page, "ZTF").contains("public none: SNAD has no light curve of ZTF's data release 24 within 2 arcsec of the star's way from 2018 to 2025 light curves made by TESS (sector 46) and K2 (campaign 1), at MAST")
+        assert section(page, "ZTF").contains("public none: SNAD has no measurement in ZTF's data release 24 within 2 arcsec of where the star was on that day light curves made by TESS (sector 46) and K2 (campaign 1), at MAST")
         let radio = section(page, "Breakthrough Listen")
         assert radio.contains("2016-05-24, GBT, around 1475 MHz: 9 files, 3 of them with fine frequencies, 46.4 GB")
         // The files of both kinds of question are the same 18, and are counted once.
@@ -301,6 +301,8 @@ test "about: what James Webb has planned or keeps for its team is told, and a mi
         let part = section(page, "James Webb")
         assert part.contains(": programme 5290 (1, MIRI)") && part.contains("not public 1 observation only for the team that asked for it, the last of them until 2027-01-09: programme 7827 (1, MIRI)")
         assert part.contains("1 observation planned and not taken yet: programme 12572 (1, ")
+        // Nobody says how it moves, so there may be more than what was found.
+        assert part.split(" not all: the star's motion is not known here, so it may have been elsewhere").len() == 3
         assert page.contains("  distance    not known: ") && !page.contains(" 0.00 parsecs") && section(page, "Gaia").contains("searched no. The star's distance is not known here, and the heat search goes by distance.")
     }
 }
@@ -362,7 +364,7 @@ test "about: a name nobody knows, one that means several stars, and one that cou
     let none = "{\"resolvedCoordinate\":[],\"status\":\"\"}"
     let cases: Vec<(str, str, str)> = [
         (several, "", "\"X\" can mean more than one star. Name one of them: HIP 84709, WDS J17190-3459 B, GJ 667 C"),
-        (nobody.clone(), none.clone(), "no star is known as \"X\": MAST, which asks SIMBAD, has no such name, and the NASA Exoplanet Archive does not know it"),
+        (nobody.clone(), none.clone(), "no star was found as \"X\": MAST, which asks SIMBAD, has no such name, and the NASA Exoplanet Archive does not know it"),
         ("", none, "and the NASA Exoplanet Archive could not be asked (curl: (6) Could not resolve host), so this may still be a star"),
         (nobody, "", "cannot tell which star \"X\" is: MAST could not be asked (curl: (6) Could not resolve host), and the NASA Exoplanet Archive does not know it"),
         ("", "", "cannot tell which star \"X\" is: MAST could not be asked"),
@@ -391,7 +393,7 @@ test "about: any name can be typed, and only its encoded form is sent" {
         provide { std.sys.MemFs, std.tasks.PoolTasks } {
             let answers: Vec<(str, str)> = [("objname=", nobody.clone()), ("Mast.Name.Lookup", "{\"resolvedCoordinate\":[],\"status\":\"\"}")]
             let (_, out) = said(["about", name.clone()], answers)?
-            assert out.contains("no star is known as \"$name\"") && out.contains("\"bet Pic\"") == hint
+            assert out.contains("no star was found as \"$name\"") && out.contains("\"bet Pic\"") == hint
         }
     }
     assert shell("Barnard's Star; rm") == "'Barnard'\\''s Star; rm'" && shell("WASP-39") == "'WASP-39'" && shell("") == "''"
@@ -417,6 +419,15 @@ test "about: the ZTF light curve of TRAPPIST-1 is searched, wherever the star wa
         assert r.sources.len() == 1 && r.recovered.any { x => x.rate.n > 0 }
         // Asked for within 2 arcsec of all the places where it was from 2018 to 2025: 2 + 3.5 * hypot(0.901, 0.492) = 5.6.
         assert r.sources[0].url.ends_with("&radius_arcsec=5.6")
+        // Faint stars stand where it was for a while. In the middle of 2018 it was at this place, and six years later 6 arcseconds on
+        // (Python: 346.6225 + 18.5 * 0.901 / 3600 / cos(5.04 degrees), -5.04134 - 18.5 * 0.492 / 3600).
+        for (mjd, ours) in [("58301.6", true), ("60493.1", false)] {
+            let other = "{\"1\":{\"meta\":{\"filter\":\"zr\",\"coord\":{\"ra\":346.627148,\"dec\":-5.043868}},\"lc\":[{\"mjd\":$mjd,\"mag\":19.0,\"magerr\":0.1}]}}"
+            provide { FakeCurl([("db.ztf.snad", other)]) } {
+                let b = Asking { cache: "c$mjd", sources: [], down: [] }
+                assert (ztf_of(star, place, mut b)? is .Got(.Some(_))) == ours
+            }
+        }
         // Without its motion the star is taken to be where nothing was: that is "no light curve", and not "nothing found".
         assert ztf_of(star, about.Place { motion: .None, ..place }, mut a)? == .Got(.None)
     }

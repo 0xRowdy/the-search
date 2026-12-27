@@ -17,6 +17,17 @@ priv fn still(ra: f64, dec: f64) -> Place { Place { ra, dec, motion: .None } }
 
 priv fn gj_447() -> Named { Named { name: "Ross 128", by: "", aliases: ["GJ 447", "FI Vir"], tic: .None, planets: [], system: [], place: .None } }
 
+test "a page of radio files that breaks off after a row is not taken for a short one" {
+    provide { std.sys.Host } {
+        let page = text_of("listen-gj447.html")?
+        let rows = page.split("<tr class")
+        assert read_scans(page)?.scans.len() == rows.len() - 1 && rows.len() > 3
+        let cut = std.text.join(rows.slice(0, rows.len() - 2), "<tr class")
+        let got = try read_scans(cut)
+        assert got == .Err(Bad { why: "the page of results breaks off" })
+    }
+}
+
 test "a planet's name stands for its star, with the names and planets NASA gives it" {
     provide { std.sys.Host } {
         let .One(star) = read_lookup(recorded("lookup-wasp39b.json")?)? else { fail Bad { why: "not one star" } }
@@ -262,6 +273,9 @@ test "files put together from several observations are not left out" {
     let fast = Place { ra: 10.0, dec: 20.0, motion: .Some(Motion { ra: 0.0, dec: 4000.0 }) }
     assert read_jwst(webb_table(webb_row("jw00009001001_1", "2", "PUBLIC", "61001.0")), fast, NOW)?.is_empty()
     assert read_jwst(webb_table(webb_row("jw00009001001_1", "-1", "PUBLIC", "null").replace("61000.0", "null")), fast, NOW)?.len() == 1
+    // One may point at where the star is by now: 4 arcsec * 26.99 years = 108 arcsec north of 20.0.
+    let plan = webb_table(webb_row("jw00009001001_1", "-1", "PUBLIC", "null").replace("61000.0", "null").replace("10.0,20.0]", "10.0,20.03]"))
+    assert read_jwst(plan, fast, NOW)?.len() == 1 && read_jwst(plan, still(10.0, 20.0), NOW)?.is_empty()
     // Open files of one observation do not hide closed ones of several.
     let rows = "${webb_row("jw00009001001_1", "2", "PUBLIC", "61001.0")},${webb_row("jw00009-c1001_t1", "3", "EXCLUSIVE_ACCESS", "61365.0")},${webb_row("jw00009-c1002_t1", "3", "PUBLIC", "61001.0")}"
     assert [(w.observation, w.access) for w in read_jwst(webb_table(rows), still(10.0, 20.0), NOW)?] == [(.None, .Exclusive), (.None, .Public), (.Some(1), .Public)]

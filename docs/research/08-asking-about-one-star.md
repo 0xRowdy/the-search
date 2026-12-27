@@ -36,7 +36,8 @@ as S Doradus, loses its motion by the same rule.
 **Stars move.** Ross 128 moves 1.4 arcseconds a year, so in 2026 it is 36 arcseconds from its J2000 place. Every
 question covers where the star was over the years in which that archive looked. James Webb's rows are then compared with
 where the star was on that day: programme 9252 looked at an "offset star" 71 arcseconds from Alpha Centauri B, near where
-that had been some years before. All other rows are compared with every place where the star was in those years.
+that had been some years before. So are ZTF's measurements. All other rows are compared with every place where the star was in
+those years.
 
 ## James Webb
 
@@ -89,7 +90,8 @@ Only alerts are public. They come from the broker [Fink](https://api.lsst.fink-p
 
 - **ZTF** through [SNAD](https://ztf.snad.space/), data release 24, as `verify sky` reads it. The page runs the sky
   channel's search on it. TRAPPIST-1 has 271 measurements, on 84 nights in green and 103 in red.
-- ZTF lists a star that moves fast as several. All pieces that lie on its way are joined.
+- ZTF lists a star that moves fast as several. Their measurements are joined, but only those of days on which the star was
+  there: VB 10 and Barnard's Star go past fainter stars, which ZTF measured at the same places in other years.
 - **TESS and Kepler** from the MAST table above. `sequence_number` is the sector or campaign. For Kepler it was 0
   in every row we saw, so it is not shown. They are listed, and no channel reads them yet.
 - Light curves that others made from the same images are in other collections, and are not asked for.
