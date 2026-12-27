@@ -1,0 +1,134 @@
+namespace heat
+
+/// A red dwarf 100 pc away.
+priv fn dwarf() -> Star { two_templates()[1].clone() }
+
+/// Of 20,000 pairs of a star like that and one source: how many look like a swarm and hide where their heat is, and
+/// how many show it.
+priv fn pairs_of(s: Star, place: Place, mag: [f64; 4], snr3: f64, snr4: f64) -> (f64, f64) needs { std.tasks.Tasks } {
+    // Brighter stars of the same colours, so that one with a tenth to half of its light hidden is as bright as ours.
+    let kinds: Vec<Star> = []
+    for hidden in [0.1f64, 0.2, 0.3, 0.4, 0.5] {
+        let kind = dwarf()
+        for b in 0..10 { kind.mag[b] += to_mag(1.0 / (1.0 - hidden)) }
+        kind.lum = .Some(0.02 / (1.0 - hidden))
+        kinds.push(kind)
+    }
+    let none: Vec<Stray> = []
+    let hits = chance_alignments([(s.clone(), place)], [dwarf()], [none, [Stray { mag, snr3, snr4 }]], build(kinds, coarse_grid()), usual_flicker([]), 20_000, 5)
+    // Every hit is counted where its source came from.
+    if hits[0] != (0, 0) { return (-1.0, -1.0) }
+    (hits[1].0.to_f64(), hits[1].1.to_f64())
+}
+
+/// Where AllWISE's error is 0.05 arcseconds, so that Gaia matches out to 0.268.
+priv fn at(apart: f64) -> Place { Place { apart, error: 0.05 } }
+
+priv fn pairs(mag: [f64; 4], snr3: f64, snr4: f64) -> f64 needs { std.tasks.Tasks } { pairs_of(dwarf(), at(0.0), mag, snr3, snr4).0 }
+
+/// W1 of the source, S/N in W3 and W4, how far off the star is already, and the two shares numpy gives in
+/// heat/testdata/chance.py.
+const HIDDEN_AND_BESIDE: [(f64, f64, f64, f64, f64, f64); 5] = [
+    (20.0, 1.0e6, 1.0e6, 0.0, 0.0281, 0.9224), (20.0, 6.0, 6.0, 0.0, 0.2068, 0.2072),
+    // In W1 the source pulls the place away from the star, in some cases too far for Gaia.
+    (13.9, 6.0, 6.0, 0.0, 0.1373, 0.0600), (13.9, 6.0, 6.0, 0.2, 0.0970, 0.0781),
+    // W4 alone often puts the heat beyond 6.5 arcseconds. W3 decides.
+    (20.0, 1.0e6, 6.0, 0.0, 0.0437, 0.9069),
+]
+
+// The limits are five times the counting error of 20,000 tries.
+test "a pair counts by whether the pictures would show its heat beside the star" {
+    provide { std.tasks.PoolTasks } {
+        for (w1, snr3, snr4, apart, hidden, beside) in HIDDEN_AND_BESIDE {
+            let (a, b) = pairs_of(dwarf(), at(apart), [w1, 20.0, 7.33, 4.83], snr3, snr4)
+            assert near(a, 20_000.0 * hidden, 5.0 * std.f64.sqrt(20_000.0 * hidden))
+            assert near(b, 20_000.0 * beside, 5.0 * std.f64.sqrt(20_000.0 * beside))
+        }
+        // A source as bright in W1 as the star spoils the star's colours or its place, and a blue one gives no heat.
+        assert pairs_of(dwarf(), at(0.0), [11.7, 11.55, 7.33, 4.83], 6.0, 6.0) == (0.0, 0.0)
+        assert pairs([20.0, 20.0, 11.45, 11.35], 6.0, 6.0) == 0.0
+    }
+}
+
+// What WISE measured at the star in W3 and W4 is mostly noise. The pair is made with what such a star shows.
+test "the star's own measurements in W3 and W4 do not count" {
+    provide { std.tasks.PoolTasks } {
+        let odd = dwarf()
+        odd.mag[W3] -= 3.0
+        odd.mag[W4] -= 3.0
+        assert pairs_of(odd, at(0.0), [20.0, 20.0, 7.33, 4.83], 6.0, 6.0) == pairs_of(dwarf(), at(0.0), [20.0, 20.0, 7.33, 4.83], 6.0, 6.0)
+        assert pairs_of(odd, at(0.0), [20.0, 20.0, 11.45, 11.35], 6.0, 6.0) == (0.0, 0.0)
+    }
+}
+
+// The source's flux in W3 is 44.5 times the star's: together they have 1.022 times its signal-to-noise.
+test "a pair needs as much signal as any star" {
+    provide { std.tasks.PoolTasks } {
+        assert pairs([20.0, 20.0, 7.33, 4.83], 3.40, 6.0) == 0.0 && pairs([20.0, 20.0, 7.33, 4.83], 3.45, 6.0) > 50.0
+        assert pairs([20.0, 20.0, 7.33, 4.83], 6.0, 3.45) == 0.0 && pairs([20.0, 20.0, 7.33, 4.83], 6.0, 3.6) > 50.0
+    }
+}
+
+// The first two centres are from numpy, in heat/testdata/chance.py. The first is plain: halfway.
+test "the light of two points is centred where the picture check finds it" {
+    assert near(settled(1.0, 1.0, 5.0, 6.5 / 2.3548), 2.500, 0.001) && near(settled(1.0, 0.2, 3.0, 6.1 / 2.3548), 0.406, 0.001)
+    for (east, other) in [(2.0f64, 0.3f64), (3.0, 1.0), (5.0, 1.0), (5.0, 4.0), (6.0, 40.0)] {
+        let im = spot(0.0, 0.0, 100.0, FWHM[2])
+        let more = spot(east, 0.0, 100.0 * other, FWHM[2])
+        for i in 0..im.pixels.len() { im.pixels[i] += more.pixels[i] - 10.0 }
+        let .At(x, y) = im.offset(0.0, 0.0, FWHM[2]) else { assert false }
+        assert near(settled(1.0, other, east, FWHM[2] / 2.3548), x, 0.02) && near(y, 0.0, 0.01)
+    }
+}
+
+// By hand: 100 sources in 4 circles of 1800 arcseconds are 25 in each, and (6.5 / 1800)^2 of that is around a star:
+// 3.2600e-4. A million stars, half of them where little dust glows, have 163.0 of them, and 200 of 1000 pairs count:
+// 32.6. The places differ by a standard deviation of 25.820 hits, so the sum of 4 is good to 51.640 of 200, 25.82%.
+// The share of 5 in 10 is good to 0.1581 of 0.5, 31.62%. Together 40.82%, or 13.31.
+test "what chance gives is scaled to the stars searched, with its counting error" {
+    let (stars, error) = expected(1.0e6, 5, 10, 100, [20, 40, 60, 80], 1000)
+    assert near(stars, 32.60, 0.01) && near(error, 13.31, 0.01)
+    // If all places agree, 200 hits are still only good to their square root: 7.07% and 31.62% are 32.40%, or 10.56.
+    assert near(expected(1.0e6, 5, 10, 100, [50, 50, 50, 50], 1000).1, 10.56, 0.01)
+    // No hit counts as one: 0.1630 stars, good to 100% and 31.62%.
+    let (few, unsure) = expected(1.0e6, 5, 10, 100, [0, 0, 0, 0], 1000)
+    assert near(few, 0.1630, 0.0001) && near(unsure, 0.1710, 0.0001)
+}
+
+test "one search scatters around what chance gives on average" {
+    // From 10 million made-up searches, in heat/testdata/chance.py.
+    for (stars, error, found, from, to, share) in [(20.5f64, 2.7f64, 30u64, 11u64, 32u64, 0.0520f64), (3.0, 1.5, 6, 0, 9, 0.1348)] {
+        let (lo, hi, luck) = one_search(stars, error, found)
+        assert lo == from && hi == to && near(luck, share, 0.0005)
+    }
+    // An average that is known well leaves Poisson's distribution. Its tables give, for 10: 3 or fewer 1.03%, 4 or fewer
+    // 2.93%, 16 or fewer 97.30%, 17 or fewer 98.57%, and 14 or fewer 91.65%.
+    let (lo, hi, luck) = one_search(10.0, 0.01, 15)
+    assert lo == 4 && hi == 17 && near(luck, 0.0835, 0.0001)
+    assert one_search(10.0, 0.01, 0).2 == 1.0
+}
+
+test "AllWISE's sources are read in one order, and an error page or a gap is refused" {
+    let csv = "w1mpro,w2mpro,w3mpro,w4mpro,w3mpro_error,w4mpro_error\n14.97,14.535,10.643,8.339,0.094,0.318\n12.5,12.4,9.5,7.5,0.05,0.2\n"
+    let got = read_strays(csv)?
+    // 1.0857 / error.
+    assert got.len() == 2 && got[1].mag == [14.97, 14.535, 10.643, 8.339] && near(got[1].snr3, 11.55, 0.01) && near(got[1].snr4, 3.414, 0.001)
+    let turned = read_strays("w1mpro,w2mpro,w3mpro,w4mpro,w3mpro_error,w4mpro_error\n12.5,12.4,9.5,7.5,0.05,0.2\n14.97,14.535,10.643,8.339,0.094,0.318\n")?
+    assert turned[0].mag == got[0].mag && turned[1].mag == got[1].mag
+    for bad in ["", "<html>503</html>", csv.replace("w1mpro,w2mpro", "w2mpro,w1mpro"), csv.replace("0.318", ""), csv.replace(",0.318", "")] {
+        assert (try read_strays(bad)) is .Err(_)
+    }
+    let asked = query_strays(10.5, -20.25)
+    assert asked.contains("circle('ICRS',10.500000,-20.250000,0.5)") && asked.contains("cc_flags='0000'")
+}
+
+test "the places of the random stars are read with the larger error, and asked for as far as the search goes" {
+    let csv = "source_id,angular_distance,ra_error,dec_error\n2660349163149053824,0.12,0.04,0.05\n2660349163149053825,0.3,0.07,0.06\n"
+    let got = read_places(csv)?
+    assert got.len() == 2 && got[0].0 == 2660349163149053824 && got[1].0 == 2660349163149053825
+    assert got[0].1.apart == 0.12 && got[0].1.error == 0.05 && got[1].1.error == 0.07
+    for bad in ["", csv.replace("0.12", ""), csv.replace(",0.05", ""), csv.replace("2660349163149053824", "2.66e18")] { assert (try read_places(bad)) is .Err(_) }
+    // 960 / 300, as in `query_random`.
+    let asked = query_places(0, 1_000_000)
+    assert asked.contains("g.parallax>=3.2000") && asked.contains("g.random_index>=0 and g.random_index<1000000")
+}
