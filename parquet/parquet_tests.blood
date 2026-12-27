@@ -96,6 +96,50 @@ test "every type, encoding, codec and page version gives back what pyarrow wrote
     }
 }
 
+/// Everything a column holds, written as make_parquet.py writes it.
+priv fn written(l: Leaf, c: Column) -> str {
+    let out = ""
+    for r in 0..c.rows {
+        if r > 0 { out.push("\n") }
+        let .Some((from, to)) = c.row(r) else { out.push("~"); continue }
+        if l.lists > 0 { out.push("[") }
+        for i in from..to {
+            if i > from { out.push(" ") }
+            if c.is_null(i) { out.push("-"); continue }
+            match l.kind {
+                .Bool => out.push("${c.bool(i) ?? false}")
+                .Text => out.push("\"${c.text(i) ?? ""}\"")
+                .F32 | .F64 => std.text.push_hex_u64(mut out, std.f64.to_bits(c.float(i) ?? 0.0), 16)
+                _ => out.push("${c.int(i) ?? 0}")
+            }
+        }
+        if l.lists > 0 { out.push("]") }
+    }
+    out
+}
+
+// pyarrow.txt has a line for each column chunk: file, group, column, rows, and the SHA-256 of what
+// pyarrow 27.0.0 reads from it.
+test "every value of every file is the one pyarrow reads" {
+    provide { std.sys.Host } {
+        let chunks: u64 = 0
+        for line in std.sys.Fs.read_text("parquet/testdata/pyarrow.txt")?.trim().split("\n") {
+            let want = line.split(" ")
+            let d = load(want[0])?
+            let f = File.open(d, d.len())?
+            let g = std.num.parse_u64(want[1])?
+            let i: u64 = 0
+            while f.leaves[i].path != want[2] { i += 1 }
+            let (at, len) = f.span(g, i)
+            let c = f.read(g, i, d[at..at + len], ENOUGH)?
+            let sha = std.enc.hex_32(std.crypto.sha256(written(f.leaves[i], c)))
+            assert "${want[0]} $g ${want[2]} ${c.rows} $sha" == line
+            chunks += 1
+        }
+        assert chunks == 182
+    }
+}
+
 test "lists in structs keep null lists, empty lists and null items apart" {
     provide { std.sys.Host } {
         for name in ["nested_plain", "nested_split_v2"] {
@@ -135,14 +179,11 @@ test "differences of 62 and 64 bits, over several blocks" {
     }
 }
 
-// The examples in Encodings.md: the numbers 0 to 7 in 3 bits, least and most significant bit first.
-test "bit packing follows the format's own examples" {
+// The example in Encodings.md: the numbers 0 to 7 in 3 bits, least significant bit first.
+test "bit packing follows the format's own example" {
     let want: Vec<u32> = [0, 1, 2, 3, 4, 5, 6, 7]
     let v: Vec<u32> = []
     hybrid(b"\x03\x88\xc6\xfa", 3, 8, mut v)?
-    assert v == want
-    v.clear()
-    old_levels(b"\x05\x39\x77", 3, 8, mut v)?
     assert v == want
     // Padding after the last value may be missing; a value may not.
     v.clear()
@@ -152,12 +193,35 @@ test "bit packing follows the format's own examples" {
     assert why(try hybrid(b"\x03\x88\xc6", 3, 6, mut short)) == "truncated"
 }
 
+test "runs take whole bytes, whatever the width" {
+    // Two of 200 and three of 7 in 8 bits, then two of 300 in 9 bits.
+    let v: Vec<u32> = []
+    hybrid(b"\x04\xc8\x06\x07", 8, 5, mut v)?
+    hybrid(b"\x04\x2c\x01", 9, 2, mut v)?
+    assert v == [200, 200, 7, 7, 7, 300, 300]
+    // The widest numbers there are, as a run and packed.
+    v.clear()
+    hybrid(b"\x02\xff\xff\xff\xff", 32, 1, mut v)?
+    hybrid(b"\x03\x01\x00\x00\x80\x02\x00\x00\x00", 32, 2, mut v)?
+    assert v == [4_294_967_295, 2_147_483_649, 2]
+}
+
 // Encodings.md, DELTA_BINARY_PACKED, example 2, with the padding it leaves out:
 // 7, 5, 3, 1, 2, 3, 4, 5 is a first value of 7, a least difference of -2, and 0 0 0 3 3 3 3 in 2 bits.
 test "delta packing follows the format's own example" {
     let v: Vec<i32> = []
     delta(b"\x80\x01\x04\x08\x0e\x03\x02\x00\x00\x00\xc0\x3f\x00\x00\x00\x00\x00\x00", 8, mut v)?
     assert v == [7, 5, 3, 1, 2, 3, 4, 5]
+    // One difference of 64 bits, the widest: 0 and then 0x0123456789abcdef. The width of a part that is
+    // not used can be anything.
+    let wide: Vec<i64> = []
+    delta(b"\x80\x01\x04\x02\x00\x00\x40\xff\x00\x00\xef\xcd\xab\x89\x67\x45\x23\x01", 2, mut wide)?
+    assert wide == [0, 0x0123_4567_89ab_cdef]
+    let few: Vec<i64> = []
+    delta(b"\x80\x01\x04\x00\x00", 0, mut few)?
+    // The largest block allowed, and only its first value.
+    delta(b"\x80\x80\x40\x01\x01\x0e", 1, mut few)?
+    assert few == [7]
     // The count is stored twice, here and in the page header.
     let other: Vec<i32> = []
     assert why(try delta(b"\x80\x01\x04\x08\x0e\x03\x02\x00\x00\x00\xc0\x3f", 7, mut other)) == "corrupt: 8 delta values where the page has 7"
@@ -181,6 +245,56 @@ test "numbers and structures that never end are refused" {
     items.push_bytes(most)
     let many = Thrift { d: items, at: 0 }
     assert why(try skip(mut many, Field { id: 1, kind: LIST }, 0)) == "truncated"
+}
+
+// By hand from thrift-compact-protocol.md: a struct with a field of every type there is, 1 to 12.
+test "a field of any type can be passed over" {
+    let d: Vec<u8> = b"\x11\x12\x13\x05\x14\x02\x15\x80\x01\x16\x02\x17\0\0\0\0\0\0\xf0\x3f\x18\x02ab"
+    // A list of three booleans, a set of one byte, a map of one text to a number, an empty map, a struct,
+    // the end. Their bytes make no sense if they are taken for fields.
+    d.push_bytes(b"\x19\x31\x01\x01\x02\x1a\x13\x07\x1b\x01\x85\x02kk\x02\x1b\x00\x1c\x00\x00")
+    let whole = d.len()
+    // What follows would be another field.
+    d.push(0x18)
+    let t = Thrift { d, at: 0 }
+    skip(mut t, Field { id: 1, kind: STRUCT }, 0)?
+    assert t.at == whole
+    let odd = Thrift { d: b"\x1d\x00", at: 0 }
+    assert why(try skip(mut odd, Field { id: 1, kind: STRUCT }, 0)) == "corrupt: Thrift field 1 has type 13, not 12"
+}
+
+test "structures can be nested 16 deep, and no deeper" {
+    // Structs in structs, and lists of one list; each byte opens one more.
+    for (open, kind) in [(0x1cu8, STRUCT), (0x19, LIST)] {
+        for (deep, want) in [(16u64, ""), (17, "corrupt: Thrift nested more than 16 deep")] {
+            let d: Vec<u8> = Vec.filled(deep, open)
+            for _ in 0..deep + 1 { d.push(0) }
+            let t = Thrift { d, at: 0 }
+            assert why(try skip(mut t, Field { id: 1, kind }, 0)) == want
+        }
+    }
+}
+
+test "field numbers count up from the last, or are written out" {
+    // Field 20 written out, then one more; then 32767, the largest.
+    let t = Thrift { d: b"\x06\x28\x16\x06\xfe\xff\x03", at: 0 }
+    let last: i64 = 0
+    assert [field(mut t, mut last)?.id, field(mut t, mut last)?.id, field(mut t, mut last)?.id] == [20, 21, 32767]
+    for (d, id) in [(b"\x06\x01\x00\x00", -1i64), (b"\x06\x80\x80\x04", 32768)] {
+        let bad = Thrift { d, at: 0 }
+        assert why(try field(mut bad, mut last)) == "corrupt: Thrift field $id"
+    }
+}
+
+test "a value is not read as another type" {
+    let t = Thrift { d: b"\x02\x02\x02", at: 0 }
+    let of = Field { id: 7, kind: I64 }
+    assert why(try integer(mut t, Field { kind: TRUE, ..of })) == "corrupt: Thrift field 7 has type 1, not 6"
+    assert why(try integer(mut t, Field { kind: BINARY, ..of })) == "corrupt: Thrift field 7 has type 8, not 6"
+    assert why(try boolean(of)) == "corrupt: Thrift field 7 has type 6, not 2"
+    assert why(try binary(mut t, of)) == "corrupt: Thrift field 7 has type 6, not 8"
+    assert why(try list(mut t, Field { kind: MAP, ..of })) == "corrupt: Thrift field 7 has type 11, not 9"
+    assert t.at == 0
 }
 
 /// Writes 32 or 64-bit fields of a Thrift struct; each is an id and a number.
@@ -256,6 +370,11 @@ test "row counts have to add up, even when the sum would overflow" {
     assert why(try File.open(more, 1000)).starts_with("corrupt: groups hold more than")
 }
 
+/// A node of the schema's tree about which the file says little.
+priv fn element_of(physical: Option<i64>) -> Element {
+    Element { name: "a", physical, repetition: 0, children: 0, converted: .None, logical: 0, too_wide: false }
+}
+
 test "a footer that contradicts itself is refused" {
     let good = footer(3, [3], [("r", 1), ("a", 0)], true)
     assert footer_trouble(good, "PAR1", "PAR1") == ""
@@ -268,12 +387,56 @@ test "a footer that contradicts itself is refused" {
     assert footer_trouble(good, b"\x26\x00\x26\x08", b"\x26\x00\x26\x06") == "corrupt: column a lies outside the file"
     let two = footer(3, [3], [("r", 2), ("a", 0), ("b", 0)], true)
     assert why(try File.open(two, 1000)) == "corrupt: a group with 1 of 2 columns"
+    // The schema as a list of texts, and the order of the statistics as the way the file is encrypted.
+    assert footer_trouble(good, b"\x29\xfc", b"\x29\xf8") == "corrupt: Thrift field 2 has type 8, not 12"
+    assert footer_trouble(good, b"\x39\x1c\x1c", b"\x4c\x1c\x1c") == "unsupported: an encrypted file"
+    // Four bytes come before the footer, and what is given is no longer than the file.
+    let least = good.len() + 4
+    assert File.open(good, least)?.rows == 3
+    let long_chunk = good.clone()
+    let at = good.view_of().find(0, good.len(), b"\x26\x00\x26\x08")
+    long_chunk[at + 1] = 6
+    assert why(try File.open(long_chunk, least)) == "corrupt: column a lies outside the file"
+    for size in [least - 1, good.len(), good.len() - 1, 0u64] { assert why(try File.open(good, size)) == "truncated" }
     let long = footer(3, [3], [("r", 1), ("a".repeat(1001), 0)], true)
     assert why(try File.open(long, 10_000)) == "too big: a column name of 1001 bytes"
-    let deep: Vec<(str, i64)> = [("g", 1) for _ in 0..40]
-    deep.push(("a", 0))
-    let nested = footer(3, [3], deep, true)
-    assert why(try File.open(nested, 10_000)).starts_with("too big: columns nested more than")
+    let enough = footer(3, [3], [("r", 1), ("a".repeat(1000), 0)], true)
+    assert File.open(enough, 10_000)?.leaves[0].path.len() == 1000
+    // Required, optional and repeated are 0, 1 and 2.
+    let root = element_of(.None)
+    for n in [-1i64, 3] {
+        assert why(try tree([Element { children: 1, ..root.clone() }, Element { repetition: n, ..element_of(.Some(1)) }]))
+            == "corrupt: repetition $n"
+    }
+    // The root, some groups each inside the one before, and a column.
+    let up = Element { children: 1, ..root.clone() }
+    let deep: Vec<Element> = [up.clone() for _ in 0..18]
+    deep.push(element_of(.Some(1)))
+    assert tree(deep)?.len() == 1
+    deep[18] = up.clone()
+    deep.push(element_of(.Some(1)))
+    assert why(try tree(deep)) == "too big: columns nested more than 16 deep"
+    // The root and as many columns as there may be, then one more.
+    let wide: Vec<Element> = [element_of(.Some(1)) for _ in 0..10_001]
+    wide[0] = Element { children: 10_000, ..root }
+    assert tree(wide)?.len() == 10_000
+    wide[0].children += 1
+    wide.push(element_of(.Some(1)))
+    assert why(try tree(wide)) == "too big: more than 10000 columns"
+}
+
+test "a structure is not made out of anything else" {
+    // A number where each kind of structure should be; read as one, the zero would end it at once.
+    let no = Field { id: 1, kind: I64 }
+    let fresh = Thrift { d: b"\0", at: 0 }
+    let t = fresh
+    let c = RawChunk {}
+    let refusals = [
+        why(try element(mut t, no)), why(try raw_group(mut t, no)), why(try raw_chunk(mut t, no)), why(try column_meta(mut t, no)),
+        why(try statistics(mut t, no, mut c)), why(try is_type_ordered(mut t, no)), why(try note(mut t, no)),
+    ]
+    for got in refusals { assert got == "corrupt: Thrift field 1 has type 6, not 12" }
+    assert t.at == 0
 }
 
 test "statistics count only if the file says how it orders values" {
@@ -283,6 +446,10 @@ test "statistics count only if the file says how it orders values" {
     assert f.may_hold_int(0, 0, 20, 30) && f.may_hold_int(0, 0, 0, 10) && !f.may_hold_int(0, 0, 21, 30)
     let unknown = footer(3, [3], one, false)
     assert File.open(unknown, 1000)?.may_hold_int(0, 0, 21, 30)
+    // An order that is not the usual one: field 2 of ColumnOrder instead of 1.
+    let at = known.view_of().find(0, known.len(), b"\x39\x1c\x1c")
+    known[at + 2] = 0x2c
+    assert File.open(known, 1000)?.may_hold_int(0, 0, 21, 30)
 }
 
 /// A page: its kind, its size unpacked, the field of its header that has the details, those, and its bytes.
@@ -296,16 +463,24 @@ priv fn page(kind: i64, unpacked: i64, of: u8, details: Vec<(i64, i64)>, body: [
     b.into_vec()
 }
 
-/// Reads `pages` as a chunk of two 32-bit integers, none of them null.
-priv fn read_pages(codec: i64, pages: Vec<Vec<u8>>) -> Column fails { Bad } {
+/// Reads `pages` as a chunk with as many values as rows.
+priv fn read_chunk(leaf: Leaf, codec: i64, rows: u64, pages: Vec<Vec<u8>>, max_bytes: u64) -> Column fails { Bad } {
     let d: Vec<u8> = []
     for p in pages { d.push_bytes(p) }
     let f = File {
-        rows: 2, notes: [], leaves: [Leaf { path: "a", kind: .I32, physical: 1, full: 0, item: 0, lists: 0 }],
-        groups: [Group { rows: 2, chunks: [Chunk { codec, values: 2, at: 4, len: d.len(), range: .Unknown }] }],
+        rows, notes: [], leaves: [leaf.clone()],
+        groups: [Group { rows, chunks: [Chunk { codec, values: rows, at: 4, len: d.len(), range: .Unknown }] }],
     }
-    f.read(0, 0, d, 1000)?
+    f.read(0, 0, d, max_bytes)?
 }
+
+/// 32-bit integers that are always there, that may be null, and lists of them, never null.
+priv fn required() -> Leaf { Leaf { path: "a", kind: .I32, physical: 1, full: 0, item: 0, lists: 0 } }
+priv fn nullable() -> Leaf { Leaf { full: 1, ..required() } }
+priv fn listed() -> Leaf { Leaf { full: 1, item: 1, lists: 1, ..required() } }
+
+/// Reads `pages` as a chunk of two 32-bit integers, none of them null.
+priv fn read_pages(codec: i64, pages: Vec<Vec<u8>>) -> Column fails { Bad } { read_chunk(required(), codec, 2, pages, 1000)? }
 
 test "pages that contradict themselves are refused" {
     let two = b"\x01\0\0\0\x02\0\0\0"
@@ -338,6 +513,16 @@ test "pages that contradict themselves are refused" {
             [page(DATA_PAGE_V2, 8, 8, [(1, 2), (2, 1), (3, 2), (4, PLAIN), (5, 0), (6, 0)], two)]),
         ("corrupt: a page smaller than its levels", UNCOMPRESSED,
             [page(DATA_PAGE_V2, 8, 8, [(1, 2), (2, 0), (3, 2), (4, PLAIN), (5, 9), (6, 0)], two)]),
+        ("corrupt: a page smaller than its levels", UNCOMPRESSED,
+            [page(DATA_PAGE_V2, 20, 8, [(1, 2), (2, 0), (3, 2), (4, PLAIN), (5, 9), (6, 0)], two)]),
+        ("corrupt: a page smaller than its levels", SNAPPY,
+            [page(DATA_PAGE_V2, 1, 8, [(1, 2), (2, 0), (3, 2), (4, PLAIN), (5, 1), (6, 1)], two)]),
+        ("unsupported: a dictionary in encoding 5", UNCOMPRESSED,
+            [page(DICTIONARY_PAGE, 5, 7, [(1, 1), (2, DELTA_BINARY_PACKED)], b"\x80\x01\x04\x01\x0e")]),
+        // Values, but not a byte for them.
+        ("truncated", UNCOMPRESSED, [words.clone(), page(DATA_PAGE, 0, 5, [(1, 2), (2, RLE_DICTIONARY)], "")]),
+        ("corrupt: a page that is not valid Snappy", SNAPPY, [page(DATA_PAGE, 8, 5, [(1, 2), (2, PLAIN)], "")]),
+        ("corrupt: a page that is not valid Snappy", SNAPPY, [page(DATA_PAGE, 0, 5, [(1, 2), (2, PLAIN)], b"\xff")]),
         // Snappy for the 4 bytes "abcd", where the page says 8.
         ("corrupt: a page of 4 bytes, not 8", SNAPPY, [page(DATA_PAGE, 8, 5, [(1, 2), (2, PLAIN)], b"\x04\x0cabcd")]),
         // Delta blocks of 0, 100 and 2^21 values.
@@ -345,6 +530,16 @@ test "pages that contradict themselves are refused" {
             [page(DATA_PAGE, 5, 5, [(1, 2), (2, DELTA_BINARY_PACKED)], b"\0\x04\x02\x0e\0")]),
         ("corrupt: delta blocks of 100 values in 1 parts", UNCOMPRESSED,
             [page(DATA_PAGE, 5, 5, [(1, 2), (2, DELTA_BINARY_PACKED)], b"\x64\x01\x02\x0e\0")]),
+        ("corrupt: delta blocks of 128 values in 0 parts", UNCOMPRESSED,
+            [page(DATA_PAGE, 5, 5, [(1, 2), (2, DELTA_BINARY_PACKED)], b"\x80\x01\x00\x02\x0e")]),
+        // Parts of 32 and a bit, and parts of 16.
+        ("corrupt: delta blocks of 4096 values in 127 parts", UNCOMPRESSED,
+            [page(DATA_PAGE, 5, 5, [(1, 2), (2, DELTA_BINARY_PACKED)], b"\x80\x20\x7f\x02\x0e")]),
+        ("corrupt: delta blocks of 128 values in 8 parts", UNCOMPRESSED,
+            [page(DATA_PAGE, 5, 5, [(1, 2), (2, DELTA_BINARY_PACKED)], b"\x80\x01\x08\x02\x0e")]),
+        ("corrupt: numbers of 65 bits", UNCOMPRESSED,
+            [page(DATA_PAGE, 10, 5, [(1, 2), (2, DELTA_BINARY_PACKED)], b"\x80\x01\x04\x02\x0e\x00\x41\0\0\0")]),
+        ("unsupported: numbers in encoding 6", UNCOMPRESSED, [page(DATA_PAGE, 8, 5, [(1, 2), (2, 6)], two)]),
         ("corrupt: delta blocks of 2097152 values in 1 parts", UNCOMPRESSED,
             [page(DATA_PAGE, 7, 5, [(1, 2), (2, DELTA_BINARY_PACKED)], b"\x80\x80\x80\x01\x01\x02\x0e")]),
         ("corrupt: 3 bytes for 2 split values", UNCOMPRESSED,
@@ -355,6 +550,63 @@ test "pages that contradict themselves are refused" {
     for (want, codec, pages) in refused {
         std.test.assert_eq(want, why(try read_pages(codec, pages)), want)
     }
+    let bools = Leaf { kind: .Bool, physical: 0, ..required() }
+    assert why(try read_chunk(bools, UNCOMPRESSED, 2, [page(DATA_PAGE, 8, 5, [(1, 2), (2, 5)], two)], 1000))
+        == "unsupported: booleans in encoding 5"
+    let half = page(DATA_PAGE, 8, 5, [(1, 2), (2, PLAIN)], two)
+    assert why(try read_chunk(required(), UNCOMPRESSED, 3, [half.clone(), half], 1000)) == "corrupt: pages of a hold more than 3 values"
+    let wrong = Thrift { d: b"\x56\x00", at: 0 }
+    assert why(try page_header(mut wrong)) == "corrupt: Thrift field 5 has type 6, not 12"
+}
+
+test "pages may be of a kind nobody needs, hold only nulls, or leave out what is empty" {
+    let two = b"\x01\0\0\0\x02\0\0\0"
+    // Kind 1 is an index page, whose details are field 6.
+    let index = page(1, 4, 6, [], b"\0\0\0\0")
+    assert read_pages(UNCOMPRESSED, [index, page(DATA_PAGE, 8, 5, [(1, 2), (2, PLAIN)], two)])?.int(1) == .Some(2)
+
+    // Two nulls: a run of two levels of 0. Nothing follows, so no dictionary is needed.
+    let nulls = page(DATA_PAGE, 6, 5, [(1, 2), (2, RLE_DICTIONARY), (3, RLE)], b"\x02\0\0\0\x04\x00")
+    let nulls_v2 = page(DATA_PAGE_V2, 2, 8, [(1, 2), (2, 2), (3, 2), (4, RLE_DICTIONARY), (5, 2), (6, 0)], b"\x04\x00")
+    for (codec, p) in [(UNCOMPRESSED, nulls), (UNCOMPRESSED, nulls_v2.clone()), (SNAPPY, nulls_v2)] {
+        let c = read_chunk(nullable(), codec, 2, [p.clone()], 1000)?
+        assert c.len() == 2 && c.is_null(0) && c.is_null(1)
+    }
+}
+
+test "how much a column may take counts over all of its pages" {
+    // Two pages of one value in 5 bytes, each followed by 96 bytes nobody asked for. Snappy: 100 bytes,
+    // then 100 bytes as they are.
+    let raw = b"\x64\xf0\x63\x07\0\0\0"
+    let body: Vec<u8> = []
+    body.push_bytes(raw)
+    body.push_bytes(Vec.filled<u8>(96, 0))
+    let p = page(DATA_PAGE, 100, 5, [(1, 1), (2, PLAIN)], body)
+    assert read_chunk(required(), SNAPPY, 2, [p.clone(), p.clone()], 200)?.int(1) == .Some(7)
+    assert why(try read_chunk(required(), SNAPPY, 2, [p.clone(), p.clone()], 199)) == "too big: a unpacks to more than 199 bytes"
+
+    // What is kept: the size of each dictionary entry, that and one more for each value or null, 9 more
+    // for a list, and for text 24 bytes and its own length.
+    let words = page(DICTIONARY_PAGE, 4, 7, [(1, 1), (2, PLAIN)], b"\x07\0\0\0")
+    let one = page(DATA_PAGE, 3, 5, [(1, 1), (2, RLE_DICTIONARY)], b"\x01\x02\x00")
+    let lists = page(DATA_PAGE, 20, 5, [(1, 2), (2, PLAIN)], b"\x02\0\0\0\x04\x00\x02\0\0\0\x04\x01\x01\0\0\0\x02\0\0\0")
+    let x = page(DICTIONARY_PAGE, 5, 7, [(1, 1), (2, PLAIN)], b"\x01\0\0\0x")
+    let text = Leaf { kind: .Text, physical: 6, ..required() }
+    let eight = page(DICTIONARY_PAGE, 8, 7, [(1, 1), (2, PLAIN)], b"\x07\0\0\0\0\0\0\0")
+    let cases: Vec<(Leaf, Vec<Vec<u8>>, u64)> = [
+        (Leaf { kind: .Bool, ..required() }, [page(DATA_PAGE, 1, 5, [(1, 2), (2, PLAIN)], b"\x02")], 2 * 2),
+        (Leaf { kind: .F32, ..required() }, [words.clone(), one.clone(), one.clone()], 4 + 2 * 5),
+        (Leaf { kind: .I64, ..required() }, [eight.clone(), one.clone(), one.clone()], 8 + 2 * 9),
+        (Leaf { kind: .F64, ..required() }, [eight, one.clone(), one.clone()], 8 + 2 * 9),
+        (required(), [words, one.clone(), one.clone()], 4 + 2 * 5),
+        (listed(), [lists], 2 * 14),
+        (text, [x, one.clone(), one], 24 + 2 * 25 + 2),
+    ]
+    for (leaf, pages, least) in cases {
+        assert read_chunk(leaf.clone(), UNCOMPRESSED, 2, pages.clone(), least)?.len() == 2
+        let less = try read_chunk(leaf.clone(), UNCOMPRESSED, 2, pages.clone(), least - 1)
+        assert why(less) == "too big: a column of more bytes than allowed"
+    }
 }
 
 test "levels that make no sense are refused" {
@@ -362,17 +614,73 @@ test "levels that make no sense are refused" {
     let l = Leaf { path: "a", kind: .I32, physical: 1, full: 3, item: 2, lists: 1 }
     let col = Column { rows: 1, values: .Bool([]), present: [], starts: [], listless: [] }
     assert why(try mark([3, 4], l, 0, 2, mut col)) == "corrupt: a level of 4 in a"
+    // Definition levels (3) and repetition levels (4) in the old bit-packed encoding, which is 4.
+    for field in [3i64, 4] {
+        let p = page(DATA_PAGE, 6, 5, [(1, 2), (2, PLAIN), (field, 4)], b"\x02\0\0\0\x04\x00")
+        assert why(try read_chunk(listed(), UNCOMPRESSED, 2, [p], 1000)) == "unsupported: levels in encoding 4"
+    }
     // A second item without a first, at the start, and after an empty list.
     assert why(try rows([1], [3], l, 0, mut col)) == "corrupt: a continues a list that has not begun"
     assert why(try rows([0, 1], [1, 3], l, 0, mut col)) == "corrupt: a continues a list that has not begun"
 }
 
 test "older files say what integers mean in an older way" {
-    let e = Element { name: "a", physical: .Some(1), repetition: 0, children: 0, converted: .None, logical: 0, too_wide: false }
+    let e = element_of(.Some(1))
     // ConvertedType in parquet.thrift: 11 to 14 are unsigned, 15 to 18 signed, of 8, 16, 32 and 64 bits.
     let codes: Vec<i64> = [5, 6, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     assert [kind(Element { converted: .Some(c), ..e.clone() }, 1) == .I32 for c in codes]
         == [false, false, true, true, false, false, true, true, true, true, false]
+}
+
+// LogicalTypes.md: INT(bitWidth, isSigned) says what an integer is without the older way beside it.
+// A signed type holds unsigned numbers of 8 and 16 bits, not of 32 and 64.
+test "integers without a sign are read only if they fit" {
+    let e = element_of(.Some(1))
+    for (width, signed, fits) in [
+        (8u8, false, true), (16, false, true), (32, false, false), (64, false, false), (8, true, true), (32, true, true),
+        (64, true, true),
+    ] {
+        // Field 10 of the union: a struct whose field 1 is a byte and whose field 2 is true or false.
+        let d: Vec<u8> = [0xac, 0x13, width, if signed { 0x11 } else { 0x12 }, 0, 0]
+        let of = e.clone()
+        let t = Thrift { d, at: 0 }
+        logical(mut t, Field { id: 10, kind: STRUCT }, mut of)?
+        assert t.at == 6 && (kind(of, 1) == .I32) == fits && (kind(of, 2) == .I64) == fits
+    }
+    let of = e.clone()
+    let wrong = Thrift { d: b"\xa6\x00\x00", at: 0 }
+    assert why(try logical(mut wrong, Field { id: 10, kind: STRUCT }, mut of)) == "corrupt: Thrift field 10 has type 6, not 12"
+    let flat = Thrift { d: b"\x00", at: 0 }
+    assert why(try logical(mut flat, Field { id: 10, kind: I64 }, mut of)) == "corrupt: Thrift field 10 has type 6, not 12"
+    // A number that is said to be something else, in either way. Both call a decimal 5.
+    for physical in [0i64, 4, 5] {
+        assert kind(Element { converted: .Some(5), ..e.clone() }, physical) is .Other(_)
+        assert kind(Element { logical: 5, ..e.clone() }, physical) is .Other(_)
+    }
+}
+
+// ConvertedType has UTF8 = 0, ENUM = 4 and JSON = 19; LogicalType has STRING = 1, ENUM = 4 and JSON = 12.
+test "bytes are text only if the file says so" {
+    let cases: Vec<(Option<i64>, i64, bool)> = [
+        (.Some(0), 1, true), (.Some(0), 0, true), (.None, 1, true), (.None, 0, false), (.None, 4, false), (.None, 12, false),
+        (.Some(4), 4, false), (.Some(19), 0, false), (.Some(0), 12, false), (.Some(19), 1, false),
+    ]
+    for (converted, logical, is_text) in cases {
+        assert (kind(Element { converted, logical, ..element_of(.Some(6)) }, 6) == .Text) == is_text
+    }
+}
+
+test "a writer's notes are found by name" {
+    let f = File { rows: 0, notes: [("units", "nJy"), ("time", "TAI")], leaves: [], groups: [] }
+    assert f.note("time") == .Some("TAI") && f.note("place") == .None
+    provide { std.sys.Host } {
+        let d = load("plain")?
+        // Base64 of the ff ff ff ff that starts every Arrow message.
+        assert (File.open(d, d.len())?.note("ARROW:schema") ?? "").starts_with("/////")
+        // A group without rows has no place of its own.
+        let e = load("empty_group")?
+        assert File.open(e, e.len())?.span(1, 0) == (4, 0)
+    }
 }
 
 /// Which groups may hold a value from `low` to `high`.
@@ -393,10 +701,21 @@ test "statistics rule out groups, and only when they can" {
         // Row 12 is infinite, so the first group can hold anything from -20 up.
         assert f.may_hold_float(0, ra, 1.0e300, 1.0e301) && !f.may_hold_float(0, ra, -30.0, -20.1)
         assert !f.may_hold_float(1, ra, 5.0, 6.0) && f.may_hold_float(2, ra, 5.0, 6.0)
+        // 32-bit floats from -7.375 to 4.875, then from 5 to 17.375, and integers from -94 to -195.
+        let flux = f.find("flux", .F32)?
+        assert f.may_hold_float(1, flux, 4.875, 4.9) && !f.may_hold_float(1, flux, 4.9, 4.95)
+        assert f.may_hold_float(1, flux, -8.0, -7.375) && !f.may_hold_float(1, flux, -8.0, -7.4)
+        assert !f.may_hold_float(2, flux, 4.9, 4.95) && f.may_hold_float(2, flux, 17.0, 99.0)
+        let small = f.find("small", .I32)?
+        assert hold(f, small, -194, -194) == [false, true, false] && hold(f, small, -95, -95) == [false, true, false]
+        assert hold(f, small, -300, -195) == [false, false, true]
         // A bound of NaN, which pyarrow never writes, rules out nothing.
         let nan = b"\0\0\0\0\0\0\xf8\x7f"
         f.groups[0].chunks[ra].range = range(.F64, nan, nan)
         assert f.may_hold_float(0, ra, 5.0, 6.0)
+        assert range(.F64, nan, b"\0\0\0\0\0\0\0\0") is .Unknown && range(.F64, b"\0\0\0\0\0\0\0\0", nan) is .Unknown
+        // Nor does one of the wrong size.
+        assert range(.I32, b"\x01\0\0\0", b"\x02") is .Unknown && range(.I32, b"\x01", b"\x02\0\0\0") is .Unknown
         // Nothing is known about text, so it is never ruled out.
         assert f.may_hold_int(0, f.find("band", .Text)?, 0, 0)
     }
@@ -449,6 +768,20 @@ test "a footer is found from the end of the file alone" {
         assert why(try File.open(d[d.len() - len + 1..], d.len())) == "truncated"
         assert why(try footer_len("PAR2....")).starts_with("corrupt: not a Parquet file")
         assert why(try footer_len(b"\xff\xff\xff\x7fPAR1")) == "too big: a footer of 2147483647 bytes"
+        assert footer_len(b"\0\0\0\x01PAR1")? == 16_777_216 + 8
+        assert why(try footer_len(b"\0\0\0\0PARE")) == "unsupported: an encrypted file"
+    }
+}
+
+test "bytes that are not the column's are refused" {
+    provide { std.sys.Host } {
+        let d = load("plain")?
+        let f = File.open(d, d.len())?
+        let leaf = f.find("ra", .F64)?
+        let (at, len) = f.span(0, leaf)
+        for n in [0u64, len - 1, len + 1] {
+            assert why(try f.read(0, leaf, d[at..at + n], ENOUGH)) == "corrupt: $n bytes for column ra, which has $len"
+        }
     }
 }
 
@@ -458,7 +791,6 @@ test "a page that fails its checksum is refused" {
         let f = File.open(d, d.len())?
         let leaf = f.find("ra", .F64)?
         let (at, len) = f.span(0, leaf)
-        assert why(try f.read(0, leaf, d[at..at + len - 1], ENOUGH)) == "truncated"
         d[at + len - 1] = d[at + len - 1] ^ 1
         assert why(try f.read(0, leaf, d[at..at + len], ENOUGH)) == "corrupt: a page of ra fails its checksum"
     }
@@ -494,7 +826,7 @@ test "damaged files are read or refused, never worse" (seed: u64) {
     provide { std.sys.Host } {
         for name in [
             "plain", "old_dictionary", "dictionary", "split", "split_v2", "nested_plain", "nested_split_v2", "jumps",
-            "unsupported",
+            "unsupported", "uneven", "uneven_pages_v2", "empty_group",
         ] {
             let whole = load(name)?
             let footer = whole.len() - footer_len(whole)?

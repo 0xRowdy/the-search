@@ -86,7 +86,6 @@ pub fn Column.text(c: Column, slot: u64) -> Option<str> {
 const PLAIN: i64 = 0
 const PLAIN_DICTIONARY: i64 = 2
 const RLE: i64 = 3
-const BIT_PACKED: i64 = 4
 const DELTA_BINARY_PACKED: i64 = 5
 const RLE_DICTIONARY: i64 = 8
 const BYTE_STREAM_SPLIT: i64 = 9
@@ -151,12 +150,14 @@ priv fn page_details(mut t: Thrift, of: Field, mut p: Page) fails { Bad } {
     }
 }
 
-/// Decodes column `leaf` of `group` from the bytes at its `span`. Fails with `TooBig` rather than
-/// unpack, or keep, more than `max_bytes`; while it works it can hold about four times that.
+/// Decodes column `leaf` of `group` from the bytes at its `span`. Bytes of another length are refused,
+/// but those of another column of the same type and length cannot be told apart. Fails with `TooBig`
+/// rather than unpack, or keep, more than `max_bytes`; while it works it can hold about four times that.
 pub fn File.read(f: File, group: u64, leaf: u64, bytes: [u8], max_bytes: u64) -> Column fails { Bad } {
     let l = f.leaves[leaf]
     let c = f.groups[group].chunks[leaf]
     if l.lists > 1 { fail Bad.Unsupported("${l.path} holds lists of lists") }
+    if bytes.len() != c.len { fail Bad.Corrupt("${bytes.len()} bytes for column ${l.path}, which has ${c.len}") }
     let col = Column { rows: f.groups[group].rows, values: .Bool([]), present: [], starts: [], listless: [] }
     col.values = match l.kind {
         .Bool => .Bool(pages(bytes, l, c, max_bytes, mut col)?)
@@ -293,10 +294,6 @@ priv fn level_width(most: u64) -> u64 {
 
 /// Reads the levels at the start of a version 1 page and returns what follows them.
 priv fn levels(d: [u8], encoding: i64, width: u64, n: u64, mut out: Vec<u32>) -> [u8] from { d } fails { Bad } {
-    if encoding == BIT_PACKED {
-        old_levels(d, width, n, mut out)?
-        return d[(n * width + 7) / 8..]
-    }
     if encoding != RLE { fail Bad.Unsupported("levels in encoding $encoding") }
     let t = Thrift { d, at: 0 }
     let len = std.bytes.load_u32_le(take(mut t, 4)?, 0).to_u64()

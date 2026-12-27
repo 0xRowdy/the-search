@@ -2,12 +2,15 @@
 
     uv run --no-project --with pyarrow==27.0.0 python -I parquet/testdata/make_parquet.py parquet/testdata
 
-pyarrow writes them, so the tests hold our reader against an independent writer. The formulas below
-are repeated in parquet_tests.blood.
+pyarrow writes them and reads them back, so the tests hold our reader against an independent one:
+pyarrow.txt has the digest of every column chunk as pyarrow reads it. Some formulas below are also
+repeated in parquet_tests.blood.
 """
 
 import datetime
+import hashlib
 import math
+import struct
 import sys
 
 import pyarrow as pa
@@ -58,6 +61,36 @@ def nested():
     return pa.table({"object": pa.array(range(6), pa.int64()), "source": pa.array(rows, kind)})
 
 
+def uneven():
+    """Lists of 0 to 6 items and nulls that come and go, so that no two pages look alike.
+
+    507 rows, because pyarrow packs at most 504 numbers in one run: the last run holds 3.
+    """
+    n = range(507)
+    words = ["a", "bb", "", "dddd", "e"]
+    lists = [
+        None if i % 11 == 3 else [None if (i + j) % 4 == 1 else 100 * i + j for j in range(i % 7)] for i in n
+    ]
+    return pa.table(
+        {
+            "lists": pa.array(lists, pa.list_(pa.int32())),
+            "object": pa.array(
+                [None if i % 13 == 6 else {"flux": None if i % 5 == 2 else [j / 8 for j in range(i % 4)]} for i in n],
+                pa.struct([("flux", pa.list_(pa.float32()))]),
+            ),
+            "words": pa.array([[words[(i * j + i) % 5] for j in range(i % 3)] for i in n], pa.list_(pa.string())),
+            "pairs": pa.array(
+                [None if i % 9 == 4 else [(words[j], None if j == i % 3 else i - j) for j in range(i % 4)] for i in n],
+                pa.map_(pa.string(), pa.int64()),
+            ),
+            # Pages with nulls, then some without, then with nulls again.
+            "gap": pa.array([None if 90 <= i < 130 and i % 3 else None if i == 400 else i for i in n], pa.int32()),
+            "code": pa.array([words[(i * i * 7 + i // 3) % 5] for i in n]),
+            "flag": pa.array([None if i * i % 7 == 2 else i * i % 11 < 5 for i in n], pa.bool_()),
+        }
+    )
+
+
 # Small pages, so that chunks have several. The page version is always given: pyarrow's default changed.
 COMMON = {"row_group_size": 100, "data_page_size": 200, "write_batch_size": 40}
 SPLIT = {
@@ -82,6 +115,21 @@ for name, options in ways.items():
 for name in ("plain", "split_v2"):
     options = {k: v for k, v in ways[name].items() if k != "column_encoding"}
     pq.write_table(nested(), f"{out}/synthetic_nested_{name}.parquet", row_group_size=4, **options)
+
+# Each column chunk in one page, and in many: 17 rows are written at a time, wherever a page ends.
+small = {"data_page_size": 100, "write_batch_size": 17}
+for name, options in {
+    "uneven": {"compression": "SNAPPY", "data_page_version": "1.0"},
+    "uneven_pages": {"use_dictionary": False, "compression": "NONE", "data_page_version": "1.0", **small},
+    "uneven_pages_v2": {"compression": "ZSTD", "data_page_version": "2.0", **small},
+}.items():
+    pq.write_table(uneven(), f"{out}/synthetic_{name}.parquet", **options)
+
+# A group without rows between two that have some.
+some = uneven().select(["lists", "gap", "code"])
+with pq.ParquetWriter(f"{out}/synthetic_empty_group.parquet", some.schema, data_page_version="1.0") as w:
+    for rows in (some.slice(0, 20), some.slice(0, 0), some.slice(90, 20)):
+        w.write_table(rows)
 
 # More than one block of 128 differences: some that wrap around 64 bits, and some of 62 bits, which
 # start in the middle of a byte and end 9 bytes later.
@@ -119,3 +167,30 @@ pq.write_table(
     compression={"gzip": "GZIP"},
     column_encoding={"delta_text": "DELTA_LENGTH_BYTE_ARRAY"},
 )
+
+
+def text(v, path):
+    """What one row holds at the end of `path`: `-` is a null value, `~` a list that is null."""
+    if not path:
+        if isinstance(v, float):
+            return struct.pack(">d", v).hex()
+        return "-" if v is None else f'"{v}"' if isinstance(v, str) else str(v).lower()
+    if v is None:
+        return "~" if "list" in path or "key_value" in path else "-"
+    if path[0] == "list":
+        return "[" + " ".join(text(x, path[2:]) for x in v) + "]"
+    if path[0] == "key_value":
+        return "[" + " ".join(text(x[path[1] == "value"], []) for x in v) + "]"
+    return text(v[path[0]], path[1:])
+
+
+read = [*ways, "nested_plain", "nested_split_v2", "jumps", "uneven", "uneven_pages", "uneven_pages_v2", "empty_group"]
+with open(f"{out}/pyarrow.txt", "w") as f:
+    for name in read:
+        file = pq.ParquetFile(f"{out}/synthetic_{name}.parquet")
+        for g in range(file.num_row_groups):
+            rows = file.read_row_group(g).to_pylist(maps_as_pydicts=None)
+            for i in range(len(file.schema)):
+                path = file.schema.column(i).path
+                chunk = "\n".join(text(row, path.split(".")) for row in rows)
+                print(name, g, path, len(rows), hashlib.sha256(chunk.encode()).hexdigest(), file=f)

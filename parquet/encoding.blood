@@ -9,18 +9,17 @@ priv fn bits(d: [u8], at: u64, width: u64) -> u64 fails { Bad } {
     let end = (at + width + 7) / 8
     if end > d.len() { fail Bad.Truncated }
     let v: u64 = 0
-    // At most 9 bytes, of which the last can only matter when `skip` is not 0.
+    // At most 9 bytes, and only when `skip` is not 0, so no shift reaches 64.
     for i in from..end {
         let b = d[i].to_u64()
         let shift = (i - from) * 8
-        if shift >= skip { if shift - skip < 64 { v |= b << (shift - skip).to_u32() } } else { v = b >> skip.to_u32() }
+        if shift >= skip { v |= b << (shift - skip).to_u32() } else { v = b >> skip.to_u32() }
     }
     if width == 64 { v } else { v & ((1u64 << width.to_u32()) - 1) }
 }
 
 /// Appends `n` numbers of `width` bits, packed least significant bit first.
 priv fn unpack(d: [u8], width: u64, n: u64, mut out: Vec<u32>) fails { Bad } requires width <= 32 {
-    if (n * width + 7) / 8 > d.len() { fail Bad.Truncated }
     out.reserve(n)
     let mask = (1u64 << width.to_u32()) - 1
     // While 8 bytes can be loaded at once; 7 skipped bits and 32 more always fit.
@@ -44,7 +43,8 @@ priv fn hybrid(d: [u8], width: u64, n: u64, mut out: Vec<u32>) fails { Bad } {
             let run = if head >> 1 > left / 8 { left } else { (head >> 1) * 8 }
             unpack(d[t.at..], width, run, mut out)?
             left -= run
-            t.at += std.num.min((run + 7) / 8 * width, d.len() - t.at)
+            // If anything is left, `run` was a multiple of 8 and all its bytes were there.
+            t.at += run / 8 * width
         } else {
             let run = std.num.min(head >> 1, left)
             let v: u64 = 0
@@ -55,16 +55,6 @@ priv fn hybrid(d: [u8], width: u64, n: u64, mut out: Vec<u32>) fails { Bad } {
             for _ in 0..run { out.push(v.to_u32()) }
             left -= run
         }
-    }
-}
-
-/// Appends `n` levels in the old BIT_PACKED encoding, which packs most significant bit first.
-priv fn old_levels(d: [u8], width: u64, n: u64, mut out: Vec<u32>) fails { Bad } {
-    if (n * width + 7) / 8 > d.len() { fail Bad.Truncated }
-    for i in 0..n {
-        let v: u32 = 0
-        for b in i * width..(i + 1) * width { v = v << 1 | (d[b / 8].to_u32() >> (7 - b % 8).to_u32() & 1) }
-        out.push(v)
     }
 }
 
@@ -212,7 +202,7 @@ priv fn delta<T: Fixed>(d: [u8], n: u64, mut out: Vec<T>) fails { Bad } {
                 out.push(Fixed.of_bits<T>(v))
             }
             left -= run
-            t.at += std.num.min(per / 8 * width, d.len() - t.at)
+            t.at += per / 8 * width
         }
     }
 }
