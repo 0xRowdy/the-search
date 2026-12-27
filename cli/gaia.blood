@@ -1,0 +1,75 @@
+namespace cli
+
+const GAIA: str = "https://gea.esac.esa.int/tap-server/tap"
+
+/// What ESA asks of anyone who passes on values from any Gaia release, quoted from its pages as they stood on
+/// 2026-12-27. The DR3 documentation still says "open and free to use, provided credit is given", without a
+/// word on commerce. The licence page is the newer and the stricter one, so we follow that.
+const GAIA_TERMS: [str; 3] = [
+    "Gaia: \"Gaia data are distributed under the CC BY-NC 3.0 IGO license\" (https://www.cosmos.esa.int/web/gaia-users/license). Give credit, link the licence (https://creativecommons.org/licenses/by-nc/3.0/igo/), say what you changed, and do not use the data commercially. The distances, brightnesses and fits in this report were worked out from Gaia's values",
+    "Gaia, commercial use: \"Prior to any commercial use by the User of any Data or Data Product, including any use or application that directly or indirectly generates a financial gain, a detailed request for authorisation/licence shall be made by the User\" to ESA (https://www.cosmos.esa.int/web/esdc/terms-and-conditions)",
+    "Gaia, credit: \"This work has made use of data from the European Space Agency (ESA) mission Gaia (https://www.cosmos.esa.int/gaia), processed by the Gaia Data Processing and Analysis Consortium (DPAC, https://www.cosmos.esa.int/web/gaia/dpac/consortium). Funding for the DPAC has been provided by national institutions, in particular the institutions participating in the Gaia Multilateral Agreement.\" (https://gea.esac.esa.int/archive/documentation/GDR3/Miscellaneous/sec_credit_and_citation_instructions/)",
+]
+
+/// The address that answers a question at once, if the archive is not busy.
+priv fn gaia_url(sql: str) -> str {
+    let url = "$GAIA/sync$QUESTION"
+    std.enc.push_percent(mut url, sql, .Component)
+    url
+}
+
+const QUESTION: str = "?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY="
+
+/// How often we ask, 5 seconds apart, whether a question is answered: 10 minutes in all.
+const PATIENCE: u64 = 120
+
+/// Asks the ESA Gaia archive a question and gives its CSV answer. The quick `sync` service refuses most
+/// questions, so this starts a job and waits for it. Answers are kept, so a run can be repeated offline.
+/// `source.url` is the `sync` form of the question: a job's own address expires after a day or so.
+priv fn ask_gaia(sql: str) -> archive.Fetched
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    fails { archive.Error, std.sys.IoError }
+{
+    let url = gaia_url(sql)
+    let tries: u64 = 0
+    let patience = PATIENCE
+    loop {
+        let got = try { gaia_job("${url.replace("/sync?", "/async?")}&PHASE=RUN", tries == 0, mut patience)? } catch {
+            archive.Error.Transfer { url, detail } => {
+                tries += 1
+                if tries == 6 || patience == 0 { fail archive.Error.Transfer { url, detail } }
+                std.time.sleep(std.time.seconds(15))
+                continue
+            }
+            _ => ?
+        }
+        return archive.Fetched { path: got.path, source: evidence.Source { url, ..got.source } }
+    }
+}
+
+/// One job, from its start or from wherever an earlier run left it.
+priv fn gaia_job(start: str, reuse: bool, mut patience: u64) -> archive.Fetched
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    fails { archive.Error, std.sys.IoError }
+{
+    let job = text_of(start, reuse)?
+    let at = job.find("<uws:jobId><![CDATA[") ?? job.len()
+    let end = job.find_from("]]>", at) ?? fail archive.Error.Transfer { url: start.clone(), detail: "no job id in the answer" }
+    let here = "$GAIA/async/${job[at + 20..end]}"
+    let phase = text_of("$here/phase", true)?
+    while phase == "PENDING" || phase == "QUEUED" || phase == "EXECUTING" {
+        if patience == 0 { fail archive.Error.Transfer { url: here, detail: "no answer in 10 minutes" } }
+        patience -= 1
+        std.time.sleep(std.time.seconds(5))
+        phase = text_of("$here/phase", false)?
+    }
+    if phase != "COMPLETED" { fail archive.Error.Transfer { url: "$here/error", detail: "the job ended as $phase" } }
+    archive.fetch_live(CACHE, "$here/results/result", 100_000_000, true)?
+}
+
+priv fn text_of(url: str, reuse: bool) -> str
+    needs { std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError }
+{
+    std.sys.Fs.read_text(archive.fetch_live(CACHE, url, 1_000_000, reuse)?.path) ?? ""
+}

@@ -1,0 +1,455 @@
+namespace heat
+
+// A piece of AllWISE Atlas image 3539p000_ac51 in W3, 60 arcseconds around candidate G of Hephaistos II,
+// from irsa.ipac.caltech.edu on 2026-12-27. NASA data, free to reuse.
+const G_W3: str = "heat/testdata/g_w3.fits"
+
+priv fn picture() -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read(G_W3) ?? [] }
+
+test "the centre of the heat is where astropy puts it" {
+    provide { std.sys.Host } {
+        let im = read_image(picture())?
+        // The same windowed centroid in numpy with astropy's WCS: 6.20594 east, -0.76984 north. A Gaussian
+        // fitted by astropy gives 5.12 and -0.60, so the method matters by an arcsecond when light is faint.
+        let .At(east, north) = im.offset(353.88520, -0.07360, 6.5) else { assert false; return }
+        assert near(east, 6.20594, 1.0e-3) && near(north, -0.76984, 1.0e-3)
+        let s = in_the_middle()
+        s.ra = 353.88520
+        s.dec = -0.07360
+        let around = nothing_known()
+        around.w3 = .Some(im.clone())
+        assert near(heat_offset(s, around).get()?.0, std.f64.hypot(6.20594, 0.76984), 1.0e-3)
+        // Off the picture there is nothing to measure.
+        assert im.offset(353.90, -0.07360, 6.5) == .OffPicture
+    }
+}
+
+priv fn image_error(file: [u8]) -> str {
+    match try read_image(file) { .Ok(_) => "read", .Err(e) => reason(e.clone()) }
+}
+
+test "a damaged or different picture is refused" {
+    provide { std.sys.Host } {
+        let file = picture()
+        assert image_error(file.view_of()[0..5000]) == "the header has no end"
+        assert image_error(file.view_of()[0..13_000]) == "the file ends too early"
+        let text = std.text.from_utf8_lossy(file.view_of()[0..5760])
+        for (was, is, why) in [
+            ("BITPIX  =                  -32", "BITPIX  =                   16", "BITPIX is not -32"),
+            ("'RA---SIN'", "'RA---TAN'", "CTYPE1 is not 'RA---SIN'"),
+            ("CROTA2  =             0.000000", "CROTA2  =             1.000000", "turned"),
+            ("CRVAL1  =", "CRVALX  =", "no usable CRVAL1"),
+        ] {
+            assert text.contains(was)
+            assert image_error(std.bytes.of_str("${text.replace(was, is)}${" ".repeat(9000)}")) == why
+        }
+    }
+}
+
+// By hand: 3600 mas a year for 6 years is 21.6 arcseconds or 0.006 degrees; at declination 60 a degree of
+// right ascension is half as wide.
+test "a star is moved back to when WISE looked" {
+    let s = star_of([5.0f64; 10], .None)
+    s.ra = 100.0
+    s.dec = 60.0
+    s.pm_ra = 3600.0
+    s.pm_dec = -3600.0
+    let (ra, dec) = place_in(s, 2010.0)
+    assert near(ra, 99.988, 1.0e-9) && near(dec, 60.006, 1.0e-9)
+}
+
+// Hephaistos IV (arXiv:2607.09460), section 5.1: 1.2e-5 within 3.25 arcseconds and 1.1e-6 within 1.
+test "chance galaxies are as common as published" {
+    assert near(chance_galaxies(3.25, 1.0), 1.2e-5, 0.05e-5)
+    assert near(chance_galaxies(1.0, 1.0), 1.1e-6, 0.05e-6)
+}
+
+const VIZIER: str = "#INFO\tCatalogsExamined=8\t\n#Name: VIII/65\n#Name: VIII/65/nvss\n#Column\t_r\t(F5.2)\n_r\tNVSS\narcsec\t \n-----\t--------------\n 4.44\t233532-000425\n\n#Name: J/ApJS/255/30/comp\n_r\tCompName\narcsec\t \n------\t----\n 5.690\tVLASS1QLCIR J233532.86-000424.9\n 9.1\tother\n\n#Name: I/355/gaiadr3\n_r\narcsec\n------\n 0.001\n\n#Name: J/ApJS/225/15\n"
+
+priv fn near_error(text: str) -> str {
+    match try read_near(text) { .Ok(_) => "read", .Err(e) => reason(e.clone()) }
+}
+
+test "VizieR's answer is read, and an error page is refused" {
+    let got = read_near(VIZIER)?
+    assert got.sources.len() == 4
+    assert got.sources[0] == Near { catalogue: "VIII/65/nvss", arcsec: 4.44 }
+    assert got.sources[2] == Near { catalogue: "J/ApJS/255/30/comp", arcsec: 9.1 }
+    assert got.searched == ["VIII/65/nvss", "J/ApJS/255/30/comp", "I/355/gaiadr3"]
+    assert near_error("<html>busy</html>") == "not an answer from VizieR"
+}
+
+// Every catalogue is there, and only the star itself is listed. Without a catalogue's name the answer looks as
+// CfA's did on 2026-12-27, when it said it had examined them all and left some out.
+priv fn all_there() -> str needs { std.sys.Fs } { std.sys.Fs.read_text("heat/testdata/vizier_made_up.tsv") ?? "" }
+
+priv fn without(answer: str, catalogue: str) -> str { answer.replace("#Name: $catalogue\n", "") }
+
+priv fn incomplete() -> str needs { std.sys.Fs } { without(without(all_there(), "VIII/65/nvss"), "J/ApJS/255/30/comp") }
+
+test "a catalogue left out of an answer was not searched, and the checks that need it did not run" {
+    provide { std.sys.Host } {
+        let around = nothing_known()
+        around.near = read_near(without(incomplete(), "J/AJ/153/165/table4"))?
+        assert around.near.missing() == ["VIII/65/nvss", "J/ApJS/255/30/comp", "J/AJ/153/165/table4"]
+        let s = star_of([5.0f64; 10], .None)
+        s.dec = 52.5
+        assert why_not("radio source", s, around) == "VizieR did not search NVSS (VIII/65/nvss), VLASS (J/ApJS/255/30/comp)"
+        assert why_not("published follow-up", s, around) == "VizieR did not search Theissen & West 2017 (J/AJ/153/165/table4)"
+        assert outcome_of("second source in the beam", s, around) == "survived"
+        assert why_not("dust disk", s, around).starts_with("needs a mid-infrared spectrum")
+        // NVSS and VLASS stop at -40 degrees, so farther south nothing is lacking.
+        s.dec = -52.5
+        assert outcome_of("radio source", s, around) == "survived"
+        // A southern radio table and a disk table left out as well.
+        around.near = read_near(without(without(incomplete(), "J/other/PASA/38.58/galreg"), "J/ApJS/225/15/table4"))?
+        assert why_not("radio source", s, around) == "VizieR did not search RACS near the Milky Way's plane (J/other/PASA/38.58/galreg)"
+        assert why_not("dust disk", s, around) == "VizieR did not search Cotten & Song 2016, reserved stars (J/ApJS/225/15/table4)"
+    }
+}
+
+test "what one copy of VizieR leaves out may come from the other" {
+    provide { std.sys.Host } {
+        let s = star_of([5.0f64; 10], .None)
+        s.dec = 52.5
+        let around = nothing_known()
+        around.near = read_near(incomplete())?
+        // The other copy leaves out NVSS as well.
+        assert around.near.fill(read_near(without(all_there(), "VIII/65/nvss"))?)
+        assert why_not("radio source", s, around) == "VizieR did not search NVSS (VIII/65/nvss)"
+        assert !around.near.fill(read_near(incomplete())?)
+        // Every section is there and no radio source is listed.
+        assert around.near.fill(read_near(all_there())?)
+        assert around.near.missing().is_empty() && around.near.sources.len() == 1
+        assert outcome_of("radio source", s, around) == "survived"
+    }
+}
+
+test "an answer that does not list the star itself is refused" {
+    provide { std.sys.Host } {
+        let whole = all_there()
+        assert read_near(whole)?.missing().is_empty()
+        // CfA sent this 27 times on 2026-12-27: every section, and none with a row.
+        assert near_error(whole.replace("\n 0.002\t1\n", "\n")) == "the star itself is missing"
+        // A neighbour is not the star, not even one as close as Gaia can tell two apart.
+        assert near_error(whole.replace("\n 0.002\t", "\n 0.200\t")) == "the star itself is missing"
+    }
+}
+
+test "an answer broken off anywhere never hides a neighbour" {
+    provide { std.sys.Host } {
+        let whole = all_there().replace("\n 0.002\t1\n", "\n 0.002\t1\n 1.040\t2\n")
+        let s = star_of([5.0f64; 10], .None)
+        let around = nothing_known()
+        let seen: u64 = 0
+        let refused: u64 = 0
+        for end in 0..whole.len() + 1 {
+            around.near = read_near(whole[0..end]) ?? nothing_searched()
+            if around.near.searched.is_empty() { refused += 1 }
+            let found = outcome_of("second source in the beam", s, around)
+            assert found != "survived"
+            if found == "explained" { seen += 1 }
+        }
+        assert refused > 500 && seen > 200
+    }
+}
+
+test "the 100 micron value is read and not the reddening" {
+    let xml = "<result><desc> E(B-V) Reddening </desc><refPixelValue> 0.0284 (mag) </refPixelValue></result><result><desc> 100 Micron Emission </desc><refPixelValue>\n  1.4510 (MJy/sr)\n</refPixelValue></result>"
+    assert read_haze(xml)? == 1.451
+    for bad in ["<results status=\"error\"/>", xml.replace("1.4510", "-9999.0"), xml.replace("1.4510", "nan")] {
+        let none = try read_haze(bad)
+        assert none is .Err(_)
+    }
+}
+
+priv fn outcome(name: str, s: Star, around: Surroundings) -> evidence.Outcome {
+    let c = Excess { star: s.clone(), fit: Fit { rmse: 0.1, template: 0, kelvin: 200.0, cover: 0.1, models: 1, mean_kelvin: 200.0, sd_kelvin: 10.0, mean_cover: 0.1, sd_cover: 0.01 } }
+    for k in checks(c, around, usual_flicker(Vec.filled(20, star_of([5.0f64; 10], .None))), 5.0e6) {
+        if k.name == name { return k.outcome.clone() }
+    }
+    .NotRun { why: "no such check" }
+}
+
+priv fn outcome_of(name: str, s: Star, around: Surroundings) -> str {
+    match outcome(name, s, around) { .Survived => "survived", .Explained => "explained", .NotRun(_) => "not run" }
+}
+
+priv fn why_not(name: str, s: Star, around: Surroundings) -> str {
+    match outcome(name, s, around) { .NotRun { why } => why.clone(), _ => "it ran" }
+}
+
+// Hephaistos II, Eqs. A1 and A2, by hand: a red giant at absolute G 0 and colour 1.2 (7 * 1.2 - 3 = 5.4), a
+// white dwarf at 12 and 0.5 (3 * 0.5 + 5 = 6.5), and a red dwarf at 10.2 and 2.3 (11.9) that is 90% hidden.
+test "giants and white dwarfs are told from ordinary stars, hidden or not" {
+    let fit = Fit { rmse: 0.1, template: 0, kelvin: 200.0, cover: 0.1, models: 1, mean_kelvin: 200.0, sd_kelvin: 10.0, mean_cover: 0.1, sd_cover: 0.01 }
+    let giant = star_of([0.0, 0.5, -0.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], .None)
+    let white = star_of([12.0, 12.2, 11.7, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], .None)
+    let hidden = two_templates()[1].clone()
+    for b in 0..10 { hidden.mag[b] += 2.5 }
+    assert evolved(Excess { star: giant.clone(), fit: fit.clone() }) && evolved(Excess { star: white.clone(), fit: fit.clone() })
+    assert evolved(Excess { star: hidden.clone(), fit: fit.clone() })
+    fit.cover = 0.9
+    assert !evolved(Excess { star: hidden, fit })
+    // The checks of the report hold a swarm that hides 10%.
+    assert outcome_of("giant or white dwarf", giant, nothing_known()) == "explained"
+    assert outcome_of("giant or white dwarf", white, nothing_known()) == "explained"
+    assert outcome_of("giant or white dwarf", two_templates()[0], nothing_known()) == "survived"
+}
+
+priv fn nothing_known() -> Surroundings { Surroundings { w3: .None, w4: .None, near: nothing_searched(), haze: .None } }
+
+priv fn whole(sources: Vec<Near>) -> Nearby { Nearby { sources: sources.clone(), searched: near_catalogues() } }
+
+test "silence from an archive is never survival" {
+    let s = star_of([5.0f64; 10], .None)
+    for name in ["background galaxy", "heat beside the star", "second source in the beam", "radio source", "nebula", "published follow-up", "dust disk", "young star"] {
+        assert outcome_of(name, s, nothing_known()) == "not run"
+    }
+}
+
+test "each check tells an ordinary explanation from none" {
+    let s = star_of([5.0f64; 10], .None)
+    let clear = nothing_known()
+    clear.near = whole([])
+    clear.haze = .Some(4.2)
+    assert outcome_of("radio source", s, clear) == "survived"
+    assert outcome_of("nebula", s, clear) == "survived"
+    assert outcome_of("second source in the beam", s, clear) == "survived"
+    // The star itself, and one just outside the beam. Then one inside.
+    clear.near = whole([Near { catalogue: "I/355/gaiadr3", arcsec: 0.0 }, Near { catalogue: "I/355/gaiadr3", arcsec: 7.4 }])
+    assert outcome_of("second source in the beam", s, clear) == "survived"
+    assert outcome_of("radio source", s, clear) == "survived"
+    // Gaia DR3 1586970285360406784 has another source at 1.04, the closest we met.
+    for arcsec in [0.2f64, 1.04, 6.4] {
+        clear.near = whole([Near { catalogue: "I/355/gaiadr3", arcsec: 0.0 }, Near { catalogue: "I/355/gaiadr3", arcsec }])
+        assert outcome_of("second source in the beam", s, clear) == "explained"
+    }
+    clear.near = whole([])
+    assert outcome_of("dust disk", s, clear) == "not run"
+    clear.haze = .Some(4.3)
+    assert outcome_of("nebula", s, clear) == "explained"
+    // No survey looks this far south.
+    s.dec = -85.0
+    assert outcome_of("radio source", s, clear) == "not run"
+    for (catalogue, name) in [
+        ("VIII/65/nvss", "radio source"), ("J/ApJS/255/30/comp", "radio source"), ("J/other/PASA/38.58/galcut", "radio source"),
+        ("J/other/PASA/38.58/galreg", "radio source"), ("J/ApJS/225/15/table3", "dust disk"), ("J/ApJS/225/15/table4", "dust disk"),
+    ] {
+        clear.near = whole([Near { catalogue: catalogue.clone(), arcsec: 1.0 }])
+        assert outcome_of(name, s, clear) == "explained"
+    }
+    s.halpha = .Some((0.2, 0.3))
+    assert outcome_of("young star", s, clear) == "survived"
+    s.halpha = .Some((0.2, 0.5))
+    assert outcome_of("young star", s, clear) == "not run"
+    s.halpha = .Some((-0.5, 0.1))
+    assert outcome_of("young star", s, clear) == "explained"
+    for name in ["variable star", "extended source", "wrong distance or unseen companion"] { assert outcome_of(name, s, clear) == "survived" }
+    // The stars it is compared with flicker by 0.01.
+    s.flicker = 0.021
+    assert outcome_of("variable star", s, clear) == "explained"
+    // No star of apparent magnitude 15 to compare with.
+    s.pc = 1000.0
+    assert outcome_of("variable star", s, clear) == "not run"
+    s.pc = 100.0
+    s.ext_flag = 1
+    assert outcome_of("extended source", s, clear) == "explained"
+    s.ruwe = 1.41
+    assert outcome_of("wrong distance or unseen companion", s, clear) == "explained"
+}
+
+test "a star brighter than WISE can measure is not judged, in any of its bands" {
+    // At 10 pc absolute magnitudes are those we see. Limits of Hephaistos II, Appendix A: 8.1, 6.7, 3.8, -0.4.
+    let s = star_of([9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 8.11, 6.71, 3.81, -0.39], .None)
+    s.pc = 10.0
+    assert outcome_of("too bright for WISE", s, nothing_known()) == "survived"
+    for b in 6..10 {
+        let bright = s.clone()
+        bright.mag[b] -= 0.02
+        assert outcome_of("too bright for WISE", bright, nothing_known()) == "not run"
+    }
+}
+
+test "what others published about a star is named" {
+    let s = star_of([5.0f64; 10], .None)
+    let around = nothing_known()
+    around.near = whole([])
+    assert why_not("published follow-up", s, around).starts_with("this program knows of no follow-up")
+    s.id = 2644370304260053376
+    assert outcome_of("published follow-up", s, around) == "explained"
+    s.id = 3496509309189181184
+    assert why_not("published follow-up", s, around).contains("candidate A of Hephaistos II")
+    // VizieR lists Gaia DR3 1424177207932416384 in this table, 0.11 arcseconds away.
+    s.id = 1424177207932416384
+    around.near = whole([Near { catalogue: "J/AJ/153/165/table4", arcsec: 0.11 }])
+    assert why_not("published follow-up", s, around).contains("Theissen & West 2017")
+}
+
+test "a galaxy behind the star is never ruled out, however few stars were searched" {
+    let s = star_of([5.0f64; 10], .None)
+    let c = Excess { star: s.clone(), fit: Fit { rmse: 0.1, template: 0, kelvin: 200.0, cover: 0.1, models: 1, mean_kelvin: 200.0, sd_kelvin: 10.0, mean_cover: 0.1, sd_cover: 0.01 } }
+    for k in checks(c, nothing_known(), usual_flicker([]), 1.0) { if k.name == "background galaxy" { assert k.outcome is .NotRun(_) } }
+}
+
+test "the closest radio source counts, whichever survey lists it" {
+    let around = nothing_known()
+    around.near = whole([Near { catalogue: "VIII/65/nvss", arcsec: 6.0 }, Near { catalogue: "I/355/gaiadr3", arcsec: 0.0 }, Near { catalogue: "J/ApJS/255/30/comp", arcsec: 2.0 }, Near { catalogue: "J/other/PASA/38.58/galcut", arcsec: 4.0 }])
+    assert radio_source(around).get()? == Near { catalogue: "J/ApJS/255/30/comp", arcsec: 2.0 }
+}
+
+/// A made-up picture like IRSA's, 60 arcseconds wide, of one source on a flat sky.
+priv fn spot(east: f64, north: f64, height: f64, fwhm: f64) -> Image {
+    let scale = 1.375
+    Image {
+        width: 45, height: 45, ra0: 0.0, dec0: 0.0, x0: 23.0, y0: 23.0, dx: -scale / 3600.0, dy: scale / 3600.0,
+        pixels: Vec.from_fn(45 * 45) { i =>
+            let x = (22.0 - (i % 45).to_f64()) * scale - east
+            let y = ((i / 45).to_f64() - 22.0) * scale - north
+            (10.0 + height * std.f64.exp(-4.0 * std.f64.ln(2.0) * (x * x + y * y) / (fwhm * fwhm))).to_f32()
+        },
+    }
+}
+
+/// A star at the middle of `spot`, seen at S/N 10 in W3 and W4.
+priv fn in_the_middle() -> Star {
+    let s = star_of([5.0f64; 10], .None)
+    s.epoch3 = 2016.0
+    s.snr3 = 10.0
+    s.snr4 = 10.0
+    s
+}
+
+// By hand: 1.6 * 6.5 / 2.3548 / 10 = 0.442 and with the floor of 0.45 that is 0.631 in W3. The beam of W4 is
+// 12 wide: 0.931. Three of these are 1.89 and 2.79 arcseconds.
+test "a shift counts from three errors, and W4 is less sure than W3" {
+    let s = in_the_middle()
+    let around = nothing_known()
+    around.haze = .Some(1.0)
+    for (w3, w4, want) in [(1.84f64, 0.0f64, "survived"), (1.94, 0.0, "explained"), (0.0, 2.73, "survived"), (0.0, 2.85, "explained")] {
+        around.w3 = .Some(spot(w3, 0.0, 100.0, 6.5))
+        around.w4 = .Some(spot(0.0, w4, 100.0, 12.0))
+        assert outcome_of("heat beside the star", s, around) == want
+    }
+    around.w3 = .Some(spot(-1.5, 2.0, 100.0, 6.5))
+    let (r, error) = heat_offset(s, around).get()?
+    assert near(r, 2.5, 0.01) && near(error, 0.631, 0.001)
+    // However strong the signal, positions are no better than the floor.
+    s.snr3 = 1.0e4
+    let (_, floor) = heat_offset(s, around).get()?
+    assert near(floor, 0.45, 0.001)
+}
+
+test "the heat is compared with where the star was when WISE looked" {
+    let s = in_the_middle()
+    // 500 mas a year for 6 years is 3 arcseconds.
+    s.pm_ra = -500.0
+    s.epoch3 = 2010.0
+    let around = nothing_known()
+    around.w3 = .Some(spot(3.0, 0.0, 100.0, 6.5))
+    around.w4 = .Some(spot(3.0, 0.0, 100.0, 12.0))
+    assert near(heat_offset(s, around).get()?.0, 0.0, 0.01)
+    assert outcome_of("heat beside the star", s, around) == "survived"
+}
+
+test "light that belongs to another source is found there" {
+    let s = in_the_middle()
+    let around = nothing_known()
+    around.w3 = .Some(spot(14.0, 0.0, 100.0, 6.5))
+    around.w4 = .Some(spot(0.0, 0.0, 100.0, 12.0))
+    assert near(heat_offset(s, around).get()?.0, 14.0, 0.05)
+    assert outcome_of("heat beside the star", s, around) == "explained"
+}
+
+// A wide source moves the search only a little at each step: this one takes 67 steps in a numpy version of it.
+test "the search for the centre goes on until it settles" {
+    let .At(east, north) = spot(1.5, 0.0, 100.0, 30.0).offset(0.0, 0.0, 6.5) else { assert false; return }
+    assert near(east, 1.5, 0.05) && near(north, 0.0, 0.05)
+}
+
+test "a picture that shows nothing explains nothing" {
+    let s = in_the_middle()
+    let good = spot(0.0, 0.0, 100.0, 12.0)
+    let flat = spot(0.0, 0.0, 0.0, 12.0)
+    let gap = good.clone()
+    for i in 0..45 * 45 { gap.pixels[i] = std.f32.NAN }
+    for bad in [flat, gap] {
+        let around = nothing_known()
+        around.w3 = .Some(bad.clone())
+        around.w4 = .Some(good.clone())
+        assert why_not("heat beside the star", s, around) == "The W3 light has no centre near the star."
+        assert heat_offset(s, around) is .None
+        // One bad picture does not hide what the other shows.
+        around.w4 = .Some(spot(9.0, 0.0, 100.0, 12.0))
+        assert outcome_of("heat beside the star", s, around) == "explained"
+    }
+    // Twenty arcseconds from the middle is ten from the edge.
+    s.ra = 20.0 / 3600.0
+    let around = nothing_known()
+    around.w3 = .Some(good.clone())
+    around.w4 = .Some(good.clone())
+    assert why_not("heat beside the star", s, around).contains("too near the edge of the W3 picture")
+}
+
+// NIST/SEMATECH e-Handbook of Statistical Methods, table 1.3.6.7.4: chance gives chi-square above 12.592 for 6
+// degrees of freedom in 5% of cases, and above 61.162 for 38 in 1%.
+test "small shifts of many stars add up" {
+    let (chi2, freedom, chance) = displaced([(1.0, 1.0), (4.0, 2.0), (std.f64.sqrt(7.592), 1.0)])
+    assert near(chi2, 12.592, 1.0e-9) && freedom == 6 && near(chance, 0.05, 1.0e-4)
+    let (_, many, rare) = displaced(Vec.filled(19, (std.f64.sqrt(61.162 / 19.0), 1.0f64)))
+    assert many == 38 && near(rare, 0.01, 1.0e-5)
+}
+
+test "candidate G's heat is beside the star, and moving the star to it clears the check" {
+    provide { std.sys.Host } {
+        let s = star_of([5.0f64; 10], .None)
+        s.ra = 353.88516
+        s.dec = -0.073612
+        s.snr3 = 5.0
+        s.epoch3 = 2016.0
+        let around = nothing_known()
+        around.w3 = .Some(read_image(picture())?)
+        around.w4 = .Some(read_image(picture())?)
+        s.snr4 = 5.0
+        assert outcome_of("heat beside the star", s, around) == "explained"
+        s.ra += 6.2 / 3600.0
+        s.dec -= 0.8 / 3600.0
+        assert outcome_of("heat beside the star", s, around) == "survived"
+        around.w4 = .None
+        assert outcome_of("heat beside the star", s, around) == "not run"
+    }
+}
+
+test "the best a detection can reach is unvetted, because WISE cannot rule out a galaxy" {
+    provide { std.sys.Host } {
+        let s = swarmed()
+        s.halpha = .Some((0.2, 0.1))
+        s.ra = 353.88516 + 6.2 / 3600.0
+        s.dec = -0.073612 - 0.8 / 3600.0
+        s.epoch3 = 2016.0
+        let around = Surroundings { w3: .Some(read_image(picture())?), w4: .Some(read_image(picture())?), near: whole([]), haze: .Some(1.0) }
+        let c = Excess { star: s.clone(), fit: Fit { rmse: 0.1, template: 0, kelvin: 275.0, cover: 0.15, models: 9, mean_kelvin: 268.0, sd_kelvin: 37.0, mean_cover: 0.17, sd_cover: 0.02 } }
+        let source = evidence.Source { url: "https://example.org/a", sha256: "ab".repeat(32), bytes: 1 }
+        let usual = usual_flicker(Vec.filled(20, s.clone()))
+        let d = report_on(c, .None, two_templates(), around, usual, 5.0e6, [source.clone()])
+        assert d.status() == .Unvetted
+        assert d.id == "heat-1" && d.ln_p_local is .None && d.trials == 5.0e6
+        // The template is 3.26 in W3 and the star -1.55, moved by 0.25 on average from G to Ks.
+        assert d.summary.starts_with("5.1 mag too bright at 12 micrometres and 6.9 at 22, S/N 20.0 and 10.0. Fits something at 268 +- 37 K that takes up 17.0 +- 2.0% of the light")
+        around.haze = .Some(9.0)
+        assert report_on(c, .None, two_templates(), around, usual, 5.0e6, [source.clone()]).status() == .Rejected
+    }
+}
+
+test "the tile that holds a star is found, across 0 degrees and near corners too" {
+    let tiles = read_tiles("coadd_id,crval1,crval2\n0000m016_ac51,0.0,-1.514444\n0015p000_ac51,1.530364,0.0\n3539p000_ac51,353.950917,0.0\n3585p000_ac51,358.469636,0.0\n")?
+    // Excess G; its picture above came from this tile.
+    assert best_tile(tiles, 353.88516, -0.07361) == "3539p000_ac51"
+    assert best_tile(tiles, 359.9, -1.4) == "0000m016_ac51"
+    // The first tile's centre is closer, but the star is off its edge. IRSA has no picture there, and has one
+    // in the second.
+    let corner = read_tiles("coadd_id,crval1,crval2\n1417m228_ac51,141.720182,-22.716667\n1420m213_ac51,142.06328,-21.202222\n")?
+    assert best_tile(corner, 141.466739, -21.915906) == "1420m213_ac51"
+    let bad = try read_tiles("coadd_id,crval1,crval2\n<error>\n")
+    assert bad is .Err(_)
+}

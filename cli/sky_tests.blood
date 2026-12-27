@@ -1,21 +1,37 @@
 namespace cli
 
 /// Stands in for curl and both brokers. `fink` is "good", "page" for one error page sent as data before
-/// the real answer, "broken" for error pages only, "renamed" for a column under a new name, or "down" if
-/// ALeRCE has nothing to use either.
+/// the real answer, "broken" for error pages only, "renamed" for a column under a new name, "stalled" if it
+/// stops in the middle of an answer, "down" if ALeRCE has nothing to use either, or "errors" if ALeRCE also
+/// has six objects and answers HTTP 500 for all but 7.
 /// ALeRCE lists objects 7 and 8. It answers for 7 when asked twice, and never has a reference brightness
-/// for 8.
+/// for 8. A question that does not say how long it will wait leaves the file "patient".
 layer FakeBrokers(move fink: str): std.sys.Process needs { std.sys.Fs } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         let url = std.text.join(cmd.args, " ")
+        let limit = ""
+        for i in 1..cmd.args.len() { if cmd.args[i - 1] == "--max-time" { limit = cmd.args[i].clone() } }
+        if limit != "$BROKER_SECONDS" { std.sys.write_text("patient", "")? }
+        if !url.contains("alerce") && (fink == "stalled" || fink == "errors") {
+            return std.sys.Output { status: .Code(28), stdout: "", stderr: "curl: (28) Operation timed out after ${limit}000 milliseconds with 2 out of 1000 bytes received\n" }
+        }
         let page = url.contains("/sources?")
         let first = page && !std.sys.Fs.exists("asked")?
         if page { std.sys.write_text("asked", "")? }
         let seven = url.contains("oid=7")
+        // As curl says it after its own retries.
+        if fink == "errors" && url.contains("oid=") && !seven {
+            let line = "curl: (22) The requested URL returned error: 500\n"
+            return std.sys.Output { status: .Code(22), stdout: "500", stderr: "$line$line" }
+        }
         let again = std.sys.Fs.exists("asked7")?
         if seven { std.sys.write_text("asked7", "")? }
         let body = if url.contains("alerce") {
-            if url.contains("list_objects") { "{\"items\": [{\"oid\": 8, \"n_det\": 4, \"lastmjd\": 61401.0}, {\"oid\": 7, \"n_det\": 3, \"lastmjd\": 61401.0}]}" } else {
+            if url.contains("list_objects") {
+                let ids: Vec<u64> = if fink == "errors" { [8, 7, 9, 10, 11, 12] } else { [8, 7] }
+                let items = Vec.from_fn(ids.len()) { i => "{\"oid\": ${ids[i]}, \"n_det\": ${20 - i}, \"lastmjd\": 61401.0}" }
+                "{\"items\": [${std.text.join(items, ", ")}]}"
+            } else {
                 let template = if seven && again && fink != "down" { "9.0" } else { "null" }
                 "{\"detections\": [{\"visit\": 1, \"mjd\": 61400.0, \"band\": 1, \"ra\": 62.0, \"dec\": -48.0, \"scienceFlux\": 9.0, \"scienceFluxErr\": 1.0, \"templateFlux\": $template}], \"forced_photometry\": [{\"visit\": 2, \"mjd\": 61401.0, \"band\": 1, \"scienceFlux\": 9.0, \"scienceFluxErr\": 1.0}]}"
             }
@@ -37,28 +53,19 @@ layer FakeBrokers(move fink: str): std.sys.Process needs { std.sys.Fs } {
     fn exit(code: u8) { () }
 }
 
-/// Swallows the notice that Fink did not answer.
-layer Quiet(): std.sys.Stdio {
-    fn eprintln(s: str) { () }
-    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { 0 }
-    fn write_out(bytes: [u8]) fails { std.sys.IoError } { () }
-    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { () }
-    fn is_tty(fd: i32) -> bool { false }
-}
-
 /// Which broker the report came from, or why there is none.
 priv fn broker(r: evidence.Report) -> str { if r.searched.contains("from Fink") { "Fink" } else if r.searched.contains("from ALeRCE") { "ALeRCE" } else { "" } }
 
 test "sky: a good answer from Fink is used, and says what is not known" {
-    provide { std.sys.MemFs, Quiet, FakeBrokers("good"), std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, KeepOutput, FakeBrokers("good"), std.tasks.PoolTasks } {
         let r = ask_brokers()?
         assert broker(r) == "Fink" && r.targets == 0
-        assert r.searched.contains("1 of the 1 objects asked for") && r.searched.contains("for 1 the broker's list does not say")
+        assert r.searched.contains("1 of the 1 objects asked for") && r.searched.contains("Those that look like galaxies were left out, but for 1 the broker's list does not say")
     }
 }
 
 test "sky: one error page does not lose Fink, now or on the next run" {
-    provide { std.sys.MemFs, Quiet, FakeBrokers("page"), std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, KeepOutput, FakeBrokers("page"), std.tasks.PoolTasks } {
         assert broker(ask_brokers()?) == "Fink"
         assert broker(ask_brokers()?) == "Fink"
     }
@@ -66,35 +73,101 @@ test "sky: one error page does not lose Fink, now or on the next run" {
 
 test "sky: Fink answers that hold no brightness are never a quiet sky" {
     for fink in ["broken", "renamed"] {
-        provide { std.sys.MemFs, Quiet, FakeBrokers(fink.clone()), std.tasks.PoolTasks } {
+        provide { std.sys.MemFs, KeepOutput, FakeBrokers(fink.clone()), std.tasks.PoolTasks } {
             let r = ask_brokers()?
             assert broker(r) == "ALeRCE"
             // One object that cannot be read does not cost the other, and is not passed over in silence.
-            assert r.searched.contains("1 of the 2 objects asked for") && r.searched.contains("For the other 1 the broker sent no light curve")
+            assert r.searched.contains("1 of the 2 objects asked for") && r.searched.contains("For the other 1 the broker sent no light curve that could be used, so no search or check was run on them: LSST 8 (no ")
+            assert std.sys.Fs.read_text("out")?.contains("Fink's answer could not be used (")
         }
     }
 }
 
+test "sky: a Fink that stalls is given up after two minutes, and that is said" {
+    provide { std.sys.MemFs, KeepOutput, FakeBrokers("stalled"), std.tasks.PoolTasks } {
+        assert broker(ask_brokers()?) == "ALeRCE"
+        assert std.sys.Fs.read_text("out")?.contains("Fink did not answer (curl: (28) Operation timed out after 120000 milliseconds with 2 out of 1000 bytes received: $FINK/conesearch?")
+    }
+}
+
+test "sky: no question to a broker waits longer" {
+    for fink in ["good", "stalled"] {
+        provide { std.sys.MemFs, KeepOutput, FakeBrokers(fink.clone()), std.tasks.PoolTasks } {
+            assert !broker(ask_brokers()?).is_empty() && !std.sys.Fs.exists("patient")?
+        }
+    }
+}
+
+test "sky: an error for one object does not end the run, and three in a row end the questions" {
+    provide { std.sys.MemFs, KeepOutput, FakeBrokers("errors"), std.tasks.PoolTasks } {
+        let r = ask_brokers()?
+        let error = "(curl: (22) The requested URL returned error: 500)"
+        assert r.searched.contains("1 of the 6 objects asked for") && r.searched.contains("For the other 5 ")
+        assert r.searched.contains("no search or check was run on them: LSST 8 $error, LSST 9 $error, LSST 10 $error, LSST 11 $error, LSST 12 (not asked for, after 3 failures in a row).")
+    }
+}
+
+test "sky: verify reads the recorded answers, and says so when they cannot be had" {
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        assert guarded(["verify", "sky"]) == 1
+        assert std.sys.Fs.read_text("out")? == "the-search: cannot fetch https://github.com/0xRowdy/the-search/releases/download/data-sky-1/ztf-dr24-ra13.8408.json: curl: (6) Could not resolve host\n"
+    }
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([("snad", "[]")]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        assert guarded(["verify", "sky", "--live"]) == 1
+        assert std.sys.Fs.read_text("out")?.starts_with("the-search: $SNAD?ra=13.8408&dec=78.9065&radius_arcsec=40 has SHA-256 ")
+    }
+}
+
+priv fn checked(name: str, outcome: evidence.Outcome) -> evidence.Check { evidence.Check { name: name.clone(), outcome: outcome.clone(), detail: "$name detail" } }
+
+test "sky: the printed report never calls a check that was not run passed" {
+    let found = evidence.Detection {
+        id: "LSST 1 dip", channel: .Sky, origin: .Real, target: evidence.Target { name: "LSST 1", ra: 62.0, dec: -48.0 },
+        summary: "dims", ln_p_local: .None, trials: 10.0, refute: "another image", sources: [],
+        checks: [checked("a", .Survived), checked("b", .Explained), checked("c", .NotRun("no colour"))],
+    }
+    let r = evidence.Report {
+        channel: .Sky, origin: .Real, searched: "Everything.", targets: 3, detections: [found.clone()],
+        controls: [evidence.Control { what: "upside down", passed: 2 }], terms: ["cite them"], sources: [],
+        recovered: [evidence.Recovery { signal: "even dip", rate: evidence.Rate { hits: 7, n: 100, lo: 0.004, hi: 0.51 } }],
+    }
+    provide { std.sys.MemFs, KeepOutput } {
+        print_report(r)?
+        assert std.sys.Fs.read_text("out")? == """
+            Everything.
+
+            3 had enough data to search. 1 change(s) passed the cuts.
+
+            Rejected  LSST 1  RA 62.00000  Dec -48.00000
+              dims
+                passed     a: a detail
+                FITS       b: b detail
+                not run    c: no colour. c detail
+              Would refute it: another image
+
+            Control: 2 from upside down.
+
+            How many made-up signals came back, and the range that fits so few light curves:
+              7/100  0 to 51%  even dip
+
+            The strongest status is FollowUp: a person should look. Nothing here says that life was found.
+            cite them
+
+            """
+    }
+}
+
 test "sky: when no broker sends brightness there is no report" {
-    provide { std.sys.MemFs, Quiet, FakeBrokers("down"), std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, KeepOutput, FakeBrokers("down"), std.tasks.PoolTasks } {
         let r: Option<evidence.Report> = try ask_brokers()
         assert r.is_none()
     }
 }
 
-/// Keeps what was printed in the file "printed".
-layer Kept(): std.sys.Stdio needs { std.sys.Fs } {
-    fn eprintln(s: str) { () }
-    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { 0 }
-    fn write_out(bytes: [u8]) fails { std.sys.IoError } { std.sys.Fs.write("printed", bytes.to_vec())? }
-    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { () }
-    fn is_tty(fd: i32) -> bool { false }
-}
-
 test "sky: with no quiet star it says that nothing was measured" {
-    provide { std.sys.MemFs, Kept, FakeBrokers("good"), std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, KeepOutput, FakeBrokers("good"), std.tasks.PoolTasks } {
         print_report(ask_brokers()?)?
-        let printed = std.sys.Fs.read_text("printed")?
+        let printed = std.sys.Fs.read_text("out")?
         assert printed.contains("How much is missed was not measured.") && !printed.contains("came back")
     }
 }

@@ -32,10 +32,13 @@ const DIPPERS: Vec<Dipper> = [
 const SCORE_WITHIN: f64 = 0.6
 
 const SNAD: str = "https://db.ztf.snad.space/api/v3/data/dr24/circle/full/json"
+/// Copies of those answers, so that the known answer does not wait for SNAD. The release's notes name the
+/// source, the terms and the credit asked for, and its `sources.txt` the question behind each file.
+const RECORDED_SKY: str = "https://github.com/0xRowdy/the-search/releases/download/data-sky-1"
 
 /// Finds published dippers again, checks that the stars around them stay quiet, and compares what
-/// is missed with the paper.
-priv fn dippers() -> Vec<Known>
+/// is missed with the paper. With `live` SNAD is asked again, and has to give the same bytes.
+priv fn dippers(live: bool) -> Vec<Known>
     needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, sky.Bad }
 {
@@ -43,7 +46,9 @@ priv fn dippers() -> Vec<Known>
     let ordinary: Vec<sky.Star> = []
     let limits = sky.Limits.published()
     for d in DIPPERS {
-        let got = archive.fetch_pinned(CACHE, "$SNAD?ra=${d.ra}&dec=${d.dec}&radius_arcsec=40", d.sha256, 20_000_000)?
+        let place = "$SNAD?ra=${d.ra}&dec=${d.dec}&radius_arcsec=40"
+        let got = if live { archive.fetch_live(CACHE, place, 20_000_000, false)? } else { archive.fetch_pinned(CACHE, "$RECORDED_SKY/ztf-dr24-ra${d.ra}.json", d.sha256, 20_000_000)? }
+        if got.source.sha256 != d.sha256 { fail archive.Error.Digest { url: place, want: d.sha256.clone(), got: got.source.sha256.clone() } }
         let ok = false
         let detail = "\n    not found"
         for s in sky.read_snad(std.sys.Fs.read(got.path)?)? {
@@ -93,8 +98,6 @@ priv fn dippers() -> Vec<Known>
     out
 }
 
-priv fn fixed(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed(x, decimals) }
-
 /// Whether it is bright enough in both bands for ZTF to list it when it has lost 40% of its light.
 priv fn stays_visible(s: sky.Star) -> bool {
     for band in [sky.Band.G, sky.Band.R] {
@@ -119,6 +122,10 @@ const RECENT_DAYS: f64 = 30.0
 const OBJECTS: u64 = 100
 const PAGE: u64 = 25
 const MAX_ANSWER: u64 = 100_000_000
+/// Seconds to wait for one answer of a broker.
+const BROKER_SECONDS: u64 = 120
+/// After this many objects in a row that the broker did not answer for, the rest are not asked for.
+const MAX_FAILURES: u64 = 3
 
 const FINK: str = "https://api.lsst.fink-portal.org/api/v1"
 const ALERCE: str = "https://api-lsst.alerce.online"
@@ -140,7 +147,7 @@ priv fn ask_brokers() -> evidence.Report
 {
     try { from_fink()? } catch {
         archive.Error.Transfer { url, detail } => {
-            std.sys.Stdio.eprintln("Fink did not answer ($detail: $url). Asking ALeRCE.")
+            std.sys.Stdio.eprintln("Fink did not answer (${last_line(detail)}: $url). Asking ALeRCE.")
             from_alerce()?
         }
         sky.Bad { why } => {
@@ -182,7 +189,7 @@ priv fn from_fink() -> evidence.Report
     needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, sky.Bad }
 {
-    let list = archive.fetch_live(CACHE, "$FINK/conesearch?ra=$RA&dec=$DEC&radius=$RADIUS_ARCSEC&startdate=2026-01-01&kind=across&columns=${sky.FINK_CONE}&output-format=json", MAX_ANSWER, false)?
+    let list = archive.fetch_live(CACHE, "$FINK/conesearch?ra=$RA&dec=$DEC&radius=$RADIUS_ARCSEC&startdate=2026-01-01&kind=across&columns=${sky.FINK_CONE}&output-format=json", MAX_ANSWER, false, BROKER_SECONDS)?
     let found = sky.read_fink_cone(std.sys.Fs.read(list.path)?)?
     let objects = recent(found)?
     let sources: Vec<evidence.Source> = [list.source.clone()]
@@ -200,15 +207,15 @@ priv fn from_fink() -> evidence.Report
         sources.append_move(move from)
         at += PAGE
     }
-    rubin_report(stars, objects, "Fink", "Fink broker: cite Moller et al. 2021 (arXiv:2009.10185)", sources)
+    rubin_report(stars, objects, [], "Fink", "Fink broker: cite Moller et al. 2021 (arXiv:2009.10185)", sources)
 }
 
 priv fn fink_page(cache: str, ids: str, reuse: bool) -> (Vec<sky.Star>, Vec<evidence.Source>)
     needs { std.sys.Fs, std.sys.Process }
     fails { archive.Error, std.sys.IoError, sky.Bad }
 {
-    let alerts = archive.fetch_live(cache, "$FINK/sources?diaObjectId=$ids&columns=${sky.FINK_SOURCES}&output-format=json", MAX_ANSWER, reuse)?
-    let forced = archive.fetch_live(cache, "$FINK/fp?diaObjectId=$ids&columns=${sky.FINK_FORCED}&output-format=json", MAX_ANSWER, reuse)?
+    let alerts = archive.fetch_live(cache, "$FINK/sources?diaObjectId=$ids&columns=${sky.FINK_SOURCES}&output-format=json", MAX_ANSWER, reuse, BROKER_SECONDS)?
+    let forced = archive.fetch_live(cache, "$FINK/fp?diaObjectId=$ids&columns=${sky.FINK_FORCED}&output-format=json", MAX_ANSWER, reuse, BROKER_SECONDS)?
     (sky.read_fink(std.sys.Fs.read(alerts.path)?, std.sys.Fs.read(forced.path)?)?, [alerts.source.clone(), forced.source.clone()])
 }
 
@@ -217,45 +224,63 @@ priv fn from_alerce() -> evidence.Report
     needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, sky.Bad }
 {
-    let list = archive.fetch_live(CACHE, "$ALERCE/object_api/list_objects?survey_id=lsst&page_size=$PAGE&ra=$RA&dec=$DEC&radius=$RADIUS_ARCSEC&order_by=n_det&order_mode=DESC", MAX_ANSWER, false)?
+    let list = archive.fetch_live(CACHE, "$ALERCE/object_api/list_objects?survey_id=lsst&page_size=$PAGE&ra=$RA&dec=$DEC&radius=$RADIUS_ARCSEC&order_by=n_det&order_mode=DESC", MAX_ANSWER, false, BROKER_SECONDS)?
     let found = sky.read_alerce_list(std.sys.Fs.read(list.path)?)?
     let sources: Vec<evidence.Source> = [list.source.clone()]
     let stars: Vec<sky.Star> = []
     let objects = recent(found)?
+    // One object that cannot be had does not cost the rest. The report names it and says why.
+    let not_run: Vec<str> = []
+    let failures: u64 = 0
     for o in objects {
-        // As with Fink, a bad answer is asked for once more. One object that stays bad does not cost the rest.
+        if failures == MAX_FAILURES { not_run.push("LSST ${o.id} (not asked for, after $failures failures in a row)"); continue }
+        let answered = true
+        let why = ""
+        // As with Fink, an answer that cannot be used is asked for once more.
         for reuse in [true, false] {
-            let read = try {
+            why = try {
                 let (got, from) = alerce_star(night_cache(found), o.id, reuse)?
                 stars.append_move(move got)
                 sources.push(from)
-                true
+                ""
             } catch {
-                sky.Bad { .. } => false
+                sky.Bad { why } => why
+                archive.Error.Transfer { detail, .. } => { answered = false; last_line(detail) }
                 _ => ?
             }
-            if read { break }
+            // curl has already tried again.
+            if why.is_empty() || !answered { break }
         }
+        failures = if answered { 0 } else { failures + 1 }
+        if !why.is_empty() { not_run.push("LSST ${o.id} ($why)") }
     }
     // One object may have no forced photometry, but not all of them.
-    if !stars.any({ s => s.forced }) { fail sky.Bad { why: "no brightness in any forced photometry" } }
-    rubin_report(stars, objects, "ALeRCE", "ALeRCE broker: cite Forster et al. 2021 (arXiv:2008.03303)", sources)
+    if !stars.any({ s => s.forced }) {
+        fail sky.Bad { why: "ALeRCE sent no brightness in any forced photometry. Not run: ${std.text.join(not_run, ", ")}" }
+    }
+    rubin_report(stars, objects, not_run, "ALeRCE", "ALeRCE broker: cite Forster et al. 2021 (arXiv:2008.03303)", sources)
 }
 
 priv fn alerce_star(cache: str, id: u64, reuse: bool) -> (Vec<sky.Star>, evidence.Source)
     needs { std.sys.Fs, std.sys.Process }
     fails { archive.Error, std.sys.IoError, sky.Bad }
 {
-    let got = archive.fetch_live(cache, "$ALERCE/lightcurve_api/lightcurve?survey_id=lsst&oid=$id", MAX_ANSWER, reuse)?
+    let got = archive.fetch_live(cache, "$ALERCE/lightcurve_api/lightcurve?survey_id=lsst&oid=$id", MAX_ANSWER, reuse, BROKER_SECONDS)?
     (sky.read_alerce(std.sys.Fs.read(got.path)?, id)?, got.source.clone())
 }
 
-priv fn rubin_report(stars: Vec<sky.Star>, objects: Vec<sky.Found>, broker: str, cite: str, sources: Vec<evidence.Source>) -> evidence.Report
+priv fn last_line(s: str) -> str {
+    let lines = s.split("\n")
+    lines[lines.len() - 1].clone()
+}
+
+/// `not_run` names the objects a broker failed on, and why.
+priv fn rubin_report(stars: Vec<sky.Star>, objects: Vec<sky.Found>, not_run: Vec<str>, broker: str, cite: str, sources: Vec<evidence.Source>) -> evidence.Report
     needs { std.tasks.Tasks }
 {
     let unknown = objects.count { o => o.extendedness.is_none() }
     let lost = objects.count { o => !stars.any({ s => s.id == "LSST ${o.id}" }) }
-    let unread = if lost == 0 { "" } else { " For the other $lost the broker sent no light curve that could be used." }
+    let unread = if lost == 0 { "" } else { " For the other $lost the broker sent no light curve that could be used, so no search or check was run on them${if not_run.is_empty() { "" } else { ": " }}${std.text.join(not_run, ", ")}." }
     sky.report(stars, sky.Limits.rubin(), sky.About {
         searched: "Light curves of ${stars.len()} of the ${objects.len()} objects asked for, with recent public alerts from the Vera Rubin Observatory, from $broker, within $RADIUS_ARCSEC arcsec of RA $RA, Dec $DEC, up to MJD ${fixed(newest_of(objects), 1)} (TAI).$unread Those that look like galaxies were left out, but for $unknown the broker's list does not say what they look like. Searched for dips, lasting fades and vanished stars where two bands have at least ten nights. Rubin only sends alerts for things that changed, so these are not typical stars.",
         terms: ["Rubin alerts are public: acknowledge the NSF-DOE Vera C. Rubin Observatory", cite.clone()],
