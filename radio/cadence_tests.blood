@@ -30,15 +30,20 @@ priv fn scan(start: f64, tones: [Fake], seed: u64) -> Vec<f32> {
 
 /// What is followed through six scans, in turn on and off the target. `heard[i]` says which tones scan
 /// `i` holds.
-priv fn six(heard: Vec<Vec<Fake>>) -> Vec<Track> needs { std.tasks.Tasks } {
+priv fn six(heard: Vec<Vec<Fake>>) -> Vec<Track> needs { std.tasks.Tasks } { six_in(heard, axis()) }
+
+priv fn six_in(heard: Vec<Vec<Fake>>, axis: Axis) -> Vec<Track> needs { std.tasks.Tasks } {
     let power = [scan(320.0 * i.to_f64(), heard[i], 40 + i) for i in 0..6]
     let looks: Vec<Look> = []
     for i in 0..6 {
-        let s = Spectra { rows: 16, width: WIDE, first: 0, coarse: 2 * WIDE, power: power[i] }
+        let s = Spectra { rows: 16, width: WIDE, power: power[i] }
         looks.push(Look { on: i % 2 == 0, start: 320.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
     }
-    follow(looks, listen_to_all(looks, LIMITS), axis(), LIMITS)
+    follow(looks, listen_to_all(looks, LIMITS), axis, LIMITS)
 }
+
+/// Whether noise alone cannot be as loud as this scan.
+priv fn loud(h: Heard) -> bool { (h.ln_p ?? 0.0) < std.f64.ln(evidence.NOISE_P) }
 
 /// 12 steps in a scan: slow enough not to be smeared.
 const TONE: Fake = Fake { at: 3000.0, rate: 12.0 / 273.804165, bend: 0.0, level: 40.0 }
@@ -52,11 +57,14 @@ test "a tone in every scan of the target and no other is followed, and the other
         assert k.on[0].line.chan == 3000 && k.on[0].line.steps == 12
         // 640 s later it has moved 28 channels.
         assert k.on[1].line.chan == 3028 && k.on[2].line.chan == 3056
-        assert k.off.all { q => q.noise }
+        assert !k.also_elsewhere()
         // Three scans of S/N 40 add up to about 69: exp(-69^2 / 2).
         assert k.ln_p < -1000.0
-        // At least every channel and drift was a chance to be fooled.
+        // Every channel, and 60 drifts each way, was a chance to be fooled. So was every channel and drift
+        // that would have passed for the same tone in the later scans.
         assert k.looks > 8192.0 * 120.0
+        let twice = six_in([[TONE], [], [TONE], [], [TONE], []], Axis { channels: 2.0 * 8192.0, ..axis() })
+        assert (twice[0].looks / k.looks - 2.0).abs() < 1.0e-9
     }
 }
 
@@ -64,7 +72,7 @@ test "a tone that is also there when pointing elsewhere is heard there" {
     provide { std.tasks.PoolTasks } {
         let found = six([[TONE], [], [TONE], [TONE], [TONE], []])
         assert found.len() == 1
-        assert found[0].off[0].noise && !found[0].off[1].noise && found[0].off[2].noise
+        assert !loud(found[0].off[0]) && loud(found[0].off[1]) && !loud(found[0].off[2])
         assert found[0].off[1].snr > 30.0
     }
 }
@@ -74,7 +82,49 @@ test "a weak copy elsewhere, too faint for the search itself, is still heard on 
         let weak = Fake { level: 8.0, ..TONE }
         let found = six([[TONE], [weak], [TONE], [], [TONE], []])
         assert found.len() == 1
-        assert !found[0].off[0].noise && found[0].off[0].snr < LIMITS.min_snr
+        assert loud(found[0].off[0]) && found[0].off[0].snr < LIMITS.min_snr
+    }
+}
+
+test "copies too weak to count one by one are heard together" {
+    provide { std.tasks.PoolTasks } {
+        let weak = Fake { level: 4.5, ..TONE }
+        let found = six([[TONE], [weak], [TONE], [weak], [TONE], [weak]])
+        assert found.len() == 1
+        assert found[0].also_elsewhere()
+    }
+}
+
+test "many weak lines side by side are heard elsewhere though none of them is loud" {
+    provide { std.tasks.PoolTasks } {
+        let block = [Fake { at: 3000.0 + i.to_f64(), level: 14.0, ..TONE } for i in 0..40]
+        // Each line has an S/N of 1.5, so four have 3. All forty together have 1.5 * sqrt(40) = 9.5.
+        let weak = [Fake { level: 1.5, ..f } for f in block]
+        let found = six([block.clone(), [], block.clone(), weak, block.clone(), []])
+        assert !found.is_empty()
+        for k in found {
+            assert !loud(k.off[0]) && loud(k.off[1]) && !loud(k.off[2])
+        }
+    }
+}
+
+test "a tone that crosses a bright line, or runs close beside one, is followed" {
+    provide { std.tasks.PoolTasks } {
+        // Fixed to the ground and very bright.
+        let bright = Fake { at: 3100.0, rate: 0.0, bend: 0.0, level: 3000.0 }
+        // One tone starts 60 channels below it, passes it in the second scan and ends above it. The other
+        // starts 40 below it and moves away slowly: from there, a steep line into the bright one looks
+        // stronger than the tone.
+        let crossing = Fake { at: 3040.0, rate: 48.0 / 273.804165, bend: 0.0, level: 40.0 }
+        let beside = Fake { at: 3060.0, rate: -4.0 / 273.804165, ..crossing }
+        for t in [crossing, beside] {
+            let found = six([[bright, t], [bright], [bright, t], [bright], [bright, t], [bright]])
+            let same = [k.clone() for k in found if (k.on[0].line.chan.to_f64() - t.at).abs() <= 2.0]
+            assert same.len() == 1 && !same[0].also_elsewhere()
+            // While it passes the bright line, nothing can be heard of it. That is not the same as quiet.
+            assert same[0].off[0].ln_p.is_none() == (t.at == crossing.at)
+            assert same[0].off[1].ln_p.is_some() && same[0].off[2].ln_p.is_some()
+        }
     }
 }
 
@@ -107,10 +157,10 @@ test "a broad signal is followed even when its brightest line changes sides" {
         let found = six([block.clone(), [], other.clone(), [], block.clone(), []])
         assert found.len() == 1
         assert found[0].on[0].high - found[0].on[0].low >= 80
-        assert found[0].off.all { q => q.noise }
+        assert !found[0].also_elsewhere()
         // And heard elsewhere wherever its brightest line is.
         let twice = six([block.clone(), other.clone(), other.clone(), [], block.clone(), []])
-        assert twice.len() == 1 && !twice[0].off[0].noise
+        assert twice.len() == 1 && loud(twice[0].off[0])
     }
 }
 
@@ -119,21 +169,31 @@ test "a broad signal is heard elsewhere even if only its far edge is there" {
         let block = [Fake { at: 3000.0 + 3.0 * i.to_f64(), level: if i == 0 { 45.0 } else { 30.0 }, ..TONE } for i in 0..30]
         let edge = Fake { at: 3087.0, level: 30.0, ..TONE }
         let found = six([block.clone(), [edge], block.clone(), [], block.clone(), []])
-        assert found.len() == 1 && !found[0].off[0].noise && found[0].off[1].noise
+        assert found.len() == 1 && loud(found[0].off[0]) && !loud(found[0].off[1])
     }
+}
+
+/// Forty channels of solid power, moving as TONE does, with a ridge across it. In scan `i` the ridge starts
+/// `from` channels above the block's lower side and moves `steps`.
+priv fn ridged(i: u64, from: f64, steps: f64) -> Vec<Fake> {
+    let block = [Fake { at: 3000.0 + c.to_f64(), level: 14.0, ..TONE } for c in 0..40]
+    let rate = steps / 273.804165
+    block.push(Fake { at: 3000.0 + from + (TONE.rate - rate) * 320.0 * i.to_f64(), rate, bend: 0.0, level: 30.0 })
+    block
 }
 
 test "a solid block of power is followed though its brightest line drifts another way each time" {
     provide { std.tasks.PoolTasks } {
-        // Forty channels wide. A ridge crosses it upwards in the first scan and downwards in the second.
-        let up = [Fake { at: 3000.0 + i.to_f64(), level: 14.0, ..TONE } for i in 0..40]
-        let down = up.clone()
-        up.push(Fake { at: 3000.0, rate: 36.0 / 273.804165, bend: 0.0, level: 30.0 })
-        let fall = -12.0 / 273.804165
-        down.push(Fake { at: 3039.0 + (TONE.rate - fall) * 640.0, rate: fall, bend: 0.0, level: 30.0 })
-        let found = six([up.clone(), [], down, [], up.clone(), []])
-        assert found.len() == 1
-        assert found[0].on[0].line.steps > 30 && found[0].on[1].line.steps < 0
+        let found = six([ridged(0, 0.0, 36.0), [], ridged(2, 39.0, -12.0), [], ridged(4, 0.0, 36.0), []])
+        assert !found.is_empty()
+        for k in found {
+            // 28 channels further in each scan of the target.
+            for j in 0..3 {
+                let low = 3000.0 + 28.0 * j.to_f64()
+                assert k.on[j].high.to_f64() > low - 12.0 && k.on[j].low.to_f64() < low + 52.0
+            }
+            assert !k.also_elsewhere()
+        }
     }
 }
 
@@ -145,10 +205,35 @@ test "a broad signal does not loosen the test for a narrow one" {
         let jumped = block.clone()
         jumped.push(Fake { at: 3060.0, ..TONE })
         let found = six([with.clone(), [], jumped, [], with.clone(), []])
-        assert found.len() == 1 && found[0].on[0].low > 5900
+        assert !found.is_empty() && found.all { k => k.on[0].low > 5900 }
     }
 }
 
 test "noise alone gives no tracks" {
     provide { std.tasks.PoolTasks } { assert six([[], [], [], [], [], []]).is_empty() }
+}
+
+test "a sum over more channels has less spread for its size" {
+    // Every sample is 100. A channel summed over 16 spectra has mean 1600 and spread 10, so four channels have
+    // mean 6400 and spread 20: (6400 / 20)^2 = 102400.
+    let s = Spectra { rows: 16, width: 64, power: Vec.filled(16 * 64, 100.0f32) }
+    let noise = Noise { span: 64, mid: [1600.0], sigma: [10.0] }
+    let x = along(Hit { chan: 30, steps: 10, wide: 4, snr: 0.0 }, [], s, noise)
+    assert (x.shape - 102_400.0).abs() < 1.0e-6 && x.snr.abs() < 1.0e-9 && x.usable == 1.0 && !x.robbed
+}
+
+test "a line sums to the same whether its samples are added one by one or as running sums" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let power: Vec<f32> = Vec.from_fn(12 * 600) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+    let s = Spectra { rows: 12, width: 600, power }
+    // The second block holds no usable data.
+    let noise = Noise { span: 200, mid: [12_000.0, 0.0, 11_900.0], sigma: [104.0, std.f64.INFINITY, 99.0] }
+    let others = [Hit { chan: rng.below(600), steps: rng.range_i64(-90, 90), wide: 1 + rng.below(6), snr: 10.0 + 300.0 * rng.unit() } for _ in 0..4]
+    let r = running(s, noise, others, 0, 600)
+    for _ in 0..50 {
+        let h = Hit { chan: rng.below(600), steps: rng.range_i64(-90, 90), wide: 1 + rng.below(6), snr: 0.0 }
+        let (x, y) = (along(h, others, s, noise), along_in(r, h))
+        assert (x.snr - y.snr).abs() < 1.0e-9 && (x.shape / y.shape - 1.0).abs() < 1.0e-9
+        assert x.usable == y.usable && x.robbed == y.robbed
+    }
 }

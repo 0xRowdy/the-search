@@ -14,49 +14,91 @@ pub struct Signal {
     pub high: u64
 }
 
-/// Groups lines that come within each other's halo at any time. Returns them in channel order.
+/// Some of the lines of one signal, and the area they fill.
+priv struct Part {
+    signal: Signal
+    /// The lowest and highest channel its power spills into, in each spectrum.
+    area: Vec<(i64, i64)>
+    /// The lowest and highest of all of those.
+    lowest: i64
+    highest: i64
+}
+
+/// Joins lines into signals. Two of them are one signal if the areas they fill touch for at least half
+/// the scan: a tone inside a broad signal belongs to it, and thin lines that only cross do not belong
+/// together. Returns the signals in the order of their brightest lines.
 pub fn group(hits: Vec<Hit>, rows: u64) -> Vec<Signal> requires rows > 1 {
+    let parts = [part_of(h, rows) for h in hits]
+    // A joined area can touch what neither of its parts did, so go on until nothing changes.
+    loop {
+        let before = parts.len()
+        parts = joined(parts)
+        if parts.len() == before { break }
+    }
+    let signals = [p.signal for p in parts]
+    signals.sort_by { a, b => a.line.chan.cmp(b.line.chan) }
+    signals
+}
+
+priv fn part_of(h: Hit, rows: u64) -> Part {
     let last = padded_rows(rows) - 1
-    // `leader[i]` leads towards the first member of the group that hit `i` is in.
-    let leader = Vec.from_fn(hits.len()) { i => i }
-    let reach: u64 = 0
-    for h in hits { reach = std.num.max(reach, h.steps.abs().to_u64() + h.wide + halo(h)) }
-    for i in 0..hits.len() {
+    let more = halo(h).to_i64()
+    let area = Vec.from_fn(rows) { row =>
+        let (lo, hi) = span_at(h, row, last)
+        (lo - more, hi + more)
+    }
+    let (a, b) = span_at(h, 0, last)
+    let (c, d) = span_at(h, last, last)
+    let from = std.num.max(std.num.min(a, c), 0).to_u64()
+    let to = std.num.max(std.num.max(b, d), 0).to_u64()
+    Part { signal: Signal { line: h, from, to, low: h.chan, high: h.chan }, area, lowest: std.num.min(a, c) - more, highest: std.num.max(b, d) + more }
+}
+
+/// Joins the parts that touch each other as they are now.
+priv fn joined(parts: Vec<Part>) -> Vec<Part> {
+    let order = Vec.from_fn(parts.len()) { i => i }
+    order.sort_by { a, b => parts[a].lowest.cmp(parts[b].lowest) }
+    // `leader[i]` leads towards the first member of the group that part `i` is in.
+    let leader = Vec.from_fn(parts.len()) { i => i }
+    for i in 0..order.len() {
         let j = i + 1
-        while j < hits.len() && hits[j].chan - hits[i].chan <= 2 * reach {
-            if touches(hits[i], hits[j], rows, last) {
-                let a = first_of(mut leader, i)
-                let b = first_of(mut leader, j)
+        while j < order.len() && parts[order[j]].lowest <= parts[order[i]].highest {
+            if touch(parts[order[i]].area, parts[order[j]].area) {
+                let a = first_of(mut leader, order[i])
+                let b = first_of(mut leader, order[j])
                 leader[std.num.max(a, b)] = std.num.min(a, b)
             }
             j += 1
         }
     }
-    let groups: Vec<Signal> = []
-    let place: Vec<u64> = Vec.filled(hits.len(), 0)
-    for i in 0..hits.len() {
-        let h = hits[i]
-        let (a, b) = span_at(h, 0, last)
-        let (c, d) = span_at(h, last, last)
-        let from = std.num.max(std.num.min(a, c), 0).to_u64()
-        let to = std.num.max(std.num.max(b, d), 0).to_u64()
+    let out: Vec<Part> = []
+    let place: Vec<u64> = Vec.filled(parts.len(), 0)
+    for i in 0..parts.len() {
         let k = first_of(mut leader, i)
         if k == i {
-            place[i] = groups.len()
-            groups.push(Signal { line: h, from, to, low: h.chan, high: h.chan })
-            continue
-        }
-        let g = groups[place[k]]
-        groups[place[k]] = Signal {
-            line: if brighter_first(h, g.line) is .Less { h } else { g.line },
-            from: std.num.min(g.from, from),
-            to: std.num.max(g.to, to),
-            low: std.num.min(g.low, h.chan),
-            high: std.num.max(g.high, h.chan),
+            place[i] = out.len()
+            out.push(parts[i].clone())
+        } else {
+            out[place[k]] = both(out[place[k]], parts[i])
         }
     }
-    groups.sort_by { a, b => a.line.chan.cmp(b.line.chan) }
-    groups
+    out
+}
+
+priv fn both(a: Part, b: Part) -> Part {
+    let (x, y) = (a.signal, b.signal)
+    Part {
+        signal: Signal {
+            line: if brighter_first(y.line, x.line) is .Less { y.line } else { x.line },
+            from: std.num.min(x.from, y.from),
+            to: std.num.max(x.to, y.to),
+            low: std.num.min(x.low, y.low),
+            high: std.num.max(x.high, y.high),
+        },
+        area: Vec.from_fn(a.area.len()) { row => (std.num.min(a.area[row].0, b.area[row].0), std.num.max(a.area[row].1, b.area[row].1)) },
+        lowest: std.num.min(a.lowest, b.lowest),
+        highest: std.num.max(a.highest, b.highest),
+    }
 }
 
 priv fn first_of(mut leader: Vec<u64>, i: u64) -> u64 {
@@ -68,12 +110,10 @@ priv fn first_of(mut leader: Vec<u64>, i: u64) -> u64 {
     k
 }
 
-priv fn touches(a: Hit, b: Hit, rows: u64, last: u64) -> bool {
-    let more = (halo(a) + halo(b)).to_i64()
-    for row in 0..rows {
-        let (a0, a1) = span_at(a, row, last)
-        let (b0, b1) = span_at(b, row, last)
-        if a0 <= b1 + more && b0 <= a1 + more { return true }
+priv fn touch(a: Vec<(i64, i64)>, b: Vec<(i64, i64)>) -> bool {
+    let close: u64 = 0
+    for row in 0..a.len() {
+        if a[row].0 <= b[row].1 && b[row].0 <= a[row].1 { close += 1 }
     }
-    false
+    2 * close >= a.len()
 }

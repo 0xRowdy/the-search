@@ -1,23 +1,66 @@
 namespace radio
 
-test "an injected tone keeps its power however fast it drifts" {
-    let s = Spectra { rows: 16, width: 2000, first: 0, coarse: 4000, power: [] }
+/// Every sample is 0 and says nothing about how many spectra it averages, so nothing beats.
+priv fn silence() -> Noise { Noise { span: 2000, mid: [0.0], sigma: [1.0] } }
+
+test "an injected tone keeps its power however fast it drifts, and leaves it where it passes" {
+    let s = Spectra { rows: 16, width: 2000, power: [] }
+    let rng = std.rand.seeded(3)
     for per_row in [0.0f64, 0.3, 1.0, 7.4, -7.4] {
         let into: Vec<f32> = Vec.filled(16 * 2000, 0.0)
-        add_tone(mut into, s, 1000.2, per_row, 5.0)
+        add_tone(mut into, s, silence(), 1000.2, per_row, 5.0, mut rng)
         for t in 0..16 {
-            let sum: f64 = 0.0
-            let touched: u64 = 0
+            let sum = 0.0
+            let near = 0.0
             for c in 0..2000 {
                 let x = into[t * 2000 + c].to_f64()
                 sum += x
-                if x > 0.0 { touched += 1 }
+                // Within two channels of its path while this spectrum is taken.
+                let a = 1000.2 + per_row * t.to_f64()
+                if c.to_f64() > std.f64.min(a, a + per_row) - 2.0 && c.to_f64() < std.f64.max(a, a + per_row) + 2.0 { near += x }
             }
-            assert (sum - 5.0).abs() < 1.0e-4
-            // It crosses this many channels while one spectrum is taken, give or take the edges.
-            assert touched.to_f64() >= per_row.abs() && touched.to_f64() <= per_row.abs() + 2.0
+            // Beyond 16 channels on each side lies at most 2 * sum(1 / (pi x)^2) = 1.3% of a tone.
+            assert sum > 0.987 * 5.0 && sum <= 5.0001
+            assert near > 0.9 * sum
         }
     }
+}
+
+test "a tone on a channel stays in it, and one between two channels gives each 4 / pi^2 of its power" {
+    let s = Spectra { rows: 1, width: 2000, power: [] }
+    let rng = std.rand.seeded(3)
+    for (start, share) in [(1000.0f64, 1.0f64), (999.5, 0.405285)] {
+        let into: Vec<f32> = Vec.filled(2000, 0.0)
+        add_tone(mut into, s, silence(), start, 0.0, 1.0, mut rng)
+        assert (into[1000].to_f64() - share).abs() < 1.0e-5
+        assert (into[999].to_f64() - if share < 1.0 { share } else { 0.0 }).abs() < 1.0e-5
+    }
+}
+
+test "a tone beats against the noise as a wave does" {
+    // Averages of M = 51 spectra of noise with mean 1000: the spread is 1000 / sqrt(51). A tone of power p
+    // adds a variance of 2 p * 1000 / 51 (the cross term of |signal + noise|^2).
+    let s = Spectra { rows: 16, width: 4000, power: [] }
+    let noise = Noise { span: 4000, mid: [16_000.0], sigma: [4.0 * 1000.0 / std.f64.sqrt(51.0)] }
+    let rng = std.rand.seeded(4)
+    let n: f64 = 0.0
+    let sum: f64 = 0.0
+    let squares: f64 = 0.0
+    for _ in 0..500 {
+        let into: Vec<f32> = Vec.filled(16 * 4000, 0.0)
+        add_tone(mut into, s, noise, 2000.0, 0.0, 300.0, mut rng)
+        for t in 0..16 {
+            let x = into[t * 4000 + 2000].to_f64()
+            n += 1.0
+            sum += x
+            squares += x * x
+        }
+    }
+    let mean = sum / n
+    let variance = squares / n - mean * mean
+    // 8000 draws give the mean to 1.2 and the variance to 1.6%.
+    assert (mean - 300.0).abs() < 5.0
+    assert (variance / (2.0 * 300.0 * 1000.0 / 51.0) - 1.0).abs() < 0.07
 }
 
 test "completeness in clean noise is nothing far below the threshold and everything far above, and repeats" {
@@ -25,16 +68,20 @@ test "completeness in clean noise is nothing far below the threshold and everyth
         let rng = std.rand.seeded(5)
         let n: u64 = 200_000
         let power: Vec<f32> = Vec.from_fn(16 * n) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
-        let s = Spectra { rows: 16, width: n, first: 0, coarse: 2 * n, power }
+        let s = Spectra { rows: 16, width: n, power }
         let looks: Vec<Look> = [Look { on: true, start: 0.0, s, noise: local_noise(total_power(s), 1024) }]
         let axis = Axis { freq: 8.42e9, width: 2.7939677, tsamp: 18.253611, channels: n.to_f64() }
         let limits = Limits { max_steps: 60, min_snr: 14.0, method: .Full }
         let seen = listen_to_all(looks, limits)
         let r = completeness(looks, seen, axis, limits, 9)
         assert r.len() == 14
+        for i in 0..7 { assert r[2 * i].signal.starts_with(slow_tones(LEVELS[i])) }
         // S/N 8 against a threshold of 14, then S/N 70: slow ones, then fast ones smeared over up to 5 channels.
         assert r[0].rate.hits == 0 && r[1].rate.hits == 0 && r[0].rate.n > 100 && r[1].rate.n > 100
         assert r[12].rate.lo > 0.95 && r[13].rate.lo > 0.95
+        // Slow tones of S/N 20 score 13.6 on average, and 39.5% of them pass 14: 400 tones simulated wave by wave
+        // in another program (tools/check/recovery.py). Stronger or weaker injected ones would not agree.
+        assert r[6].rate.lo < 0.395 && r[6].rate.hi > 0.395 && r[6].rate.n > 100
         assert completeness(looks, seen, axis, limits, 9) == r
     }
 }
@@ -44,7 +91,7 @@ test "a tone counts as found only if the scans that point elsewhere are quiet" {
         let rng = std.rand.seeded(6)
         let n: u64 = 40_000
         let power: Vec<f32> = Vec.from_fn(16 * n) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
-        let s = Spectra { rows: 16, width: n, first: 0, coarse: 2 * n, power }
+        let s = Spectra { rows: 16, width: n, power }
         let noise = local_noise(total_power(s), 1024)
         // Pretend the noise is a third of what it is, so that the empty scan sounds loud everywhere.
         let loud = Noise { span: 1024, mid: noise.mid.clone(), sigma: [x / 3.0 for x in noise.sigma] }
@@ -55,9 +102,21 @@ test "a tone counts as found only if the scans that point elsewhere are quiet" {
                 Look { on: true, start: 0.0, s, noise: noise.clone() },
                 Look { on: false, start: 320.0, s, noise: second.clone() },
             ]
-            let strong = completeness(looks, [[], []], axis, limits, 9)[12].rate
+            let strong = completeness(looks, listen_to_all(looks, limits), axis, limits, 9)[12].rate
             assert strong.n > 20
             if all { assert strong.lo > 0.8 } else { assert strong.hits == 0 }
         }
     }
+}
+
+test "a tone is found if a track has its place and drift, is quiet elsewhere, and is not a real signal" {
+    let tone = Tone { chan: 5.0e6, steps: 9.0 }
+    assert is_found(tone, [track(9.0)], [])
+    assert !is_found(tone, [], [])
+    assert !is_found(tone, [track(9.0)], [track(9.0)])
+    // Three steps or channels off is within the width of a line, four is not.
+    assert is_found(tone, [track(12.0)], []) && !is_found(tone, [track(13.0)], [])
+    assert is_found(Tone { chan: 5.0e6 + 3.0, ..tone }, [track(9.0)], []) && !is_found(Tone { chan: 5.0e6 + 4.0, ..tone }, [track(9.0)], [])
+    let loud = Heard { snr: 30.0, ln_p: .Some(-400.0) }
+    assert !is_found(tone, [Track { off: [loud], ..track(9.0) }], [])
 }

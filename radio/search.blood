@@ -52,14 +52,50 @@ pub fn search(s: Spectra, noise: Noise, limits: Limits) -> Vec<Hit>
     needs { std.tasks.Tasks }
     requires s.rows > 1 && s.power.len() == s.rows * s.width
 {
-    let starts = Vec.from_fn((s.width + TILE - 1) / TILE) { i => i * TILE }
+    let all = Vec.from_fn((s.width + TILE - 1) / TILE) { i => i * TILE }
+    let found = search_tiles(s, noise, limits, all)
+    if limits.method is .TurboSeti(apart) { return brightest_nearby(found, apart) }
+    let (kept, robbed) = unexplained(found, s, noise, limits.min_snr)
+    let fresh = kept.clone()
+    let power: Vec<f32> = []
+    for _ in 0..DEEPER {
+        if fresh.is_empty() { break }
+        if power.is_empty() { power = std.slice.to_vec(s.power) }
+        take_out(mut power, fresh, s, noise)
+        let behind = Spectra { power, ..s }
+        let (more, still) = unexplained(search_tiles(behind, noise, limits, tiles_near(fresh, s, limits)), behind, noise, limits.min_snr)
+        kept.append_copy(more)
+        fresh = more
+        robbed = still
+    }
+    kept.append_copy(robbed)
+    kept.sort_by { a, b => a.chan.cmp(b.chan) }
+    kept
+}
+
+/// How many times to look again behind what was found.
+///
+/// Only the best line from each channel is kept, so a steep line through something bright can stand in
+/// front of a real one that starts beside it. A hit that shares samples with a brighter line may be such a
+/// line, so it does not count until the brighter one is taken out and it is found again.
+const DEEPER: u64 = 3
+
+/// The tiles in which a line could start that meets one of `hits`, or meets another line that does.
+priv fn tiles_near(hits: Vec<Hit>, s: Spectra, limits: Limits) -> Vec<u64> {
+    let near: Vec<bool> = Vec.filled((s.width + TILE - 1) / TILE, false)
+    for h in hits {
+        let reach = halo(h) + h.wide + h.steps.abs().to_u64() + 2 * (limits.max_steps + s.rows)
+        let last = std.num.min(h.chan + reach, s.width - 1) / TILE
+        for i in h.chan.saturating_sub(reach) / TILE..last + 1 { near[i] = true }
+    }
+    [i * TILE for i in 0..near.len() if near[i]]
+}
+
+priv fn search_tiles(s: Spectra, noise: Noise, limits: Limits, starts: Vec<u64>) -> Vec<Hit> needs { std.tasks.Tasks } {
     let found: Vec<Hit> = []
     let tiles = std.tasks.par_map_dynamic(starts, 1) { from => search_tile(s, noise, limits, from) }
     for tile in tiles { found.append_copy(tile) }
-    match limits.method {
-        .Full => unexplained(found, s, noise, limits.min_snr)
-        .TurboSeti(apart) => brightest_nearby(found, apart)
-    }
+    found
 }
 
 /// The best line from each channel of a tile, for lines that drift one way.

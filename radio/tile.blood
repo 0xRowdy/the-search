@@ -8,17 +8,42 @@ pub struct Noise {
     pub sigma: Vec<f64>
 }
 
-/// Part of a scan: `rows` spectra of `width` channels, the first of which is channel `first` of the
-/// file.
+/// Part of a scan: `rows` spectra of `width` channels.
 @derive(Copy)
 pub struct Spectra {
     pub rows: u64
     pub width: u64
-    pub first: u64
-    /// Fine channels per coarse channel. The middle one of each holds the receiver's own DC spike, so
-    /// it is replaced by the mean of its neighbours.
-    pub coarse: u64
     pub power: [f32]
+}
+
+/// No receiver gives a power as large as this, and larger ones would overflow a sum.
+const ABSURD: f32 = 1.0e25
+
+/// Makes a scan fit to search, before its noise is measured. `first` is the channel of the file that
+/// `g` starts at.
+///
+/// The middle channel of each `coarse` channels holds the receiver's own DC spike, so it gets the mean of
+/// its neighbours. A block of `span` channels that holds a value which is no power at all, such as a
+/// NaN, is emptied, and `local_noise` over the same `span` then calls it unusable.
+pub fn clean(mut g: Grid, first: u64, coarse: u64, span: u64) requires coarse > 1 && span > 0 {
+    let w = g.width
+    for t in 0..g.rows {
+        for c in 0..w {
+            // Written so that a NaN fails it too.
+            if g.power[t * w + c].abs() < ABSURD { continue }
+            let from = c / span * span
+            let to = std.num.min(from + span, w)
+            for row in 0..g.rows { std.slice.fill(mut g.power.items.slice_mut(row * w + from, row * w + to), 0.0) }
+        }
+        let dc = (first / coarse * coarse + coarse / 2).to_i64() - first.to_i64()
+        while dc + 1 < w.to_i64() {
+            if dc > 0 {
+                let at = t * w + dc.to_u64()
+                g.power[at] = (g.power[at - 1] + g.power[at + 1]) / 2.0
+            }
+            dc += coarse.to_i64()
+        }
+    }
 }
 
 /// One power sample.
@@ -37,15 +62,6 @@ priv fn load_tile(s: Spectra, noise: Noise, from: i64, width: u64, reversed: boo
     for t in 0..s.rows {
         let row = power.items.slice_mut(t * width, (t + 1) * width)
         let _ = std.slice.copy_from(mut row[lead..lead + n], s.power[t * s.width + first..t * s.width + first + n])
-        // The DC channels inside this tile, as columns.
-        let dc = ((s.first + first) / s.coarse * s.coarse + s.coarse / 2).to_i64() - s.first.to_i64()
-        while dc < (first + n).to_i64() {
-            if dc >= first.to_i64() && dc > 0 && dc + 1 < s.width.to_i64() {
-                let c = dc.to_u64()
-                row[lead + c - first] = (s.at(t, c - 1) + s.at(t, c + 1)) / 2.0
-            }
-            dc += s.coarse.to_i64()
-        }
         flatten(mut row[lead..lead + n], noise, first, s.rows)
         if reversed {
             for i in 0..width / 2 { std.slice.swap(mut row, i, width - 1 - i) }

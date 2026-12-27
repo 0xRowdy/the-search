@@ -6,8 +6,8 @@ times too large ([Choza et al. 2024](https://arxiv.org/abs/2312.03943)), and a w
 bright interference is dropped without a word.
 
 We measure the median and the median absolute deviation of every 1,024 channels (about 3 kHz). We widen
-steep lines to cover the channels they cross during one spectrum. A weaker line is dropped only if
-nothing is left of it once the samples of brighter lines are taken out.
+steep lines to cover the channels they cross during one spectrum. Instead of dropping what lies near a
+bright line, we take the bright line out and search again behind it, up to three times.
 
 Two consequences:
 
