@@ -55,6 +55,8 @@ priv struct Made {
     hump: f64 = 8.0
     /// The same of a line one channel wide that is on only during the bursts.
     thin: f64 = 0.0
+    /// The first scan that has it.
+    thin_from: u64 = 0
     /// S/N of a line in the same place in all spectra of every scan.
     steady: f64 = 0.0
     /// How much more power than the noise a burst has in the seventh spectrum of the first scan, 8 kHz from any channel of the
@@ -97,7 +99,7 @@ priv fn made(m: Made, scan: u64) -> std.bytes.Bytes {
                 x += 4.0 * m.hump * scatter * sinc * sinc
             }
             // The lines are spread evenly over the channels that they cross.
-            if c >= line && c < line + m.slope { x += (if lit { 4.0 * m.thin } else { 0.0 } + m.steady / 4.0 / std.f64.sqrt(m.slope.to_f64())) * scatter }
+            if c >= line && c < line + m.slope { x += (if lit && scan >= m.thin_from { 4.0 * m.thin } else { 0.0 } + m.steady / 4.0 / std.f64.sqrt(m.slope.to_f64())) * scatter }
             v.push(x.to_f32())
         }
     }
@@ -146,7 +148,7 @@ priv fn told(m: Made, lists: Vec<Orbits>) -> (evidence.Report, evidence.Check) n
 
 /// The same for these files.
 priv fn told_of(m: Made, files: Vec<std.bytes.Bytes>, lists: Vec<Orbits>) -> (evidence.Report, evidence.Check) needs { std.tasks.Tasks } fails { Bad } {
-    let r = survey([f.view_of() for f in files], [x for x in m.on], [source() for _ in files], .Simulated, Limits { max_steps: 40 * m.slope, ..EASY }, lists)?
+    let r = survey([f.view_of() for f in files], [x for x in m.on], [source() for _ in files], .Simulated, Limits { max_steps: std.num.max(40, 16 * m.slope), ..EASY }, lists)?
     let said: Vec<evidence.Check> = []
     for d in r.detections { for c in d.checks { if c.name == "known-transmitters" { said.push(c.clone()) } } }
     if said.len() != 1 { return (r.clone(), evidence.Check { name: "", outcome: .NotRun("${said.len()} detections"), detail: "" }) }
@@ -186,6 +188,8 @@ test "a narrow line that is on only during a satellite's bursts is not explained
         assert (snr - 15.8).abs() < 2.0
         // On a hump of S/N 8 that the burst has itself, half as much more could be the burst's.
         assert why(Made { thin: 4.0 }, [list(IRIDIUM_98)])? == "explained"
+        // One scan is enough, and it need not be the first.
+        assert why(Made { thin: 20.0, thin_from: 2 }, [list(IRIDIUM_98)])?.starts_with("in scan 3 of the target the tone lies in bursts of satellites that were up, but it is a line too narrow for them")
     }
 }
 
