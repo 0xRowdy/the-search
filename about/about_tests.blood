@@ -15,7 +15,7 @@ const NOW: f64 = 2026.99
 
 priv fn still(ra: f64, dec: f64) -> Place { Place { ra, dec, motion: .None } }
 
-priv fn gj_447() -> Named { Named { name: "Ross 128", by: "", aliases: ["GJ 447", "FI Vir"], tic: .None, planets: [], place: .None } }
+priv fn gj_447() -> Named { Named { name: "Ross 128", by: "", aliases: ["GJ 447", "FI Vir"], tic: .None, planets: [], system: [], place: .None } }
 
 test "a planet's name stands for its star, with the names and planets NASA gives it" {
     provide { std.sys.Host } {
@@ -33,6 +33,20 @@ test "a name that fits three stars is not settled by a guess, and one that fits 
         assert read_lookup(recorded("lookup-gj667.json")?)? == .Several(["HIP 84709", "WDS J17190-3459 B", "GJ 667 C"])
         assert read_lookup(recorded("lookup-unknown.json")?)? == .Unknown
     }
+}
+
+test "a star's page names the others of its system, and which of its planets stand" {
+    provide { std.sys.Host } {
+        let .One(star) = read_lookup(recorded("lookup-gj667c.json")?)? else { fail Bad { why: "not one star" } }
+        assert star.name == "GJ 667 C" && [other[0].clone() for other in star.system] == ["HIP 84709", "WDS J17190-3459 B"] && star.system[0].contains("GJ 667 A")
+        // Of the seven that were claimed only b and c stand without doubt (Feroz and Hobson 2014, arXiv:1307.6984), and d
+        // was found to be the star's own activity (Robertson and Mahadevan 2014, arXiv:1409.0021).
+        assert star.planets.contains("GJ 667 C d")
+        let table = read_planets(recorded("planets-gj667c.json")?)?
+        assert [p.pl_name.clone() for p in table if p.pl_controv_flag == 0] == ["GJ 667 C b", "GJ 667 C c"]
+        assert [p.pl_name.clone() for p in table if p.pl_controv_flag == 1] == ["GJ 667 C e", "GJ 667 C f", "GJ 667 C g"]
+    }
+    assert planets_url(["a'b", "c"]).contains("from%20ps%20where%20default_flag%3D1%20and%20pl_name%20in%20%28%27a%27%27b%27%2C%27c%27%29")
 }
 
 /// Stars `X A` and `X B`, with a planet of B and one of both.
@@ -84,7 +98,9 @@ test "the TESS Input Catalog places Ross 128" {
         assert near(c.place.ra, ROSS_128.ra, 1.0e-5) && near(c.place.dec, ROSS_128.dec, 1.0e-5)
         // 3.37 parsecs: Bonfils et al. 2018, arXiv:1711.06177, Table 1, from a parallax of 296.309 mas.
         assert near(c.parsecs ?? 0.0, 1000.0 / 296.309, 0.01)
-        assert c.wise == [.None, .None, .None, .None]
+        // What the catalogue has no distance for is not at 0 parsecs.
+        let .Some(far) = read_tic(bytes(text_of("tic-ross128.json")?.replace("3.374540090560913", "null")))? else { fail Bad { why: "no star" } }
+        assert far.parsecs == .None && far.names == c.names
     }
 }
 
@@ -110,10 +126,17 @@ test "Gaia's place of a fast star is taken back 16 years" {
         assert c.names == ["Gaia DR3 2635476908753563008"] && near(c.parsecs ?? 0.0, 12.43, 0.06)
     }
     // A parallax of 2 +- 1 mas is no distance.
-    let vague = "{\"metadata\":[${std.text.join(["{\"name\":\"$c\"}" for c in GAIA_COLUMNS], ",")}],\"data\":[[1,10.0,20.0,null,null,2.0,1.0,9.0]]}"
-    let .Some(c) = read_gaia(bytes(vague), Point { ra: 10.0, dec: 20.0 })? else { fail Bad { why: "no star" } }
+    let there = Point { ra: 10.0, dec: 20.0 }
+    let .Some(c) = read_gaia(gaia_table("[1,10.0,20.0,null,null,2.0,1.0,9.0]"), there)? else { fail Bad { why: "no star" } }
     assert c.parsecs == .None && c.place.motion == .None
+    // Of stars this close together the brightest has the name, wherever it stands in the list.
+    let .Some(b) = read_gaia(gaia_table("[1,10.0,20.0,0,0,2.0,1.0,15.0],[2,10.0,20.0002,0,0,2.0,1.0,9.0],[3,10.0,20.0001,0,0,2.0,1.0,12.0]"), there)? else { fail Bad { why: "no star" } }
+    assert b.names == ["Gaia DR3 2"]
+    // An arcminute, because a star that moves 3.7 arcsec a year is that far from where it was in 2000: 60 / 3600 degrees.
+    assert gaia_url(there).contains("circle%28%27ICRS%27%2C%2010.000000%2C%2020.000000%2C%200.01667%29")
 }
+
+priv fn gaia_table(rows: str) -> Vec<u8> { bytes("{\"metadata\":[${std.text.join(["{\"name\":\"$c\"}" for c in GAIA_COLUMNS], ",")}],\"data\":[$rows]}") }
 
 test "a star's way across the sky is followed, and so is its place in the year of an observation" {
     // Breakthrough Listen pointed at Ross 128 on 2016-05-24 at RA 176.9373, Dec 0.7989 (listen-night-57532.html).
@@ -136,6 +159,9 @@ test "the box in a query holds the way, also across RA 0 and at a pole" {
     // It moves over RA 0 between the two years: 100 arcsec a year from 0.01 degrees below.
     let fast = Place { ra: 359.99, dec: 0.0, motion: .Some(Motion { ra: 100_000.0, dec: 0.0 }) }
     assert fast.box("a", "d", 2000.0, 2001.0, 0.0) == "(a >= 359.99000 or a <= 0.01778) and d between 0.00000 and 0.00000"
+    // And the other way, from 0.01 above.
+    let back = Place { ra: 0.01, dec: 0.0, motion: .Some(Motion { ra: -100_000.0, dec: 0.0 }) }
+    assert back.box("a", "d", 2000.0, 2001.0, 0.0) == "(a >= 359.98222 or a <= 0.01000) and d between 0.00000 and 0.00000"
 }
 
 test "James Webb's observations of WASP-39 are those of the papers" {
@@ -201,45 +227,64 @@ test "TESS and Kepler light curves of Ross 128, each run once" {
 }
 
 test "MAST's zero for Kepler is not a quarter, and pictures are not light curves" {
-    let head = std.text.join(["{\"name\":\"$c\"}" for c in CURVE_COLUMNS], ",")
-    let json = "{\"info\":[$head],\"data\":[[\"Kepler\",0,10.0,20.0,\"timeseries\"],[\"TESS\",14,10.0,20.0,\"image\"]]}"
-    assert read_curves(bytes(json), still(10.0, 20.0))? == [Curves { telescope: "Kepler", runs: [] }]
+    let kepler = "[\"Kepler\",0,10.0,20.0,\"timeseries\"]"
+    assert read_curves(curve_table("$kepler,[\"TESS\",14,10.0,20.0,\"image\"]"), still(10.0, 20.0))? == [Curves { telescope: "Kepler", runs: [] }]
+    // 4 arcseconds away is this star, 6 is another: 20.00111 and 20.00167.
+    assert read_curves(curve_table("[\"TESS\",14,10.0,20.00111,\"timeseries\"],[\"TESS\",15,10.0,20.00167,\"timeseries\"]"), still(10.0, 20.0))? == [Curves { telescope: "TESS", runs: [14] }]
+    // A list that was cut off cannot say that there is nothing else.
+    let many = std.text.join(Vec.filled<str>(MOST_ROWS, kepler), ",")
+    assert why_bad(try read_curves(curve_table(many), still(10.0, 20.0))) == "more than 5000 files, so the end of the list is missing"
 }
 
-test "Roman's images are counted by programme and filter" {
+priv fn curve_table(rows: str) -> Vec<u8> { bytes("{\"info\":[${std.text.join(["{\"name\":\"$c\"}" for c in CURVE_COLUMNS], ",")}],\"data\":[$rows]}") }
+
+test "Roman's files are counted by programme, and none is left out" {
     provide { std.sys.Host } {
         let look = read_roman(recorded("roman-sdor.json")?)?
         // Counted by hand in the file. The two rows with the shutter closed are not images of the star.
-        assert look.counted == 815 && look.listed == 10 && look.sets.len() == 3
-        let s = look.sets[0]
-        assert s.programme == 1006 && s.filter == "F213" && s.exposures == 3 && s.detector == 6 && s.mosaics == 2 && s.closed == 0
-        assert s.from == "2026-11-09" && look.sets[2] == RomanSet { programme: 1018, filter: "F146", exposures: 0, detector: 0, mosaics: 1, closed: 0, from: "2026-11-17", to: "2026-11-17" }
+        assert look.counted == 815 && look.listed == 10 && look.dark == 2 && look.sets == [
+            RomanSet { programme: 1006, filters: ["F213", "F062"], files: 7, single: 5, closed: 0, from: "2026-11-09", to: "2026-11-09" },
+            RomanSet { programme: 1018, filters: ["F146"], files: 1, single: 0, closed: 0, from: "2026-11-17", to: "2026-11-17" },
+        ]
         // Ross 128 is far from every Roman field so far.
-        assert read_roman(recorded("roman-ross128.json")?)? == RomanLook { counted: 0, listed: 0, sets: [] }
-    }
-    assert roman_question(79.56, -69.25).contains("\"target\":[\"79.560000 -69.250000\"]")
-}
-
-test "a Roman file that is not public is counted apart" {
-    provide { std.sys.Host } {
+        assert read_roman(recorded("roman-ross128.json")?)? == RomanLook { counted: 0, listed: 0, dark: 0, sets: [] }
         // All of Roman's files are public so far, so one is changed here.
-        let first = "{\"fileSetName\":\"r0100601001001001001_0001_wfi06_f213\",\"productLevel\":\"1, 2, 4\",\"optical_element\":\"F213\",\"program\":1006,\"exposure_start_time\":\"2026-11-09T11:58:00.5170000\",\"access\":\""
         let json = text_of("roman-sdor.json")?
+        let first = "\"exposure_start_time\":\"2026-11-17T16:13:25.2760000\",\"access\":\""
         let changed = json.replace("${first}PUBLIC", "${first}EXCLUSIVE_ACCESS")
-        let s = read_roman(bytes(changed))?.sets[0].clone()
-        assert changed != json && s.closed == 1 && s.exposures == 2 && s.mosaics == 2
+        assert changed != json && [s.closed for s in read_roman(bytes(changed))?.sets] == [0, 1]
     }
+    let question = roman_question(79.56, -69.25)
+    // Python: urllib.parse.quote.
+    assert question.contains("\"target\":[\"79.560000 -69.250000\"]") && roman_url(question).contains("/v0.1/search#%7B%22target%22%3A%5B%2279.560000%20-69.250000%22%5D")
 }
 
-test "both brokers name the same Rubin objects, with every digit" {
+test "Fink names Rubin's objects with every digit, each once with its latest alert" {
     provide { std.sys.Host } {
         let fink = read_fink(recorded("fink-ra62-dec48.json")?)?
+        // The ids and counts that another broker, ALeRCE, gave for the same place on the same day.
         assert [a.id for a in fink] == [313637935684517903, 313871015147471019, 170028485667979349, 170032887359864873]
         assert [a.alerts for a in fink] == [1, 2, 128, 3]
-        let alerce = read_alerce(recorded("alerce-ra62-dec48.json")?)?
-        assert alerce.len() == 4 && fink.all { a => alerce.any { b => b.id == a.id } }
-        assert read_fink(bytes("[]"))?.is_empty() && read_alerce(bytes("{\"items\":[]}"))?.is_empty()
+        assert read_fink(bytes("[]"))?.is_empty()
     }
+    let rows: Vec<str> = [alert(7, 2, "61000.5"), alert(7, 5, "61010.5"), alert(8, 1, "61001.5"), alert(7, 3, "61005.5")]
+    assert read_fink(bytes("[${std.text.join(rows, ",")}]"))? == [Alerted { id: 7, alerts: 5, last: 61010.5 }, Alerted { id: 8, alerts: 1, last: 61001.5 }]
+    let many = Vec.filled<str>(501, alert(7, 1, "61000.5"))
+    assert why_bad(try read_fink(bytes("[${std.text.join(many, ",")}]"))) == "more than 500 rows, far more than one star should have"
+}
+
+priv fn alert(id: u64, n: u64, mjd: str) -> str { "{\"r:diaObjectId\":$id,\"r:nDiaSources\":$n,\"r:midpointMjdTai\":$mjd}" }
+
+/// A scan pointed this many degrees north of Ross 128, under a name that says nothing.
+priv fn at(north: f64) -> Scan {
+    let here = ROSS_128.at(NOW)
+    Scan { telescope: "GBT", target: "X", ra: here.ra, dec: here.dec + north, mjd: 57532.0, mhz: 1400.0, format: "HDF5", bytes: 1, url: "https://x/a.0000.h5" }
+}
+
+/// A scan of 2019 by the newer receiver of Parkes, whose files have channels of 3.8 Hz and names of their own.
+priv fn newer(target: str, mjd: f64) -> Scan {
+    let url = "http://blpd2.ssl.berkeley.edu/PKSUWL/blc01/PKSUWL/blc01_ProxCen_S_2019-05-04T13:42:04.000.fil"
+    Scan { telescope: "Parkes", target: target.clone(), mjd, mhz: 768.0, format: "filterbank", url, ..if target == "PROXCEN_S" { Scan { ra: 0.0, dec: 0.0, ..at(0.0) } } else { at(0.0) } }
 }
 
 test "Breakthrough Listen's scans of Ross 128 are found by place and by name" {
@@ -249,12 +294,51 @@ test "Breakthrough Listen's scans of Ross 128 are found by place and by name" {
         let s = page.scans[0]
         assert s.telescope == "GBT" && s.target == "GJ447" && s.bytes == 17362375226 && s.mhz == 2300.390625
         assert s.file() == "spliced_blc0001020304050607_guppi_57695_42605_GJ447_0003.gpuspec.0000.h5" && s.is_fine() && !page.scans[1].is_fine()
-        assert page.scans.all { x => x.is_on(ROSS_128, gj_447(), NOW) }
-        // Two degrees off, as docs/research/03 found in some files, the name still tells.
-        let wrong = Scan { dec: s.dec + 2.0, ..s.clone() }
-        assert wrong.is_on(ROSS_128, gj_447(), NOW) && !Scan { target: "HIP56677", ..wrong.clone() }.is_on(ROSS_128, gj_447(), NOW)
+        let called = targets_of(page.targets, gj_447().names())
+        assert called == ["GJ447"] && page.scans.all { x => x.is_on(ROSS_128, called, NOW) } && page.scans.all { x => x.is_on(ROSS_128, [], NOW) }
+        // The beam at 1.4 GHz is 0.14 degrees wide (Enriquez et al. 2017): at 0.04 degrees the star is in it, at 0.06 nearly not.
+        assert at(0.04).is_on(ROSS_128, [], NOW) && !at(0.06).is_on(ROSS_128, [], NOW)
+        // What is a little north or south of the star is in doubt, but not under a name that says why it is there.
+        assert at(0.06).is_doubtful(ROSS_128, [], NOW) && at(-2.0).is_doubtful(ROSS_128, [], NOW) && !at(2.3).is_doubtful(ROSS_128, [], NOW)
+        assert !at(0.0).is_doubtful(ROSS_128, [], NOW) && !Scan { ra: ROSS_128.ra + 0.1, ..at(1.0) }.is_doubtful(ROSS_128, [], NOW)
+        for name in ["GJ447_R", "GJ447_OFF", "G283.03-32.67"] { assert !Scan { target: name.clone(), ..at(1.0) }.is_doubtful(ROSS_128, [], NOW) }
         assert [n.0.to_u64() for n in nights(page.scans)] == [57695, 57532]
+        // So wide that such a file is in the answer.
+        assert scans_url(ROSS_128, "HDF5", NOW).contains("&ra=176.9395&ra_range=0.0500&decl=0.7954&decl_range=2.2&")
+        // RA 359.99 is beside RA 0, which the archive does not know.
+        assert scans_url(still(0.01, 0.0), "HDF5", NOW).contains("&ra=180.0000&ra_range=180.0000&") && scans_url(still(359.99, 0.0), "HDF5", NOW).contains("&ra=180.0000&")
     }
+}
+
+test "a star is found under the names that Breakthrough Listen gives it" {
+    provide { std.sys.Host } {
+        let page = read_scans(text_of("listen-gj1.html")?)?
+        let all = page.targets.clone()
+        // Seen in the archive's own list. Price et al. 2020 (arXiv:1906.07750), section 2, say what `_S` and `_R` are.
+        assert targets_of(all, ["Proxima Cen", "GJ 551"]) == ["PROXCEN", "PROXCEN_S"] && targets_of(all, ["alf Cen B"]) == ["ALPHACEN", "ALPHACEN_S"] && targets_of(all, ["alf Cen A"]) == targets_of(all, ["alf Cen B"])
+        assert targets_of(all, ["HIP 84709"]) == ["HIP84709_S"] && targets_of(all, ["GJ 667 C"]).is_empty() && targets_of(all, ["TRAPPIST-1"]) == ["DIAG_TRAPPIST1"]
+        assert targets_of(all, ["eps Ind A"]) == ["XAP125-EPSIND_S"] && targets_of(all, ["Teegarden's Star"]) == ["SO0253"]
+        let called = targets_of(all, ["HIP 439", "GJ 1"])
+        assert called == ["GJ1_S"] && page.scans.len() == 12 && page.scans.all { s => s.target == "GJ1_S" }
+        // GJ 1 is at Dec -37.36 (SIMBAD), and the archive says -36.63, or 0 and 0: only the name finds it.
+        let gj_1 = still(1.351785, -37.357363)
+        assert page.scans.all { s => s.is_on(gj_1, called, NOW) } && !page.scans.any { s => s.is_on(gj_1, [], NOW) }
+        assert page.scans.count({ s => s.is_doubtful(gj_1, [], NOW) }) == 9 && page.scans.count({ s => s.is_fine() }) == 6
+        // Three scans of the star with one of its reference place after each, about 6 minutes apart.
+        let night = read_scans(text_of("listen-night-57803.html")?)?.scans
+        let .Some(c) = cadence(night, gj_1, called, NOW) else { fail Bad { why: "no cadence" } }
+        assert c.on == 3 && [s.target.clone() for s in c.scans] == ["GJ1_S", "GJ1_R", "GJ1_S", "GJ1_R", "GJ1_S", "GJ1_R"]
+        // A scan with no usable place and an unknown name is neither of the star nor of another place.
+        let lost = [if s.target == "GJ1_R" { Scan { target: "X", ra: 0.0, dec: 0.0, ..s.clone() } } else { s.clone() } for s in night]
+        assert cadence(lost, gj_1, called, NOW) == .None
+        // -6119 degrees is 1 degree after 17 turns, and still no place.
+        assert !Scan { target: "X", ra: 10.0, dec: -6119.0, ..night[0].clone() }.is_on(still(10.0, 1.0), [], NOW)
+    }
+    assert newer("PROXCEN_S", 58607.5709).is_fine()
+    // Proxima Centauri was watched for 30 minutes at a time in 2019 (Smith et al. 2021, arXiv:2111.08007).
+    let night = [newer("PROXCEN_S", 58607.5709), newer("1421-490_S", 58607.5929), newer("PROXCEN_S", 58607.5976)]
+    let long = cadence([s.clone() for s in night], still(217.4, -62.7), ["PROXCEN_S"], NOW)
+    assert long is .Some(c) && c.on == 2
 }
 
 test "a night's scans of Ross 128 and of three other stars in turn are a cadence" {
@@ -262,26 +346,30 @@ test "a night's scans of Ross 128 and of three other stars in turn are a cadence
         // The observing plan of Enriquez et al. 2017 (arXiv:1709.03491), section 2: the star three times, with other
         // stars in between.
         let night = read_scans(text_of("listen-night-57532.html")?)?.scans
-        let .Some(c) = cadence(night, ROSS_128, gj_447(), NOW) else { fail Bad { why: "no cadence" } }
+        let .Some(c) = cadence(night, ROSS_128, ["GJ447"], NOW) else { fail Bad { why: "no cadence" } }
         assert c.on == 3 && [s.target.clone() for s in c.scans] == ["GJ447", "HIP56677", "GJ447", "HIP56682", "GJ447", "HIP56691"]
         assert c.scans.all { s => s.is_fine() }
         // Without the scans of other places there is nothing to tell a signal from interference.
-        assert cadence(night.filter { s => s.target == "GJ447" }, ROSS_128, gj_447(), NOW) == .None
+        assert cadence(night.filter { s => s.target == "GJ447" }, ROSS_128, ["GJ447"], NOW) == .None
         // One gap of an hour ends it: what is left is ON, OFF and nothing after.
         let late = [if s.mjd > 57532.044 { Scan { mjd: s.mjd + 0.04, ..s.clone() } } else { s.clone() } for s in night]
-        assert (cadence(late, ROSS_128, gj_447(), NOW) ?? c.clone()).scans.len() < 6
+        assert (cadence(late, ROSS_128, ["GJ447"], NOW) ?? c.clone()).scans.len() < 6
         // A scan a tenth of a degree away still sees the star at the edge of its beam, so it is no OFF scan.
         let close = [if s.target == "GJ447" { s.clone() } else { Scan { ra: ROSS_128.ra + 0.1, dec: ROSS_128.dec, ..s.clone() } } for s in night]
-        assert cadence(close, ROSS_128, gj_447(), NOW) == .None
+        assert cadence(close, ROSS_128, ["GJ447"], NOW) == .None
     }
 }
+
+const TARGETS: str = "<datalist id=\"target-list\"><option value=\"all\">All Targets</option><option>X&amp;Y</option></datalist>"
 
 test "more pages than one are noticed, and no result is not a broken page" {
     provide { std.sys.Host } {
         let t = read_scans(text_of("listen-trappist1.html")?)?
         assert t.pages == 4 && t.scans[0].target == "DIAG_TRAPPIST1" && t.scans[0].format == "filterbank"
-        assert read_scans(text_of("listen-none.html")?)? == Listed { scans: [], pages: 1 }
-        assert read_scans("<p>No results found. Please try a different search.</p>")? == Listed { scans: [], pages: 1 }
+        assert read_scans(text_of("listen-none.html")?)? .scans.is_empty()
+        assert read_scans("$TARGETS<p>No results found. Please try a different search.</p>")? == Listed { scans: [], pages: 1, targets: ["X&Y"] }
+        // Without the list of targets nobody knows which names to ask for.
+        for page in ["<p>No results found.</p>", "<datalist id=\"target-list\"></datalist><p>No results found.</p>"] { assert !why_bad(try read_scans(page)).is_empty() }
     }
 }
 
@@ -305,7 +393,7 @@ test "nonsense is refused by every reader, and never read as nothing found" {
         assert !why_bad(try read_tic(b)).is_empty() && !why_bad(try read_gaia(b, Point { ra: 10.0, dec: 20.0 })).is_empty()
         assert !why_bad(try read_jwst(b, here, NOW)).is_empty() && !why_bad(try read_curves(b, here)).is_empty()
         assert !why_bad(try read_spectra(b)).is_empty() && !why_bad(try read_roman(b)).is_empty()
-        assert !why_bad(try read_fink(b)).is_empty() && !why_bad(try read_alerce(b)).is_empty()
+        assert !why_bad(try read_fink(b)).is_empty() && !why_bad(try read_planets(b)).is_empty()
         assert !why_bad(try read_scans(text)).is_empty()
     }
 }

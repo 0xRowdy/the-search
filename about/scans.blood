@@ -24,6 +24,8 @@ pub struct Scan {
 pub struct Listed {
     pub scans: Vec<Scan>
     pub pages: u64
+    /// Every target the archive has, whatever was asked.
+    pub targets: Vec<str>
 }
 
 /// Files the radio channel can read.
@@ -32,8 +34,7 @@ pub const FORMATS: [str; 2] = ["HDF5", "filterbank"]
 /// A scan is of the star if it points this close to it, in degrees. The beam of Green Bank is 0.14 degrees wide at 1.5
 /// GHz and gets narrower as the frequency goes up.
 pub const ON_DEGREES: f64 = 0.05
-/// Some files give the wrong declination, by up to about 2 degrees (docs/research/03), so the search is that wide and
-/// the name decides.
+/// Some files give the wrong declination, by up to about 2 degrees (docs/research/08), so the search is that wide.
 const WRONG_BY: f64 = 2.2
 /// A scan that points farther away than this is one of another place.
 const OFF_DEGREES: f64 = 0.15
@@ -41,19 +42,29 @@ const OFF_DEGREES: f64 = 0.15
 /// Asks for the files around the star's place.
 pub fn scans_url(p: Place, format: str, now: f64) -> str {
     let here = p.at(now)
-    // shortcut: a star within 0.05 degrees of RA 0 can lose the scans on the other side of it.
-    let across = ON_DEGREES / std.f64.max(std.f64.cos(here.dec * std.f64.PI / 180.0), 0.001)
-    "$LISTEN?project=all&file_type=$format&ra=${fixed(here.ra, 4)}&ra_range=${fixed(across, 4)}&decl=${fixed(here.dec, 4)}&decl_range=$WRONG_BY&perPage=100&search=Search"
+    let near = ON_DEGREES / std.f64.max(std.f64.cos(here.dec * std.f64.PI / 180.0), 0.001)
+    // The archive does not know that RA 359.99 is beside RA 0, so near there it is asked for every RA.
+    let (ra, across): (f64, f64) = if here.ra < near || here.ra + near > 360.0 { (180.0, 180.0) } else { (here.ra, near) }
+    "$LISTEN?project=all&file_type=$format&ra=${fixed(ra, 4)}&ra_range=${fixed(across, 4)}&decl=${fixed(here.dec, 4)}&decl_range=$WRONG_BY&perPage=100&search=Search"
 }
 
-/// Asks for whatever a telescope recorded between two times.
-pub fn night_url(telescope: str, format: str, from: f64, to: f64) -> str {
+/// Asks for the files of one target, by the archive's own name for it: any other finds nothing.
+pub fn target_url(target: str, format: str) -> str { "$LISTEN?project=all&file_type=$format&target=${escaped(target)}&perPage=100&search=Search" }
+
+/// Asks for whatever a telescope recorded from the first scan of the star in a night to the one that may follow the last.
+pub fn night_url(telescope: str, format: str, first: f64, last: f64) -> str {
+    let (from, to) = (first - 0.005, last + NEXT_DAYS)
     "$LISTEN?project=${escaped(telescope)}&file_type=$format&mjd=${fixed((from + to) / 2.0, 4)}&mjd_range=${fixed((to - from) / 2.0, 4)}&perPage=100&search=Search"
 }
 
 pub fn read_scans(html: str) -> Listed fails { Bad } {
+    let list = html.split("<datalist id=\"target-list\">")
+    if list.len() != 2 { fail Bad { why: "not the page of results expected" } }
+    let options = list[1].split("</datalist>")[0].split("<option>")
+    let targets = [o.split("<")[0].trim().replace("&amp;", "&") for o in options.slice(1, options.len())]
+    if targets.is_empty() { fail Bad { why: "its list of targets is empty" } }
     let from = html.find("<h2 id=\"results\">") ?? {
-        if html.contains("<p>No results found.") { return Listed { scans: [], pages: 1 } }
+        if html.contains("<p>No results found.") { return Listed { scans: [], pages: 1, targets } }
         fail Bad { why: "not the page of results expected" }
     }
     let scans: Vec<Scan> = []
@@ -66,7 +77,7 @@ pub fn read_scans(html: str) -> Listed fails { Bad } {
         let digits = part.split("\"")[0].split("&")[0]
         pages = std.num.max(pages, std.num.parse_u64(digits) ?? 1)
     }
-    Listed { scans, pages }
+    Listed { scans, pages, targets }
 }
 
 priv fn scan(row: str) -> Option<Scan> {
@@ -110,14 +121,44 @@ pub fn Scan.file(s: Scan) -> str {
     parts[parts.len() - 1].clone()
 }
 
-/// Whether it has the finest frequencies, a few hertz apart, which the search for narrow tones needs. Listen's names
-/// give those files the number 0000.
-pub fn Scan.is_fine(s: Scan) -> bool { s.file().contains(".0000.") }
+/// Whether it has the finest frequencies, a few hertz apart, which the search for narrow tones needs. Files from Green
+/// Bank have the number 0000 then, and those from Parkes `_fine` or, of its newer receiver, `PKSUWL` (docs/research/08).
+pub fn Scan.is_fine(s: Scan) -> bool { s.file().contains(".0000.") || s.file().contains("_fine.") || s.url.contains("/PKSUWL") }
 
-priv fn degrees_off(s: Scan, p: Place, now: f64) -> f64 { p.apart(s.ra, s.dec, FIRST, now) / 3600.0 }
+/// How far from the star it points. `None` if the archive gives no usable place: some are 0, 0 or beyond the pole.
+priv fn degrees_off(s: Scan, p: Place, now: f64) -> Option<f64> {
+    if s.dec.abs() > 90.0 || (s.ra == 0.0 && s.dec == 0.0) { .None } else { .Some(p.apart(s.ra, s.dec, FIRST, now) / 3600.0) }
+}
 
-/// Whether it points at the star, by its place or by the star's name.
-pub fn Scan.is_on(s: Scan, p: Place, star: Named, now: f64) -> bool { degrees_off(s, p, now) <= ON_DEGREES || star.is_called(s.target) }
+/// Names that Listen gave stars itself, and what NASA's archive calls them, both as `plain` writes them. The list of
+/// 12,086 targets was read through for such names on 2026-12-27.
+const OWN_NAMES: [(str, str); 5] = [
+    ("proxcen", "proximacen"), ("alphacen", "alfcena"), ("alphacen", "alfcenb"), ("xap125epsind", "epsinda"), ("so0253", "teegarden'sstar"),
+]
+
+/// The targets that are the star with these names, or a planet of these names. Listen writes `_S` after a source to tell
+/// it from its reference place, `_R` (Price et al. 2020, arXiv:1906.07750, section 2), and `DIAG_` before some.
+pub fn targets_of(targets: Vec<str>, names: Vec<str>) -> Vec<str> {
+    let known = [plain(n) for n in names]
+    for (theirs, ours) in OWN_NAMES { if known.contains(ours) { known.push(theirs.clone()) } }
+    targets.filter { t =>
+        let bare = t.strip_prefix("DIAG_") ?? t.clone()
+        known.contains(plain(bare.strip_suffix("_S") ?? bare.clone()))
+    }
+}
+
+/// Whether it points at the star, by its place or because its target is one of `called`, the star's.
+pub fn Scan.is_on(s: Scan, p: Place, called: Vec<str>, now: f64) -> bool { called.contains(s.target) || (degrees_off(s, p, now) ?? 180.0) <= ON_DEGREES }
+
+/// Whether it may be of the star, though its place and name say otherwise: it lies north or south of it by no more than
+/// the archive's places are wrong. Targets such as `G283.03-32.67` are named after their place, so theirs is not in doubt.
+pub fn Scan.is_doubtful(s: Scan, p: Place, called: Vec<str>, now: f64) -> bool {
+    let of_a_place = is_reference(s) || (s.target.starts_with("G") && s.target.split(".").len() == 3)
+    !s.is_on(p, called, now) && !of_a_place && Scan { dec: p.at(now).dec, ..s.clone() }.is_on(p, called, now) && (s.dec - p.at(now).dec).abs() <= WRONG_BY
+}
+
+/// Whether its name says that it is of the empty place beside a target.
+priv fn is_reference(s: Scan) -> bool { s.target.ends_with("_R") || s.target.contains("_OFF") }
 
 /// Scans of the star and of other places in turn, in the order they were taken.
 @derive(Eq, Show, std.Json)
@@ -127,24 +168,26 @@ pub struct Cadence {
     pub on: u64
 }
 
-/// Scans that follow each other start within this many days: 15 minutes.
-const NEXT_DAYS: f64 = 0.0105
+/// Scans that follow each other start within this many days: 40 minutes. Most take 5, but those of Proxima Centauri in
+/// 2019 took 30 (Smith et al. 2021, arXiv:2111.08007).
+const NEXT_DAYS: f64 = 0.0278
 
 /// The longest cadence of the star among the finest files of one night, if one has at least two scans of the star
 /// with another place in between.
-pub fn cadence(files: Vec<Scan>, p: Place, star: Named, now: f64) -> Option<Cadence> {
+pub fn cadence(files: Vec<Scan>, p: Place, called: Vec<str>, now: f64) -> Option<Cadence> {
     let fine = files.filter { s => s.is_fine() }
     fine.sort_by { a, b => a.mjd.cmp(b.mjd) }
     let best: Vec<Scan> = []
     for start in fine {
-        if !start.is_on(p, star, now) { continue }
+        if !start.is_on(p, called, now) { continue }
         let run: Vec<Scan> = [start.clone()]
         for s in fine {
             let last = run[run.len() - 1]
             // One scan can be listed twice.
             if s.mjd <= last.mjd + 0.0005 || s.telescope != start.telescope || s.format != start.format || (s.mhz - start.mhz).abs() > 1.0 { continue }
             if s.mjd > last.mjd + NEXT_DAYS { break }
-            let wanted = if run.len() % 2 == 0 { s.is_on(p, star, now) } else { !s.is_on(p, star, now) && degrees_off(s, p, now) > OFF_DEGREES }
+            let on = s.is_on(p, called, now)
+            let wanted = if run.len() % 2 == 0 { on } else { !on && (is_reference(s) || (degrees_off(s, p, now) ?? 0.0) > OFF_DEGREES) }
             if !wanted { break }
             run.push(s.clone())
         }

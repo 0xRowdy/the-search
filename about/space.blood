@@ -9,6 +9,13 @@ pub const MOST_ROWS: u64 = 5000
 /// those of observations that are only planned.
 const FIRST: f64 = 2000.0
 
+/// The rows of a list that MAST did not cut off.
+priv fn whole(json: [u8], columns: Vec<str>) -> Vec<Vec<Option<Cell>>> fails { Bad } {
+    let rows = table(json, "info", columns)?
+    if rows.len() >= MOST_ROWS { fail Bad { why: "more than $MOST_ROWS files, so the end of the list is missing" } }
+    rows
+}
+
 /// James Webb looked at the star if it was pointed this close to it.
 pub const JWST_ARCSEC: f64 = 60.0
 
@@ -47,9 +54,7 @@ pub struct Webb {
 /// Every observation pointed within `JWST_ARCSEC` of the star, by programme.
 pub fn read_jwst(json: [u8], p: Place, now: f64) -> Vec<Webb> fails { Bad } {
     let out: Vec<Webb> = []
-    let rows = table(json, "info", columns(JWST_COLUMNS))?
-    if rows.len() >= MOST_ROWS { fail Bad { why: "more than $MOST_ROWS files, so the end of the list is missing" } }
-    for r in rows {
+    for r in whole(json, columns(JWST_COLUMNS))? {
         // A few files belong to several observations at once, which have files of their own.
         let .Some((programme, observation)) = webb_id(words(r[0])) else { continue }
         if p.apart(given(r[8])?, given(r[9])?, FIRST, now) > JWST_ARCSEC { continue }
@@ -78,6 +83,23 @@ priv fn webb_id(id: str) -> Option<(u64, u64)> {
     .Some((std.num.parse_u64(s[0..5]) ?? return .None, std.num.parse_u64(rest[from..from + 3]) ?? return .None))
 }
 
+/// A planet in NASA's table of confirmed ones, `ps`.
+@derive(Eq, Show, std.Json)
+pub struct Planet {
+    pub pl_name: str
+    /// 1 if the archive says that the planet has been called into question.
+    pub pl_controv_flag: u64
+}
+
+/// Asks which of these names are in the table. Withdrawn planets are not.
+pub fn planets_url(names: Vec<str>) -> str { nasa("select pl_name,pl_controv_flag from ps where default_flag=1 and pl_name in (${listed(names)}) order by pl_name") }
+
+pub fn read_planets(json: [u8]) -> Vec<Planet> fails { Bad } { match try std.json.decode_bytes<Vec<Planet>>(json) { .Ok(v) => v, .Err(e) => fail bad(e) } }
+
+priv fn nasa(query: str) -> str { "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=${escaped(query)}&format=json" }
+
+priv fn listed(names: Vec<str>) -> str { std.text.join([quoted(n) for n in names], ",") }
+
 /// One published spectrum of a planet, as the NASA Exoplanet Archive lists it.
 @derive(Eq, Show, std.Json)
 pub struct Spectrum {
@@ -90,10 +112,7 @@ pub struct Spectrum {
     pub spec_path: str
 }
 
-pub fn spectra_url(planets: Vec<str>) -> str {
-    let names = std.text.join([quoted(p) for p in planets], ",")
-    "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=${escaped("select pl_name,spec_type,facility,instrument,authors,spec_path from spectra where pl_name in ($names) order by spec_path")}&format=json"
-}
+pub fn spectra_url(planets: Vec<str>) -> str { nasa("select pl_name,spec_type,facility,instrument,authors,spec_path from spectra where pl_name in (${listed(planets)}) order by spec_path") }
 
 pub fn read_spectra(json: [u8]) -> Vec<Spectrum> fails { Bad } {
     match try std.json.decode_bytes<Vec<Spectrum>>(json) { .Ok(v) => v, .Err(e) => fail bad(e) }
@@ -121,7 +140,7 @@ pub fn curves_url(p: Place) -> str {
 
 pub fn read_curves(json: [u8], p: Place) -> Vec<Curves> fails { Bad } {
     let out: Vec<Curves> = []
-    for r in table(json, "info", columns(CURVE_COLUMNS))? {
+    for r in whole(json, columns(CURVE_COLUMNS))? {
         if words(r[4]) != "timeseries" || p.apart(given(r[2])?, given(r[3])?, FIRST, 2020.0) > CURVE_ARCSEC { continue }
         let telescope = words(r[0])
         let at = out.find_index { c => c.telescope == telescope } ?? out.len()
@@ -134,26 +153,23 @@ pub fn read_curves(json: [u8], p: Place) -> Vec<Curves> fails { Bad } {
     out
 }
 
-/// STScI's search of everything Roman has sent, by the outline of each image. It takes its question as JSON.
-pub const ROMAN: str = "https://mast.stsci.edu/search/roman_wfi/api/v0.1/search"
+/// Where a question about Roman is sent. The question after the `#` stays here, and tells one from another.
+pub fn roman_url(question: str) -> str { "https://mast.stsci.edu/search/roman_wfi/api/v0.1/search#${escaped(question)}" }
 
-/// Asks which images hold one place. MAST's tables cannot be asked this: they give a mosaic the centre of its sky
-/// tile, which can lie degrees away.
+/// Asks STScI which images hold one place, by the outline of each. MAST's tables cannot be asked this: they give a
+/// mosaic the centre of its sky tile, which can lie degrees away.
 pub fn roman_question(ra: f64, dec: f64) -> str {
-    "{\"target\":[\"${fixed(ra, 6)} ${fixed(dec, 6)}\"],\"radius\":0.01,\"radius_units\":\"arcminutes\",\"limit\":$MOST_ROWS,\"select_cols\":[\"fileSetName\",\"productLevel\",\"optical_element\",\"program\",\"exposure_start_time\",\"access\"]}"
+    "{\"target\":[\"${fixed(ra, 6)} ${fixed(dec, 6)}\"],\"radius\":0.01,\"radius_units\":\"arcminutes\",\"limit\":$MOST_ROWS,\"select_cols\":[\"fileSetName\",\"optical_element\",\"program\",\"exposure_start_time\",\"access\"]}"
 }
 
-/// The images of one Roman programme that hold the star, through one filter.
+/// The files of one Roman programme that hold the star.
 @derive(Eq, Show, std.Json)
 pub struct RomanSet {
     pub programme: u64
-    pub filter: str
-    /// Exposures that have a catalogue of sources, and the detector that has the star in most of them.
-    pub exposures: u64
-    pub detector: u64
-    /// Images put together from several exposures.
-    pub mosaics: u64
-    /// Images that are not public.
+    pub filters: Vec<str>
+    pub files: u64
+    /// How many of them are of one exposure. The others are put together from several, and are blank where none was.
+    pub single: u64
     pub closed: u64
     /// First and last date.
     pub from: str
@@ -162,9 +178,11 @@ pub struct RomanSet {
 
 @derive(Eq, Show, std.Json)
 pub struct RomanLook {
-    /// Images the archive counts, and those it listed: it can count more than it lists.
+    /// Files the archive counts, and those it listed: it can count more than it lists.
     pub counted: u64
     pub listed: u64
+    /// Files taken with the shutter closed.
+    pub dark: u64
     pub sets: Vec<RomanSet>
 }
 
@@ -174,43 +192,24 @@ pub fn read_roman(json: [u8]) -> RomanLook fails { Bad } {
 
 priv fn roman(json: [u8]) -> RomanLook fails { std.json.Bad } {
     let c = std.json.Cursor.new(json)
-    let sets: Vec<RomanSet> = []
-    let detectors: Vec<Vec<u64>> = []
-    let listed: u64 = 0
+    let look = RomanLook { counted: c.field("totalResults")?.as_u64()?, listed: 0, dark: 0, sets: [] }
     let rows = c.field("results")?
     loop {
         let .Some(r) = rows.next_elem()? else { break }
-        listed += 1
+        look.listed += 1
         let filter = r.field("optical_element")?.as_str()?
-        // The shutter was closed.
-        if filter == "DARK" { continue }
+        if filter == "DARK" { look.dark += 1; continue }
         let programme = r.field("program")?.as_u64()?
         let day = r.str_or("exposure_start_time", "")?.split("T")[0].clone()
-        let at = sets.find_index { s => s.programme == programme && s.filter == filter } ?? sets.len()
-        if at == sets.len() {
-            sets.push(RomanSet { programme, filter, exposures: 0, detector: 0, mosaics: 0, closed: 0, from: day.clone(), to: day.clone() })
-            detectors.push(Vec.filled<u64>(19, 0))
-        }
-        if day < sets[at].from { sets[at].from = day.clone() }
-        if day > sets[at].to { sets[at].to = day.clone() }
-        if r.field("access")?.as_str()? != "PUBLIC" { sets[at].closed += 1; continue }
-        let detector = detector_of(r.field("fileSetName")?.as_str()?)
-        if detector == 0 { sets[at].mosaics += 1 }
-        // Level 4 is the catalogue.
-        else if r.field("productLevel")?.as_str()?.contains("4") { sets[at].exposures += 1; detectors[at][detector] += 1 }
+        let at = look.sets.find_index { s => s.programme == programme } ?? look.sets.len()
+        if at == look.sets.len() { look.sets.push(RomanSet { programme, filters: [], files: 0, single: 0, closed: 0, from: day.clone(), to: day.clone() }) }
+        look.sets[at].files += 1
+        if !look.sets[at].filters.contains(filter) { look.sets[at].filters.push(filter) }
+        if day < look.sets[at].from { look.sets[at].from = day.clone() }
+        if day > look.sets[at].to { look.sets[at].to = day.clone() }
+        if r.field("access")?.as_str()? != "PUBLIC" { look.sets[at].closed += 1 }
+        // `r0100601001001001023_0001_wfi11_f213` is of detector 11.
+        if r.field("fileSetName")?.as_str()?.contains("_wfi") { look.sets[at].single += 1 }
     }
-    for i in 0..sets.len() {
-        for d in 1..19 { if detectors[i][d] > detectors[i][sets[i].detector] { sets[i].detector = d } }
-    }
-    RomanLook { counted: c.field("totalResults")?.as_u64()?, listed, sets }
-}
-
-/// `r0100601001001001023_0001_wfi11_f213` is of detector 11. Zero for a mosaic.
-priv fn detector_of(name: str) -> u64 {
-    for w in name.split("_") {
-        if !w.starts_with("wfi") { continue }
-        let d = std.num.parse_u64(w.replace("wfi", "")) ?? 0
-        return if d <= 18 { d } else { 0 }
-    }
-    0
+    look
 }

@@ -10,38 +10,35 @@ pub struct Alerted {
     pub last: f64
 }
 
+/// Rows that are read at most. The broker gives one for each object, and few stars have more than one beside them.
+const MOST_ALERTS: u64 = 500
+
 /// Asks the Fink broker for a circle.
 pub fn fink_url(ra: f64, dec: f64, arcsec: f64) -> str {
     "https://api.lsst.fink-portal.org/api/v1/conesearch?ra=${fixed(ra, 5)}&dec=${fixed(dec, 5)}&radius=${fixed(arcsec, 1)}&columns=r:diaObjectId,r:nDiaSources,r:midpointMjdTai&output-format=json"
 }
 
-/// Asks the ALeRCE broker for the same.
-pub fn alerce_url(ra: f64, dec: f64, arcsec: f64) -> str {
-    "https://api-lsst.alerce.online/object_api/list_objects?survey_id=lsst&page_size=100&ra=${fixed(ra, 5)}&dec=${fixed(dec, 5)}&radius=${fixed(arcsec, 1)}"
-}
-
-/// An empty list is an answer here: most stars never change enough to send an alert.
+/// Each object once, with the largest count and the latest date among its rows. An empty list is an answer here: most
+/// stars never change enough to send an alert.
 pub fn read_fink(json: [u8]) -> Vec<Alerted> fails { Bad } {
-    match try alerted(std.json.Cursor.new(json), "r:diaObjectId", "r:nDiaSources", "r:midpointMjdTai") { .Ok(v) => v, .Err(e) => fail bad(e) }
-}
-
-pub fn read_alerce(json: [u8]) -> Vec<Alerted> fails { Bad } {
-    match try alerce(json) { .Ok(v) => v, .Err(e) => fail bad(e) }
-}
-
-priv fn alerce(json: [u8]) -> Vec<Alerted> fails { std.json.Bad } { alerted(std.json.Cursor.new(json).field("items")?, "oid", "n_det", "lastmjd")? }
-
-/// Each object once, with the largest count and the latest date among its rows.
-priv fn alerted(rows: std.json.Cursor, id: str, alerts: str, last: str) -> Vec<Alerted> fails { std.json.Bad } {
+    let rows = match try alerts(json) { .Ok(v) => v, .Err(e) => fail bad(e) }
+    if rows.len() > MOST_ALERTS { fail Bad { why: "more than $MOST_ALERTS rows, far more than one star should have" } }
     let out: Vec<Alerted> = []
-    let all = rows
-    loop {
-        let .Some(r) = all.next_elem()? else { break }
-        let one = Alerted { id: r.field(id)?.as_u64()?, alerts: r.field(alerts)?.as_u64()?, last: r.field(last)?.as_f64()? }
+    for one in rows {
         let at = out.find_index { a => a.id == one.id } ?? out.len()
         if at == out.len() { out.push(one); continue }
         out[at].alerts = std.num.max(out[at].alerts, one.alerts)
         out[at].last = std.f64.max(out[at].last, one.last)
+    }
+    out
+}
+
+priv fn alerts(json: [u8]) -> Vec<Alerted> fails { std.json.Bad } {
+    let out: Vec<Alerted> = []
+    let rows = std.json.Cursor.new(json)
+    loop {
+        let .Some(r) = rows.next_elem()? else { break }
+        out.push(Alerted { id: r.field("r:diaObjectId")?.as_u64()?, alerts: r.field("r:nDiaSources")?.as_u64()?, last: r.field("r:midpointMjdTai")?.as_f64()? })
     }
     out
 }
