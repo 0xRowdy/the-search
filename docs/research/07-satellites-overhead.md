@@ -184,7 +184,7 @@ The control is the same six scans with the roles swapped.
 | nothing | **5 (4)** | **9 (7)** |
 | any number of wrong times allowed | 5 (4) | 9 (7) |
 | a burst is flat to 5 / 10 kHz | 5 (4) / 6 (5) | 11 (8) / 10 (7) |
-| a burst is gone at 15 / 20 kHz | 5 (4) / 5 (4) | 8 (6) / 9 (7) |
+| a burst is gone at 15 / 20 kHz | 9 (5) / 5 (4) | 8 (6) / 7 (5) |
 | tolerance 500 / 700 / 850 / 1200 / 3000 Hz | 1 (1) / 2 (2) / 5 (4) / 6 (5) / 6 (5) | 8 (6) / 9 (7) / 9 (7) / 11 (8) / 10 (8) |
 | S/N left below 5 / 7 / 7.5 / 8.5 / 12 | 1 (1) / 3 (2) / 5 (4) / 9 (5) / 9 (5) | 7 (5) / 9 (7) / 9 (7) / 9 (7) / 9 (7) |
 | S/N of the narrow line below 2 / 2.5 / 3.5 / 4 | 4 (3) / 5 (4) / 4 (3) / 4 (3) | 7 (5) / 8 (6) / 8 (6) / 7 (5) |
