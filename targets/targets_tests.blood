@@ -14,7 +14,7 @@ priv fn notes_of(name: str) -> Vec<str> fails { std.json.Bad, std.NotFound } { p
 /// An Earth twin 10 pc away, with every value known well. It never crosses its star.
 priv fn twin() -> PlanetRow {
     PlanetRow {
-        pl_name: "twin b", hostname: "twin", sy_dist: .Some(10.0),
+        pl_name: "twin b", hostname: "twin", sy_dist: .Some(10.0), sy_disterr1: .Some(0.01), sy_disterr2: .Some(-0.01),
         pl_rade: .Some(1.0), pl_radeerr1: .Some(0.01), pl_radeerr2: .Some(-0.01), pl_radelim: .Some(0), pl_rade_reflink: .Some("A paper"),
         pl_bmasse: .Some(1.0), pl_bmasseerr1: .Some(0.01), pl_bmasseerr2: .Some(-0.01), pl_bmasselim: .Some(0), pl_bmassprov: .Some("Mass"),
         pl_orbsmax: .Some(1.0), pl_orbsmaxerr1: .Some(0.001), pl_orbsmaxerr2: .Some(-0.001), pl_orbsmaxlim: .Some(0),
@@ -23,9 +23,13 @@ priv fn twin() -> PlanetRow {
         st_teff: .Some(5780.0), st_tefferr1: .Some(10.0), st_tefferr2: .Some(-10.0),
         st_rad: .Some(1.0), st_raderr1: .Some(0.01), st_raderr2: .Some(-0.01),
         st_lum: .Some(0.0), st_lumerr1: .Some(0.001), st_lumerr2: .Some(-0.001),
-        sy_jmag: .Some(9.5), sy_kmag: .Some(9.5), tran_flag: 0, cb_flag: 0, pl_controv_flag: 0,
+        sy_jmag: .Some(9.5), sy_jmagerr1: .Some(0.02), sy_jmagerr2: .Some(-0.02),
+        sy_kmag: .Some(9.5), sy_kmagerr1: .Some(0.02), sy_kmagerr2: .Some(-0.02), tran_flag: 0, cb_flag: 0, pl_controv_flag: 0,
     }
 }
+
+/// A star whose J or K magnitude is known exactly.
+priv fn star_of(mag: f64) -> Amount { exact(std.f64.pow(10.0, -mag / 5.0)) }
 
 // The twin with one thing changed.
 priv fn sized(radii: f64) -> Planet { planet(PlanetRow { pl_rade: .Some(radii), ..twin() }) }
@@ -106,7 +110,7 @@ test "temperature: a black Earth is at 278.33 K" {
 test "ESM: GJ 1132 b is 7.5, as Kempton et al. 2018 defined it" {
     // Section 3.2: Rp/Rs = 0.0455, a/Rs = 16.54, Ts = 3270 K. K = 8.322 (2MASS).
     let teq = exact(equilibrium_k(3270.0, 16.54))
-    let got = esm(exact(0.0455), teq, exact(3270.0), 8.322).best
+    let got = esm(exact(0.0455), teq, exact(3270.0), star_of(8.322)).best
     assert_close(got, 7.5, 0.005)
     // astropy 8.0.3: modeling.models.BlackBody at 7.5 um gives 7.49197.
     assert_close(got, 7.49197, 1.0e-5)
@@ -126,17 +130,17 @@ test "ESM: Kempton et al. 2018, Table 4" {
     for t in table {
         let (want, size, day, radius, star, k) = t
         let ratio = exact(size * EARTH_RADIUS / (radius * SUN_RADIUS))
-        assert_close(esm(ratio, exact(day / 1.10), exact(star), k).best, want, 0.05)
+        assert_close(esm(ratio, exact(day / 1.10), exact(star), star_of(k)).best, want, 0.05)
     }
 }
 
 test "TSM: Kempton et al. 2018, from the inputs the paper used" {
     // Table 2 prints 23.3 and 9.8, from unrounded inputs in the papers it cites. TRAPPIST-1 f: both radii
     // from Gillon et al. 2017 (arXiv:1703.01424), Table 1; mass and starlight as printed.
-    if tsm(exact(1.045), exact(0.69), exact(0.36), exact(0.117), 11.354) is .Some(t) { assert_close(t.best, 23.3, 0.002) } else { assert false }
+    if tsm(exact(1.045), exact(0.69), exact(0.36), exact(0.117), star_of(11.354)) is .Some(t) { assert_close(t.best, 23.3, 0.002) } else { assert false }
     // LHS 1140 b: the star's radius and 230 K from Dittmann et al. 2017 (arXiv:1704.05556), the rest from
     // Ment et al. 2018 (arXiv:1808.00485). 230 K is (230 / 278.33)^4 = 0.4663 times Earth's starlight.
-    if tsm(exact(1.727), exact(6.98), exact(0.4663), exact(0.186), 9.612) is .Some(t) { assert_close(t.best, 9.8, 0.005) } else { assert false }
+    if tsm(exact(1.727), exact(6.98), exact(0.4663), exact(0.186), star_of(9.612)) is .Some(t) { assert_close(t.best, 9.8, 0.005) } else { assert false }
 }
 
 test "TSM: Kempton et al. 2018, simulated planets of Tables 2 and 3" {
@@ -151,7 +155,7 @@ test "TSM: Kempton et al. 2018, simulated planets of Tables 2 and 3" {
     for t in table {
         let (want, mass, size, radius, light, j) = t
         let rounding = 0.005 * (3.0 / size + 1.0 / mass + 2.0 / radius + 0.25 / light + 0.46) + 0.05 / want
-        if tsm(exact(size), exact(mass), exact(light), exact(radius), j) is .Some(g) { assert_close(g.best, want, rounding) } else { assert false }
+        if tsm(exact(size), exact(mass), exact(light), exact(radius), star_of(j)) is .Some(g) { assert_close(g.best, want, rounding) } else { assert false }
     }
 }
 
@@ -165,12 +169,12 @@ test "TSM: the scale factor follows size and warmth" {
     ]
     for a in at {
         let (size, light, scale) = a
-        let got = tsm(exact(size), exact(1.0), exact(light), exact(1.0), 0.0)
+        let got = tsm(exact(size), exact(1.0), exact(light), exact(1.0), star_of(0.0))
         assert got.is_some()
         let want = scale * size * size * size * 278.3299 * std.f64.pow(light, 0.25)
         if got is .Some(g) { assert_close(g.best, want, 1.0e-5) }
     }
-    assert tsm(exact(10.0), exact(100.0), exact(5.0), exact(1.0), 0.0).is_none()
+    assert tsm(exact(10.0), exact(100.0), exact(5.0), exact(1.0), star_of(0.0)).is_none()
 }
 
 test "contrast: an Earth is at the 2.5e-11 limit around a star of 4.6287 Suns" {
@@ -199,7 +203,7 @@ test "contrast: size, orbit and phase, as the paper's twelve cases" {
 
 test "separation: Proxima Centauri b" {
     // astropy 8.0.3: arctan(0.04848 au / 1.30119 pc) in mas.
-    assert_close(separation_mas(exact(0.04848), 1.30119).best, 37.2582, 1.0e-5)
+    assert_close(separation_mas(exact(0.04848), exact(1.30119)).best, 37.2582, 1.0e-5)
 }
 
 test "HWO stars: Earth's separation and contrast as the archive lists them" {
@@ -382,9 +386,55 @@ test "an error that is missing is not hidden by another doubt" {
         assert estimate_mass(x).how == .Estimated && estimate_mass(x).may_be_wider() == missing
         assert estimate_size(x, true).how == .Estimated && estimate_size(x, true).may_be_wider() == missing
         // And on through the temperature, to the heat.
-        assert esm(exact(0.01), product(1.0, [(estimate_mass(x), 1.0)]), exact(3000.0), 8.0).may_be_wider() == missing
-        assert esm(exact(0.01), exact(300.0), product(3000.0, [(x, 1.0)]), 8.0).may_be_wider() == missing
+        assert esm(exact(0.01), product(1.0, [(estimate_mass(x), 1.0)]), exact(3000.0), star_of(8.0)).may_be_wider() == missing
+        assert esm(exact(0.01), exact(300.0), product(3000.0, [(x, 1.0)]), star_of(8.0)).may_be_wider() == missing
     }
+}
+
+test "the errors of a star's brightness and distance count" {
+    // 5 magnitudes are a factor 100 in light and 10 in its root. Twice an error of 0.5 is one magnitude: 10^0.2.
+    let want: Vec<(Option<f64>, Option<f64>, f64, f64, How)> = [
+        (.Some(0.5), .Some(-0.5), 0.0630957, 0.1584893, .Measured),
+        // Up is fainter, so it lowers the low end.
+        (.Some(1.0), .Some(-0.5), 0.0398107, 0.1584893, .Measured),
+        (.None, .None, 0.1, 0.1, .NoError),
+        // The flags of 2MASS for HD 52265 (J) and TOI-1807 (K).
+        (.Some(8.888), .Some(-8.888), 0.1, 0.1, .NoError),
+        (.Some(9.995), .Some(-9.995), 0.1, 0.1, .NoError),
+    ]
+    for (up, down, lo, hi, how) in want {
+        let got = dimming(5.0, up, down).get()?
+        assert_close(got.best, 0.1, 1.0e-9)
+        assert_close(got.lo, lo, 1.0e-6)
+        assert_close(got.hi, hi, 1.0e-6)
+        assert got.how == how
+    }
+    // Each error widens the number that goes with it, and no other. A missing one is said.
+    let b = row_of("GJ 1132 b")?
+    let j = planet(PlanetRow { sy_jmagerr1: .Some(0.5), sy_jmagerr2: .Some(-0.5), ..b.clone() })
+    let k = planet(PlanetRow { sy_kmagerr1: .Some(0.5), sy_kmagerr2: .Some(-0.5), ..b.clone() })
+    let d = planet(PlanetRow { sy_disterr1: .Some(2.0), sy_disterr2: .Some(-2.0), ..b.clone() })
+    let as_it_is = planet(b)
+    assert wider(j, as_it_is) == (true, false, false)
+    assert wider(k, as_it_is) == (false, true, false)
+    assert wider(d, as_it_is) == (false, false, true)
+    let j = planet(PlanetRow { sy_jmagerr1: .None, ..b.clone() })
+    let k = planet(PlanetRow { sy_kmagerr1: .Some(9.995), ..b.clone() })
+    let d = planet(PlanetRow { sy_disterr2: .None, ..b.clone() })
+    assert unsure(j) == (true, false, false) && unsure(k) == (false, true, false) && unsure(d) == (false, false, true)
+    assert unsure(as_it_is) == (false, false, false)
+}
+
+/// Whether the ranges of the TSM, the ESM and the angle are wider for `p` than for `q`, on both sides.
+priv fn wider(p: Planet, q: Planet) -> (bool, bool, bool) {
+    (around(p.tsm, q.tsm), around(p.esm, q.esm), around(p.separation_mas, q.separation_mas))
+}
+
+priv fn around(a: Option<Amount>, b: Option<Amount>) -> bool { a is .Some(x) && b is .Some(y) && x.lo < y.lo && x.hi > y.hi }
+
+/// Whether they may be wider still, because an error is missing.
+priv fn unsure(p: Planet) -> (bool, bool, bool) {
+    (p.tsm is .Some(t) && t.may_be_wider(), p.esm is .Some(e) && e.may_be_wider(), p.separation_mas is .Some(s) && s.may_be_wider())
 }
 
 test "starlight the archive worked out is not called published" {
@@ -511,7 +561,7 @@ test "groups: both sides of every other limit" {
 test "groups: a range across a limit is a doubt" {
     // Without any, and with the limits far away, nothing is said.
     assert planet(twin()).notes.is_empty()
-    // GJ 887 d: 64.5 mas (59.8 to 68.9). LHS 1140 b: TSM 8.93 (7.85 to 10.1).
+    // GJ 887 d: 64.5 mas (59.8 to 68.9). LHS 1140 b: TSM 8.93 (7.84 to 10.2).
     assert notes_of("GJ 887 d")?.contains("angle from its star may be 65 mas or more")
     assert notes_of("LHS 1140 b")? == ["TSM may be 10 or more"]
     assert notes_of("Gliese 12 b")?.contains("TSM may be under 10")

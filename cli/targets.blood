@@ -177,13 +177,14 @@ priv fn edges(p: targets.Planet) -> str {
 /// A quantity and how it is known. A guess is shown as a range only, so it cannot pass for a measurement.
 priv fn fact(a: Option<targets.Amount>, unit: str) -> str {
     let .Some(x) = a else { return "not known" }
-    let range = "${number(x.lo)} to ${number(x.hi)}"
+    let range = span(x)
+    if x.how is .NoError && x.lo == x.hi { return "${number(x.best)}$unit (no error given)" }
     match x.how {
         .Measured => "${number(x.best)}$unit ($range)",
-        .Calculated => "${number(x.best)}$unit ($range, worked out)",
-        .NoError => "${number(x.best)}$unit (no error given)",
+        // Worked out from values of which one has no error.
+        .Calculated | .NoError => "${number(x.best)}$unit ($range, worked out)",
         .Conflict => "${number(x.best)}$unit ($range, sources disagree)",
-        .Estimated => "$range$unit (estimated)",
+        .Estimated => "${number(x.lo)} to ${number(x.hi)}$unit (estimated${if x.may_be_wider() { ", or wider" } else { "" }})",
         .AtMost => "at most ${number(x.hi)}$unit",
         .AtLeast => "at least ${number(x.lo)}$unit",
     }
@@ -192,8 +193,10 @@ priv fn fact(a: Option<targets.Amount>, unit: str) -> str {
 /// A number planets are sorted by, always with its best value.
 priv fn metric(a: Option<targets.Amount>) -> str {
     let .Some(x) = a else { return "not known" }
-    "${number(x.best)} (${number(x.lo)} to ${number(x.hi)}${if x.may_be_wider() { " or wider" } else { "" }})"
+    "${number(x.best)} (${span(x)})"
 }
+
+priv fn span(x: targets.Amount) -> str { "${number(x.lo)} to ${number(x.hi)}${if x.may_be_wider() { " or wider" } else { "" }}" }
 
 priv fn number(x: f64) -> str { targets.number(x) }
 
@@ -209,7 +212,8 @@ priv fn known_targets() -> Vec<Known> fails { std.json.Bad } {
     let one = targets.exact(1.0)
     // Kempton et al. 2018, section 3.2: Rp/Rs, a/Rs and Ts of GJ 1132 b. K from 2MASS.
     let warm = targets.exact(targets.equilibrium_k(3270.0, 16.54))
-    let esm = targets.esm(targets.exact(0.0455), warm, targets.exact(3270.0), 8.322)
+    let star = targets.dimming(8.322, .None, .None) ?? targets.exact(0.0)
+    let esm = targets.esm(targets.exact(0.0455), warm, targets.exact(3270.0), star)
     // Mamajek & Stapelfeldt 2024, section 3. Contrast falls as 1 / luminosity.
     let at_230_k = std.f64.pow(230.0 / targets.warmth(one).best, 4.0)
     let suns = targets.contrast(one, one, std.f64.HALF_PI).best / 2.5e-11
@@ -234,7 +238,8 @@ priv fn near(name: str, got: f64, want: f64, within: f64) -> Known {
 }
 
 priv fn table_2(mass: f64, size: f64, light: f64, radius: f64, j: f64) -> f64 {
-    let got = targets.tsm(targets.exact(size), targets.exact(mass), targets.exact(light), targets.exact(radius), j)
+    let star = targets.dimming(j, .None, .None) ?? targets.exact(0.0)
+    let got = targets.tsm(targets.exact(size), targets.exact(mass), targets.exact(light), targets.exact(radius), star)
     (got ?? targets.exact(0.0)).best
 }
 
