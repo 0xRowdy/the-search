@@ -141,7 +141,8 @@ licence.
 |---|---|
 | [Schmidt et al.](https://arxiv.org/abs/2501.18477) | 60 data treatments and over 250 retrievals. CH4 about 4 sigma. No significant CO2 or DMS |
 | [Welbanks et al.](https://arxiv.org/abs/2504.21788) | Reproduces the 3 sigma, then shows propyne alone does as well and a flat line fits the MIRI data |
-| [Luque et al.](https://arxiv.org/abs/2505.13407) | Joint 0.6 to 12 µm fit. ln B for DMS/DMDS at most 2.3 to 2.8. Ethane fits equally well. About 25 more MIRI transits needed for 3 sigma |
+| [Taylor](https://arxiv.org/abs/2504.15916) | In 5 of 6 tests a flat line fits the MIRI data better than bumps do (reduced chi-squared 1.06). In the sixth, two bumps where DMS and DMDS absorb, ln B is 1.21 |
+| [Luque et al.](https://arxiv.org/abs/2505.13407) | Joint 0.6 to 12 µm fit. All three reductions prefer much CH4. ln B for DMS/DMDS at most 2.3 to 2.8. Ethane fits equally well. About 25 more MIRI transits needed for 3 sigma |
 | [Stevenson et al.](https://arxiv.org/abs/2508.05961) | MIRI result depends on binning. 87.5% of retrievals with their preferred binning do not favour DMS |
 | [Hu et al.](https://arxiv.org/abs/2507.12622) | Four new NIRSpec transits. CH4 and CO2 robust in three codes. Bayes factor for DMS 0.9 to 2.0 |
 | [Jaziri et al.](https://arxiv.org/abs/2509.13932) | Hazes match the MIRI feature near 7 µm |
@@ -738,6 +739,19 @@ every gas in the model is weighed again against the best model without it.
 **The line.** By Markov's inequality, noise that the model describes gives a Bayes factor above k in at most one case in k. With N
 weighings, a gas therefore counts as found from ln B = ln(100 N). N counts every gas on every planet and every version of its
 spectra. It holds for noise of the kind the model allows, so false alarms are also counted with each planet's own noise.
+The re-weighing at the end of a search and the checks of a find are not counted: they ask again what was counted already. With
+the re-weighing the line would go from 11.63 to 11.64.
+
+**Gases that one spectrum cannot tell apart.** A gas in the model is weighed beside the others in it, so two gases that do the
+same work both look weak. The program therefore also lists, for every set of spectra, the ln B of each gas alone beside the
+found ones. If the best leads another by less than 5, it says that the spectrum cannot tell them apart. 5 (150 to 1) is where
+evidence becomes strong on the usual scale ([Trotta 2008](https://arxiv.org/abs/0803.4089), table 1). Below 1 that scale calls it
+inconclusive, so a gas under 1 is not listed.
+
+**The height of a gas** is that of its own band: the spectrum of this air against that of the same air with this gas made
+transparent, at the point where they differ most less the point where they differ least. An earlier version compared with air
+without the gas. Much of a heavy gas makes the air denser and flattens the bands of all others, and that was counted as the
+height of the gas: what it called 240 ppm of CO2 on TOI-270 d was 142 ppm of CO2, and CH4 bands up to 72 ppm lower.
 
 ### 6.8 What Stage B finds
 
