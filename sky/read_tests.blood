@@ -95,6 +95,30 @@ test "fink: the reference image is read at the star, and not beside it" {
     assert near.references == [Reference { band: .G, flux: 700.0 }, Reference { band: .I, flux: 1010.0 }]
 }
 
+/// Forced photometry of one star in r, with these changes, a night each. Every error is 10.
+priv fn changed(changes: Vec<f64>) -> Star fails { Bad } {
+    let rows = Vec.from_fn(changes.len()) { i => "{\"r:diaObjectId\": 313761042408669249, \"r:visit\": ${i + 1}, \"r:midpointMjdTai\": ${61300 + i}.1, \"r:band\": \"r\", \"r:ra\": 62.5, \"r:dec\": -46.6, \"r:scienceFlux\": 1000.0, \"r:scienceFluxErr\": 10.0, \"r:psfFlux\": ${changes[i]}}" }
+    read_fink(b(ALERT), b("[${std.text.join(rows, ", ")}]"))?[0].clone()
+}
+
+/// Whether each night in r has a reference image.
+priv fn compares(changes: Vec<f64>) -> Vec<bool> fails { Bad } { [p.reference.is_some() for p in changed(changes)?.measured(.R)] }
+
+// The recheck of a580451: LSST 313963359308874550 has a change of exactly 0 in all 69 rows in r. The reference image
+// was then taken to be the star itself, so that any dimming would have shown in it too.
+test "fink: a difference image with nothing in it is no difference image" {
+    // A single 0 is a missing image, and the other nights stand.
+    assert compares([0.0f64, 12.0, -9.0, 1.1])? == [false, true, true, true]
+    // Less than a tenth of the error, on more than half of the nights: the whole band has none. The error is 10.
+    assert compares([0.9f64, -0.9, 0.0, 12.0])? == [false, false, false, false]
+    assert compares([0.9f64, -0.9, 12.0, 12.0])? == [true, true, true, true]
+    assert compares([1.1f64, -1.1, 1.1, 12.0])? == [true, true, true, true]
+    // The star is still measured, there is no reference image to fade from, and the other bands keep theirs.
+    let s = changed([0.0f64, 0.0, 0.0])?
+    assert s.measured(.R).len() == 3 && s.measured(.R)[0].flux == 1000.0
+    assert s.reference(.R).is_none() && s.reference(.I).is_some()
+}
+
 test "fink: an alert that forced photometry does not have yet is used as it is" {
     let s = read_fink(b(ALERT.replace("2026122600306", "2026122600999")), b(FORCED))?[0].clone()
     assert s.points.len() == 3

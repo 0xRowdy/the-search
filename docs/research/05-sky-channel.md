@@ -222,11 +222,11 @@ On 2026-12-27 we found no published limit at either. Fink asks not to "abuse" re
 "impact other users" ([cone search](https://doc.lsst.fink-broker.org/services/api/conesearch/)). ALeRCE recommends
 [its table service](https://science.alerce.online/services/accessing-data-tap/) for "bulk selection".
 
-One run asks one question at a time and waits 3 seconds before the next. It asks for at most 400 stars, 25 at a
-time, and sends at most 50 requests. A night takes about 25, for 56 MB in four minutes. A question that fails, or that
-is answered with something else, is asked once more after the same pause, and that counts too. After three pages of
-stars in a row that failed twice, and after 30 minutes, nothing more is asked, so that the workflow can write the
-report before it is stopped at 45. Each question says that a program is asking, and not whose.
+One run asks one question at a time and waits 3 seconds before the next. It asks for at most 400 stars, 25 at a time,
+follows no redirect, and sends at most 50 requests. A night takes about 25, for 56 MB in four minutes. A question that
+fails, or that is answered with something else, is asked once more after the same pause, and that counts too. After
+three pages of stars in a row that failed twice, and after 30 minutes, nothing more is asked, so that the workflow can
+write the report before it is stopped at 45. Each question says that a program is asking, and not whose.
 
 Answers are kept for the day, so a second run on the same machine asks nobody. The workflow starts on an empty machine
 each time, so running it twice asks everything twice.
@@ -247,14 +247,15 @@ from each exposure. On the nights of the dips the measured brightness was 3 to 9
 the difference images show at most 10%. All 18 are `Rejected`, each by the check called "no change on the difference
 image", and 13 of them also by the check for off-centre measurements.
 
-All are from February 2026 (MJD 61091 to 61098). On their faint nights 17 of the stars were measured 0.25 to 1.4 arcsec
-from where Rubin has them now. The other, LSST 170028511481823243, was measured only 0.1 arcsec off, and a single exposure
-23% too faint made most of its dip.
+All are deepest in February 2026 (MJD 61091 to 61098). Five of them were also faint between 24 December and 18 January.
+Only alerts say so, because Rubin's forced photometry of these stars begins in February. On their faint nights all 18 were
+measured 0.25 to 1.4 arcsec from where Rubin has them now.
 
 **The same cuts find 21 dips in a picture that cannot change.** That is a control: we take the light of the reference image,
 measured at the same places on the same nights, and search it in the same way. Until Rubin replaces that image nothing in
 it can dim, so all 21 are faults of the measurement. It cannot show faults that are only in the nightly images, such as a
-satellite or bad weather.
+satellite or bad weather. 17 of the 18 stars found dip there too, so passing the cuts
+means little on this data.
 
 **Upside down nothing passes**, neither a dip nor a fade. That control turns every light curve over, so that only
 brightenings can pass. It cannot see a fault that only takes light away, and measuring beside the star is one, so it said
@@ -304,6 +305,9 @@ search](https://github.com/0xRowdy/the-search/pull/25#issuecomment-8120072790) f
 - **The control could not fail for dips.** All 16 changes were dips and all eight that passed upside down were fades. This
   page added them up as if the second number said something about the first.
 - **The made-up dips were placed only on nights with data.** That made the shares below up to three times too high.
+- **A difference image with nothing in it counted as "no change".** In four of the 267 stars that rejected every made-up
+  dimming in one band ([the recheck](https://github.com/0xRowdy/the-search/pull/25#issuecomment-8120887241) found it). It
+  touched none of the 18 changes.
 - **"Off-centre" explained a change of any size.** A distance of 0.21 arcsec, which costs 12% at most, "explained" a loss of
   43%. And an earlier version of this page said that 0.5 to 1.4 arcsec costs a third to half of the light. It is a quarter
   to nine tenths.
@@ -358,6 +362,10 @@ brightness, which is not measured on the difference image, so this check is stri
 - `scienceFlux` is the star itself, `psfFlux` the difference image, and the first minus the second the reference image,
   all at the same place. Where an alert is within 0.05 arcsec of the forced measurement, its `templateFlux` agrees with that
   to 0.7% for nine in ten.
+- **Where Rubin has no difference image, the change is 0 and not missing.** That holds for 58 of the 1392 bands of these
+  stars: more than half of the changes there are smaller than a tenth of the error, and most are exactly 0. In the other
+  bands 3 of 100 are that small and none is 0. We leave the reference image out for such a band. Else it would be the star
+  itself, and would dim with it.
 - **Alerts of these objects never name an asteroid.** `ssObjectId` is empty when an alert belongs to an object, so the
   check for moving objects uses only whether the star was seen at its place before.
 - **The warnings are about the whole patch of sky that changed**, and not only its centre. Rubin also has a streak and a

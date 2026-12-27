@@ -54,10 +54,15 @@ jobs:
                   (.recovered[] | select(.signal | test("^even dip, 40%|fade of 40%|gone"))
                     | "- \(.rate.hits) (\(.rate.lo * 100 | round) to \(.rate.hi * 100 | round)%) \(.signal)") end, "",
                 ([$statuses, .detections] | transpose[]
-                  | "- \(.[0]): \(.[1].target.name) \(.[1].summary). Explained by: \([.[1].checks[] | select(.outcome == "Explained") | .name] | join(", ") | if . == "" then "nothing yet" else . end)")
+                  | ([.[1].checks[] | select(.outcome == "Explained") | .name] | join("; ")) as $why
+                  | ([.[1].checks[] | select(.outcome | type == "object") | .name] | join("; ")) as $open
+                  | "- \(.[0]): \(.[1].target.name) \(.[1].summary). "
+                    + if $why != "" then "Explained by: \($why)." else "No check that ran explains it. Could not be checked: \(if $open == "" then "nothing, all ran" else $open end)." end),
+                "", "`Rejected`: a check explains it. `Noise`: chance does. `Unvetted`: too much could not be checked to say. `FollowUp`: a person should look. Nothing here says that life was found."
             ' sky.json >> "$GITHUB_STEP_SUMMARY"
             stars=$(jq -r '[[.statuses, .report.detections] | transpose[] | select(.[0] == "FollowUp") | .[1].target.name] | unique | join(",")' sky.json)
             echo "follow_up=$stars" >> "$GITHUB_OUTPUT"
+            ./bin/the-search page sky.json > sky.html || code=1
           else
             rm sky.json
           fi
@@ -67,7 +72,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sky-${{ github.run_id }}-${{ github.run_attempt }}
-          path: sky.json
+          path: |
+            sky.json
+            sky.html
           if-no-files-found: ignore
           retention-days: 90
 

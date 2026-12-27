@@ -39,27 +39,35 @@ pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report
         searched: "${about.searched} $hidden",
         targets: searched.len(),
         detections: move detections,
-        controls: controls(searched, limits),
+        controls: controls(searched, events, limits),
         recovered: completeness(quiet, stars, limits, .AnyDay),
         terms: about.terms.clone(),
         sources: about.sources.clone(),
     }
 }
 
-/// The same search where nothing can have dimmed, before any check, one count for each kind of change.
-priv fn controls(searched: Vec<Star>, limits: Limits) -> Vec<evidence.Control> needs { std.tasks.Tasks } {
+/// The same search where nothing can have dimmed, before any check, one count for each kind of change. `events`
+/// is what each of these stars really showed.
+priv fn controls(searched: Vec<Star>, events: Vec<Vec<Event>>, limits: Limits) -> Vec<evidence.Control> needs { std.tasks.Tasks } {
     let upside_down = std.tasks.par_map_dynamic(searched, 1) { s => look(s.flipped(), limits) }
     let out = [evidence.Control {
         what: "${kind.plural()} upside down. The same light curves mirrored, so that only a brightening can pass. A fault that only takes light away, such as measuring beside the star, cannot show here",
         passed: number_of(upside_down, kind),
     } for kind in [Kind.Dip, .Fade]]
     let still = [s.in_reference() for s in searched]
-    still.retain { s => limits.can_search(s) }
-    if still.is_empty() { return out }
-    let seen = std.tasks.par_map_dynamic(still, 1) { s => look(s, limits) }
+    let used = still.count { s => limits.can_search(s) }
+    if used == 0 { return out }
+    let seen = std.tasks.par_map_dynamic(still, 1) { s => if limits.can_search(s) { look(s, limits) } else { [] } }
     for kind in [Kind.Dip, .Fade, .Vanished] {
+        let (found, here): (u64, u64) = (0, 0)
+        for i in 0..searched.len() {
+            if !events[i].any({ e => e.kind == kind }) { continue }
+            found += 1
+            if seen[i].any({ e => e.kind == kind }) { here += 1 }
+        }
+        let same = if found == 0 { "" } else { ". The same shows here for $here of the $found star(s) where one was found" }
         out.push(evidence.Control {
-            what: "${kind.plural()} in the reference image. The light of one fixed picture, measured at the places and on the nights of ${still.len()} of the light curves. Nothing in it can dim unless the survey replaces it, so these are faults of the measurement. Faults of the nightly images cannot show here",
+            what: "${kind.plural()} in the reference image. The light of one fixed picture, measured at the places and on the nights of $used of the light curves. Nothing in it can dim unless the survey replaces it, so these are faults of the measurement. Faults of the nightly images cannot show here$same",
             passed: number_of(seen, kind),
         })
     }
