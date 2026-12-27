@@ -443,3 +443,29 @@ test "a report lists every track that is quiet elsewhere, but only the loudest o
     for k in list { assert !k.also_elsewhere() || k.on[0].line.snr > 218.0 }
     assert worth_listing(tracks.slice(0, 50)).len() == 50
 }
+
+/// The same check of a tone at 1420 MHz with no interference near it, for a cadence written as in `scans`.
+priv fn no_alarms(order: str) -> evidence.Outcome {
+    let rows = [if c == 'T' || c == 'O' { 107u64 } else { 18 } for c in order.chars()]
+    false_alarms_nearby(track(9.0), 1420.0, [c == 'T' for c in order.chars()], rows, [1420.0], [], 10.0).outcome
+}
+
+test "false alarms are not ruled out where a scan elsewhere could not have shown one as loud as the tone" {
+    // The tone has S/N 52 / sqrt(3) = 30.0 in each scan of the target. With twice the noise in one scan elsewhere it has 15 there:
+    // enough for a threshold of 10, and then only what has S/N 20 on the target is found there, but not for one of 16.
+    for (last, min_snr, enough) in [(30.0f64, 10.0f64, true), (15.0, 10.0, true), (15.0, 16.0, false), (std.f64.NAN, 10.0, false)] {
+        let k = Track { off: [quiet(), quiet(), Heard { expected: last, ..quiet() }], ..track(9.0) }
+        let c = false_alarms_nearby(k, 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [], min_snr)
+        assert (c.outcome is .Survived) == enough && (c.outcome is .NotRun(_)) == !enough
+        if enough { assert c.detail.ends_with(if last == 15.0 { "S/N 20.0 or more in a scan of the target." } else { "S/N 10.0 or more in a scan of the target." }) }
+    }
+}
+
+test "false alarms are counted only if the target and other places had the same chance of them" {
+    // A line that is on in half of all scans, whatever the telescope does, is on in the three of the target and off in the
+    // others once in 64 times, and the reverse as often. In the others that is not so, or nobody could tell.
+    for order in ["TOTOTO", "OTOTOT", "TOTOTOTO"] { assert no_alarms(order) == .Survived }
+    for order in ["T", "TO", "TOT", "TOTO", "TOTOT", "TOTOTOT", "ToToTo", "TOTOTo", "oTOTOT", "TOOTTO", "TOOOTO", "TOOTOOT", "ToTooToTo", "TTTOOO"] {
+        assert no_alarms(order) is .NotRun(_)
+    }
+}
