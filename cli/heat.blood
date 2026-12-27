@@ -20,16 +20,14 @@ const CANDIDATES: [i64; 10] = [
 const ROUNDED: [i64; 3] = [3496509309189181440, 4649396037451459584, 2660349163149053952]
 
 /// Copies of archives' answers that never change, so that no known answer waits for an archive. The release's
-/// notes name each source, its licence and the credit it asks for.
+/// notes name each source, its licence and the credit it asks for, and its `sources.txt` the question asked.
 const RECORDED: str = "https://github.com/0xRowdy/the-search/releases/download/data-heat-1"
 
-/// The recorded answer to a question to the Gaia archive.
-priv fn recorded(name: str, sha256: str, sql: str) -> archive.Fetched
+priv fn recorded(name: str, sha256: str) -> archive.Fetched
     needs { std.sys.Fs, std.sys.Process }
     fails { archive.Error, std.sys.IoError }
 {
-    let got = archive.fetch_pinned(CACHE, "$RECORDED/$name", sha256, 10_000_000)?
-    archive.Fetched { path: got.path, source: evidence.Source { url: gaia_url(sql), ..got.source } }
+    archive.fetch_pinned(CACHE, "$RECORDED/$name", sha256, 10_000_000)?
 }
 
 /// SHA-256 of Gaia's answer about the templates, the candidates and the rounded ids.
@@ -41,11 +39,11 @@ priv fn reference(live: bool) -> archive.Fetched
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
     fails { archive.Error, std.sys.IoError }
 {
+    if !live { return recorded("gaia-stars.csv", REFERENCE_SHA)? }
     let ids: Vec<i64> = []
     for i in heat.TEMPLATE_IDS { ids.push(i) }
     for i in CANDIDATES { ids.push(i) }
     for i in ROUNDED { ids.push(i) }
-    if !live { return recorded("gaia-stars.csv", REFERENCE_SHA, heat.query_ids(ids))? }
     let got = ask_gaia(heat.query_ids(ids))?
     if got.source.sha256 != REFERENCE_SHA {
         fail archive.Error.Digest { url: "Gaia's answer about the template stars", want: REFERENCE_SHA.clone(), got: got.source.sha256.clone() }
@@ -120,10 +118,8 @@ priv fn random_answers(live: bool) -> Vec<archive.Fetched>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError }
 {
-    let first = heat.query_random(heat.MAX_PC, 0, 1_000_000)
-    let second = heat.query_random(heat.MAX_PC, 1_000_000, 2_000_000)
-    if live { return ask_all([first, second])? }
-    [recorded("gaia-random-1.csv", RANDOM_SHA_1, first)?, recorded("gaia-random-2.csv", RANDOM_SHA_2, second)?]
+    if live { return ask_all([heat.query_random(heat.MAX_PC, 0, 1_000_000), heat.query_random(heat.MAX_PC, 1_000_000, 2_000_000)])? }
+    [recorded("gaia-random-1.csv", RANDOM_SHA_1)?, recorded("gaia-random-2.csv", RANDOM_SHA_2)?]
 }
 
 const RANDOM_SHA_1: str = "95dd58d4a252a137ac2f685bbb7fba4a6721a74da264fb253415886b6971171f"
@@ -290,11 +286,7 @@ priv fn heat_search(max_pc: f64) -> evidence.Report
         (heat.report_on(c, tools.fine.fit(c.star.mag), tools.templates, around, usual, searched, seen), heat.heat_offset(c.star, around))
     }
     let detections: Vec<evidence.Detection> = []
-    let shifts: Vec<(f64, f64)> = []
-    for (d, shift) in looks {
-        if !(d.status() is .Rejected) && shift is .Some(by) { shifts.push(by) }
-        detections.push(d.clone())
-    }
+    for (d, _) in looks { detections.push(d.clone()) }
 
     let steps = "${stars.len()} are detected cleanly in W3 and W4. Dropped:"
     for (why, count) in first.dropped { if count > 0 { steps.push(" $count ${why.words()},") } }
@@ -305,7 +297,7 @@ priv fn heat_search(max_pc: f64) -> evidence.Report
     evidence.Report {
         channel: .Heat,
         origin: .Real,
-        searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. About ${fixed(searched, 0)} stars, estimated from ${fixed(RANDOM_ROWS, 0)} random Gaia sources. Of these $steps. $gaps rows of Gaia's answers lack a value we need and were left out.${as_a_group(shifts)}",
+        searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. About ${fixed(searched, 0)} stars, estimated from ${fixed(RANDOM_ROWS, 0)} random Gaia sources. Of these $steps. $gaps rows of Gaia's answers lack a value we need and were left out.${as_a_group(looks)}",
         targets: searched.to_u64(),
         detections: move detections,
         controls: [evidence.Control { what: CONTROL.clone(), passed: fooled }],
@@ -316,7 +308,9 @@ priv fn heat_search(max_pc: f64) -> evidence.Report
 }
 
 /// What the shifts of the stars that no check explains say together, from each one's shift and its error.
-priv fn as_a_group(shifts: Vec<(f64, f64)>) -> str {
+priv fn as_a_group(looks: Vec<(evidence.Detection, Option<(f64, f64)>)>) -> str {
+    let shifts: Vec<(f64, f64)> = []
+    for (d, shift) in looks { if !(d.status() is .Rejected) && shift is .Some(by) { shifts.push(by) } }
     if shifts.is_empty() { return "" }
     let (chi2, freedom, chance) = heat.displaced(shifts)
     let said = " The W3 light of the ${shifts.len()} stars that no check explains is off centre by chi-square ${fixed(chi2, 0)} for $freedom degrees of freedom, all taken together. Chance gives that much in ${fixed(100.0 * chance, 1)}% of cases"

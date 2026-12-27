@@ -20,6 +20,8 @@ test "the JSON holds the report under its own name, with a status for each detec
     assert text.ends_with("\"statuses\":[\"Rejected\"]}")
 }
 
+const VIZIER: str = "heat/testdata/vizier_made_up.tsv"
+
 /// Stands in for curl: writes the answer of the first host whose name is in the address, or fails like a dead
 /// host if that answer is empty or there is none.
 layer FakeCurl(move answers: Vec<(str, str)>): std.sys.Process needs { std.sys.Fs } {
@@ -44,9 +46,8 @@ priv fn vizier(idia: str, cfa: str) -> Vec<(str, str)> { [("https://vizier.idia.
 
 test "gaps in one copy of VizieR are filled from the other, and a cached answer with gaps is asked for again" {
     provide { std.sys.Host } {
-        // See heat/checks_tests.blood: a real answer without NVSS and VLASS.
-        let half = std.sys.Fs.read_text("heat/testdata/vizier_incomplete.tsv")?
-        let whole = "$half\n#Name: VIII/65/nvss\n#Name: J/ApJS/255/30/comp\n#Name: J/AJ/153/165/table4\n"
+        let whole = std.sys.Fs.read_text(VIZIER)?
+        let half = whole.replace("#Name: VIII/65/nvss\n", "").replace("#Name: J/ApJS/255/30/comp\n", "").replace("#Name: J/AJ/153/165/table4\n", "")
         provide { std.sys.MemFs } {
             let sources: Vec<evidence.Source> = []
             provide { FakeCurl(vizier(half, half)) } {
@@ -61,8 +62,15 @@ test "gaps in one copy of VizieR are filled from the other, and a cached answer 
             }
             // Whole answers are kept, and need no network.
             provide { FakeCurl(vizier("", "")) } { assert ask_vizier("/q", mut sources).missing().is_empty() }
+            // The neighbour is in Gaia's part of the answer. One copy breaks off before it, the other does not.
+            let near = whole.replace("\n 0.002\t1\n", "\n 0.002\t1\n 1.040\t2\n")
+            let cut = near[0..near.find(" 1.040")?].clone()
+            provide { FakeCurl(vizier(cut, near)) } {
+                let got = ask_vizier("/w", mut sources)
+                assert got.missing().is_empty() && got.sources.len() == 2
+            }
             // One that lists every catalogue but not the star is no answer.
-            let blank = whole.replace("\n 0.002\n", "\n")
+            let blank = whole.replace("\n 0.002\t1\n", "\n")
             provide { FakeCurl(vizier(blank, whole)) } { assert ask_vizier("/u", mut sources).missing().is_empty() }
             provide { FakeCurl(vizier(blank, blank)) } { assert ask_vizier("/v", mut sources) == heat.nothing_searched() }
             provide { FakeCurl(vizier(half, whole)) } { assert ask_vizier("/r", mut sources).missing().is_empty() }
@@ -125,7 +133,7 @@ test "rows that lack a value are counted, and a star that comes twice counts onc
 
 test "a swarm counts as found only if the checks do not explain it away, and not at all if nobody answers" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let whole = "${std.sys.Fs.read_text("heat/testdata/vizier_incomplete.tsv")?}\n#Name: VIII/65/nvss\n#Name: J/ApJS/255/30/comp\n#Name: J/AJ/153/165/table4\n"
+        let whole = std.sys.Fs.read_text(VIZIER)?
         let (stars, _) = heat.read_stars(suns(20))?
         let coarse = heat.build([stars[0].clone()], heat.coarse_grid())
         let fine = heat.build([], heat.coarse_grid())
@@ -135,7 +143,7 @@ test "a swarm counts as found only if the checks do not explain it away, and not
         let cases: Vec<(str, str, u64, u64)> = [
             (dust.clone(), whole.clone(), 20, 20),
             // Another Gaia source in the beam, and a bright nebula.
-            (dust.clone(), whole.replace("\n 0.002\n", "\n 0.002\n 3.000\n"), 0, 20), (dust.replace("1.0", "9.0"), whole.clone(), 0, 20),
+            (dust.clone(), whole.replace("\n 0.002\t1\n", "\n 0.002\t1\n 3.000\t2\n"), 0, 20), (dust.replace("1.0", "9.0"), whole.clone(), 0, 20),
             ("", whole.clone(), 0, 0), (dust.clone(), "", 0, 0),
         ]
         for (haze, near, hits, n) in cases {
@@ -150,10 +158,84 @@ test "a swarm counts as found only if the checks do not explain it away, and not
     }
 }
 
-test "stars whose heat is displaced as a group are said to be, and only those" {
+test "stars whose heat is displaced as a group are said to be, and only those no check explains" {
+    let open = evidence.Detection {
+        id: "heat-1", channel: .Heat, origin: .Real, target: evidence.Target { name: "a star", ra: 1.0, dec: 2.0 }, summary: "",
+        ln_p_local: .None, trials: 1.0, refute: "", sources: [], checks: [],
+    }
+    let explained = open.clone()
+    explained.checks = [evidence.Check { name: "nebula", outcome: .Explained, detail: "" }]
     // Three errors in each of ten stars: chi-square 90 for 20. One error in each: 10 for 20, which is ordinary.
-    assert as_a_group(Vec.filled(10, (3.0f64, 1.0f64))).contains("chi-square 90 for 20 degrees of freedom")
-    assert as_a_group(Vec.filled(10, (3.0f64, 1.0f64))).contains("probably share their beam")
-    assert !as_a_group(Vec.filled(10, (1.0f64, 1.0f64))).contains("probably share their beam")
-    assert as_a_group([]) == ""
+    let far = as_a_group(Vec.filled(10, (open.clone(), Option.Some((3.0f64, 1.0f64)))))
+    assert far.contains("chi-square 90 for 20 degrees of freedom") && far.contains("probably share their beam")
+    let near = Vec.filled(10, (open.clone(), Option.Some((1.0f64, 1.0f64))))
+    near.push((explained.clone(), .Some((9.0f64, 1.0f64))))
+    near.push((open, .None))
+    let said = as_a_group(near)
+    assert said.contains("chi-square 10 for 20 degrees of freedom") && !said.contains("probably share their beam")
+    assert as_a_group([(explained, .Some((9.0f64, 1.0f64)))]) == ""
+}
+
+test "a recorded answer names the release it was fetched from" {
+    provide { std.sys.MemFs, FakeCurl([("https://github.com/0xRowdy/the-search/releases/download/data-heat-1/a.csv", "abc")]) } {
+        // SHA-256 of "abc" from FIPS 180-2, appendix B.1.
+        let got = recorded("a.csv", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")?
+        assert got.source.url == "https://github.com/0xRowdy/the-search/releases/download/data-heat-1/a.csv"
+    }
+}
+
+/// A Gaia archive that answers every question with `csv`, except those with `never` in them.
+priv fn gaia(csv: str, never: str) -> Vec<(str, str)> {
+    [(never.clone(), "a failure"), ("/phase", "COMPLETED"), ("/results/result", csv.clone()), ("/async?", "<uws:jobId><![CDATA[1]]></uws:jobId>")]
+}
+
+priv fn asked(questions: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    try { "${ask_all(questions)?.len()} answers" } catch { archive.Error.Transfer { detail, .. } => detail, archive.Error.Digest { .. } | archive.Error.Changed { .. } => "changed" }
+}
+
+test "a question Gaia does not answer stops the search, so no part of the sample goes missing in silence" {
+    provide { std.sys.MemFs, KeepOutput, std.tasks.PoolTasks, std.sys.Clock.Fixed, FakeCurl(gaia("a,b", "select%202")) } {
+        assert asked(["select 1", "select 3"]) == "2 answers"
+        assert asked(["select 1", "select 2"]) == "no job id in the answer"
+    }
+}
+
+test "with --live a changed answer about the template stars is refused" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, FakeCurl(gaia("source_id\n1\n", "never")) } {
+        let why = try { reference(true)?.path } catch {
+            archive.Error.Digest { want, .. } => want
+            archive.Error.Transfer { detail, .. } => detail
+            archive.Error.Changed { .. } => "changed"
+            std.sys.IoError { path, kind } => "$path: $kind"
+        }
+        assert why == REFERENCE_SHA
+    }
+}
+
+/// A picture like IRSA's, as text: 45 by 45 pixels of the letter A, which as a number is 12.08.
+priv fn text_picture() -> str {
+    let out = ""
+    for (key, value) in [
+        ("SIMPLE", "T"), ("BITPIX", "-32"), ("NAXIS", "2"), ("NAXIS1", "45"), ("NAXIS2", "45"), ("CTYPE1", "'RA---SIN'"), ("CTYPE2", "'DEC--SIN'"),
+        ("CRVAL1", "10.0"), ("CRVAL2", "20.0"), ("CRPIX1", "23.0"), ("CRPIX2", "23.0"), ("CDELT1", "-0.000382"), ("CDELT2", "0.000382"), ("CROTA2", "0.0"),
+    ] { out.push("$key${" ".repeat(8 - key.len())}= $value${" ".repeat(70 - value.len())}") }
+    out.push("END${" ".repeat(77)}")
+    "$out${" ".repeat(2880 - out.len())}${"A".repeat(45 * 45 * 4)}"
+}
+
+test "a star's surroundings are asked for where it is, in both bands, and with room for its neighbours" {
+    provide { std.sys.Host } {
+        let whole = std.sys.Fs.read_text(VIZIER)?
+        let (stars, _) = heat.read_stars(suns(1))?
+        let tiles = heat.read_tiles("coadd_id,crval1,crval2\n0100p196_ac51,10.0,19.6\n")?
+        let here = "&-c=10.000000%20%2B20.000000&-c.rs=10&-out.add=_r&-sort=_r&-out.max=20"
+        let dust = ("nph-dust?locstr=10.000000+%2B20.000000+equ+j2000", "100 Micron Emission <refPixelValue> 1.0 (MJy/sr)")
+        for band in ["w3", "w4"] {
+            provide { std.sys.MemFs, FakeCurl([dust.clone(), (here.clone(), whole.clone()), ("0100p196_ac51-$band-int-3.fits?center=10.000000,20.000000", text_picture())]) } {
+                let (around, _) = look_around(stars[0], tiles, true)
+                assert around.near.missing().is_empty() && around.haze == .Some(1.0)
+                assert (around.w3 is .Some(_)) == (band == "w3") && (around.w4 is .Some(_)) == (band == "w4")
+            }
+        }
+    }
 }

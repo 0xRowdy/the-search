@@ -60,8 +60,12 @@ They are not findings, and several must be galaxies.
   that the other cuts would remove, and only those with W3−W4 between 2.84 and 3.25, a colour that 6 of the
   20 have.
 - `1424177207932416384` is most likely one. The [review](https://github.com/0xRowdy/the-search/pull/12#issuecomment-8117308335)
-  found an extended object 1.9″ east of it in the DESI Legacy Surveys, on the side where the W3 light sits. The
-  search does not ask that survey yet.
+  found an extended object 1.9″ east of it in the DESI Legacy Surveys, on the side where the W3 light sits.
+- `2631872774062629120` is most likely a blend. The [second review](https://github.com/0xRowdy/the-search/pull/12#issuecomment-8118249852)
+  found a source 6.9″ south-west of it in the DESI Legacy Surveys, which measure 208 ± 41 nanomaggies in W3
+  there and 62 ± 40 at the star, in DR9. We read the same numbers there, and DR10 agrees. The W3 light is
+  off centre to that side, though by less than one error. Gaia does not list the source.
+- The search does not ask that survey yet, and nobody has looked there at the other 18.
 - Three were published before: F, and `1424177207932416384` and `3839298551822333568` among the stars with
   extreme infrared light of [Theissen & West 2017](https://arxiv.org/abs/1702.08465), who suggest dust from
   colliding planets. The report names the paper.

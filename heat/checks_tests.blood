@@ -64,7 +64,7 @@ test "chance galaxies are as common as published" {
     assert near(chance_galaxies(1.0, 1.0), 1.1e-6, 0.05e-6)
 }
 
-const VIZIER: str = "#INFO\tCatalogsExamined=8\t\n#Name: VIII/65\n#Name: VIII/65/nvss\n#Column\t_r\t(F5.2)\n_r\tNVSS\narcsec\t \n-----\t--------------\n 4.44\t233532-000425\n\n#Name: J/ApJS/255/30/comp\n_r\tCompName\narcsec\t \n------\t----\n 5.690\tVLASS1QLCIR J233532.86-000424.9\n 9.1\tother\n\n#Name: I/355/gaiadr3\n_r\narcsec\n------\n 0.001\n\n"
+const VIZIER: str = "#INFO\tCatalogsExamined=8\t\n#Name: VIII/65\n#Name: VIII/65/nvss\n#Column\t_r\t(F5.2)\n_r\tNVSS\narcsec\t \n-----\t--------------\n 4.44\t233532-000425\n\n#Name: J/ApJS/255/30/comp\n_r\tCompName\narcsec\t \n------\t----\n 5.690\tVLASS1QLCIR J233532.86-000424.9\n 9.1\tother\n\n#Name: I/355/gaiadr3\n_r\narcsec\n------\n 0.001\n\n#Name: J/ApJS/225/15\n"
 
 priv fn near_error(text: str) -> str {
     match try read_near(text) { .Ok(_) => "read", .Err(e) => reason(e.clone()) }
@@ -79,17 +79,18 @@ test "VizieR's answer is read, and an error page is refused" {
     assert near_error("<html>busy</html>") == "not an answer from VizieR"
 }
 
-// VizieR at CfA, 2026-12-27T08:48:50, about Gaia DR3 2146092735729226112; the address is inside. It says it
-// examined seven catalogues and leaves two out. We did not yet ask for the eighth, so that is missing too. Column descriptions and all columns but the distance are
-// removed; the full answer had SHA-256 4b572f9ee9ffbca8b18d68122966108948210ee25667697233a2cc8444dcee83.
-const INCOMPLETE: str = "heat/testdata/vizier_incomplete.tsv"
+// Every catalogue is there, and only the star itself is listed. Without a catalogue's name the answer looks as
+// CfA's did on 2026-12-27, when it said it had examined them all and left some out.
+priv fn all_there() -> str needs { std.sys.Fs } { std.sys.Fs.read_text("heat/testdata/vizier_made_up.tsv") ?? "" }
 
-priv fn incomplete() -> str needs { std.sys.Fs } { std.sys.Fs.read_text(INCOMPLETE) ?? "" }
+priv fn without(answer: str, catalogue: str) -> str { answer.replace("#Name: $catalogue\n", "") }
 
-test "a catalogue left out of a real answer was not searched, and the checks that need it did not run" {
+priv fn incomplete() -> str needs { std.sys.Fs } { without(without(all_there(), "VIII/65/nvss"), "J/ApJS/255/30/comp") }
+
+test "a catalogue left out of an answer was not searched, and the checks that need it did not run" {
     provide { std.sys.Host } {
         let around = nothing_known()
-        around.near = read_near(incomplete())?
+        around.near = read_near(without(incomplete(), "J/AJ/153/165/table4"))?
         assert around.near.missing() == ["VIII/65/nvss", "J/ApJS/255/30/comp", "J/AJ/153/165/table4"]
         let s = star_of([5.0f64; 10], .None)
         s.dec = 52.5
@@ -100,9 +101,8 @@ test "a catalogue left out of a real answer was not searched, and the checks tha
         // NVSS and VLASS stop at -40 degrees, so farther south nothing is lacking.
         s.dec = -52.5
         assert outcome_of("radio source", s, around) == "survived"
-        // The same answer with a southern radio table and a disk table taken out as well.
-        let less = incomplete().replace("#Name: J/other/PASA/38.58/galreg\n", "").replace("#Name: J/ApJS/225/15/table4\n", "")
-        around.near = read_near(less)?
+        // A southern radio table and a disk table left out as well.
+        around.near = read_near(without(without(incomplete(), "J/other/PASA/38.58/galreg"), "J/ApJS/225/15/table4"))?
         assert why_not("radio source", s, around) == "VizieR did not search RACS near the Milky Way's plane (J/other/PASA/38.58/galreg)"
         assert why_not("dust disk", s, around) == "VizieR did not search Cotten & Song 2016, reserved stars (J/ApJS/225/15/table4)"
     }
@@ -110,17 +110,16 @@ test "a catalogue left out of a real answer was not searched, and the checks tha
 
 test "what one copy of VizieR leaves out may come from the other" {
     provide { std.sys.Host } {
-        let half = incomplete()
         let s = star_of([5.0f64; 10], .None)
         s.dec = 52.5
         let around = nothing_known()
-        around.near = read_near(half)?
+        around.near = read_near(incomplete())?
         // The other copy leaves out NVSS as well.
-        assert around.near.fill(read_near("$half\n#Name: J/ApJS/255/30/comp\n")?)
+        assert around.near.fill(read_near(without(all_there(), "VIII/65/nvss"))?)
         assert why_not("radio source", s, around) == "VizieR did not search NVSS (VIII/65/nvss)"
-        assert !around.near.fill(read_near(half)?)
+        assert !around.near.fill(read_near(incomplete())?)
         // Every section is there and no radio source is listed.
-        assert around.near.fill(read_near("$half\n#Name: VIII/65/nvss\n#Name: J/AJ/153/165/table4\n")?)
+        assert around.near.fill(read_near(all_there())?)
         assert around.near.missing().is_empty() && around.near.sources.len() == 1
         assert outcome_of("radio source", s, around) == "survived"
     }
@@ -128,14 +127,30 @@ test "what one copy of VizieR leaves out may come from the other" {
 
 test "an answer that does not list the star itself is refused" {
     provide { std.sys.Host } {
-        let whole = "${incomplete()}\n#Name: VIII/65/nvss\n#Name: J/ApJS/255/30/comp\n#Name: J/AJ/153/165/table4\n"
+        let whole = all_there()
         assert read_near(whole)?.missing().is_empty()
         // CfA sent this 27 times on 2026-12-27: every section, and none with a row.
-        assert near_error(whole.replace("\n 0.002\n", "\n")) == "the star itself is missing"
-        // A neighbour is not the star.
-        assert near_error(whole.replace("\n 0.002\n", "\n 1.040\n")) == "the star itself is missing"
-        // Broken off after the line that says every catalogue was examined.
-        assert near_error(whole[0..whole.find("CatalogsExamined=7")? + 20]) == "the star itself is missing"
+        assert near_error(whole.replace("\n 0.002\t1\n", "\n")) == "the star itself is missing"
+        // A neighbour is not the star, not even one as close as Gaia can tell two apart.
+        assert near_error(whole.replace("\n 0.002\t", "\n 0.200\t")) == "the star itself is missing"
+    }
+}
+
+test "an answer broken off anywhere never hides a neighbour" {
+    provide { std.sys.Host } {
+        let whole = all_there().replace("\n 0.002\t1\n", "\n 0.002\t1\n 1.040\t2\n")
+        let s = star_of([5.0f64; 10], .None)
+        let around = nothing_known()
+        let seen: u64 = 0
+        let refused: u64 = 0
+        for end in 0..whole.len() + 1 {
+            around.near = read_near(whole[0..end]) ?? nothing_searched()
+            if around.near.searched.is_empty() { refused += 1 }
+            let found = outcome_of("second source in the beam", s, around)
+            assert found != "survived"
+            if found == "explained" { seen += 1 }
+        }
+        assert refused > 500 && seen > 200
     }
 }
 
@@ -206,7 +221,7 @@ test "each check tells an ordinary explanation from none" {
     assert outcome_of("second source in the beam", s, clear) == "survived"
     assert outcome_of("radio source", s, clear) == "survived"
     // Gaia DR3 1586970285360406784 has another source at 1.04, the closest we met.
-    for arcsec in [1.04f64, 6.4] {
+    for arcsec in [0.2f64, 1.04, 6.4] {
         clear.near = whole([Near { catalogue: "I/355/gaiadr3", arcsec: 0.0 }, Near { catalogue: "I/355/gaiadr3", arcsec }])
         assert outcome_of("second source in the beam", s, clear) == "explained"
     }
@@ -344,6 +359,12 @@ test "light that belongs to another source is found there" {
     around.w4 = .Some(spot(0.0, 0.0, 100.0, 12.0))
     assert near(heat_offset(s, around).get()?.0, 14.0, 0.05)
     assert outcome_of("heat beside the star", s, around) == "explained"
+}
+
+// A wide source moves the search only a little at each step: this one takes 67 steps in a numpy version of it.
+test "the search for the centre goes on until it settles" {
+    let .At(east, north) = spot(1.5, 0.0, 100.0, 30.0).offset(0.0, 0.0, 6.5) else { assert false; return }
+    assert near(east, 1.5, 0.05) && near(north, 0.0, 0.05)
 }
 
 test "a picture that shows nothing explains nothing" {
