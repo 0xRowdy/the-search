@@ -1,0 +1,148 @@
+namespace radio
+
+// The tracks and signals here are made up. No telescope recorded them.
+
+/// What `odds` says of a tone that starts at channel 5 million and drifts `steps` a scan, in the six scans `TURNS`, when `heard`.
+priv fn odds_of(steps: f64, heard: Vec<Vec<Signal>>, most: u64) -> Odds {
+    let k = track(steps)
+    let h = band(1400.0)
+    let on = std.slice.to_vec(TURNS)
+    odds(k, without_still(heard), on, places(k.on, on, starts(), 15.0 * h.tsamp), even(), h, most)
+}
+
+/// What each scan holds of lines with a start channel, a drift and the scans they are in.
+priv fn lines(of: Vec<(f64, f64, [bool; 6])>) -> Vec<Vec<Signal>> {
+    let heard: Vec<Vec<Signal>> = []
+    for i in 0..6 {
+        let scan: Vec<Signal> = [drifting(chan, drift, i) for (chan, drift, there) in of if there[i]]
+        scan.sort_by { a, b => a.line.chan.cmp(b.line.chan) }
+        heard.push(scan)
+    }
+    heard
+}
+
+test "the chance that signals agree by accident follows from how many there are around" {
+    // One line in all six scans, right where a copy would be. Each scan holds one signal within 1000 channels to either side, so it is there
+    // by accident with a chance of 1 - exp(-1 / 2000). Fisher's method over the five other scans and six places to look (three scans of
+    // other places, by as many hertz and in proportion) gives, with chi2.sf of scipy 1.18, ln p = -24.733145.
+    let o = odds_of(30.0, lines([(12.0e6, 30.0, ALL)]), 392)
+    assert (o.ln_p + 24.733145).abs() < 1.0e-6
+    // Ten times as fast, a drift in proportion to the frequency is four steps from the same drift in hertz, so there are three places to look. It
+    // moves 1753 channels from the first scan to the last, and is one copy all the same. By chi2.sf again.
+    assert (odds_of(300.0, lines([(12.0e6, 300.0, ALL)]), 392).ln_p + 25.426292).abs() < 1.0e-6
+    // With three more signals around in each scan, never where a copy of anything would be: 1 - exp(-4 / 2000), and 24 places to look.
+    let crowd: Vec<Vec<Signal>> = []
+    for i in 0..6 {
+        let x = i.to_f64()
+        crowd.push([drifting(12.0e6 + away, 30.0, i) for away in [-200.0 - 110.0 * x, 0.0, 150.0 + 90.0 * x, 700.0 + 40.0 * x]])
+    }
+    assert (odds_of(30.0, crowd, 392).ln_p + 17.199290).abs() < 1.0e-6
+    // If the copy is in the second to fourth scan only, 22 places to look and two scans that agree: ln p = -2.091725. That is not less than
+    // one in a hundred, so there is nothing to compare with other drifts.
+    let short: Vec<Vec<Signal>> = [[g for g in crowd[i] if (i >= 1 && i <= 3) || g != drifting(12.0e6, 30.0, i)] for i in 0..6]
+    let o = odds_of(30.0, short, 392)
+    assert (o.ln_p + 2.091725).abs() < 1.0e-6 && o.tried == 0 && !is_rare(o)
+    // Nor is there for a tone that moves 7.6 channels in all, less than the slowest other drift, whatever the evidence.
+    let slow = odds_of(1.3, lines([(12.0e6, 1.3, [true, true, false, false, true, true])]), 392)
+    assert is_loud(slow.ln_p) && slow.tried == 0 && !is_rare(slow)
+    // Two scans always fit some drift, and what is on the track itself is no copy of it.
+    assert odds_of(30.0, lines([(12.0e6, 30.0, [false, true, true, false, false, false])]), 392).ln_p == 0.0
+    assert odds_of(30.0, lines([(5.0e6, 30.0, [true, true, true, false, true, false])]), 392).ln_p == 0.0
+}
+
+test "a tone is compared with the drifts it could have had, slower and faster" {
+    // How many of the 400 other drifts one line in all six scans follows as well as that of the tone, from a separate program in Python that
+    // was written from the description of `odds`. By hand for the second: the tone moves 175 channels, so the slowest drift is 8 / 175 of its
+    // own and the fastest 392 / 30, and two next to each other differ by a factor of 1.0142. A line of 30.4 steps is as close to 30.8 as
+    // to 30, a little more or less in whole channels, and three of the 400 are there: 30.11, 30.54 and 30.98.
+    let expected: [(f64, f64, u64, u64); 9] = [
+        (30.0, 30.0, 392, 1), (30.0, 30.4, 392, 3), (30.0, 29.6, 392, 3), (60.0, 60.4, 392, 1), (60.0, 60.0, 392, 0), (9.0, 9.0, 392, 1), (20.0, 20.3, 392, 3),
+        // A search that ends at 30 steps has no faster ones. One that ends at 36 has fewer, so they are closer together, and five do as well.
+        (30.0, 30.4, 30, 1), (30.0, 30.4, 36, 5),
+    ]
+    for (tone, line, most, as_well) in expected {
+        let o = odds_of(tone, lines([(6.0e6, line, ALL)]), most)
+        // Four are too many, and then no more are tried.
+        assert o.as_well == std.num.min(as_well, 4) && is_rare(o) == (as_well < 4) && (o.tried == 400) == (as_well < 4)
+    }
+}
+
+/// Lines that drift by 0.02 to 0.3 Hz/s one way or the other, evenly in the logarithm: 2 to 29 steps a scan. They are in all scans.
+priv fn drifters(mut rng: std.rand.Rng, n: u64) -> Vec<(f64, f64, [bool; 6])> {
+    [(1.0e6 + 38.0e6 * rng.unit(), 1.96 * std.f64.exp(2.708 * rng.unit()) * (if rng.unit() < 0.5 { 1.0 } else { -1.0 }), ALL) for _ in 0..n]
+}
+
+test "lines that drift by chance as the tone does explain one in a hundred away, however many there are" {
+    // 300 tones that are only on target, each in a band of its own. Three of them are one in a hundred, and more than ten is a chance of
+    // 0.03% (Poisson, by hand). The rule before this one explained away 609 of 2000 with 5 lines and 1322 with 20 (docs/research/09).
+    let rng = std.rand.seeded(30)
+    for n in [1u64, 5, 20] {
+        let explained: u64 = 0
+        for _ in 0..300 {
+            if is_rare(odds_of(3.0 + 40.0 * rng.unit(), lines(drifters(mut rng, n)), 392)) { explained += 1 }
+        }
+        assert explained <= 10
+    }
+}
+
+/// Out of 60 tones that drift 30 steps a scan, how many are explained by `copies` lines that drift alike, each in the middle of `still`
+/// lines that stand still 26 channels apart, in a band with `others` that drift by chance?
+priv fn explained_by(copies: u64, others: u64, still: u64) -> u64 {
+    let rng = std.rand.seeded(31)
+    let explained: u64 = 0
+    for _ in 0..60 {
+        let of = drifters(mut rng, others)
+        for c in 0..copies {
+            let from = 12.0e6 + 1.0e6 * c.to_f64()
+            for i in 0..still { of.push((from + 26.2 * i.to_f64(), 0.0, ALL)) }
+            of.push((from + 500.0 + 500.0 * rng.unit(), 30.0, ALL))
+        }
+        if is_rare(odds_of(30.0, lines(of), 392)) { explained += 1 }
+    }
+    explained
+}
+
+test "copies are found among lines that stand still, and among a few that drift if there are more copies than one" {
+    // A copy that crosses a line that stands still is taken for it in one scan of four, and is found all the same.
+    assert explained_by(1, 0, 60) == 60
+    // A separate program in C found 57 of 60 with three copies among five lines that drift by chance, and 5 with one copy: five lines
+    // often follow some other drift as well as one line follows this one.
+    assert explained_by(3, 5, 0) >= 54
+    assert explained_by(1, 5, 0) <= 12
+}
+
+test "what stands still is left out, and only that" {
+    let left = without_still(lines([(7.0e6, 0.0, [true, false, false, true, false, true]), (8.0e6, 0.0, [true, false, false, true, false, false]), (9.0e6, 5.0, ALL)]))
+    assert [[g.line.chan / 1_000_000 for g in scan] for scan in left] == [[8, 9], [9], [9], [8, 9], [9], [9]]
+}
+
+test "a thin line that crosses a broad signal is not that signal" {
+    // 300 channels wide, with its brightest line near the lower side. The line is 280 channels from that and 290 and 10 from the sides.
+    let broad = Signal { line: Hit { chan: 10_010, steps: 0, wide: 1, snr: 30.0 }, from: 10_000, to: 10_300, low: 10_000, high: 10_300 }
+    let seen: Vec<Mover> = [mover(at(10_290.0, 0.0), band(1400.0), 1400.0, 1)]
+    let g = mover(broad, band(1400.0), 1400.0, 1)
+    assert nearest_to(seen, 0, g, 0.0) is .None
+    // Moved by 275 channels it is 5 off, which is well within the play of so broad a signal. Its place is anywhere from 285 below to 15 above.
+    assert nearest_to(seen, 0, g, 275.0) == .Some(2.0 * 5.0 + 1.0 + 300.0)
+}
+
+test "a track that moves on the same whole channels is followed just as well" {
+    // The tone moves 10.5, 21, 31.5 and 42 channels until the next scans and drifts 9 steps in each. A track that moves 0.2% more is less than
+    // 0.1 channel away from it, which no list of whole channels can tell. In real scans of Ross 128 the tone's own drift won 8 of 600 times
+    // against all 400 others before this was so, where 1 or 2 are chance.
+    let rng = std.rand.seeded(33)
+    let heard: Vec<Vec<Signal>> = []
+    for i in 0..6 {
+        let scan: Vec<Signal> = []
+        for x in 0..200 { scan.push(at(5.1e6 + 100.0 * (x.to_f64() + rng.unit()), 12.0 * rng.unit())) }
+        scan.push(drifting(5.11e6, 9.2, i))
+        scan.sort_by { a, b => a.line.chan.cmp(b.line.chan) }
+        heard.push(scan)
+    }
+    let k = track(9.0)
+    let h = band(1400.0)
+    let on = std.slice.to_vec(TURNS)
+    let t = trail(k, heard, on, places(k.on, on, starts(), 15.0 * h.tsamp), even(), h)
+    let own = how_well(t, 1.0)
+    assert own > 0.0 && how_well(t, 1.002) == own && how_well(t, 1.1) < own
+}

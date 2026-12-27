@@ -142,8 +142,9 @@ priv fn megahertz(mhz: f64) -> str { "${fixed(mhz, if mhz < 1.0 { 3 } else { 1 }
 /// Interference made inside one device often shows up at many frequencies that drift alike. Finding a
 /// copy that is also there when pointing elsewhere unmasked blc1 (Sheikh et al. 2021, arXiv:2111.06350).
 ///
-/// `axis.channels` counts the channels with data in every scan, and `heard` holds the signals above `min_snr`.
-priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>, rows: Vec<u64>, axis: Axis, h: Header, min_snr: f64) -> evidence.Check {
+/// `axis.channels` counts the channels with data in every scan, `heard` holds the signals that were found, and `moving` those of them that
+/// do not stand still.
+priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, moving: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>, rows: Vec<u64>, axis: Axis, h: Header, limits: Limits) -> evidence.Check {
     let name = "lookalikes"
     let mhz = axis.channels * axis.width / 1.0e6
     if k.off.is_empty() {
@@ -153,19 +154,21 @@ priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec
     if moved_by(k.on[0], k.on[k.on.len() - 1]).abs().to_u64() <= 3 + k.on[0].line.wide {
         return evidence.Check { name, outcome: .NotRun("it moves too little to tell a copy from a tone that stands still"), detail: "" }
     }
-    let (found, chance) = copies(k, heard, on, starts, rows, axis, h)
-    let detail = "Tones elsewhere in the band that move the same way and are also there when pointing elsewhere: $found. Of the band ${megahertz(mhz)} has usable data in every scan. At ${DECOYS.len()} wrong places nearby, ${fixed(chance, 1)} fit on average. That is not the chance of a mistake: unrelated tones that happen to drift alike are not counted in it. Copies weaker than S/N ${fixed(min_snr, 1)} in a scan are not seen."
-    if found > 0 && more_than_chance(found, chance) {
-        return evidence.Check { name, outcome: .Explained, detail: "$detail In a band with many drifting lines, unrelated tones alone can explain away a real one like this (docs/adr/0005)." }
+    let path = places(k.on, on, starts, counted_over(rows).to_f64() * axis.tsamp)
+    let found = copies(k, heard, on, path, rows, h)
+    let detail = "Tones elsewhere in the band that move the same way and are also there when pointing elsewhere: $found. Of the band ${megahertz(mhz)} has usable data in every scan. Copies weaker than S/N ${fixed(limits.min_snr, 1)} in a scan are not seen."
+    if found > 0 {
+        let o = odds(k, moving, on, path, rows, h, limits.max_steps)
+        if o.tried > 0 { detail.push(" The band follows ${o.as_well} of ${o.tried} other drifts as well as this one.") }
+        return evidence.Check { name, outcome: if is_rare(o) { .Explained } else { .NotRun("they could be there by chance") }, detail }
     }
-    if found > 0 { return evidence.Check { name, outcome: .NotRun("too much interference to tell copies from chance"), detail } }
     // The search has to find a copy in three scans, also if it was off during one turn away. One that is strong in a long scan
     // may be too weak in a short one.
     let (longest, all) = (0u64, 0u64)
     for i in 0..on.len() { if on[i] { longest = std.num.max(longest, rows[i]); all += rows[i] } }
-    let share = in_three_scans(k, on, places(k.on, on, starts, counted_over(rows).to_f64() * axis.tsamp)) / (k.snr * std.f64.sqrt(longest.to_f64() / all.to_f64()))
+    let share = in_three_scans(k, on, path) / (k.snr * std.f64.sqrt(longest.to_f64() / all.to_f64()))
     if !(share >= KEEN) {
-        let why = if share > 0.0 { "a copy needs S/N ${fixed(min_snr / share, 1)} in the longest scan of the target to be found in three scans if it was off during one turn away" } else { "a copy could not be found if it was off during one turn away" }
+        let why = if share > 0.0 { "a copy needs S/N ${fixed(limits.min_snr / share, 1)} in the longest scan of the target to be found in three scans if it was off during one turn away" } else { "a copy could not be found if it was off during one turn away" }
         return evidence.Check { name, outcome: .NotRun(why), detail }
     }
     // blc1's copies sat megahertz apart, so a narrow band cannot rule them out.

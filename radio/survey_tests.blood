@@ -97,16 +97,19 @@ test "a tone only in the scans of the target is reported, but not as survived: t
 test "interference that is there in every scan is explained, and copies of it explain a tone that is not" {
     provide { std.tasks.PoolTasks } {
         // The first tone is in every scan. The second drifts the same way, but is only on target.
-        let both: Vec<(f64, f64, f64)> = [(20_000.0, 9.0, 60.0), (40_000.0, 9.0, 60.0)]
-        let one: Vec<(f64, f64, f64)> = [(20_000.0, 9.0, 60.0)]
+        // Ten more stand still in every scan. They are left out, or they would fit slower tones better than the copy fits this one.
+        let one: Vec<(f64, f64, f64)> = [(20_000.0, 30.0, 60.0)]
+        for i in 0..10 { one.push((45_000.0 + 1500.0 * i.to_f64(), 0.0, 60.0)) }
+        let both = one.clone()
+        both.push((40_000.0, 30.0, 60.0))
         let r = surveyed([recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { both } else { one }, 1 + i) for i in 0..5], .Real)?
-        assert r.detections.len() == 2
-        assert outcome(r.detections[0], "off-source") is .Explained
-        assert outcome(r.detections[1], "off-source") is .Survived
-        assert outcome(r.detections[1], "lookalikes") is .Explained
-        let why = r.detections[1].checks[4].detail.clone()
-        assert why.contains("also there when pointing elsewhere: 1. Of the band 0.183 MHz has usable data in every scan. At 8 wrong places nearby, 0.0 fit on average. That is not the chance of a mistake")
-        assert why.ends_with("In a band with many drifting lines, unrelated tones alone can explain away a real one like this (docs/adr/0005).")
+        let alone = [d.clone() for d in r.detections if outcome(d, "off-source") is .Survived]
+        assert alone.len() == 1 && alone[0].summary.starts_with("A tone at 1420.111756 MHz")
+        assert r.detections.any { d => d.summary.starts_with("A tone at 1420.05587") && outcome(d, "off-source") is .Explained }
+        assert outcome(alone[0], "lookalikes") is .Explained
+        let why = alone[0].checks[4].detail.clone()
+        assert why.contains("also there when pointing elsewhere: 1. Of the band 0.183 MHz has usable data in every scan. Copies weaker than S/N 10.0 in a scan are not seen. The band follows ")
+        assert why.ends_with(" of 400 other drifts as well as this one.")
         for d in r.detections { assert r.status(d) == .Rejected }
         // What is in every scan is no false alarm of the ON-OFF test.
         assert r.controls[0].passed == 0
@@ -564,8 +567,8 @@ priv fn surveyed_in(bands: u64, files: Vec<std.bytes.Bytes>) -> evidence.Report 
 test "a copy in another band explains a tone, and each is reported at its own frequency" {
     provide { std.tasks.PoolTasks } {
         // The tone in the upper band is only on target. The one in the lower band moves alike and is in every scan.
-        let low: Vec<(f64, f64, f64)> = [(20_000.0, 9.0, 60.0)]
-        let high: Vec<(f64, f64, f64)> = [(40_000.0, 9.0, 60.0)]
+        let low: Vec<(f64, f64, f64)> = [(20_000.0, -30.0, 60.0)]
+        let high: Vec<(f64, f64, f64)> = [(40_000.0, -30.0, 60.0)]
         let above = 1420.0 + BAND_2 * 2.7939677e-6
         let upper = [recording(above, 320.0 * i.to_f64(), if i % 2 == 0 { high.view_of() } else { high.view_of()[0..0] }, 11 + i) for i in 0..5]
         let files: Vec<std.bytes.Bytes> = []
@@ -576,8 +579,8 @@ test "a copy in another band explains a tone, and each is reported at its own fr
         let r = surveyed_in(2, files)?
         assert r.detections.len() == 2 && r.sources.len() == 10
         let (a, b) = (r.detections[0].clone(), r.detections[1].clone())
-        // 1420 MHz and 20000 channels of 2.7939677 Hz; 1420 MHz and 10,040,000 of them.
-        assert a.summary.starts_with("A tone at 1420.055879 MHz") && b.summary.starts_with("A tone at 1448.051436 MHz")
+        // 1420 MHz and 20000 channels of 2.7939677 Hz, 1420.055879 MHz; and 10,040,000 of them, 1448.051436 MHz. To a channel or two.
+        assert a.summary.starts_with("A tone at 1420.05587") && b.summary.starts_with("A tone at 1448.05143")
         assert outcome(a, "off-source") is .Explained
         assert outcome(b, "off-source") is .Survived && outcome(b, "lookalikes") is .Explained
         // Each band is 65536 channels wide, or 0.183 MHz. Nothing between them was searched.

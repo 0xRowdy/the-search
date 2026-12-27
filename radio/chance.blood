@@ -1,0 +1,208 @@
+namespace radio
+
+/// How many other drifts the drift of a tone is compared with.
+const OTHERS: u64 = 400
+
+/// The channels to each side in which signals are counted, to say how likely one of them is to be close by.
+const AROUND: f64 = 1000.0
+
+/// A signal that does not stand still, as one track sees it.
+@derive(Copy)
+priv struct Mover {
+    chan: f64
+    low: f64
+    high: f64
+    steps: f64
+    /// Channels it fills at one time.
+    broad: f64
+    /// How well its place is known from scan to scan, in channels.
+    play: f64
+    /// Its frequency, as a multiple of the track's.
+    same: f64
+}
+
+/// A track, and the signals that might follow it.
+priv struct Trail {
+    on: Vec<bool>
+    path: Vec<Place>
+    wide: f64
+    /// Steps between two lines that end a channel apart, in each scan.
+    turn: Vec<f64>
+    movers: Vec<Vec<Mover>>
+}
+
+/// What there is to say about the copies of a track.
+@derive(Copy, Show)
+priv struct Odds {
+    /// ln of the chance that signals which have nothing to do with each other agree with the track as well as the copies do.
+    ln_p: f64
+    /// How many other drifts were tried, and how many of them are followed as well as the track's own, or better. No more are tried
+    /// once it is clear that there are too many.
+    tried: u64
+    as_well: u64
+}
+
+/// The signals of each scan without those that stand still: at one place, to within three channels, in half of the scans
+/// or more and in at least three. Most interference stands still, and among many such lines something fits every slow track.
+priv fn without_still(heard: Vec<Vec<Signal>>) -> Vec<Vec<Signal>> {
+    let need = std.num.max((heard.len() + 1) / 2, 3)
+    [[g for g in heard[i] if !stays(heard, i, g, need)] for i in 0..heard.len()]
+}
+
+priv fn stays(heard: Vec<Vec<Signal>>, i: u64, g: Signal, need: u64) -> bool {
+    let n: u64 = 1
+    for j in 0..heard.len() {
+        if n >= need { return true }
+        if j != i && is_there(heard[j], g, 0.0, 3.0) { n += 1 }
+    }
+    n >= need
+}
+
+/// Whether the copies of a track could be there by chance. `moving` holds the signals that do not stand still.
+///
+/// Signals that come and go agree with a track by accident. How often follows from how many there are close by, scan by scan. But one
+/// line that lasts, or a family of lines from one device, may just happen to drift like the tone. Then they agree in every scan, however
+/// many scans and lines there are, and only one thing can tell: whether the band follows other drifts as well. If the drift
+/// of the tone has nothing to do with the band, it is the best of a hundred once in a hundred times, whatever the band holds.
+///
+/// So the track is made to move less or more, with the same shape. As many drifts are slower as faster, evenly spread in their
+/// logarithm: from the slowest that can be told from standing still, and up to `most` steps, where the search ends.
+///
+/// The drift of a tone is known to a part in 50 or 100. So each family of lines that drift has a chance of about one in a hundred to drift like a
+/// tone that it has nothing to do with, and in a band with several, copies prove nothing (docs/research/09-copies-by-chance.md).
+priv fn odds(k: Track, moving: Vec<Vec<Signal>>, on: Vec<bool>, path: Vec<Place>, rows: Vec<u64>, h: Header, most: u64) -> Odds {
+    let t = trail(k, moving, on, path, rows, h)
+    let own = how_well(t, 1.0)
+    let steepest = 0.0
+    let (least, furthest) = (path[0].chan, path[0].chan)
+    for p in path {
+        steepest = std.f64.max(steepest, p.steps.abs())
+        least = std.f64.min(least, p.chan)
+        furthest = std.f64.max(furthest, p.chan)
+    }
+    // A line that moves less than this may seem to stand still.
+    let slowest = std.f64.ln(2.0 * (3.0 + t.wide) / (furthest - least))
+    let fastest = std.f64.min(0.0 - slowest, std.f64.ln(most.to_f64() / steepest))
+    let out = Odds { ln_p: 0.0 - own, tried: 0, as_well: 0 }
+    if !is_loud(out.ln_p) || slowest >= 0.0 { return out }
+    let apart = (std.f64.max(fastest, 0.0) - slowest) / OTHERS.to_f64()
+    for i in 0..OTHERS {
+        // 211 has no factor in common with 400: a sample of all drifts first.
+        let s = std.f64.exp(slowest + (((i * 211) % OTHERS).to_f64() + 0.5) * apart)
+        out.tried += 1
+        if how_well(t, s) >= own { out.as_well += 1 }
+        if !is_rare(out) { break }
+    }
+    out
+}
+
+priv fn trail(k: Track, moving: Vec<Vec<Signal>>, on: Vec<bool>, path: Vec<Place>, rows: Vec<u64>, h: Header) -> Trail {
+    let mhz = h.freq(k.on[0].line.chan)
+    let over = counted_over(rows).to_f64()
+    let others = without_track(moving, k, on)
+    Trail {
+        on: on.clone(), path: path.clone(), wide: k.on[0].line.wide.to_f64(),
+        turn: [over / (n - 1).to_f64() for n in rows],
+        movers: [[mover(g, h, mhz, k.on[0].line.wide) for g in scan] for scan in others],
+    }
+}
+
+/// Whether other drifts are followed as well as the track's own in fewer than one in a hundred cases. The own drift counts as one of
+/// them, so that nothing is ever said to happen never. None is tried if accident alone could explain the copies, or if the track moves too
+/// little.
+priv fn is_rare(o: Odds) -> bool { o.tried > 0 && (o.as_well + 1).to_f64() <= evidence.NOISE_P * (OTHERS + 1).to_f64() }
+
+priv fn mover(g: Signal, h: Header, mhz: f64, wide: u64) -> Mover {
+    Mover {
+        chan: g.line.chan.to_f64(), low: g.low.to_f64(), high: g.high.to_f64(), steps: g.line.steps.to_f64(),
+        broad: breadth(g).to_f64(), play: play(g, wide), same: h.freq(g.line.chan) / mhz,
+    }
+}
+
+/// How well a track is followed that moves `s` times as far as `t`: minus the ln of the chance that independent signals do as well
+/// somewhere, for each copy for which that chance is less than 1, added up.
+priv fn how_well(t: Trail, s: f64) -> f64 {
+    let n = t.path.len()
+    // Three scans must agree, if there are three.
+    let need = std.num.min(n, 3)
+    let looked: f64 = 0.0
+    let fits: Vec<(f64, f64)> = []
+    for way in 0..4 {
+        let lanes = [lane(t, j, s, way) for j in 0..n]
+        for i in 0..n {
+            // A copy has to be there when the telescope points elsewhere.
+            if t.on[i] { continue }
+            looked += lanes[i].len().to_f64()
+            // Signals come in the order of their channels, so the place to look in each other scan only moves on a little.
+            let near: Vec<u64> = Vec.filled(n, 0)
+            for g in lanes[i] {
+                let r = s * ratio(g, way)
+                let agree: u64 = 1
+                let sum: f64 = 0.0
+                for j in 0..n {
+                    if j == i { continue }
+                    // In whole channels, as signals are, and drifts in whole steps. Else the tone's own track, which is made of signals, is
+                    // always followed a little better than the others.
+                    let by = std.f64.round(r * (t.path[j].chan - t.path[i].chan))
+                    near[j] = first_from(lanes[j], g.low + by - g.play, near[j])
+                    let .Some(off) = nearest_to(lanes[j], near[j], g, by) else { continue }
+                    agree += 1
+                    // The chance that one of the signals around is as close as this, if they are anywhere.
+                    let around = first_from(lanes[j], g.chan + by + AROUND, near[j]) - first_from(lanes[j], g.chan + by - AROUND, near[j])
+                    let expected = std.num.max(around, 1).to_f64() / (2.0 * AROUND) * off
+                    sum -= std.f64.ln(1.0 - std.f64.exp(0.0 - expected))
+                }
+                if agree >= need { fits.push((g.chan - r * (t.path[i].chan - t.path[0].chan), sum)) }
+            }
+        }
+    }
+    // One copy is found from each scan and in several ways, so only the best counts of all that start within a thousand channels.
+    fits.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    let (all, best, from) = (0.0f64, 0.0f64, std.f64.NEG_INFINITY)
+    for (place, sum) in fits {
+        let ln_p = ln_fisher(sum, n - 1) + std.f64.ln(looked)
+        if ln_p >= 0.0 { continue }
+        if place - from >= 1000.0 { all += best; best = 0.0; from = place }
+        best = std.f64.max(best, 0.0 - ln_p)
+    }
+    all + best
+}
+
+/// How far a signal moves for each channel that the track does. A copy moves by as many hertz or in proportion to its frequency, and
+/// the same way or the other.
+priv fn ratio(g: Mover, way: u64) -> f64 { (if way < 2 { 1.0 } else { g.same }) * (if way % 2 == 0 { 1.0 } else { -1.0 }) }
+
+/// The signals in scan `j` that drift as a copy would. All that is known of a drift is where the line starts and ends in its own scan,
+/// and the brightest line of a broad signal may cross it from side to side.
+priv fn lane(t: Trail, j: u64, s: f64, way: u64) -> Vec<Mover> {
+    let steps = s * t.path[j].steps
+    [g for g in t.movers[j] if (g.steps - std.f64.round(ratio(g, way) * steps)).abs() <= (1.0 + t.wide + g.broad) * t.turn[j]]
+}
+
+/// The width, in channels, of all places that are as close as the closest signal in `seen` is to where `g` would be, moved by `by`
+/// channels. `.None` if none is close enough to be the same signal. `first` is the first signal that could be.
+priv fn nearest_to(seen: Vec<Mover>, first: u64, g: Mover, by: f64) -> Option<f64> {
+    let best: Option<f64> = .None
+    let least = std.f64.INFINITY
+    let i = first
+    while i < seen.len() && seen[i].chan <= g.high + by + g.play {
+        let x = seen[i]
+        i += 1
+        let (a, b, c) = (x.chan - g.chan, x.low - g.low, x.high - g.high)
+        let (lo, hi) = (std.f64.min(a, std.f64.min(b, c)), std.f64.max(a, std.f64.max(b, c)))
+        let off = (a + b + c - lo - hi - by).abs()
+        if off > g.play || off >= least { continue }
+        least = off
+        // A broad signal has several places at once, and any of them will do.
+        best = .Some(2.0 * off + 1.0 + hi - lo)
+    }
+    best
+}
+
+/// The first signal at or above a channel. `seen` is in the order of the brightest lines, and the answer is close to `guess`.
+priv fn first_from(seen: Vec<Mover>, chan: f64, guess: u64) -> u64 {
+    let i = guess
+    while i > 0 && seen[i - 1].chan >= chan { i -= 1 }
+    while i < seen.len() && seen[i].chan < chan { i += 1 }
+    i
+}
