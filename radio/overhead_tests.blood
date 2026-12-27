@@ -246,7 +246,7 @@ priv fn power_of_noise(mut rng: std.rand.Rng, samples: f64) -> f64 {
     }
 }
 
-test "a line with nothing on it has S/N 0 on average, however many channels it crosses and however full of bursts the band is" {
+test "a line with nothing on it has S/N 0 and scatters by 1, however many channels it crosses and however full of bursts the band is" {
     // 102 samples in each channel, as in the files of Breakthrough Listen. The line lies halfway between two channels of Iridium's, where
     // bursts leave 6.7 kHz free, or in the middle of a faint burst. The numbers are those of a scan of 16 spectra.
     let width = -STEP_MHZ * 1.0e6
@@ -257,6 +257,7 @@ test "a line with nothing on it has S/N 0 on average, however many channels it c
     let rng = std.rand.seeded(72)
     for bursts in [0u64, 1, 2, 3] {
         let sums = [0.0f64; 4]
+        let squares = [0.0f64; 4]
         let lines: f64 = 0.0
         for _ in 0..8 {
             let power: Vec<f32> = Vec.from_fn((2 * half + 1) * 64 + 400) { c =>
@@ -271,16 +272,24 @@ test "a line with nothing on it has S/N 0 on average, however many channels it c
                 let part = power.view_of()[k * 28..k * 28 + (2 * half + 1) * 64]
                 let .Some(narrow) = spot(part, mid, mid, 64, half, shape, h, 0) else { assert false; return }
                 let .Some(steep) = spot(part, mid - 13, mid + 13, 64, half, shape, h, 0) else { assert false; return }
-                sums[0] += narrow.above
-                sums[1] += narrow.beside
-                sums[2] += steep.above
-                sums[3] += steep.beside
+                let got = [narrow.above, narrow.beside, steep.above, steep.beside]
+                for i in 0..4 {
+                    sums[i] += got[i]
+                    squares[i] += got[i] * got[i]
+                }
                 lines += 1.0
             }
         }
         // A burst scatters far more than noise, so on the burst this is known less well. Compared with the middle of its neighbours, and
         // not with their mean, the line would have about 22: half the power is below 1.36, and the mean is 1.5.
-        if bursts == 3 { assert (4.0 * sums[3] / lines).abs() < 6.0 } else { for x in sums { assert (4.0 * x / lines).abs() < 1.0 } }
+        if bursts == 3 {
+            assert (4.0 * sums[3] / lines).abs() < 6.0
+            continue
+        }
+        for i in 0..4 {
+            assert (4.0 * sums[i] / lines).abs() < 1.0
+            assert (std.f64.sqrt(squares[i] / lines) - 1.0).abs() < 0.2
+        }
     }
 }
 
