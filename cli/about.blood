@@ -132,20 +132,21 @@ priv fn about_command(args: Vec<str>, json: bool) -> u8
         if !file.ends_with(".json") { continue }
         let bytes = std.sys.Fs.read(file)?
         let saved = try { std.json.decode_bytes<Saved>(bytes)? } catch {
-            std.json.Bad { .. } => return complain("$file does not hold a report as `--json` prints it")
+            std.json.Bad { .. } => return complain(harmless("$file does not hold a report as `--json` prints it"))
         }
-        reports.push((file.clone(), saved.report.clone()))
+        // The same report twice would be told twice.
+        if !(reports.any { r => r.1 == saved.report }) { reports.push((file.clone(), saved.report.clone())) }
     }
     let mjd = 40587.0 + std.sys.Clock.wall().ns.to_f64() / 8.64e13
     if mjd < ABOUT_SINCE { return complain("this computer's clock says ${day_of(mjd)}, and where a star is depends on the date") }
     let a = Asking { cache: std.path.join(CACHE, "about-${mjd.to_u64()}"), sources: [], down: [] }
     let star = match who(name, mut a)? {
         .Ok(found) => found.clone()
-        .Err(why) => return complain(why)
+        .Err(why) => return complain(one_line(why))
     }
     let d = dossier(name, star, mjd, reports, a)?
     let page = About { parts: telescopes_of(d), dossier: d }
-    std.sys.Stdio.write_out(if json { "${std.json.encode(page)}\n" } else { about_text(page) })?
+    std.sys.Stdio.write_out(harmless(if json { "${std.json.encode(page)}\n" } else { about_text(page) }))?
     0
 }
 
@@ -353,7 +354,7 @@ priv fn told(
     let all = searched == .Some(true) && r.targets == 1
     let found = r.detections.filter { d =>
         all || star.is_called(d.target.name) || star.planets.any({ p => p == d.target.name }) || alerts.any({ x => d.target.name == "LSST ${x.id}" })
-            || (d.target.ra.is_finite() && d.target.dec.is_finite() && place.apart(d.target.ra, d.target.dec, 2000.0, year) <= TOLD_ARCSEC)
+            || (if d.target.ra is .Some(ra) && d.target.dec is .Some(dec) { place.apart(ra, dec, 2000.0, year) <= TOLD_ARCSEC } else { false })
     }
     // The air channel measures each planet by itself, and names it: "CO2 band of WASP-39 b, 100 ppm", "H2O on WASP-39 b, 100 ppm".
     let recovered = if r.channel is .Air && r.targets != 1 { r.recovered.filter { x => star.planets.any { p => x.signal.contains(" of $p,") || x.signal.contains(" on $p,") } } } else { r.recovered.clone() }

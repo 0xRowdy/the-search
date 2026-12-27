@@ -21,7 +21,7 @@ could study them. It ranks how well we could look, not how likely life is.
 telescope, with James Webb, Roman and Rubin among them: what is public and what is not, the command that
 searches it, what was found, and what would have been missed. Reports saved with `--json` can be added:
 `the-search about "Ross 128" radio.json`. What each archive answers is in
-[docs/research/07](docs/research/07-asking-about-one-star.md).
+[docs/research/08](docs/research/08-asking-about-one-star.md).
 
 Save a report with `--json`, then turn one or more of them into a web page:
 

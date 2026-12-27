@@ -28,7 +28,13 @@ priv fn part(telescope: str, channel: Option<evidence.Channel>) -> Part {
     Part { telescope: telescope.clone(), channel, public: [], not_public: [], searched: [], to_search: [], found: [], missed: [] }
 }
 
-priv fn telescopes_of(d: Dossier) -> Vec<Part> { [webb_part(d), roman_part_of(d), rubin_part(d), curves_part(d), radio_part(d), heat_part(d)] }
+priv fn telescopes_of(d: Dossier) -> Vec<Part> {
+    let all: Vec<Part> = [webb_part(d), roman_part_of(d), rubin_part(d), curves_part(d), radio_part(d), heat_part(d)]
+    [Part {
+        telescope: p.telescope.clone(), channel: p.channel, public: clean(p.public), not_public: clean(p.not_public),
+        searched: clean(p.searched), to_search: clean(p.to_search), found: clean(p.found), missed: clean(p.missed),
+    } for p in all]
+}
 
 /// What is known if the archive gave no list. It is never "nothing".
 priv fn unknown<T>(service: str, a: about.Answer<T>) -> str {
@@ -187,8 +193,8 @@ priv fn curves_part(d: Dossier) -> Part {
                 p.found.push("$UNSEARCHED")
             } else {
                 p.searched.push("yes, just now: the ZTF light curve, for dips, fades and a star that vanished")
-                p.found.append_move(found_lines(r.detections, [r.status(x) for x in r.detections]))
-                p.missed.append_move(missed_lines(r.recovered, true))
+                p.found.append_move(found_lines(r.detections, statuses_of(r)))
+                p.missed.append_move(missed_lines(r.recovered))
             }
         }
         _ => {
@@ -327,44 +333,41 @@ priv fn results(mut p: Part, d: Dossier, without: str) {
         let sim = if t.simulated { ", on SIMULATED data" } else { "" }
         match t.searched {
             .Some(true) => p.searched.push("yes, says ${t.file}$sim")
-            .Some(false) => { p.searched.push("not in ${t.file}: none of its files is of this star"); continue }
+            .Some(false) => { p.searched.push("not that ${t.file} says: it names no file of this star"); continue }
             .None => p.searched.push("perhaps: ${t.file} does not name the stars it searched$sim")
         }
         if t.searched is .None && t.detections.is_empty() { p.found.push("${t.file} lists nothing at this star") } else { p.found.append_move(found_lines(t.detections, t.statuses)) }
-        p.missed.append_move(missed_lines(t.recovered, false))
+        p.missed.append_move(missed_lines(t.recovered))
     }
     if of.is_empty() { p.searched.push(if without.is_empty() { "not that this page knows: it was given no report of it" } else { "no. $without" }) }
     if p.found.is_empty() { p.found.push("$UNSEARCHED") }
 }
 
-/// How many detections are shown at most. The JSON has them all.
-const TOLD_SHOWN: u64 = 5
-
+/// What was found, from the top. As in a printed report, only what is settled is cut short.
 priv fn found_lines(found: Vec<evidence.Detection>, statuses: Vec<evidence.Status>) -> Vec<str> {
     if found.is_empty() { return ["nothing above the threshold"] }
     let out: Vec<str> = []
-    for i in 0..std.num.min(found.len(), TOLD_SHOWN) { out.push("${found[i].summary} Status ${status_text(statuses[i])}.") }
-    if found.len() > TOLD_SHOWN { out.push("and ${found.len() - TOLD_SHOWN} more, in the JSON") }
-    out
-}
-
-/// How often signals that were added to the data came back. If they were all added to `one` light curve, the share is
-/// true of that one, and the limits, which are for other light curves like it, are left out.
-priv fn missed_lines(all: Vec<evidence.Recovery>, one: bool) -> Vec<str> {
-    let tried = all.filter { x => x.rate.n > 0 }
-    if tried.is_empty() { return ["not measured, so finding nothing means nothing"] }
-    // Signals are named "where, what". Those with the same "where" share a line.
-    let out: Vec<str> = [if one { "how many of ${tried[0].rate.n} signals added to this light curve were found:" } else { "how often a signal added to the data was found, with 95% limits:" }]
-    let line = ""
-    for x in tried {
-        let parts = x.signal.split(", ")
-        let rate = "${std.text.join(parts.slice(1, parts.len()), ", ")} ${if one { "${x.rate.hits}" } else { "${percent(x.rate.lo)} to ${percent(x.rate.hi)}" }}"
-        if parts[0] == line { out[out.len() - 1].push("; $rate"); continue }
-        line = parts[0].clone()
-        out.push("$line: $rate")
+    let order: Vec<evidence.Status> = [.FollowUp, .Unvetted, .Noise, .Rejected]
+    for status in order {
+        let some = [i for i in 0..found.len() if statuses[i] == status]
+        let shown = if status is .Noise || status is .Rejected { std.num.min(SHOWN, some.len()) } else { some.len() }
+        for i in some.slice(0, shown) { out.push("${if found[i].origin is .Simulated { "SIMULATED. " } else { "" }}${found[i].summary} ${meaning(status)}.") }
+        if some.len() > shown { out.push("${some.len() - shown} more like these are in the JSON (--json)") }
     }
     out
 }
+
+/// How often signals that were added to the data came back, as in a printed report.
+priv fn missed_lines(all: Vec<evidence.Recovery>) -> Vec<str> {
+    let s = ""
+    completeness_text(mut s, all)
+    [line.trim().clone() for line in s.trim().split("\n")]
+}
+
+priv fn clean(lines: Vec<str>) -> Vec<str> { [one_line(x) for x in lines] }
+
+/// Text of an archive or a report must neither steer the terminal nor start a line of its own, which could be a command.
+priv fn one_line(s: str) -> str { harmless(s.replace("\n", " ")) }
 
 priv fn count(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
 
@@ -374,7 +377,7 @@ const INDENT: str = "              "
 /// The page for people.
 priv fn about_text(a: About) -> str {
     let d = a.dossier
-    let s = "${d.star.name}\n\n"
+    let s = "${one_line(d.star.name)}\n\n"
     let also = d.star.aliases.filter { x => x != d.star.name }
     s.push(wrapped("asked for", "\"${d.asked}\", on ${d.on} (UTC)"))
     s.push(wrapped("taken to be", "${d.star.name}, says ${d.star.by}${if also.is_empty() { "" } else { ". Also ${std.text.join(also.slice(0, std.num.min(6, also.len())), ", ")}" }}"))
@@ -420,7 +423,7 @@ priv fn filled(text: str, start: str, indent: u64) -> str {
     let s = start.clone()
     let at = start.len()
     let fresh = true
-    for w in text.split(" ") {
+    for w in one_line(text).split(" ") {
         if !fresh && at + 1 + w.len() > WIDTH { s.push("\n"); s.push(std.text.repeat(" ", indent)); at = indent; fresh = true }
         if !fresh { s.push(" "); at += 1 }
         s.push(w)

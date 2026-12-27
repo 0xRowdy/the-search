@@ -1,4 +1,4 @@
-# 07: Asking the archives about one star
+# 08: Asking the archives about one star
 
 What `the-search about NAME` asks, and what we learned about each archive. Measured on 2026-12-27 by asking them,
 unless a line links a page. Times are one computer's, on one day.

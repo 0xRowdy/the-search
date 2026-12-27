@@ -129,7 +129,7 @@ test "about: an answer that could not be read is asked for again, and a service 
         let told = with_report(without, r, "Vera Rubin")?
         assert told.contains("searched yes, says r.json") && told.contains("found LSST 170028485667979349 is odd.")
         let lost = evidence.Report { searched: "No search or check was run on the others: LSST 170028485667979349 (not in its answer).", detections: [], ..r.clone() }
-        assert with_report(without, lost, "Vera Rubin")?.contains("searched not in r.json")
+        assert with_report(without, lost, "Vera Rubin")?.contains("searched not that r.json says: it names no file of this star")
     }
 }
 
@@ -199,7 +199,7 @@ test "about: the ZTF light curve of TRAPPIST-1 is searched, wherever the star wa
 
 priv fn saved_report(channel: evidence.Channel, name: str, source: str) -> evidence.Report {
     let d = evidence.Detection {
-        id: "d", channel, origin: .Real, target: evidence.Target { name: name.clone(), ra: 10.0, dec: 80.0 }, summary: "$name is odd.",
+        id: "d", channel, origin: .Real, target: evidence.Target { name: name.clone(), ra: .Some(10.0), dec: .Some(80.0) }, summary: "$name is odd.",
         ln_p_local: .None, trials: 1.0, checks: [], refute: "", sources: [],
     }
     evidence.Report {
@@ -221,23 +221,23 @@ test "about: a saved report says what was found and missed, if it is about this 
     provide { std.sys.MemFs, std.tasks.PoolTasks } {
         let scan = "https://bldata.berkeley.edu/pipeline/AGBT16A_999_200/holding/spliced_blc0001020304050607_guppi_57532_03272_GJ447_0009.gpuspec.0000.h5"
         let ours = with_report(all, saved_report(.Radio, "GJ 447", scan), "Breakthrough")?
-        assert ours.contains("searched yes, says r.json") && ours.contains("GJ 447 is odd. Status Unvetted: some checks could not run.")
+        assert ours.contains("searched yes, says r.json") && ours.contains("GJ 447 is odd. Unvetted: not explained, but not fully checked.")
         // Wilson's interval for 3 of 10, scipy: 0.1078 to 0.6032.
-        assert ours.contains("missed how often a signal added to the data was found, with 95% limits: CO2 band of Ross 128 b: 60 ppm 11% to 60%")
+        assert ours.contains("missed Completeness: simulated signals put in and found again, with 95% limits CO2 band of Ross 128 b: 60 ppm 3 of 10 (10.8% to 60.3%)")
         // A scan of another star, which found something there.
         let other = with_report(all, saved_report(.Radio, "HIP 99427", "https://x/HIP99427.h5"), "Breakthrough")?
-        assert other.contains("searched not in r.json: none of its files is of this star") && !other.contains("odd") && other.contains("nothing was searched")
+        assert other.contains("searched not that r.json says: it names no file of this star") && !other.contains("odd") && other.contains("nothing was searched")
         // As the OFF scan of another star's cadence it was not the target, and what was found is not in it.
         let off = saved_report(.Radio, "HIP 56677", "https://x/HIP56677.h5")
         let second = evidence.Report { sources: [off.sources[0].clone(), evidence.Source { url: scan.clone(), sha256: "", bytes: 0 }], ..off.clone() }
-        assert with_report(all, second, "Breakthrough")?.contains("searched not in r.json")
+        assert with_report(all, second, "Breakthrough")?.contains("searched not that r.json says: it names no file of this star")
         // Some files give the star a name of their own. What was found must not be lost with it.
         assert with_report(all, saved_report(.Radio, "DIAG_ROSS128", scan), "Breakthrough")?.contains("found DIAG_ROSS128 is odd.")
         // The same file searched with nothing found.
         let quiet = with_report(all, evidence.Report { detections: [], ..saved_report(.Radio, "", "file:${scan.split("/")[6]}") }, "Breakthrough")?
         assert quiet.contains("searched yes, says r.json") && quiet.contains("found nothing above the threshold")
         let blind = with_report(all, evidence.Report { recovered: [], ..saved_report(.Radio, "GJ 447", scan) }, "Breakthrough")?
-        assert blind.contains("missed not measured, so finding nothing means nothing")
+        assert blind.contains("missed Completeness was not measured, so finding nothing means nothing")
         assert with_report(all, evidence.Report { origin: .Simulated, ..saved_report(.Radio, "GJ 447", scan) }, "Breakthrough")?.contains("yes, says r.json, on SIMULATED data")
     }
 }
@@ -253,10 +253,81 @@ test "about: reports of the other channels go to their telescopes" {
         assert heat.contains("searched perhaps: r.json does not name the stars it searched") && heat.contains("found r.json lists nothing at this star") && !heat.contains("odd")
         // By the place, in any year since 2000: 0.0061 degrees south is where it was in 2018.
         let there = saved_report(.Heat, "Gaia DR3 3796072592206250624", "x")
-        let moved = evidence.Detection { target: evidence.Target { name: "a", ra: 176.938, dec: 0.79844 }, summary: "Warm.", ..there.detections[0].clone() }
+        let moved = evidence.Detection { target: evidence.Target { name: "a", ra: .Some(176.938), dec: .Some(0.79844) }, summary: "Warm.", ..there.detections[0].clone() }
         assert with_report(all, evidence.Report { detections: [moved.clone()], ..there.clone() }, "Gaia")?.contains("searched yes, says r.json")
-        let far = evidence.Detection { target: evidence.Target { name: "a", ra: 176.938, dec: 0.81 }, ..moved.clone() }
+        let far = evidence.Detection { target: evidence.Target { name: "a", ra: .Some(176.938), dec: .Some(0.81) }, ..moved.clone() }
         assert !with_report(all, evidence.Report { detections: [far], ..there.clone() }, "Gaia")?.contains("Warm.")
+    }
+}
+
+test "about: a report that `air FILE --json` saves today is read, though it holds no place" {
+    let (star, spectra, prism) = provide { std.sys.Host } { (answered("lookup-wasp39b.json")?, answered("spectra-wasp39b.json")?, std.sys.Fs.read("air/data/wasp-39b-prism.csv")?) }
+    let all: Vec<(str, str)> = [
+        ("nph-aliaslookup", star), ("TAP/sync", spectra),
+        ("Mast.Name.Lookup", "{\"resolvedCoordinate\":[{\"canonicalName\":\"WASP-39\",\"ra\":217.326667,\"decl\":-3.4445}]}"),
+    ]
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        // The spectrum of Carter & May et al. 2024, under the name of theirs at NASA and under one that says nothing.
+        for (name, known) in [("WASP_39_b_3.11466_5502_6.tbl", true), ("mine.csv", false)] {
+            std.sys.Fs.write(name, prism)?
+            let (code, report) = said(["air", name.clone(), "--json"], [])?
+            assert code == 0 && report.contains("\"ra\":null")
+            std.sys.write_text("air.json", report)?
+            let page = said(["about", "WASP-39", "air.json", "air.json"], all)?.1
+            let webb = section(page, "James Webb")
+            // docs/research/02: 1129 ± 55 ppm in the CO2 band, measured by another program.
+            assert webb.split("unknown planet blocks 1129 ± 55 ppm more light where CO2 absorbs").len() == (if known { 2 } else { 1 })
+            assert webb.contains(if known { "searched yes, says air.json" } else { "searched not that air.json says: it names no file of this star" })
+            assert webb.contains("CO2 band of unknown planet: no bump 0 of ") == known && webb.contains("nothing was searched") != known
+        }
+        // Other files that the program prints or that a person has are no reports.
+        for wrong in ["", "{}", "[1, 2]", "a text", "{\"report\":{\"channel\":\"Air\"}}", said(["about", "WASP-39", "--json"], all)?.1] {
+            std.sys.write_text("other.json", wrong)?
+            let (code, page) = said(["about", "WASP-39", "other.json"], all)?
+            assert code == 1 && page == "the-search: other.json does not hold a report as `--json` prints it\n"
+        }
+        assert said(["about", "WASP-39", "missing.json"], all)?.0 == 1
+    }
+}
+
+test "about: what nobody has explained is never cut, and stands first" {
+    let one = saved_report(.Air, "a", "x").detections[0].clone()
+    let all: Vec<evidence.Detection> = []
+    let statuses: Vec<evidence.Status> = []
+    for (n, status) in [(12u64, evidence.Status.Rejected), (12, evidence.Status.Unvetted), (1, evidence.Status.FollowUp)] {
+        for i in 0..n { all.push(evidence.Detection { summary: "${statuses.len()}.", ..one.clone() }); statuses.push(status) }
+    }
+    let lines = found_lines(all, statuses)
+    assert lines[0] == "24. FollowUp: survived every check, so a person should look."
+    assert lines.count({ l => l.contains(" Unvetted: ") }) == 12 && lines.count({ l => l.contains(" Rejected: ") }) == 10
+    assert lines[lines.len() - 1] == "2 more like these are in the JSON (--json)"
+    let made_up = evidence.Detection { origin: .Simulated, ..one }
+    assert found_lines([made_up], [.Unvetted])[0].starts_with("SIMULATED. ")
+}
+
+test "about: no text from an archive or a report steers the terminal or starts a line" {
+    let all = provide { std.sys.Host } { ross()? }
+    // The other place of the cadence, in a line that a reader copies into a shell, the star's name, and a report.
+    let attack = "X\u{1b}[2J\u{9b}2J\r\ntouch /tmp/x"
+    let night = but(all, "mjd=57532", all[10].1.replace("<td>HIP56677</td>", "<td>$attack</td>"))
+    let named = but(night, "nph-aliaslookup", all[0].1.replace("FI Vir", "X\\u001b[2J\\ntouch /tmp/x"))
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = saved_report(.Heat, "GJ 447", "x")
+        r.detections[0].summary = "$attack"
+        r.recovered[0].signal = "$attack, 60 ppm"
+        std.sys.write_text("r.json", std.json.encode(Judged { statuses: statuses_of(r), report: r }))?
+        for last in ["r.json", "--json"] {
+            let page = said(["about", "Ross 128", "r.json", last.clone()], named)?.1
+            assert page.split("touch /tmp/x").len() > 4
+            for c in page.chars() { assert c != '\u{1b}' && c != '\u{9b}' && c != '\r' }
+            for line in page.split("\n") { assert !line.starts_with("touch") }
+        }
+    }
+    // The names to choose from come from an archive too.
+    let several = provide { std.sys.Host } { answered("lookup-gj667.json")? }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let out = said(["about", "GJ 667"], [("nph-aliaslookup", several.replace("GJ 667 C", "GJ\\u001b[2J\\ntouch /tmp/x"))])?.1
+        assert out.contains("touch /tmp/x") && !out.contains("\u{1b}") && !out.contains("\ntouch")
     }
 }
 
