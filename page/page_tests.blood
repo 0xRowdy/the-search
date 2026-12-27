@@ -1,0 +1,40 @@
+namespace page
+
+priv fn report(name: str, origin: evidence.Origin) -> evidence.Report {
+    let source = evidence.Source { url: "https://example.org/a?x=1&y=2", sha256: "ab", bytes: 3 }
+    evidence.Report {
+        channel: .Radio, origin, searched: "Tones <1 Hz/s & slower", targets: 1,
+        detections: [evidence.Detection {
+            id: "a", channel: .Radio, origin, target: evidence.Target { name: name.clone(), ra: 0.0, dec: 0.0 },
+            summary: "a tone", ln_p_local: .Some(-900.0), trials: 1.0,
+            checks: [evidence.Check { name: "off-source", outcome: .NotRun("no scan"), detail: "" }],
+            refute: "it is there elsewhere", sources: [source.clone()],
+        }],
+        controls: [], recovered: [], terms: [], sources: [source, evidence.Source { url: "javascript:alert(1)", sha256: "cd", bytes: 1 }],
+    }
+}
+
+test "nothing from outside can become markup or a script link" {
+    let page = html([report("<script>alert('x')</script>\" onload=\"", .Real)])
+    assert !page.contains("<script") && !page.contains("onload=\"")
+    assert page.contains("&lt;script&gt;alert(&#39;x&#39;)")
+    assert page.contains("Tones &lt;1 Hz/s &amp; slower")
+    assert page.contains("<a href=\"https://example.org/a?x=1&amp;y=2\">")
+    assert !page.contains("href=\"javascript")
+}
+
+test "simulated data is labelled and never counted" {
+    let page = html([report("Star", .Simulated)])
+    assert page.contains("Simulated data. Nothing below was seen in the sky.")
+    assert page.contains("Not fully checked</dt><dd>0</dd>")
+    assert html([report("Star", .Real)]).contains("Not fully checked</dt><dd>1</dd>")
+}
+
+test "a report without completeness says that finding nothing means nothing" {
+    let r = report("Star", .Real)
+    assert html([r.clone()]).contains("finding nothing here means nothing")
+    r.recovered = [evidence.Recovery { signal: "tone", rate: evidence.Rate.of(9, 10) }]
+    let page = html([r])
+    assert !page.contains("finding nothing here means nothing")
+    assert page.contains("9 of 10") && page.contains("cx=\"90.0%\"")
+}

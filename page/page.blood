@@ -1,0 +1,119 @@
+namespace page
+
+/// Detections listed for each status of a report. The report itself holds them all.
+const SHOWN: u64 = 50
+
+/// The rungs of the ladder, highest first, in words a newcomer can follow.
+priv fn rungs() -> Vec<(evidence.Status, str, str)> {
+    [
+        (.FollowUp, "follow", "A person should look"),
+        (.Unvetted, "open", "Not fully checked"),
+        (.Noise, "noise", "Expected by chance"),
+        (.Rejected, "explained", "Ordinary explanation"),
+    ]
+}
+
+/// One self-contained web page for all reports: what was searched, what was found and why it is or is
+/// not interesting, and what would have been missed. It loads nothing and runs no scripts.
+pub fn html(reports: Vec<evidence.Report>) -> str {
+    let s = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>The Search</title>\n<style>$STYLE</style>\n</head>\n<body>\n<header>\n<h1>The Search</h1>\n"
+    s.push("<p class=\"lead\">Public telescope data, searched for signs of life. Nothing here is a claim that life was found. The most a result can say is that a person should look.</p>\n</header>\n<main>\n")
+    counts(mut s, reports)
+    for r in reports { section(mut s, r) }
+    s.push("</main>\n</body>\n</html>\n")
+    s
+}
+
+priv fn having(r: evidence.Report, status: evidence.Status) -> Vec<evidence.Detection> {
+    [d.clone() for d in r.detections if r.status(d) == status]
+}
+
+/// How many detections stand on each rung, over all real data.
+priv fn counts(mut s: str, reports: Vec<evidence.Report>) {
+    s.push("<dl class=\"counts\">\n")
+    for (status, class, name) in rungs() {
+        let n: u64 = 0
+        for r in reports { if r.origin == .Real { n += having(r, status).len() } }
+        s.push("<div><dt><i class=\"$class\"></i>$name</dt><dd>$n</dd></div>\n")
+    }
+    s.push("</dl>\n")
+}
+
+priv fn section(mut s: str, r: evidence.Report) {
+    s.push("<section>\n<h2>${title_of(r.channel)}</h2>\n")
+    if r.origin is .Simulated { s.push("<p class=\"simulated\">Simulated data. Nothing below was seen in the sky.</p>\n") }
+    s.push("<p>${escaped(r.searched)}</p>\n")
+    if r.detections.is_empty() { s.push("<p>Nothing found.</p>\n") }
+    for (status, class, name) in rungs() {
+        let some = having(r, status)
+        if some.is_empty() { continue }
+        s.push("<h3><i class=\"$class\"></i>$name: ${some.len()}</h3>\n")
+        for i in 0..std.num.min(some.len(), SHOWN) { detection(mut s, some[i]) }
+        if some.len() > SHOWN { s.push("<p class=\"small\">And ${some.len() - SHOWN} more, in the full report.</p>\n") }
+    }
+    completeness(mut s, r.recovered)
+    if !r.controls.is_empty() {
+        s.push("<h3>False alarms where nothing real can be found</h3>\n<ul>\n")
+        for c in r.controls { s.push("<li><b>${c.passed}</b> &ensp;${escaped(c.what)}</li>\n") }
+        s.push("</ul>\n")
+    }
+    s.push("<details class=\"small\"><summary>Data and terms</summary>\n<ul>\n")
+    for x in r.sources { s.push("<li>${link(x.url)}<br><code>SHA-256 ${escaped(x.sha256)}</code></li>\n") }
+    for t in r.terms { s.push("<li>${escaped(t)}</li>\n") }
+    s.push("</ul></details>\n</section>\n")
+}
+
+priv fn title_of(c: evidence.Channel) -> str {
+    match c {
+        .Radio => "Radio: narrow tones"
+        .Heat => "Heat: too much infrared light"
+        .Sky => "Sky: stars that dim or vanish"
+        .Air => "Air: gases around other planets"
+    }
+}
+
+priv fn detection(mut s: str, d: evidence.Detection) {
+    s.push("<details>\n<summary>${escaped(d.target.name)}: ${escaped(d.summary)}</summary>\n<table class=\"checks\">\n")
+    for c in d.checks {
+        let (class, word, why) = match c.outcome {
+            .Survived => ("passed", "Does not explain it", "")
+            .Explained => ("explains", "Explains it", "")
+            .NotRun { why } => ("notrun", "Not checked", why.clone())
+        }
+        let sep = if why.is_empty() || c.detail.is_empty() { "" } else { ". " }
+        s.push("<tr><th scope=\"row\">${escaped(c.name)}</th><td class=\"$class\">$word</td><td>${escaped(why)}$sep${escaped(c.detail)}</td></tr>\n")
+    }
+    s.push("</table>\n<p class=\"small\">What would show it is ordinary: ${escaped(d.refute)}</p>\n</details>\n")
+}
+
+/// One row for each kind of simulated signal: a dot for the share found again, and a line for its 95%
+/// interval.
+priv fn completeness(mut s: str, recovered: Vec<evidence.Recovery>) {
+    s.push("<h3>What would have been found</h3>\n")
+    if recovered.is_empty() {
+        s.push("<p>This was not measured, so finding nothing here means nothing.</p>\n")
+        return
+    }
+    s.push("<p class=\"small\">Simulated signals were added to this data and searched for. The dot is the share found again, the line its 95% interval.</p>\n<table class=\"found\">\n<tr><th scope=\"col\">Signal</th><th scope=\"col\" class=\"axis\"><span>0%</span><span>50%</span><span>100%</span></th><th scope=\"col\">Found</th></tr>\n")
+    for x in recovered {
+        let (lo, hi) = (percent(x.rate.lo), percent(x.rate.hi))
+        let at = if x.rate.n == 0 { 0.0 } else { x.rate.hits.to_f64() / x.rate.n.to_f64() }
+        s.push("<tr><th scope=\"row\">${escaped(x.signal)}</th><td><svg role=\"img\" aria-label=\"$lo to $hi\"><title>${percent(at)}, between $lo and $hi</title><line class=\"grid\" x1=\"0%\" x2=\"0%\" y1=\"0\" y2=\"100%\"/><line class=\"grid\" x1=\"50%\" x2=\"50%\" y1=\"0\" y2=\"100%\"/><line class=\"grid\" x1=\"100%\" x2=\"100%\" y1=\"0\" y2=\"100%\"/>")
+        if x.rate.n > 0 { s.push("<line class=\"range\" x1=\"$lo\" x2=\"$hi\" y1=\"50%\" y2=\"50%\"/><circle cx=\"${percent(at)}\" cy=\"50%\" r=\"5\"/>") }
+        s.push("</svg></td><td>${x.rate.hits} of ${x.rate.n}</td></tr>\n")
+    }
+    s.push("</table>\n")
+}
+
+priv fn percent(x: f64) -> str { "${std.text.fmt_f64_fixed(100.0 * x, 1)}%" }
+
+/// A link if it leads to the web. Anything else, such as a local file, is only text.
+priv fn link(url: str) -> str {
+    let safe = escaped(url)
+    if url.starts_with("https://") || url.starts_with("http://") { "<a href=\"$safe\">$safe</a>" } else { safe }
+}
+
+/// Text that cannot turn into markup. Star names and archive messages come from outside.
+priv fn escaped(raw: str) -> str {
+    raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
