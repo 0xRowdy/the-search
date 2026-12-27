@@ -1,0 +1,47 @@
+namespace about
+
+/// Something that changed on Rubin's images, and sent public alerts.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Alerted {
+    /// The survey's id. Above 2^53, so it must never pass through a float.
+    pub id: u64
+    pub alerts: u64
+    /// Its latest one, as an MJD.
+    pub last: f64
+}
+
+/// Asks the Fink broker for a circle.
+pub fn fink_url(ra: f64, dec: f64, arcsec: f64) -> str {
+    "https://api.lsst.fink-portal.org/api/v1/conesearch?ra=${fixed(ra, 5)}&dec=${fixed(dec, 5)}&radius=${fixed(arcsec, 1)}&columns=r:diaObjectId,r:nDiaSources,r:midpointMjdTai&output-format=json"
+}
+
+/// Asks the ALeRCE broker for the same.
+pub fn alerce_url(ra: f64, dec: f64, arcsec: f64) -> str {
+    "https://api-lsst.alerce.online/object_api/list_objects?survey_id=lsst&page_size=100&ra=${fixed(ra, 5)}&dec=${fixed(dec, 5)}&radius=${fixed(arcsec, 1)}"
+}
+
+/// An empty list is an answer here: most stars never change enough to send an alert.
+pub fn read_fink(json: [u8]) -> Vec<Alerted> fails { Bad } {
+    match try alerted(std.json.Cursor.new(json), "r:diaObjectId", "r:nDiaSources", "r:midpointMjdTai") { .Ok(v) => v, .Err(e) => fail bad(e) }
+}
+
+pub fn read_alerce(json: [u8]) -> Vec<Alerted> fails { Bad } {
+    match try alerce(json) { .Ok(v) => v, .Err(e) => fail bad(e) }
+}
+
+priv fn alerce(json: [u8]) -> Vec<Alerted> fails { std.json.Bad } { alerted(std.json.Cursor.new(json).field("items")?, "oid", "n_det", "lastmjd")? }
+
+/// Each object once, with the largest count and the latest date among its rows.
+priv fn alerted(rows: std.json.Cursor, id: str, alerts: str, last: str) -> Vec<Alerted> fails { std.json.Bad } {
+    let out: Vec<Alerted> = []
+    let all = rows
+    loop {
+        let .Some(r) = all.next_elem()? else { break }
+        let one = Alerted { id: r.field(id)?.as_u64()?, alerts: r.field(alerts)?.as_u64()?, last: r.field(last)?.as_f64()? }
+        let at = out.find_index { a => a.id == one.id } ?? out.len()
+        if at == out.len() { out.push(one); continue }
+        out[at].alerts = std.num.max(out[at].alerts, one.alerts)
+        out[at].last = std.f64.max(out[at].last, one.last)
+    }
+    out
+}

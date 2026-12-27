@@ -1,0 +1,167 @@
+namespace about
+
+/// Breakthrough Listen's public search. Its other address, on seti.berkeley.edu, only speaks plain HTTP.
+const LISTEN: str = "https://breakthroughinitiatives.org/opendatasearch"
+
+/// One file of one radio scan.
+@derive(Eq, Show, std.Json)
+pub struct Scan {
+    pub telescope: str
+    pub target: str
+    pub ra: f64
+    pub dec: f64
+    /// When it began.
+    pub mjd: f64
+    /// Middle of the band.
+    pub mhz: f64
+    pub format: str
+    pub bytes: u64
+    pub url: str
+}
+
+/// One page of the search. `pages` counts all of them.
+@derive(Eq, Show)
+pub struct Listed {
+    pub scans: Vec<Scan>
+    pub pages: u64
+}
+
+/// Files the radio channel can read.
+pub const FORMATS: [str; 2] = ["HDF5", "filterbank"]
+
+/// A scan is of the star if it points this close to it, in degrees. The beam of Green Bank is 0.14 degrees wide at 1.5
+/// GHz and gets narrower as the frequency goes up.
+pub const ON_DEGREES: f64 = 0.05
+/// Some files give the wrong declination, by up to about 2 degrees (docs/research/03), so the search is that wide and
+/// the name decides.
+const WRONG_BY: f64 = 2.2
+/// A scan that points farther away than this is one of another place.
+const OFF_DEGREES: f64 = 0.15
+
+/// Asks for the files around the star's place.
+pub fn scans_url(p: Place, format: str, now: f64) -> str {
+    let here = p.at(now)
+    // shortcut: a star within 0.05 degrees of RA 0 can lose the scans on the other side of it.
+    let across = ON_DEGREES / std.f64.max(std.f64.cos(here.dec * std.f64.PI / 180.0), 0.001)
+    "$LISTEN?project=all&file_type=$format&ra=${fixed(here.ra, 4)}&ra_range=${fixed(across, 4)}&decl=${fixed(here.dec, 4)}&decl_range=$WRONG_BY&perPage=100&search=Search"
+}
+
+/// Asks for whatever a telescope recorded between two times.
+pub fn night_url(telescope: str, format: str, from: f64, to: f64) -> str {
+    "$LISTEN?project=${escaped(telescope)}&file_type=$format&mjd=${fixed((from + to) / 2.0, 4)}&mjd_range=${fixed((to - from) / 2.0, 4)}&perPage=100&search=Search"
+}
+
+pub fn read_scans(html: str) -> Listed fails { Bad } {
+    let from = html.find("<h2 id=\"results\">") ?? {
+        if html.contains("<p>No results found.") { return Listed { scans: [], pages: 1 } }
+        fail Bad { why: "not the page of results expected" }
+    }
+    let scans: Vec<Scan> = []
+    let rest = html[from..html.len()].clone()
+    let rows = rest.split("<tr class")
+    for i in 1..rows.len() { scans.push(scan(rows[i]) ?? fail Bad { why: "result $i of the page cannot be read" }) }
+    // The last page's number is the last one linked before "Results per page" ends.
+    let pages: u64 = 1
+    for part in rest.split("page=") {
+        let digits = part.split("\"")[0].split("&")[0]
+        pages = std.num.max(pages, std.num.parse_u64(digits) ?? 1)
+    }
+    Listed { scans, pages }
+}
+
+priv fn scan(row: str) -> Option<Scan> {
+    let cells: Vec<str> = []
+    let parts = row.split("<td")
+    for i in 1..parts.len() {
+        let start = parts[i].find(">") ?? return .None
+        let end = parts[i].find("</td>") ?? return .None
+        if end < start + 1 { return .None }
+        cells.push(printable(parts[i][start + 1..end]).trim().clone())
+    }
+    if cells.len() != 11 { return .None }
+    let link = cells[10].split("href=\"")
+    if link.len() != 2 { return .None }
+    let url = link[1].split("\"")[0].replace("&amp;", "&")
+    // The address becomes part of a command that people paste into a shell.
+    if !(url.starts_with("https://") || url.starts_with("http://")) || !is_plain(url) { return .None }
+    .Some(Scan {
+        telescope: cells[2].clone(), target: cells[3].clone(),
+        ra: std.num.parse_f64(cells[4]) ?? return .None,
+        dec: std.num.parse_f64(cells[5]) ?? return .None,
+        mjd: std.num.parse_f64(cells[1]) ?? return .None,
+        mhz: std.num.parse_f64(cells[6]) ?? return .None,
+        format: cells[7].clone(),
+        bytes: std.num.parse_u64(cells[8]) ?? return .None,
+        url,
+    })
+}
+
+/// Whether text holds only characters that mean nothing to a shell or to curl.
+priv fn is_plain(s: str) -> bool {
+    for c in s.chars() {
+        let word = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !word && c != '/' && c != ':' && c != '.' && c != '_' && c != '-' && c != '+' && c != '%' { return false }
+    }
+    true
+}
+
+pub fn Scan.file(s: Scan) -> str {
+    let parts = s.url.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// Whether it has the finest frequencies, a few hertz apart, which the search for narrow tones needs. Listen's names
+/// give those files the number 0000.
+pub fn Scan.is_fine(s: Scan) -> bool { s.file().contains(".0000.") }
+
+priv fn degrees_off(s: Scan, p: Place, now: f64) -> f64 { p.apart(s.ra, s.dec, FIRST, now) / 3600.0 }
+
+/// Whether it points at the star, by its place or by the star's name.
+pub fn Scan.is_on(s: Scan, p: Place, star: Named, now: f64) -> bool { degrees_off(s, p, now) <= ON_DEGREES || star.is_called(s.target) }
+
+/// Scans of the star and of other places in turn, in the order they were taken.
+@derive(Eq, Show, std.Json)
+pub struct Cadence {
+    pub scans: Vec<Scan>
+    /// How many of them are of the star: the first, the third and so on.
+    pub on: u64
+}
+
+/// Scans that follow each other start within this many days: 15 minutes.
+const NEXT_DAYS: f64 = 0.0105
+
+/// The longest cadence of the star among the finest files of one night, if one has at least two scans of the star
+/// with another place in between.
+pub fn cadence(files: Vec<Scan>, p: Place, star: Named, now: f64) -> Option<Cadence> {
+    let fine = files.filter { s => s.is_fine() }
+    fine.sort_by { a, b => a.mjd.cmp(b.mjd) }
+    let best: Vec<Scan> = []
+    for start in fine {
+        if !start.is_on(p, star, now) { continue }
+        let run: Vec<Scan> = [start.clone()]
+        for s in fine {
+            let last = run[run.len() - 1]
+            // One scan can be listed twice.
+            if s.mjd <= last.mjd + 0.0005 || s.telescope != start.telescope || s.format != start.format || (s.mhz - start.mhz).abs() > 1.0 { continue }
+            if s.mjd > last.mjd + NEXT_DAYS { break }
+            let wanted = if run.len() % 2 == 0 { s.is_on(p, star, now) } else { !s.is_on(p, star, now) && degrees_off(s, p, now) > OFF_DEGREES }
+            if !wanted { break }
+            run.push(s.clone())
+        }
+        if run.len() > best.len() { best = run }
+    }
+    if best.len() < 3 { return .None }
+    .Some(Cadence { on: (best.len() + 1) / 2, scans: best })
+}
+
+/// The nights on which the star was scanned: when the first and the last scan of each began, latest night first.
+pub fn nights(scans: Vec<Scan>) -> Vec<(f64, f64)> {
+    let times = [s.mjd for s in scans]
+    times.sort()
+    let out: Vec<(f64, f64)> = []
+    for t in times {
+        let n = out.len()
+        if n > 0 && t - out[n - 1].1 < 0.25 { out[n - 1].1 = t } else { out.push((t, t)) }
+    }
+    Vec.from_fn(out.len()) { i => out[out.len() - 1 - i] }
+}

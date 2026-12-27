@@ -1,0 +1,287 @@
+namespace cli
+
+/// A clock that says 2026-12-27, the day the answers in `about/testdata` were given, and never waits.
+layer ThatDay: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1_798_329_600_000_000_000 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { () }
+}
+
+priv fn answered(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read("about/testdata/$name")?) }
+
+/// What each archive said about Ross 128. The part of the address that tells the questions apart comes first.
+priv fn ross() -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [
+        ("nph-aliaslookup", answered("lookup-ross128.json")?), ("tic/sync", answered("tic-ross128.json")?), ("%27JWST%27", answered("jwst-ross128.json")?),
+        ("%27K2%27", answered("curves-ross128.json")?), ("roman_wfi", answered("roman-ross128.json")?), ("TAP/sync", "[]"), ("fink-portal", "[]"),
+        ("db.ztf.snad", "{}"), ("file_type=HDF5&ra=", answered("listen-gj447.html")?), ("file_type=filterbank", answered("listen-none.html")?),
+        ("mjd=57532", answered("listen-night-57532.html")?), ("mjd=57695", answered("listen-none.html")?),
+    ]
+}
+
+/// The same answers, but for those of one service.
+priv fn but(all: Vec<(str, str)>, service: str, answer: str) -> Vec<(str, str)> { [(host.clone(), if host == service { answer.clone() } else { a.clone() }) for (host, a) in all] }
+
+/// What the command prints on both outputs, and how it ends.
+priv fn said(args: Vec<str>, answers: Vec<(str, str)>) -> (u8, str) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    std.sys.write_text("out", "")?
+    provide { KeepOutput, FakeCurl(answers.clone()), ThatDay } {
+        let code = guarded(args)
+        (code, std.text.from_utf8_lossy(std.sys.Fs.read("out")?))
+    }
+}
+
+/// The part of the page about one telescope, as one line without its indents.
+priv fn section(page: str, telescope: str) -> str {
+    let all = page.split("\n\n")
+    let found = all.find { p => p.starts_with(telescope) } ?? ""
+    std.text.join([w.clone() for w in found.replace("\n", " ").split(" ") if !w.is_empty()], " ")
+}
+
+const TELESCOPES: [str; 6] = ["James Webb", "Nancy Grace Roman", "Vera Rubin", "ZTF, TESS and Kepler", "Breakthrough Listen", "Gaia, 2MASS and WISE"]
+
+test "about: Ross 128, from what the archives said on 2026-12-27" {
+    let all = provide { std.sys.Host } { ross()? }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let (code, page) = said(["about", "Ross", "128"], all)?
+        assert code == 0
+        assert page.contains("taken to be Ross 128, says NASA Exoplanet Archive. Also TIC 325275315")
+        assert page.contains("distance    3.37 parsecs, 11.0 light-years, by TESS Input Catalog") && page.contains("planets     Ross 128 b\n")
+        assert page.contains("none of\nthem says that life was found.") && !page.contains("not known") && !page.contains("not asked:")
+        assert section(page, "James Webb").contains("no observation pointed within 60 arcsec of the star")
+        assert section(page, "Nancy Grace Roman").contains("public no image holds the star")
+        assert section(page, "Vera Rubin").contains("Without an alert there is no light curve to search.")
+        assert section(page, "Vera Rubin").contains("no alert within 6.4 arcsec of the star") && section(page, "Vera Rubin").contains("DP1 and DP2 are only for people with Rubin data rights")
+        assert section(page, "ZTF").contains("light curves from TESS (sector 46) and K2 (campaign 1), at MAST")
+        let radio = section(page, "Breakthrough Listen")
+        assert radio.contains("2016-05-24, GBT, around 1475 MHz: 9 files, 3 of them with fine frequencies, 46.4 GB")
+        assert radio.contains("# 2016-05-24, only the band around 1475 MHz: 3 scans of the star, in turn with HIP56677, HIP56682, HIP56691. 92.8 GB")
+        assert section(page, "Gaia").contains("the-search heat 4 --json > heat.json")
+        for t in TELESCOPES { assert section(page, t).contains(" found nothing was searched, so nothing can be said") }
+        // One question to each service, or two: the name, the star, two lists of MAST, Roman, spectra, alerts, ZTF, and four
+        // about radio scans.
+        assert page.split("  asking ").len() == 13
+        // The same day nobody is asked again.
+        let (again, same) = said(["about", "Ross 128"], [])?
+        assert again == 0 && !same.contains("asking") && page.ends_with(same)
+    }
+}
+
+test "about: the commands for a cadence name the files as a shell will" {
+    let c = provide { std.sys.Host } {
+        let night = about.read_scans(answered("listen-night-57532.html")?)?
+        let star = about.Named { name: "GJ 447", by: "", aliases: [], tic: .None, planets: [], place: .None }
+        let place = about.Place { ra: 176.934989, dec: 0.804554, motion: .None }
+        about.cadence(night.scans, place, star, 2026.99) ?? about.Cadence { scans: [], on: 0 }
+    }
+    // Expanded by zsh 5.9: print -l with the braces unquoted gives the six names back, in this order.
+    let all = "spliced_blc0001020304050607_guppi_57532_0{3272_GJ447_0009,3613_HIP56677_0010,3953_GJ447_0011,4295_HIP56682_0012,4637_GJ447_0013,4976_HIP56691_0014}.gpuspec.0000.h5"
+    let folder = "https://bldata.berkeley.edu/pipeline/AGBT16A_999_200/holding/"
+    let lines = cadence_lines(c)
+    assert lines[2] == "  '$folder$all'" && lines[3] == "the-search radio --from $folder --json \\" && lines[4] == "  data/listen/$all > radio-2016-05-24.json"
+}
+
+test "about: an archive that is down is never one that has nothing" {
+    let all = provide { std.sys.Host } { ross()? }
+    // Each service, where it is missed, and what must not be said then.
+    let parts: Vec<(str, str, str)> = [
+        ("%27JWST%27", "James Webb", "no observation"), ("%27JWST%27", "James Webb", "lists none"), ("%27K2%27", "ZTF", "MAST has no light curve"),
+        ("roman_wfi", "Nancy Grace Roman", "no image"), ("roman_wfi", "Nancy Grace Roman", "no waiting period"), ("TAP/sync", "James Webb", "0 from James Webb"),
+        ("db.ztf.snad", "ZTF", "has no light curve within"), ("file_type=HDF5&ra=", "Breakthrough Listen", "no file"), ("file_type=filterbank", "Breakthrough Listen", "no file"),
+        ("fink-portal", "Vera Rubin", "no alert"),
+    ]
+    for (service, telescope, wrong) in parts {
+        for answer in ["", "<html>Sorry, down for maintenance</html>"] {
+            provide { std.sys.MemFs, std.tasks.PoolTasks } {
+                let (code, page) = said(["about", "Ross 128"], but(all, service, answer))?
+                let part = section(page, telescope)
+                assert code == 0 && part.contains("not known: ") && !part.contains(wrong)
+                if service == "%27JWST%27" || service == "roman_wfi" { assert part.contains("not public not known either") }
+                // ALeRCE is asked after Fink, and is down.
+                assert part.contains(if answer.is_empty() || service == "fink-portal" { "Could not resolve host" } else { "its answer could not be used: " })
+            }
+        }
+    }
+}
+
+test "about: an answer that could not be read is asked for again, and a service that is down is left alone" {
+    let all = provide { std.sys.Host } { ross()? }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        // The broken answer is kept, and must not be believed on the next run.
+        assert section(said(["about", "Ross 128"], but(all, "roman_wfi", "<html>"))?.1, "Nancy").contains("not known")
+        assert section(said(["about", "Ross 128"], all)?.1, "Nancy").contains("no image holds the star")
+    }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let page = said(["about", "Ross 128"], but(all, "%27JWST%27", ""))?.1
+        assert section(page, "ZTF").contains("not asked: MAST's list of observations did not answer an earlier question")
+    }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        // ALeRCE is asked when Fink is down.
+        let alerts = "{\"items\":[{\"oid\":170028485667979349,\"n_det\":137,\"lastmjd\":61095.09}]}"
+        let without = but(all, "fink-portal", "")
+        without.push(("alerce", alerts))
+        let (_, other) = said(["about", "Ross 128"], without)?
+        assert section(other, "Vera Rubin").contains("137 alerts of object 170028485667979349, within 6.4 arcsec of the star, the latest on 2026-02-24")
+        assert section(other, "Vera Rubin").contains("to search the-search sky 176.93954 0.79539 7 --json > sky.json") && section(other, "Vera Rubin").contains("Often that is a flaw")
+        // A saved search that asked the broker for this very object searched it, unless its text says that no answer came.
+        let r = saved_report(.Sky, "LSST 170028485667979349", "$FINK/sources?diaObjectId=5,170028485667979349,7")
+        let told = with_report(without, r, "Vera Rubin")?
+        assert told.contains("searched yes, says r.json") && told.contains("found LSST 170028485667979349 is odd.")
+        let lost = evidence.Report { searched: "No search or check was run on the others: LSST 170028485667979349 (not in its answer).", detections: [], ..r.clone() }
+        assert with_report(without, lost, "Vera Rubin")?.contains("searched not in r.json")
+    }
+}
+
+test "about: a name nobody knows, one that means several stars, and one that could not be looked up" {
+    let (all, several, nobody) = provide { std.sys.Host } { (ross()?, answered("lookup-gj667.json")?, answered("lookup-unknown.json")?) }
+    let none = "{\"resolvedCoordinate\":[],\"status\":\"\"}"
+    let cases: Vec<(str, str, str)> = [
+        (several, "", "\"X\" can mean more than one star. Name one of them: HIP 84709, WDS J17190-3459 B, GJ 667 C"),
+        (nobody.clone(), none.clone(), "no star is known as \"X\": MAST, which asks SIMBAD, has no such name, and the NASA Exoplanet Archive does not know it"),
+        ("", none, "and the NASA Exoplanet Archive could not be asked (curl: (6) Could not resolve host), so this may still be a star"),
+        (nobody, "", "cannot tell which star \"X\" is: MAST could not be asked (curl: (6) Could not resolve host), and the NASA Exoplanet Archive does not know it"),
+        ("", "", "cannot tell which star \"X\" is: MAST could not be asked"),
+    ]
+    for (nasa, mast, why) in cases {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let (code, out) = said(["about", "X"], [("nph-aliaslookup", nasa.clone()), ("Mast.Name.Lookup", mast.clone())])?
+            assert code == 1 && out.contains("the-search: ") && out.contains(why)
+            // Without a star nothing else is asked.
+            assert !out.contains("James Webb")
+        }
+    }
+}
+
+test "about: any name can be typed, and only its encoded form is sent" {
+    let nobody = provide { std.sys.Host } { answered("lookup-unknown.json")? }
+    // The addresses hold the encoded names, made with Python's urllib.parse.quote(name, safe="").
+    for (name, sent) in [("Bob\" or '1'='1", "Bob%22%20or%20%271%27%3D%271"), ("BD+05 1668", "BD%2B05%201668"), ("β Pic", "%CE%B2%20Pic"), ("-o /tmp/x", "-o%20%2Ftmp%2Fx")] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let (code, out) = said(["about", name.clone()], [("objname=$sent", nobody.clone())])?
+            assert code == 1 && out.contains("cannot tell which star \"$name\" is") && out.contains("NASA Exoplanet Archive does not know it")
+        }
+    }
+    // SIMBAD knows no "β Pic" but a "bet Pic".
+    for (name, hint) in [("β Pic", true), ("Ross 999", false)] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let answers: Vec<(str, str)> = [("objname=", nobody.clone()), ("Mast.Name.Lookup", "{\"resolvedCoordinate\":[],\"status\":\"\"}")]
+            let (_, out) = said(["about", name.clone()], answers)?
+            assert out.contains("no star is known as \"$name\"") && out.contains("\"bet Pic\"") == hint
+        }
+    }
+    assert shell("Barnard's Star; rm") == "'Barnard'\\''s Star; rm'" && shell("WASP-39") == "WASP-39" && shell("") == "''"
+    provide { std.sys.MemFs, std.tasks.PoolTasks } { assert said(["about", "--json"], [])?.0 == 2 && said(["about", "a.json"], [])?.0 == 2 && said(["about", "X", "a.json"], [])?.0 == 1 }
+}
+
+test "about: a wrong clock is refused, because stars move" {
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        assert guarded(["about", "Ross 128"]) == 1 && std.sys.Fs.read_text("out")?.starts_with("the-search: this computer's clock says 19")
+    }
+}
+
+test "about: the ZTF light curve of TRAPPIST-1 is searched, wherever the star was" {
+    let snad = provide { std.sys.Host } { answered("snad-trappist1.json")? }
+    let star = about.Named { name: "TRAPPIST-1", by: "", aliases: [], tic: .None, planets: [], place: .None }
+    // TESS Input Catalog: TIC 278892590.
+    let place = about.Place { ra: 346.6225, dec: -5.04134, motion: .Some(about.Motion { ra: 901.0, dec: -492.0 }) }
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([("db.ztf.snad", snad.clone())]), ThatDay, std.tasks.PoolTasks } {
+        let a = Asking { cache: "c", sources: [], down: [] }
+        let .Got(r) = ztf_of(star, place, mut a)? else { fail sky.Bad { why: "no answer" } }
+        // Counted with Python in the recorded file: five light curves, 271 points, on 84 nights in g and 103 in r.
+        assert r.targets == 1 && r.searched.starts_with("ZTF's data release 24 has 271 measurements of the star, on 84 nights in green and 103 in red.")
+        assert r.sources.len() == 1 && r.recovered.any { x => x.rate.n > 0 }
+        // Without its motion the star is taken to be where nothing was: that is "no light curve", and not "nothing found".
+        let .Got(lost) = ztf_of(star, about.Place { motion: .None, ..place }, mut a)? else { fail sky.Bad { why: "no answer" } }
+        assert lost.targets == 0 && lost.searched.starts_with("ZTF's data release 24 has no light curve within 2 arcsec")
+    }
+}
+
+priv fn saved_report(channel: evidence.Channel, name: str, source: str) -> evidence.Report {
+    let d = evidence.Detection {
+        id: "d", channel, origin: .Real, target: evidence.Target { name: name.clone(), ra: 10.0, dec: 80.0 }, summary: "$name is odd.",
+        ln_p_local: .None, trials: 1.0, checks: [], refute: "", sources: [],
+    }
+    evidence.Report {
+        channel, origin: .Real, searched: "", targets: 1, detections: [d], controls: [],
+        recovered: [evidence.Recovery { signal: "CO2 band of Ross 128 b, 60 ppm", rate: evidence.Rate.of(3, 10) }, evidence.Recovery { signal: "CO2 band of GJ 1214 b, 60 ppm", rate: evidence.Rate.of(10, 10) },
+            evidence.Recovery { signal: "H2O on Ross 128 b, 60 ppm (20 to 90)", rate: evidence.Rate.of(3, 10) }, evidence.Recovery { signal: "H2O on GJ 1214 b, 60 ppm (20 to 90)", rate: evidence.Rate.of(10, 10) }],
+        terms: [], sources: [evidence.Source { url: source.clone(), sha256: "", bytes: 0 }],
+    }
+}
+
+/// What the page's part says after a report is added.
+priv fn with_report(all: Vec<(str, str)>, r: evidence.Report, telescope: str) -> str needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    std.sys.write_text("r.json", std.json.encode(Judged { report: r.clone(), statuses: [] }))?
+    section(said(["about", "Ross 128", "r.json"], all)?.1, telescope)
+}
+
+test "about: a saved report says what was found and missed, if it is about this star" {
+    let all = provide { std.sys.Host } { ross()? }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let scan = "https://bldata.berkeley.edu/pipeline/AGBT16A_999_200/holding/spliced_blc0001020304050607_guppi_57532_03272_GJ447_0009.gpuspec.0000.h5"
+        let ours = with_report(all, saved_report(.Radio, "GJ 447", scan), "Breakthrough")?
+        assert ours.contains("searched yes, says r.json") && ours.contains("GJ 447 is odd. Status Unvetted: some checks could not run.")
+        // Wilson's interval for 3 of 10, scipy: 0.1078 to 0.6032.
+        assert ours.contains("missed how often a signal added to the data was found, with 95% limits: CO2 band of Ross 128 b: 60 ppm 11% to 60%")
+        // A scan of another star, which found something there.
+        let other = with_report(all, saved_report(.Radio, "HIP 99427", "https://x/HIP99427.h5"), "Breakthrough")?
+        assert other.contains("searched not in r.json: none of its files is of this star") && !other.contains("odd") && other.contains("nothing was searched")
+        // As the OFF scan of another star's cadence it was not the target, and what was found is not in it.
+        let off = saved_report(.Radio, "HIP 56677", "https://x/HIP56677.h5")
+        let second = evidence.Report { sources: [off.sources[0].clone(), evidence.Source { url: scan.clone(), sha256: "", bytes: 0 }], ..off.clone() }
+        assert with_report(all, second, "Breakthrough")?.contains("searched not in r.json")
+        // Some files give the star a name of their own. What was found must not be lost with it.
+        assert with_report(all, saved_report(.Radio, "DIAG_ROSS128", scan), "Breakthrough")?.contains("found DIAG_ROSS128 is odd.")
+        // The same file searched with nothing found.
+        let quiet = with_report(all, evidence.Report { detections: [], ..saved_report(.Radio, "", "file:${scan.split("/")[6]}") }, "Breakthrough")?
+        assert quiet.contains("searched yes, says r.json") && quiet.contains("found nothing above the threshold")
+        let blind = with_report(all, evidence.Report { recovered: [], ..saved_report(.Radio, "GJ 447", scan) }, "Breakthrough")?
+        assert blind.contains("missed not measured, so finding nothing means nothing")
+        assert with_report(all, evidence.Report { origin: .Simulated, ..saved_report(.Radio, "GJ 447", scan) }, "Breakthrough")?.contains("yes, says r.json, on SIMULATED data")
+    }
+}
+
+test "about: reports of the other channels go to their telescopes" {
+    let all = provide { std.sys.Host } { ross()? }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        // By the planet's name, and with this planet's completeness only.
+        let air = with_report(all, evidence.Report { targets: 2, ..saved_report(.Air, "Ross 128 b", "x") }, "James Webb")?
+        assert air.contains("Ross 128 b is odd.") && air.contains("CO2 band of Ross 128 b") && air.contains("H2O on Ross 128 b") && !air.contains("GJ 1214 b")
+        // A heat report does not say which stars it searched, so finding nothing is not said to be a search of this one.
+        let heat = with_report(all, saved_report(.Heat, "another star", "x"), "Gaia")?
+        assert heat.contains("searched perhaps: r.json does not name the stars it searched") && heat.contains("found r.json lists nothing at this star") && !heat.contains("odd")
+        // By the place, in any year since 2000: 0.0061 degrees south is where it was in 2018.
+        let there = saved_report(.Heat, "Gaia DR3 3796072592206250624", "x")
+        let moved = evidence.Detection { target: evidence.Target { name: "a", ra: 176.938, dec: 0.79844 }, summary: "Warm.", ..there.detections[0].clone() }
+        assert with_report(all, evidence.Report { detections: [moved.clone()], ..there.clone() }, "Gaia")?.contains("searched yes, says r.json")
+        let far = evidence.Detection { target: evidence.Target { name: "a", ra: 176.938, dec: 0.81 }, ..moved.clone() }
+        assert !with_report(all, evidence.Report { detections: [far], ..there.clone() }, "Gaia")?.contains("Warm.")
+    }
+}
+
+test "about: --json holds the page's lines, the answers, and a digest of each" {
+    let all = provide { std.sys.Host } { ross()? }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let out = said(["about", "Ross 128", "--json"], all)?.1
+        let json = out.split("\n").find { l => l.starts_with("{") } ?? ""
+        let a = std.json.decode<About>(json)?
+        assert [p.telescope.clone() for p in a.parts] == [t.clone() for t in TELESCOPES]
+        assert a.dossier.note == ABOUT_NOTE && a.dossier.on == "2026-12-27" && a.dossier.sources.len() == 12
+        assert a.dossier.sources.all { s => evidence.is_digest(s.source.sha256) && s.source.url.starts_with("https://") }
+        let .Got(s) = a.dossier.scans else { fail sky.Bad { why: "no scans" } }
+        assert s.files.len() == 18 && s.cadences.len() == 1 && s.cadences[0].on == 3
+    }
+}
+
+test "about: Roman's programmes are a line each, and a file without an exposure is not called an image of the star" {
+    let look = provide { std.sys.Host } { about.read_roman(std.sys.Fs.read("about/testdata/roman-sdor.json")?)? }
+    assert roman_line(1006, look.sets.filter { s => s.programme == 1006 }) == "programme 1006: 5 exposures with a catalogue and 2 files of images put together, through F062 F213, on 2026-11-09"
+    assert roman_line(1018, look.sets.filter { s => s.programme == 1018 }) == "programme 1018: 0 exposures with a catalogue and 1 file of images put together, through F146, on 2026-11-17. No single exposure holds the star, so its place in these files is probably blank"
+}
+
+test "about: dates" {
+    // Breakthrough Listen's page gives the date beside each MJD: 57532 is 2016-05-24. J2000 is MJD 51544.5.
+    assert day_of(57532.05) == "2016-05-24" && day_of(51544.5) == "2000-01-01" && day_of(61401.0) == "2026-12-27"
+    assert day_of(std.f64.NAN) == "an unreadable date" && day_of(1.0e300) == "an unreadable date"
+}

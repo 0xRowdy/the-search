@@ -1,0 +1,87 @@
+namespace about
+
+/// What came of one question to one archive. An archive that knows of nothing is `Got` with an empty list. That is
+/// never the same as one that did not answer.
+@derive(Eq, Show, std.Json)
+pub enum Answer<T> {
+    Got { what: T }
+    Silent { why: str }
+    NotAsked { why: str }
+}
+
+/// Why an answer could not be read.
+@derive(Eq, Show)
+pub struct Bad { pub why: str }
+
+priv fn bad(e: std.json.Bad) -> Bad { Bad { why: "not the JSON expected: ${e.format()}" } }
+
+/// One value of a table: what stood there, and whether it was in quotes. `.None` for a null.
+priv struct Cell { raw: str, quoted: bool }
+
+/// The rows of a table that MAST or ESA sends as JSON: under `head` its columns, then a list for each row. MAST's CSV
+/// is of no use here, because it is an empty file when there are no rows. `columns` are the names asked for, in order,
+/// so that a changed table is noticed.
+priv fn table(json: [u8], head: str, columns: Vec<str>) -> Vec<Vec<Option<Cell>>> fails { Bad } {
+    let (named, rows) = match try cells(json, head) { .Ok(t) => t, .Err(e) => fail bad(e) }
+    if named != columns { fail Bad { why: "its columns are ${std.text.join(named, ", ")}, not ${std.text.join(columns, ", ")}" } }
+    for r in rows { if r.len() != columns.len() { fail Bad { why: "a row with ${r.len()} values for ${columns.len()} columns" } } }
+    rows
+}
+
+priv fn cells(json: [u8], head: str) -> (Vec<str>, Vec<Vec<Option<Cell>>>) fails { std.json.Bad } {
+    let c = std.json.Cursor.new(json)
+    let named: Vec<str> = []
+    let info = c.field(head)?
+    loop {
+        let .Some(i) = info.next_elem()? else { break }
+        named.push(i.field("name")?.as_str()?)
+    }
+    let rows: Vec<Vec<Option<Cell>>> = []
+    let data = c.field("data")?
+    loop {
+        let .Some(r) = data.next_elem()? else { break }
+        let row: Vec<Option<Cell>> = []
+        loop {
+            let .Some(cell) = r.next_elem()? else { break }
+            row.push(match cell.kind()? {
+                .Null => .None
+                .Str => .Some(Cell { raw: cell.as_str()?, quoted: true })
+                _ => .Some(Cell { raw: std.text.from_utf8_lossy(cell.raw()?), quoted: false })
+            })
+        }
+        rows.push(move row)
+    }
+    (named, rows)
+}
+
+/// A number, or `.None` for a null.
+priv fn number(c: Option<Cell>) -> Option<f64> fails { Bad } {
+    let .Some(cell) = c else { return .None }
+    if cell.quoted { fail Bad { why: "text where a number belongs: ${printable(cell.raw)}" } }
+    .Some(std.num.parse_f64(cell.raw) ?? fail Bad { why: "not a number: ${printable(cell.raw)}" })
+}
+
+/// A number that has to be there.
+priv fn given(c: Option<Cell>) -> f64 fails { Bad } { number(c)? ?? fail Bad { why: "a number is missing" } }
+
+/// Text, or "" for a null.
+priv fn words(c: Option<Cell>) -> str { if c is .Some(cell) { printable(cell.raw) } else { "" } }
+
+/// An archive's text without control characters, which could otherwise drive the reader's terminal.
+priv fn printable(s: str) -> str {
+    let out = ""
+    for c in s.chars() { if c >= ' ' && !(c >= 0x7f && c < 0xa0) { out.push_scalar(c) } }
+    out
+}
+
+/// A name as it goes into a query, between quotes that it cannot close.
+priv fn quoted(s: str) -> str { "'${s.replace("'", "''")}'" }
+
+/// Text as one part of an address.
+pub fn escaped(s: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, s, .Component)
+    out
+}
+
+priv fn fixed(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed(x, decimals) }

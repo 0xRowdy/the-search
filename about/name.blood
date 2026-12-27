@@ -1,0 +1,126 @@
+namespace about
+
+/// The star that a name stands for.
+@derive(Eq, Show, std.Json)
+pub struct Named {
+    pub name: str
+    /// Whose name that is, and what kind of thing they call it, if they say.
+    pub by: str
+    pub aliases: Vec<str>
+    /// Its number in the TESS Input Catalog.
+    pub tic: Option<u64>
+    /// Its known planets.
+    pub planets: Vec<str>
+    /// RA and Dec in degrees, where it was in the year 2000, if the archive says.
+    pub place: Option<Point>
+}
+
+/// What an archive makes of a name.
+@derive(Eq, Show)
+pub enum Match {
+    One { star: Named }
+    /// The name fits several stars. Choosing one for the reader would hide that.
+    Several { names: Vec<str> }
+    Unknown
+}
+
+/// Asks the NASA Exoplanet Archive, which knows the stars with planets and many near ones by all their names
+/// (docs/research/07).
+pub fn lookup_url(name: str) -> str { "https://exoplanetarchive.ipac.caltech.edu/cgi-bin/Lookup/nph-aliaslookup.py?objname=${escaped(name)}" }
+
+/// One star or planet of a system.
+priv struct Entry { name: str, asked: bool, aliases: Vec<str> }
+
+pub fn read_lookup(json: [u8]) -> Match fails { Bad } {
+    match try lookup(json) { .Ok(m) => m, .Err(e) => fail bad(e) }
+}
+
+priv fn lookup(json: [u8]) -> Match fails { std.json.Bad } {
+    let c = std.json.Cursor.new(json)
+    if c.field("manifest")?.field("lookup_status")?.as_str()? == "System Not Found" { return .Unknown }
+    let objects = c.field("system")?.field("objects")?
+    let stars = entries(objects.field("stellar_set")?.field("stars")?)?
+    let planets: Vec<Entry> = []
+    if objects.get_field("planet_set")? is .Some(set) && set.get_field("planets")? is .Some(p) { planets = entries(p)? }
+    let at: Option<u64> = if stars.len() == 1 { .Some(0) } else { stars.find_index { s => s.asked } }
+    // Someone who asks for a planet means its star.
+    if at is .None && planets.find_index({ p => p.asked }) is .Some(p) {
+        let host = host_of(planets[p].name)
+        at = stars.find_index { s => s.name == host }
+    }
+    let .Some(i) = at else { return .Several([s.name.clone() for s in stars]) }
+    let own: Vec<str> = []
+    for p in planets {
+        let host = host_of(p.name)
+        // A planet that carries no star's name goes around several of them, so it is this one's too.
+        if stars.len() == 1 || host == stars[i].name || !stars.any({ s => s.name == host }) { own.push(p.name.clone()) }
+    }
+    let tic: Option<u64> = .None
+    for a in stars[i].aliases { if a.starts_with("TIC ") { tic = .Some(std.num.parse_u64(a.replace("TIC ", "")) ?? continue) } }
+    .One(Named { name: stars[i].name.clone(), by: "NASA Exoplanet Archive", aliases: stars[i].aliases.clone(), tic, planets: own, place: .None })
+}
+
+priv fn entries(set: std.json.Cursor) -> Vec<Entry> fails { std.json.Bad } {
+    let out: Vec<Entry> = []
+    let all = set
+    loop {
+        let .Some(e) = all.next_field()? else { break }
+        let aliases: Vec<str> = []
+        let names = e.value.field("alias_set")?.field("aliases")?
+        loop {
+            let .Some(a) = names.next_elem()? else { break }
+            aliases.push(printable(a.as_str()?))
+        }
+        out.push(Entry { name: printable(e.key_str()?), asked: e.value.str_or("requested_object", "")? == "True", aliases })
+    }
+    out
+}
+
+/// `GJ 667 C b` is planet `b` of `GJ 667 C`.
+priv fn host_of(planet: str) -> str {
+    let words = planet.split(" ")
+    std.text.join(words.slice(0, words.len() - 1), " ")
+}
+
+/// Asks MAST, which passes on what SIMBAD and NED say and keeps their answers for when they are down.
+pub fn resolver_url(name: str) -> str {
+    let question = "{\"service\":\"Mast.Name.Lookup\",\"params\":{\"input\":${std.json.encode(name.clone())},\"format\":\"json\"},\"format\":\"json\"}"
+    "https://mast.stsci.edu/api/v0/invoke?request=${escaped(question)}"
+}
+
+/// Places farther apart than this are different things.
+const SAME_ARCSEC: f64 = 5.0
+
+pub fn read_resolver(json: [u8]) -> Match fails { Bad } {
+    match try resolver(json) { .Ok(m) => m, .Err(e) => fail bad(e) }
+}
+
+priv fn resolver(json: [u8]) -> Match fails { std.json.Bad } {
+    let found: Vec<Named> = []
+    let places: Vec<Point> = []
+    let rows = std.json.Cursor.new(json).field("resolvedCoordinate")?
+    loop {
+        let .Some(r) = rows.next_elem()? else { break }
+        let place = Point { ra: r.field("ra")?.as_f64()?, dec: r.field("decl")?.as_f64()? }
+        if places.any({ p => sky.arcsec_between(p.ra, p.dec, place.ra, place.dec) <= SAME_ARCSEC }) { continue }
+        // SIMBAD pads its names with spaces.
+        let name = std.text.join([w.clone() for w in printable(r.str_or("canonicalName", "")?).split(" ") if !w.is_empty()], " ")
+        if name.is_empty() { name = printable(r.str_or("searchString", "")?) }
+        let by = "${printable(r.str_or("resolver", "a catalogue")?)} through MAST, as type ${printable(r.str_or("objectType", "unknown")?)}"
+        found.push(Named { name, by, aliases: [], tic: .None, planets: [], place: .Some(place) })
+        places.push(place)
+    }
+    if found.is_empty() { return .Unknown }
+    if found.len() == 1 { return .One(found[0].clone()) }
+    .Several(["${f.name} (${f.by})" for f in found])
+}
+
+/// Lower case and without spaces or dashes, to compare names as archives write them.
+priv fn plain(name: str) -> str {
+    let out = ""
+    for c in std.text.lower(name).chars() { if c != ' ' && c != '-' && c != '_' { out.push_scalar(c) } }
+    out
+}
+
+/// Whether `other` is one of the star's names.
+pub fn Named.is_called(n: Named, other: str) -> bool { plain(n.name) == plain(other) || n.aliases.any { a => plain(a) == plain(other) } }

@@ -1,0 +1,37 @@
+namespace archive
+
+/// Stands in for curl: answers "abc" and keeps the options it was given, one a line, in the file `args`.
+layer KeepArgs: std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        std.sys.write_text("args", std.text.join(cmd.args, "\n"))?
+        for i in 1..cmd.args.len() { if cmd.args[i - 1] == "--output" { std.sys.write_text(cmd.args[i], "abc")? } }
+        std.sys.Output { status: .Code(0), stdout: "200", stderr: "" }
+    }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+const SERVICE: str = "https://example.org/search"
+
+test "a question sent as JSON is kept and cited with its words, which are not part of the address" {
+    provide { std.sys.MemFs, KeepArgs } {
+        let body = "{\"target\":[\"1.5 -2\"]}"
+        let got = fetch_answer("c", SERVICE, body, 100, true, 30, "test-agent")?
+        // Python: urllib.parse.quote(body, safe="").
+        assert got.source.url == "$SERVICE#%7B%22target%22%3A%5B%221.5%20-2%22%5D%7D"
+        let args = std.sys.Fs.read_text("args")?
+        assert args.contains("\n--data-raw\n$body\n")
+        assert args.contains("\n--header\nContent-Type: application/json\n") && args.contains("\n--retry\n0\n") && args.contains("test-agent") && !args.contains("--location")
+        // What follows `--` is the address, whatever the question holds.
+        assert args.split("\n--\n").len() == 2 && args.split("\n--\n")[1].starts_with(SERVICE)
+        assert has_answer("c", question_name(SERVICE, body))? && !has_answer("c", SERVICE)?
+        // The kept answer belongs to this question only.
+        std.sys.write_text("args", "")?
+        assert fetch_answer("c", SERVICE, body, 100, true, 30, "test-agent")? == got && std.sys.Fs.read_text("args")? == ""
+        let _ = fetch_answer("c", SERVICE, "{}", 100, true, 30, "test-agent")?
+        assert std.sys.Fs.read_text("args")?.contains("\n--data-raw\n{}\n")
+    }
+}

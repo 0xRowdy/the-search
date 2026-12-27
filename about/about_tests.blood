@@ -1,0 +1,328 @@
+namespace about
+
+priv fn recorded(name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read("about/testdata/$name")? }
+
+priv fn text_of(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(recorded(name)?) }
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+priv fn near(a: f64, b: f64, within: f64) -> bool { (a - b).abs() <= within }
+
+/// Ross 128 as SIMBAD has it: J2000 11 47 44.3974 +00 48 16.395, moving 607.65 and -1223.03 mas/yr.
+const ROSS_128: Place = Place { ra: 176.934989, dec: 0.804554, motion: .Some(Motion { ra: 607.65, dec: -1223.03 }) }
+/// Late in 2026.
+const NOW: f64 = 2026.99
+
+priv fn still(ra: f64, dec: f64) -> Place { Place { ra, dec, motion: .None } }
+
+priv fn gj_447() -> Named { Named { name: "Ross 128", by: "", aliases: ["GJ 447", "FI Vir"], tic: .None, planets: [], place: .None } }
+
+test "a planet's name stands for its star, with the names and planets NASA gives it" {
+    provide { std.sys.Host } {
+        let .One(star) = read_lookup(recorded("lookup-wasp39b.json")?)? else { fail Bad { why: "not one star" } }
+        assert star.name == "WASP-39" && star.planets == ["WASP-39 b"]
+        // The number in ExoFOP's page of TOI-5675, which is WASP-39.
+        assert star.tic == .Some(181949561)
+        assert star.is_called("wasp39") && star.is_called("TOI-5675") && !star.is_called("WASP-3")
+    }
+}
+
+test "a name that fits three stars is not settled by a guess, and one that fits none is unknown" {
+    provide { std.sys.Host } {
+        // GJ 667 is a triple star. Only its component C has known planets (Anglada-Escude et al. 2013, arXiv:1306.6074).
+        assert read_lookup(recorded("lookup-gj667.json")?)? == .Several(["HIP 84709", "WDS J17190-3459 B", "GJ 667 C"])
+        assert read_lookup(recorded("lookup-unknown.json")?)? == .Unknown
+    }
+}
+
+/// Stars `X A` and `X B`, with a planet of B and one of both.
+priv fn system(asked: str) -> Vec<u8> {
+    bytes("{\"manifest\":{\"lookup_status\":\"OK\"},\"system\":{\"objects\":{\"stellar_set\":{\"stars\":{\"X A\":{${asked}\"alias_set\":{\"aliases\":[\"TIC 1\"]}},\"X B\":{\"alias_set\":{\"aliases\":[\"TIC 2\"]}}}},\"planet_set\":{\"planets\":{\"X B b\":{\"alias_set\":{\"aliases\":[]}},\"X c\":{\"alias_set\":{\"aliases\":[]}}}}}}}")
+}
+
+test "the planets of one star of several are not given to its neighbours" {
+    let .One(star) = read_lookup(system("\"requested_object\":\"True\","))? else { fail Bad { why: "not one star" } }
+    // `X c` goes around both.
+    assert star.name == "X A" && star.tic == .Some(1) && star.planets == ["X c"]
+    assert read_lookup(system(""))? == .Several(["X A", "X B"])
+}
+
+priv fn resolved(name: str, dec: str) -> str { "{\"canonicalName\":\"$name\",\"ra\":10.0,\"decl\":$dec,\"resolver\":\"SIMBAD\",\"objectType\":\"Star\"}" }
+
+priv fn resolution(rows: str) -> Vec<u8> { bytes("{\"resolvedCoordinate\":[$rows],\"status\":\"\"}") }
+
+test "MAST's name search gives one place, several, or none" {
+    provide { std.sys.Host } {
+        let .One(star) = read_resolver(recorded("resolver-ross128.json")?)? else { fail Bad { why: "not one star" } }
+        assert star.name == "Ross 128" && star.by == "SIMBADCFA through MAST, as type HighPM*"
+        let p = star.place ?? Point { ra: 0.0, dec: 0.0 }
+        assert near(p.ra, ROSS_128.ra, 1.0e-5) && near(p.dec, ROSS_128.dec, 1.0e-5)
+    }
+    assert read_resolver(resolution(""))? == .Unknown
+    // An arcsecond apart is one star in two catalogues, a degree is not.
+    assert read_resolver(resolution("${resolved("A", "20.0")},${resolved("A", "20.0002")}"))? is .One(_)
+    assert read_resolver(resolution("${resolved("A", "20.0")},${resolved("B", "21.0")}"))? == .Several(["A (SIMBAD through MAST, as type Star)", "B (SIMBAD through MAST, as type Star)"])
+}
+
+test "a name is percent-encoded in an address and escaped in a query" {
+    // Python: urllib.parse.quote(name, safe="").
+    let names: Vec<(str, str)> = [
+        ("BD+05 1668", "BD%2B05%201668"), ("β Pic", "%CE%B2%20Pic"), ("Barnard's Star", "Barnard%27s%20Star"),
+        ("Bob\" or '1'='1", "Bob%22%20or%20%271%27%3D%271"), ("a&b=c#d?e/f\n", "a%26b%3Dc%23d%3Fe%2Ff%0A"),
+    ]
+    for (name, encoded) in names { assert lookup_url(name).ends_with("?objname=$encoded") }
+    // Inside JSON the quote and the backslash are escaped too: json.dumps, then quote.
+    assert resolver_url("a\"b\\c").contains("%22input%22%3A%22a%5C%22b%5C%5Cc%22")
+    // In SQL a quote is doubled, so the name cannot end the text it stands in.
+    assert spectra_url(["x' or '1'='1", "WASP-39 b"]).contains("pl_name%20in%20%28%27x%27%27%20or%20%27%271%27%27%3D%27%271%27%2C%27WASP-39%20b%27%29")
+}
+
+test "the TESS Input Catalog places Ross 128" {
+    provide { std.sys.Host } {
+        let .Some(c) = read_tic(recorded("tic-ross128.json")?)? else { fail Bad { why: "no star" } }
+        assert c.names == ["TIC 325275315", "Gaia DR2 3796072592206250624", "2MASS 11474440+0048164"]
+        assert near(c.place.ra, ROSS_128.ra, 1.0e-5) && near(c.place.dec, ROSS_128.dec, 1.0e-5)
+        // 3.37 parsecs: Bonfils et al. 2018, arXiv:1711.06177, Table 1, from a parallax of 296.309 mas.
+        assert near(c.parsecs ?? 0.0, 1000.0 / 296.309, 0.01)
+        assert c.wise == [.None, .None, .None, .None]
+    }
+}
+
+test "Gaia gives a star that TESS's catalogue does not, back where it was in 2000" {
+    provide { std.sys.Host } {
+        let there = Point { ra: 301.564417, dec: 44.456883 }
+        let .Some(c) = read_gaia(recorded("gaia-kic8462852.json")?, there)? else { fail Bad { why: "no star" } }
+        // Boyajian's star is Gaia DR3 2081900940499099136, about 450 parsecs away (Boyajian et al. 2018, arXiv:1801.00732).
+        assert c.names == ["Gaia DR3 2081900940499099136"] && near(c.parsecs ?? 0.0, 450.0, 15.0)
+        assert sky.arcsec_between(c.place.ra, c.place.dec, there.ra, there.dec) < 0.5
+        // Nothing is near this one, so nothing is said of it.
+        assert read_gaia(recorded("gaia-kic8462852.json")?, Point { ra: 301.5700, dec: 44.4600 })? == .None
+    }
+}
+
+test "Gaia's place of a fast star is taken back 16 years" {
+    provide { std.sys.Host } {
+        // Where SIMBAD has TRAPPIST-1 in 2000, says MAST's name search. It moves an arcsecond a year.
+        let there = Point { ra: 346.6223683, dec: -5.0413992 }
+        let .Some(c) = read_gaia(recorded("gaia-trappist1.json")?, there)? else { fail Bad { why: "no star" } }
+        assert sky.arcsec_between(c.place.ra, c.place.dec, there.ra, there.dec) < 0.05
+        // 12.43 +- 0.02 parsecs: Kane 2018, arXiv:1806.10593. Gaia's third release moved it by 0.04.
+        assert c.names == ["Gaia DR3 2635476908753563008"] && near(c.parsecs ?? 0.0, 12.43, 0.06)
+    }
+    // A parallax of 2 +- 1 mas is no distance.
+    let vague = "{\"metadata\":[${std.text.join(["{\"name\":\"$c\"}" for c in GAIA_COLUMNS], ",")}],\"data\":[[1,10.0,20.0,null,null,2.0,1.0,9.0]]}"
+    let .Some(c) = read_gaia(bytes(vague), Point { ra: 10.0, dec: 20.0 })? else { fail Bad { why: "no star" } }
+    assert c.parsecs == .None && c.place.motion == .None
+}
+
+test "a star's way across the sky is followed, and so is its place in the year of an observation" {
+    // Breakthrough Listen pointed at Ross 128 on 2016-05-24 at RA 176.9373, Dec 0.7989 (listen-night-57532.html).
+    let then = ROSS_128.at(year_of(57532.0))
+    assert near(year_of(57532.0), 2016.39, 0.01) && sky.arcsec_between(then.ra, then.dec, 176.9373, 0.7989) < 60.0
+    // Motion in RA is counted on the sky: at Dec 60, 27 years of 1 arcsec are 54 arcsec of RA, or 0.015 degrees.
+    assert near(Place { ra: 10.0, dec: 60.0, motion: .Some(Motion { ra: 1000.0, dec: 0.0 }) }.at(2027.0).ra, 10.015, 1.0e-9)
+    // 27 years at 1.3657 arcsec a year.
+    let now = ROSS_128.at(2027.0)
+    assert near(sky.arcsec_between(ROSS_128.ra, ROSS_128.dec, now.ra, now.dec), 27.0 * 1.3657, 0.05)
+    assert ROSS_128.apart(now.ra, now.dec, 2000.0, 2027.0) < 0.1 && near(ROSS_128.apart(now.ra, now.dec, 2000.0, 2017.0), 13.657, 0.05)
+}
+
+test "the box in a query holds the way, also across RA 0 and at a pole" {
+    assert still(10.0, 0.0).box("a", "d", 2000.0, 2027.0, 36.0) == "a between 9.99000 and 10.01000 and d between -0.01000 and 0.01000"
+    // At Dec 60 a degree of RA is half as wide: 0.005 -+ 0.01 / cos(60.01 deg) in Python.
+    assert still(0.005, 60.0).box("a", "d", 2000.0, 2000.0, 36.0).starts_with("(a >= 359.98499 or a <= 0.02501) and d between 59.99")
+    assert still(359.995, 60.0).box("a", "d", 2000.0, 2000.0, 36.0).starts_with("(a >= 359.97499 or a <= 0.01501) and d between 59.99")
+    assert still(12.0, 89.99).box("a", "d", 2000.0, 2000.0, 60.0).starts_with("d between 89.97")
+    // It moves over RA 0 between the two years: 100 arcsec a year from 0.01 degrees below.
+    let fast = Place { ra: 359.99, dec: 0.0, motion: .Some(Motion { ra: 100_000.0, dec: 0.0 }) }
+    assert fast.box("a", "d", 2000.0, 2001.0, 0.0) == "(a >= 359.99000 or a <= 0.01778) and d between 0.00000 and 0.00000"
+}
+
+test "James Webb's observations of WASP-39 are those of the papers" {
+    provide { std.sys.Host } {
+        let all = read_jwst(recorded("jwst-wasp39.json")?, still(217.32673, -3.4445), NOW)?
+        // The Early Release Science programme 1366 saw four transits, one with each of NIRISS, NIRCam and two gratings of
+        // NIRSpec, from 10 to 30 July 2022 (Feinstein, Ahrer, Alderson and Rustamkulov et al. 2023). Powell et al. 2024
+        // used MIRI on 14 February 2023, in programme 2783.
+        let first = all.filter { w => w.programme == 1366 }
+        assert [w.observation for w in first] == [1, 2, 3, 4]
+        assert [w.instruments.clone() for w in first] == [["NIRISS"], ["NIRCAM"], ["NIRSPEC"], ["NIRSPEC"]]
+        assert [(w.mjd ?? 0.0).to_u64() for w in first] == [59786, 59782, 59790, 59770]
+        let miri = all.filter { w => w.programme == 2783 }
+        assert (miri[0].mjd ?? 0.0).to_u64() == 59989 && miri[0].instruments == ["MIRI"]
+        assert all.all { w => w.access is .Public && w.opens_mjd == .None }
+    }
+}
+
+test "observations that are public, exclusive and planned are told apart" {
+    provide { std.sys.Host } {
+        let all = read_jwst(recorded("jwst-sn2023ixf.json")?, still(210.91068, 54.31165), NOW)?
+        assert [(w.programme, w.access) for w in all] == [(5290, .Public), (7827, .Exclusive), (12572, .Planned)]
+        // Exclusive until MJD 61414.6, 9 January 2027.
+        assert (all[1].opens_mjd ?? 0.0).to_u64() == 61414 && all[2].mjd == .None
+        // No row is an answer: nothing was observed.
+        assert read_jwst(recorded("jwst-ross128.json")?, ROSS_128, NOW)?.is_empty()
+        // The same rows are not those of a star two arcminutes away.
+        assert read_jwst(recorded("jwst-sn2023ixf.json")?, still(210.91068, 54.345), NOW)?.is_empty()
+    }
+}
+
+priv fn webb_row(id: str, level: str, rights: str, opens: str) -> str { "[\"$id\",\"X\",$level,\"$rights\",61000.0,$opens,\"NIRSPEC/SLIT\",\"9\",10.0,20.0]" }
+
+priv fn webb_table(rows: str) -> Vec<u8> { bytes("{\"info\":[${std.text.join(["{\"name\":\"$c\"}" for c in JWST_COLUMNS], ",")}],\"data\":[$rows]}") }
+
+test "an observation with one closed file is closed until the last one opens" {
+    let rows = std.text.join([
+        webb_row("jw00009001001_1", "2", "PUBLIC", "61001.0"), webb_row("jw00009-o001_t1", "3", "EXCLUSIVE_ACCESS", "61365.0"),
+        webb_row("jw00009001001_2", "2", "EXCLUSIVE_ACCESS", "61370.0"), webb_row("jw00009001001_3", "2", "PUBLIC", "61001.0"),
+    ], ",")
+    let all = read_jwst(webb_table(rows), still(10.0, 20.0), NOW)?
+    assert all.len() == 1 && all[0].access is .Exclusive && all[0].opens_mjd == .Some(61370.0)
+    // A plan that has been carried out is no longer a plan.
+    let done = "${webb_row("jw00009001001_xx1", "-1", "PUBLIC", "null")},${webb_row("jw00009001001_1", "2", "PUBLIC", "61001.0")}"
+    assert read_jwst(webb_table(done), still(10.0, 20.0), NOW)?[0].access is .Public
+}
+
+test "published spectra say which telescope took them" {
+    provide { std.sys.Host } {
+        let all = read_spectra(recorded("spectra-wasp39b.json")?)?
+        assert [s.is_webb() for s in all] == [true, true, true, false] && all[0].authors == "Powell et al. 2024"
+        assert read_spectra(bytes("[]"))?.is_empty()
+    }
+}
+
+test "TESS and Kepler light curves of Ross 128, each run once" {
+    provide { std.sys.Host } {
+        // Kepler's second mission saw it in campaign 1 (Stelzer et al. 2016), and TESS in sector 46 (TESS-point).
+        let all = read_curves(recorded("curves-ross128.json")?, ROSS_128)?
+        assert all == [Curves { telescope: "TESS", runs: [46] }, Curves { telescope: "K2", runs: [1] }]
+        assert read_curves(recorded("curves-ross128.json")?, still(177.0, 0.8))?.is_empty()
+    }
+}
+
+test "MAST's zero for Kepler is not a quarter, and pictures are not light curves" {
+    let head = std.text.join(["{\"name\":\"$c\"}" for c in CURVE_COLUMNS], ",")
+    let json = "{\"info\":[$head],\"data\":[[\"Kepler\",0,10.0,20.0,\"timeseries\"],[\"TESS\",14,10.0,20.0,\"image\"]]}"
+    assert read_curves(bytes(json), still(10.0, 20.0))? == [Curves { telescope: "Kepler", runs: [] }]
+}
+
+test "Roman's images are counted by programme and filter" {
+    provide { std.sys.Host } {
+        let look = read_roman(recorded("roman-sdor.json")?)?
+        // Counted by hand in the file. The two rows with the shutter closed are not images of the star.
+        assert look.counted == 815 && look.listed == 10 && look.sets.len() == 3
+        let s = look.sets[0]
+        assert s.programme == 1006 && s.filter == "F213" && s.exposures == 3 && s.detector == 6 && s.mosaics == 2 && s.closed == 0
+        assert s.from == "2026-11-09" && look.sets[2] == RomanSet { programme: 1018, filter: "F146", exposures: 0, detector: 0, mosaics: 1, closed: 0, from: "2026-11-17", to: "2026-11-17" }
+        // Ross 128 is far from every Roman field so far.
+        assert read_roman(recorded("roman-ross128.json")?)? == RomanLook { counted: 0, listed: 0, sets: [] }
+    }
+    assert roman_question(79.56, -69.25).contains("\"target\":[\"79.560000 -69.250000\"]")
+}
+
+test "a Roman file that is not public is counted apart" {
+    provide { std.sys.Host } {
+        // All of Roman's files are public so far, so one is changed here.
+        let first = "{\"fileSetName\":\"r0100601001001001001_0001_wfi06_f213\",\"productLevel\":\"1, 2, 4\",\"optical_element\":\"F213\",\"program\":1006,\"exposure_start_time\":\"2026-11-09T11:58:00.5170000\",\"access\":\""
+        let json = text_of("roman-sdor.json")?
+        let changed = json.replace("${first}PUBLIC", "${first}EXCLUSIVE_ACCESS")
+        let s = read_roman(bytes(changed))?.sets[0].clone()
+        assert changed != json && s.closed == 1 && s.exposures == 2 && s.mosaics == 2
+    }
+}
+
+test "both brokers name the same Rubin objects, with every digit" {
+    provide { std.sys.Host } {
+        let fink = read_fink(recorded("fink-ra62-dec48.json")?)?
+        assert [a.id for a in fink] == [313637935684517903, 313871015147471019, 170028485667979349, 170032887359864873]
+        assert [a.alerts for a in fink] == [1, 2, 128, 3]
+        let alerce = read_alerce(recorded("alerce-ra62-dec48.json")?)?
+        assert alerce.len() == 4 && fink.all { a => alerce.any { b => b.id == a.id } }
+        assert read_fink(bytes("[]"))?.is_empty() && read_alerce(bytes("{\"items\":[]}"))?.is_empty()
+    }
+}
+
+test "Breakthrough Listen's scans of Ross 128 are found by place and by name" {
+    provide { std.sys.Host } {
+        let page = read_scans(text_of("listen-gj447.html")?)?
+        assert page.pages == 1 && page.scans.len() == 18
+        let s = page.scans[0]
+        assert s.telescope == "GBT" && s.target == "GJ447" && s.bytes == 17362375226 && s.mhz == 2300.390625
+        assert s.file() == "spliced_blc0001020304050607_guppi_57695_42605_GJ447_0003.gpuspec.0000.h5" && s.is_fine() && !page.scans[1].is_fine()
+        assert page.scans.all { x => x.is_on(ROSS_128, gj_447(), NOW) }
+        // Two degrees off, as docs/research/03 found in some files, the name still tells.
+        let wrong = Scan { dec: s.dec + 2.0, ..s.clone() }
+        assert wrong.is_on(ROSS_128, gj_447(), NOW) && !Scan { target: "HIP56677", ..wrong.clone() }.is_on(ROSS_128, gj_447(), NOW)
+        assert [n.0.to_u64() for n in nights(page.scans)] == [57695, 57532]
+    }
+}
+
+test "a night's scans of Ross 128 and of three other stars in turn are a cadence" {
+    provide { std.sys.Host } {
+        // The observing plan of Enriquez et al. 2017 (arXiv:1709.03491), section 2: the star three times, with other
+        // stars in between.
+        let night = read_scans(text_of("listen-night-57532.html")?)?.scans
+        let .Some(c) = cadence(night, ROSS_128, gj_447(), NOW) else { fail Bad { why: "no cadence" } }
+        assert c.on == 3 && [s.target.clone() for s in c.scans] == ["GJ447", "HIP56677", "GJ447", "HIP56682", "GJ447", "HIP56691"]
+        assert c.scans.all { s => s.is_fine() }
+        // Without the scans of other places there is nothing to tell a signal from interference.
+        assert cadence(night.filter { s => s.target == "GJ447" }, ROSS_128, gj_447(), NOW) == .None
+        // One gap of an hour ends it: what is left is ON, OFF and nothing after.
+        let late = [if s.mjd > 57532.044 { Scan { mjd: s.mjd + 0.04, ..s.clone() } } else { s.clone() } for s in night]
+        assert (cadence(late, ROSS_128, gj_447(), NOW) ?? c.clone()).scans.len() < 6
+        // A scan a tenth of a degree away still sees the star at the edge of its beam, so it is no OFF scan.
+        let close = [if s.target == "GJ447" { s.clone() } else { Scan { ra: ROSS_128.ra + 0.1, dec: ROSS_128.dec, ..s.clone() } } for s in night]
+        assert cadence(close, ROSS_128, gj_447(), NOW) == .None
+    }
+}
+
+test "more pages than one are noticed, and no result is not a broken page" {
+    provide { std.sys.Host } {
+        let t = read_scans(text_of("listen-trappist1.html")?)?
+        assert t.pages == 4 && t.scans[0].target == "DIAG_TRAPPIST1" && t.scans[0].format == "filterbank"
+        assert read_scans(text_of("listen-none.html")?)? == Listed { scans: [], pages: 1 }
+        assert read_scans("<p>No results found. Please try a different search.</p>")? == Listed { scans: [], pages: 1 }
+    }
+}
+
+test "an address that could run a command in a shell is refused" {
+    provide { std.sys.Host } {
+        let good = text_of("listen-trappist1.html")?
+        for bad in ["http://x/$$(id).fil", "http://x/a;id.fil", "http://x/a'b.fil", "http://x/{a,b}.fil", "file:///etc/passwd", "http://x/a b.fil", "http://x/`id`.fil"] {
+            let changed = good.replace("http://blpd0.ssl.berkeley.edu/trappist/blc00_guppi_57807_75725_DIAG_TRAPPIST1_0015.gpuspec.0000.fil", bad)
+            assert changed != good && why_bad(try read_scans(changed)) == "result 1 of the page cannot be read"
+        }
+    }
+}
+
+priv fn why_bad<T>(r: std.Result<T, Bad>) -> str { if r is .Err(e) { e.why.clone() } else { "" } }
+
+test "nonsense is refused by every reader, and never read as nothing found" {
+    let here = still(10.0, 20.0)
+    for text in ["", "<html>Page unavailable</html>", "{}", "[1]", "null", "{\"error\": \"down\"}", "[{\"a\": 1}]"] {
+        let b = bytes(text)
+        assert !why_bad(try read_lookup(b)).is_empty() && !why_bad(try read_resolver(b)).is_empty()
+        assert !why_bad(try read_tic(b)).is_empty() && !why_bad(try read_gaia(b, Point { ra: 10.0, dec: 20.0 })).is_empty()
+        assert !why_bad(try read_jwst(b, here, NOW)).is_empty() && !why_bad(try read_curves(b, here)).is_empty()
+        assert !why_bad(try read_spectra(b)).is_empty() && !why_bad(try read_roman(b)).is_empty()
+        assert !why_bad(try read_fink(b)).is_empty() && !why_bad(try read_alerce(b)).is_empty()
+        assert !why_bad(try read_scans(text)).is_empty()
+    }
+}
+
+test "a table with other columns, text for a number or too many rows is refused" {
+    provide { std.sys.Host } {
+        let good = text_of("jwst-wasp39.json")?
+        let star = still(217.32673, -3.4445)
+        assert why_bad(try read_jwst(bytes(good.replace("\"t_min\"", "\"t_max\"")), star, NOW)).starts_with("its columns are obs_id, target_name, calib_level, datarights, t_max")
+        assert why_bad(try read_jwst(bytes(good.replace("59770.62185384259", "\"soon\"")), star, NOW)) == "text where a number belongs: soon"
+        let row = "[\"jw1\",\"X\",3,\"PUBLIC\",1.0,1.0,\"\",\"9\",10.0,20.0]"
+        let many = webb_table(std.text.join(Vec.filled<str>(MOST_ROWS, row), ","))
+        assert why_bad(try read_jwst(many, star, NOW)) == "more than 5000 files, so the end of the list is missing"
+    }
+}
+
+test "an archive cannot drive the reader's terminal" {
+    let .One(star) = read_resolver(bytes("{\"resolvedCoordinate\":[{\"canonicalName\":\"A\\u001b[2JB\\u009b\\n\",\"ra\":1.0,\"decl\":2.0}]}"))? else { fail Bad { why: "not one star" } }
+    assert star.name == "A[2JB"
+}

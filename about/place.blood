@@ -1,0 +1,154 @@
+namespace about
+
+/// A place on the sky, in degrees.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Point { pub ra: f64, pub dec: f64 }
+
+/// How fast a star crosses the sky, in milliarcseconds a year. That in RA is as seen on the sky, so near a pole it is
+/// not the change of the number.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Motion { pub ra: f64, pub dec: f64 }
+
+/// Where a star is and how it moves. The star nearest to the Sun but one crosses 10 arcseconds a year, more than some of
+/// the archives' circles.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Place {
+    /// Degrees, where it was in the year 2000.
+    pub ra: f64
+    pub dec: f64
+    /// `None` if nobody measured it.
+    pub motion: Option<Motion>
+}
+
+/// What a catalogue says about a star.
+@derive(Eq, Show, std.Json)
+pub struct Catalogued {
+    /// The catalogue.
+    pub by: str
+    /// The star's names in it and in others, such as "TIC 325275315".
+    pub names: Vec<str>
+    pub place: Place
+    pub parsecs: Option<f64>
+    /// The catalogue that the distance is from, or "".
+    pub parsecs_by: str
+    /// WISE magnitudes in W1 to W4, if the catalogue has them.
+    pub wise: Vec<Option<f64>>
+}
+
+/// The year, as a number, at a Modified Julian Date.
+pub fn year_of(mjd: f64) -> f64 { 2000.0 + (mjd - 51544.5) / 365.25 }
+
+/// How far it moves in a year, in arcseconds. Zero if that is not known.
+pub fn Place.speed(p: Place) -> f64 { if p.motion is .Some(m) { std.f64.hypot(m.ra, m.dec) / 1000.0 } else { 0.0 } }
+
+/// RA and Dec in a year. A straight line, which is right to far less than an arcsecond over the 30 years needed here.
+pub fn Place.at(p: Place, year: f64) -> Point {
+    let m = p.motion ?? Motion { ra: 0.0, dec: 0.0 }
+    let ra = p.ra + (year - 2000.0) * m.ra / 3.6e6 / std.f64.cos(p.dec * std.f64.PI / 180.0)
+    Point { ra: std.f64.rem_euclid(ra, 360.0), dec: p.dec + (year - 2000.0) * m.dec / 3.6e6 }
+}
+
+/// The least distance, in arcseconds, between a point and the star's way across the sky from one year to another.
+pub fn Place.apart(p: Place, ra: f64, dec: f64, from: f64, to: f64) -> f64 requires from <= to {
+    let least = std.f64.INFINITY
+    // Steps of a tenth of a year are an arcsecond for the fastest star there is.
+    let steps = std.f64.ceil((to - from) * 10.0).to_u64()
+    for i in 0..steps + 1 {
+        let there = p.at(std.f64.min(from + i.to_f64() / 10.0, to))
+        least = std.f64.min(least, sky.arcsec_between(there.ra, there.dec, ra, dec))
+    }
+    least
+}
+
+/// The condition that a table's columns `ra` and `dec` lie within `arcsec` of that way: a box around it.
+pub fn Place.box(p: Place, ra: str, dec: str, from: f64, to: f64, arcsec: f64) -> str {
+    let first = p.at(from)
+    let last = p.at(to)
+    let edge = arcsec / 3600.0
+    let (south, north) = (std.f64.min(first.dec, last.dec) - edge, std.f64.max(first.dec, last.dec) + edge)
+    let decs = "$dec between ${fixed(south, 5)} and ${fixed(north, 5)}"
+    let widest = std.f64.max(south.abs(), north.abs())
+    if widest > 89.0 { return decs }
+    let across = edge / std.f64.cos(widest * std.f64.PI / 180.0)
+    // The way may cross RA 0, and so may the box.
+    let (r1, r2) = (first.ra, last.ra + if last.ra - first.ra > 180.0 { -360.0 } else if first.ra - last.ra > 180.0 { 360.0 } else { 0.0 })
+    let west = std.f64.min(r1, r2) - across
+    let east = std.f64.max(r1, r2) + across
+    if west < 0.0 { return "($ra >= ${fixed(west + 360.0, 5)} or $ra <= ${fixed(east, 5)}) and $decs" }
+    if east >= 360.0 { return "($ra >= ${fixed(west, 5)} or $ra <= ${fixed(east - 360.0, 5)}) and $decs" }
+    "$ra between ${fixed(west, 5)} and ${fixed(east, 5)} and $decs"
+}
+
+const TIC_COLUMNS: [str; 13] = ["id", "ra", "dec", "pmra", "pmdec", "d", "gaia", "twomass", "allwise", "w1mag", "w2mag", "w3mag", "w4mag"]
+
+/// The TESS Input Catalog, version 8.2 (Stassun et al. 2019, arXiv:1905.10694, and Paegert et al. 2021,
+/// arXiv:2108.04778). Its `ra` and `dec` are where a star was in the year 2000, whatever survey measured it.
+const TIC: str = "https://mast.stsci.edu/vo-tap/api/v0.1/tic/sync"
+
+priv fn tap(service: str, query: str) -> str { "$service?REQUEST=doQuery&LANG=ADQL&FORMAT=json&QUERY=${escaped(query)}" }
+
+priv fn columns(of: [str]) -> Vec<str> { [c.clone() for c in of] }
+
+/// Asks for one star by its number. A question about a place takes this service minutes.
+pub fn tic_url(tic: u64) -> str { tap(TIC, "select ${std.text.join(columns(TIC_COLUMNS), ", ")} from dbo.catalogrecord where id = $tic") }
+
+pub fn read_tic(json: [u8]) -> Option<Catalogued> fails { Bad } {
+    let rows = table(json, "info", columns(TIC_COLUMNS))?
+    if rows.is_empty() { return .None }
+    let r = rows[0]
+    let names: Vec<str> = ["TIC ${words(r[0])}"]
+    for (i, survey) in [(6u64, "Gaia DR2"), (7, "2MASS"), (8, "AllWISE")] { if !words(r[i]).is_empty() { names.push("$survey ${words(r[i])}") } }
+    .Some(Catalogued {
+        by: "TESS Input Catalog", names,
+        place: Place { ra: given(r[1])?, dec: given(r[2])?, motion: motion(r[3], r[4])? },
+        parsecs: number(r[5])?, parsecs_by: "TESS Input Catalog",
+        wise: [number(r[9])?, number(r[10])?, number(r[11])?, number(r[12])?],
+    })
+}
+
+priv fn motion(ra: Option<Cell>, dec: Option<Cell>) -> Option<Motion> fails { Bad } {
+    let .Some(x) = number(ra)? else { return .None }
+    let .Some(y) = number(dec)? else { return .None }
+    .Some(Motion { ra: x, dec: y })
+}
+
+const GAIA_COLUMNS: [str; 8] = ["source_id", "ra", "dec", "pmra", "pmdec", "parallax", "parallax_error", "phot_g_mean_mag"]
+/// Gaia DR3 gives places as in the middle of 2016.
+const GAIA_YEAR: f64 = 2016.0
+/// A star that moves faster than 3.75 arcseconds a year has left this circle since 2000. About 20 do, and the TESS
+/// Input Catalog has those under a number that NASA's archive knows.
+const GAIA_ARCSEC: f64 = 60.0
+/// How far from where a name was in 2000 its star may be.
+const NAME_ARCSEC: f64 = 3.0
+/// One over the parallax is a fair distance only if the parallax is known this many times better than its error
+/// (Bailer-Jones 2015, arXiv:1507.02105).
+const PARALLAX_SNR: f64 = 5.0
+
+/// Asks ESA for the stars that Gaia saw around a place, given as in the year 2000.
+pub fn gaia_url(p: Point) -> str {
+    tap("https://gea.esac.esa.int/tap-server/tap/sync", "select ${std.text.join(columns(GAIA_COLUMNS), ", ")} from gaiadr3.gaia_source where 1 = contains(point('ICRS', ra, dec), circle('ICRS', ${fixed(p.ra, 6)}, ${fixed(p.dec, 6)}, ${fixed(GAIA_ARCSEC / 3600.0, 5)}))")
+}
+
+/// The brightest star that was at `p` in the year 2000, if there is one: it is the one with a name.
+pub fn read_gaia(json: [u8], p: Point) -> Option<Catalogued> fails { Bad } {
+    let best: Option<Catalogued> = .None
+    let brightest = std.f64.INFINITY
+    for r in table(json, "metadata", columns(GAIA_COLUMNS))? {
+        let moves = motion(r[3], r[4])?
+        // `at` counts from 2000, so going back from 2016 is going to 1984.
+        let then = Place { ra: given(r[1])?, dec: given(r[2])?, motion: moves }.at(4000.0 - GAIA_YEAR)
+        let mag = number(r[7])? ?? 99.0
+        if sky.arcsec_between(then.ra, then.dec, p.ra, p.dec) > NAME_ARCSEC || mag >= brightest { continue }
+        brightest = mag
+        let mas = number(r[5])? ?? 0.0
+        let err = number(r[6])? ?? std.f64.INFINITY
+        best = .Some(Catalogued {
+            by: "Gaia DR3", names: ["Gaia DR3 ${words(r[0])}"],
+            place: Place { ra: then.ra, dec: then.dec, motion: moves },
+            parsecs: if mas >= PARALLAX_SNR * err { .Some(1000.0 / mas) } else { .None },
+            parsecs_by: "Gaia DR3",
+            wise: [],
+        })
+    }
+    best
+}
