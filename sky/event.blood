@@ -17,8 +17,6 @@ pub struct Event {
     pub depth: f64
     /// Nights on which it was clearly faint or missing, both bands together.
     pub nights: u64
-    /// ln of the chance that noise does this at one place, or `.None` where nobody can say.
-    pub ln_p: Option<f64>
     pub summary: str
 }
 
@@ -32,8 +30,6 @@ pub fn look(s: Star, limits: Limits) -> Vec<Event> {
         let score = places(std.f64.log10(found.score), 2)
         out.push(Event {
             kind: .Dip, first, second, from: d.from, to: d.to, depth: d.depth, nights: d.faint.0 + d.faint.1,
-            ln_p: .Some(ln_chance(found.nights.dev, PEAK, d.faint.0, d.inside.0)
-                + ln_chance(found.second_nights.dev, CONFIRM, d.faint.1, d.inside.1)),
             summary: "dims in ${first.name()} and ${second.name()}, ${found.dips.len()} time(s); the strongest loses $lost% of the light over $days days around MJD ${places(d.mjd, 1)}; log score $score",
         })
     }
@@ -41,35 +37,20 @@ pub fn look(s: Star, limits: Limits) -> Vec<Event> {
         let lost = places(100.0 * f.depth, 0)
         out.push(Event {
             kind: .Fade, first, second, from: f.from, to: f.to, depth: f.depth, nights: f.nights.0 + f.nights.1,
-            // Slow changes make nights depend on each other, so there is no honest chance to give.
-            ln_p: .None,
             summary: "$lost% fainter in ${first.name()} and ${second.name()} since MJD ${places(f.from, 0)} and still so at MJD ${places(f.to, 0)}",
         })
     }
-    if vanished(s, first) is .Yes(g) {
+    if vanished(s, first, second) is .Yes(g) {
         let left = places(100.0 * g.at_most, 0)
         out.push(Event {
             kind: .Vanished, first, second, from: g.missing, to: s.last(), depth: 1.0 - g.at_most, nights: g.nights_missing,
-            ln_p: .Some(g.ln_p),
-            summary: "seen in ${first.name()} on ${g.nights_seen} nights to MJD ${places(g.last_seen, 1)}, then missing on ${g.nights_missing}; at most $left% of its light is left",
+            summary: "seen in ${first.name()} and ${second.name()} on ${g.nights_seen} nights to MJD ${places(g.last_seen, 1)}, then missing on ${g.nights_missing}; at most $left% of its light is left",
         })
     }
     out
 }
 
 priv fn places(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed(x, decimals) }
-
-/// ln of an upper bound on the chance that `faint` of `inside` nights deviate by `at_least`, if
-/// nights are independent and as unruly as the star's other nights: C(inside, faint) q^faint.
-/// Taking q from the star itself allows for its rare bad nights. Slow variation and faults that last
-/// are not independent; they are for the checks.
-priv fn ln_chance(dev: Vec<f64>, at_least: f64, faint: u64, inside: u64) -> f64 {
-    let all: u64 = 0
-    for d in dev { if d >= at_least { all += 1 } }
-    let others = dev.len() - inside
-    let q = (all - faint + 1).to_f64() / (others + 1).to_f64()
-    std.f64.min(0.0, ln_choose(inside, faint) + faint.to_f64() * std.f64.ln(q))
-}
 
 /// ln of the number of ways to choose `k` of `n`.
 priv fn ln_choose(n: u64, k: u64) -> f64 {

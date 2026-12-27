@@ -29,16 +29,16 @@ pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report
     for i in 0..searched.len() {
         for e in events[i] { detections.push(detection(searched[i], e, stars, trials, about.sources)) }
         // A made-up star has no place in a galaxy's light curve.
-        if events[i].is_empty() && (searched[i].catalogue.galaxy ?? "").is_empty() { quiet.push(searched[i].clone()) }
+        if events[i].is_empty() && !(searched[i].catalogue.galaxy is .Listed(_)) { quiet.push(searched[i].clone()) }
     }
     evidence.Report {
         channel: .Sky,
         origin: .Real,
-        searched: "${about.searched} Made-up signals were hidden in the ${quiet.len()} light curves where nothing was found and that are not known to be galaxies.",
+        searched: "${about.searched} Made-up signals were hidden in the ${quiet.len()} light curves where nothing was found and that are not known to be galaxies. $PER_SIGNAL were tried of each kind, so with few light curves the rates are less certain than $PER_SIGNAL separate stars would make them.",
         targets: searched.len(),
         detections: move detections,
         controls: [evidence.Control {
-            what: "the same light curves turned upside down, so that only brightenings can pass. Some stars really do flare, so this is the most false alarms to expect, before any check",
+            what: "the same light curves turned upside down and searched for dips and fades, before any check. Only brightenings can pass, so this shows how often ordinary changes do. It is not a limit, because some stars dim more often than they brighten, and it says nothing about vanished stars, which have no upside down",
             passed,
         }],
         recovered: completeness(quiet, stars, limits, trials),
@@ -61,7 +61,10 @@ pub fn detection(s: Star, e: Event, field: [Star], trials: f64, sources: Vec<evi
         origin: .Real,
         target: evidence.Target { name: s.id.clone(), ra: s.ra, dec: s.dec },
         summary: e.summary.clone(),
-        ln_p_local: e.ln_p,
+        // Ordinary stars drift for months, so their nights are not independent and noise alone gives
+        // absurdly small chances. The control cannot give one either: with as many control stars as
+        // stars searched, one false alarm somewhere is never ruled out.
+        ln_p_local: .None,
         trials,
         checks: checks(s, e, field),
         refute: match e.kind {
@@ -181,8 +184,7 @@ priv fn comes_back(s: Star, signal: Signal, field: [Star], limits: Limits, trial
     let star = inject(s, signal, mid, mut r)
     for e in look(star, limits) {
         if signal.kind is .Dip && (e.from > mid + signal.days || e.to < mid - signal.days) { continue }
-        let status = detection(star, e, field, trials, []).status()
-        if !(status is .Rejected) && !(status is .Noise) { return true }
+        if !(detection(star, e, field, trials, []).status() is .Rejected) { return true }
     }
     false
 }

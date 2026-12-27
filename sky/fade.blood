@@ -8,8 +8,6 @@ pub struct Fade {
     pub to: f64
     /// Share of light lost, the smaller of the two bands.
     pub depth: f64
-    /// Median drop over how much the star usually wanders, the smaller of the two bands.
-    pub sure: f64
     pub nights: (u64, u64)
 }
 
@@ -18,7 +16,6 @@ pub struct Fade {
 /// search's 3 when injections showed that 5 missed most fades of 40% on Rubin's few nights.
 const MIN_RECENT: u64 = 5
 const MIN_SURE: f64 = 3.0
-const MIN_DEPTH: f64 = 0.05
 /// Without a reference image, the star is compared with stretches of this length before the last one.
 const STRETCH_DAYS: f64 = 200.0
 
@@ -38,12 +35,11 @@ pub fn fade(s: Star, first: Band, second: Band) -> Option<Fade> {
     let .Some(b) = drop_of(s, second) else { return .None }
     let sure = std.f64.min(a.sure, b.sure)
     let depth = depth_of(std.f64.min(a.mag, b.mag))
-    if sure < MIN_SURE || depth < MIN_DEPTH { return .None }
+    if sure < MIN_SURE { return .None }
     .Some(Fade {
         from: std.f64.min(a.from, b.from),
         to: std.f64.max(a.to, b.to),
         depth,
-        sure,
         nights: (a.nights, b.nights),
     })
 }
@@ -88,56 +84,72 @@ priv fn drop_of(s: Star, band: Band) -> Option<Drop> {
 /// A star that was there and then was not.
 @derive(Copy, Eq, Show)
 pub struct Gone {
-    pub band: Band
-    /// The last night it was detected and the first night it was missing.
+    /// The last night it was detected in either band, and the first with both missing.
     pub last_seen: f64
     pub missing: f64
+    /// Nights, both bands together.
     pub nights_seen: u64
     pub nights_missing: u64
     /// The most light it could still have had, as a share of what it was: 3 errors, worst night.
     pub at_most: f64
-    /// ln of the chance that measurement noise alone hides the star on every one of those nights.
-    pub ln_p: f64
 }
 
 /// What the vanished test concluded.
 @derive(Copy, Eq, Show)
 pub enum Vanished {
-    /// Still there at the end, or never clearly there.
+    /// Still there at the end, or not there from the start.
     No
     /// The data hold no measurements of an absent star, so absence cannot be shown.
     CannotTell
     Yes { gone: Gone }
 }
 
-/// Present on at least two nights, then measured and missing on every later night, at least two,
-/// each deep enough to have shown it at half its usual brightness. Needs forced photometry: a list of
+/// Whether the star was there and then was not, in both bands. Needs forced photometry: a list of
 /// detections alone cannot show an absence.
-pub fn vanished(s: Star, band: Band) -> Vanished {
+pub fn vanished(s: Star, first: Band, second: Band) -> Vanished {
     if !s.forced { return .CannotTell }
-    let points = [p for p in s.points if p.band == band && p.err > 0.0 && p.flux.is_finite()]
-    points.sort_by { a, b => a.mjd.cmp(b.mjd) }
-    let seen = [p.flux for p in points if p.flux >= DETECTED * p.err]
-    if seen.is_empty() { return .No }
-    let usual = median(seen)
-    let last_seen: f64 = 0.0
-    for p in points { if p.flux >= DETECTED * p.err { last_seen = p.mjd } }
-    let before = [p.mjd for p in points if p.mjd <= last_seen && p.flux >= DETECTED * p.err]
-    let after = [p for p in points if p.mjd > last_seen]
-    let at_most: f64 = 0.0
-    let ln_p: f64 = 0.0
-    for p in after {
-        if p.flux >= 3.0 * p.err || DETECTED * p.err > 0.5 * usual { return .No }
-        at_most = std.f64.max(at_most, (std.f64.max(p.flux, 0.0) + 3.0 * p.err) / usual)
-        ln_p += evidence.ln_normal_sf((usual - p.flux) / p.err)
-    }
-    let nights_seen = count_nights(before)
-    let nights_missing = count_nights([p.mjd for p in after])
-    if nights_seen < 2 || nights_missing < 2 { return .No }
-    .Yes(Gone { band, last_seen, missing: after[0].mjd, nights_seen, nights_missing, at_most, ln_p })
+    let .Some(a) = gone_from(s, first) else { return .No }
+    let .Some(b) = gone_from(s, second) else { return .No }
+    .Yes(Gone {
+        last_seen: std.f64.max(a.last_seen, b.last_seen),
+        missing: std.f64.max(a.missing, b.missing),
+        nights_seen: a.nights_seen + b.nights_seen,
+        nights_missing: a.nights_missing + b.nights_missing,
+        at_most: std.f64.max(a.at_most, b.at_most),
+    })
 }
 
-priv fn count_nights(sorted: Vec<f64>) -> u64 {
+/// One band's part: there from the start, seen on at least two nights, then missing on every later
+/// night, at least two, each deep enough to have shown it at half its usual brightness.
+///
+/// "From the start" is what tells a star from a supernova: the reference image has to show it, if there
+/// is one, and so do nine in ten of the nights before it was last seen.
+priv fn gone_from(s: Star, band: Band) -> Option<Gone> {
+    let points = s.measured(band)
+    let seen = [p for p in points if p.seen()]
+    if seen.is_empty() { return .None }
+    let usual = median([p.flux for p in seen])
+    let last_seen = seen[seen.len() - 1].mjd
+    for r in s.references { if r.band == band && r.flux < 0.5 * usual { return .None } }
+    let early = [p for p in points if p.mjd <= last_seen]
+    let dark = early.count { p => !p.seen() }
+    if 10 * dark > early.len() { return .None }
+    let after = [p for p in points if p.mjd > last_seen]
+    let at_most: f64 = 0.0
+    for p in after {
+        if p.flux >= 3.0 * p.err || DETECTED * p.err > 0.5 * usual { return .None }
+        at_most = std.f64.max(at_most, (std.f64.max(p.flux, 0.0) + 3.0 * p.err) / usual)
+    }
+    let nights_seen = count_nights([p.mjd for p in seen])
+    let nights_missing = count_nights([p.mjd for p in after])
+    if nights_seen < 2 || nights_missing < 2 { return .None }
+    .Some(Gone { last_seen, missing: after[0].mjd, nights_seen, nights_missing, at_most })
+}
+
+/// How many nights these dates fall on.
+priv fn count_nights(dates: Vec<f64>) -> u64 {
+    let sorted = dates.clone()
+    std.slice.sort_f64(mut sorted)
     let n: u64 = 0
     for i in 0..sorted.len() {
         if i == 0 || sorted[i] - sorted[i - 1] >= NIGHT_DAYS { n += 1 }

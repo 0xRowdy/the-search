@@ -1,7 +1,7 @@
 namespace sky
 
 /// Columns `read_fink` needs from `sources` and from `fp`.
-pub const FINK_SOURCES: str = "r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:ra,r:dec,r:scienceFlux,r:scienceFluxErr,r:templateFlux,r:isDipole,r:glint_trail,r:pixelFlags_streak,r:pixelFlags_saturated,r:extendedness,r:ssObjectId,f:xm_vsx_Type,f:xm_simbad_otype,f:xm_spicy_class,f:xm_milliquas_type,f:xm_mangrove_HyperLEDA_name"
+pub const FINK_SOURCES: str = "r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:ra,r:dec,r:scienceFlux,r:scienceFluxErr,r:templateFlux,r:isDipole,r:glint_trail,r:pixelFlags_streak,r:pixelFlags_saturated,r:extendedness,r:ssObjectId,f:xm_simbad_otype,f:xm_vsx_Type,f:xm_spicy_class,f:xm_milliquas_type,f:xm_legacydr8_pstar,f:xm_legacydr8_zphot,f:xm_tns_type,f:xm_tns_fullname"
 pub const FINK_FORCED: str = "r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:scienceFlux,r:scienceFluxErr"
 
 /// What is gathered about one object while its rows go by.
@@ -10,77 +10,89 @@ priv struct Gather {
     visits: Set<u64>
     templates: Vec<Reference>
     extended: Vec<f64>
-    vsx: Option<str>
+    /// SIMBAD's type, "" if it was asked and has none.
     simbad: Option<str>
+    vsx: Option<str>
     young: Option<str>
     galaxy: Option<str>
-    moving: bool
+    transient: Option<str>
 }
 
 /// Joins Fink's `sources` (alerts) and `fp` (forced photometry) answers into stars, in the order they
 /// first appear. Brightness is `scienceFlux`, the star itself on the visit image in nJy; `psfFlux`
 /// would be only its change.
+///
+/// `Bad` when a part holds no brightness at all: that is a changed or broken answer, not a quiet sky.
 pub fn read_fink(sources: [u8], forced: [u8]) -> Vec<Star> fails { Bad } {
-    match try fink(sources, forced) { .Ok(v) => v, .Err(e) => fail bad(e) }
+    let stars = match try fink(sources, forced) { .Ok(v) => v, .Err(e) => fail bad(e) }
+    if !stars.any({ s => s.forced }) { fail Bad { why: "no brightness in its forced photometry" } }
+    whole(stars)?
 }
 
 priv fn fink(sources: [u8], forced: [u8]) -> Vec<Star> fails { std.json.Bad } {
     let all: Vec<Gather> = []
     // Alerts first: when a visit is in both answers, only the alert carries the flags.
-    read_rows(mut all, sources, "r:", "r:midpointMjdTai", 0)?
-    read_rows(mut all, forced, "r:", "r:midpointMjdTai", 0)?
+    read_rows(mut all, sources, "r:", "r:midpointMjdTai", .None, false)?
+    read_rows(mut all, forced, "r:", "r:midpointMjdTai", .None, true)?
     [finish(g) for g in all]
 }
 
 /// Reads ALeRCE's `lightcurve` answer for one object. It carries no catalogue lookups.
 pub fn read_alerce(json: [u8], id: u64) -> Vec<Star> fails { Bad } {
-    match try alerce(json, id) { .Ok(v) => v, .Err(e) => fail bad(e) }
+    match try alerce(json, id) { .Ok(v) => whole(v)?, .Err(e) => fail bad(e) }
 }
 
 priv fn alerce(json: [u8], id: u64) -> Vec<Star> fails { std.json.Bad } {
     let all: Vec<Gather> = []
     let c = std.json.Cursor.new(json)
-    read_rows(mut all, c.field("detections")?.raw()?, "", "mjd", id)?
-    read_rows(mut all, c.field("forced_photometry")?.raw()?, "", "mjd", id)?
+    read_rows(mut all, c.field("detections")?.raw()?, "", "mjd", .Some(id), false)?
+    read_rows(mut all, c.field("forced_photometry")?.raw()?, "", "mjd", .Some(id), true)?
     [finish(g) for g in all]
 }
 
-/// `id` is used when the rows do not name their object.
-priv fn read_rows(mut all: Vec<Gather>, json: [u8], prefix: str, time: str, id: u64) fails { std.json.Bad } {
+/// Only alerts carry positions and reference images, so an answer without them had no usable alert.
+priv fn whole(stars: Vec<Star>) -> Vec<Star> fails { Bad } {
+    if !stars.any({ s => s.points.any { p => p.place.is_some() } }) { fail Bad { why: "no brightness in its alerts" } }
+    if !stars.any({ s => !s.references.is_empty() }) { fail Bad { why: "no reference image brightness in it" } }
+    stars.clone()
+}
+
+/// `id` is for answers whose rows do not name their object. Rows without a date, a band or a brightness
+/// are left out, and so are objects that have no alert: nothing says where those are.
+priv fn read_rows(mut all: Vec<Gather>, json: [u8], prefix: str, time: str, id: Option<u64>, forced: bool) fails { std.json.Bad } {
     let rows = std.json.Cursor.new(json)
     loop {
         let .Some(r) = rows.next_elem()? else { break }
-        let own = if id == 0 { r.field("${prefix}diaObjectId")?.as_u64()? } else { id }
-        let .Some(band) = band_of(r.field("${prefix}band")?)? else { continue }
+        let own = if id is .Some(i) { i } else { r.field("${prefix}diaObjectId")?.as_u64()? }
         let name = "LSST $own"
-        let known = all.find_index { g => g.star.id == name }
-        let at = known ?? all.len()
+        let at = all.find_index { g => g.star.id == name } ?? all.len()
         if at == all.len() {
+            if forced { continue }
             all.push(Gather {
                 star: Star { id: name, ra: r.field("${prefix}ra")?.as_f64()?, dec: r.field("${prefix}dec")?.as_f64()?, points: [] },
                 visits: Set.new<u64>(),
                 templates: [],
                 extended: [],
-                vsx: .None, simbad: .None, young: .None, galaxy: .None, moving: false,
+                simbad: .None, vsx: .None, young: .None, galaxy: .None, transient: .None,
             })
         }
-        look_up(mut all[at], r)?
+        if !forced { about(mut all[at], r, prefix)? }
+        let .Some(band) = band_of(r, "${prefix}band")? else { continue }
         if r.opt_f64("${prefix}templateFlux")? is .Some(f) { all[at].templates.push(Reference { band, flux: f }) }
-        if r.opt_f64("${prefix}extendedness")? is .Some(x) { all[at].extended.push(x) }
-        let solar_system: u64 = r.opt_u64("${prefix}ssObjectId")? ?? 0
-        if solar_system > 0 { all[at].moving = true }
-        // Only alerts say where they saw it; forced photometry looks at a fixed place.
-        let place: Option<(f64, f64)> = .None
-        if r.opt_f64("${prefix}templateFlux")?.is_some() { place = .Some((r.field("${prefix}ra")?.as_f64()?, r.field("${prefix}dec")?.as_f64()?)) }
-        if !all[at].visits.insert(r.field("${prefix}visit")?.as_u64()?) { continue }
+        let .Some(mjd) = r.opt_f64(time)? else { continue }
         let .Some(flux) = r.opt_f64("${prefix}scienceFlux")? else { continue }
         let .Some(err) = r.opt_f64("${prefix}scienceFluxErr")? else { continue }
+        let .Some(visit) = r.opt_u64("${prefix}visit")? else { continue }
+        if forced { all[at].star.forced = true }
+        if !all[at].visits.insert(visit) { continue }
+        // Forced photometry looks at a fixed place, so only an alert says where it saw the star.
+        let place: Option<(f64, f64)> = if forced { .None } else { .Some((r.field("${prefix}ra")?.as_f64()?, r.field("${prefix}dec")?.as_f64()?)) }
         all[at].star.points.push(Point {
-            mjd: r.field(time)?.as_f64()?,
+            mjd,
             band,
             flux,
             err,
-            streak: flag(r, "${prefix}pixelFlags_streak")? || flag(r, "${prefix}glint_trail")?,
+            streak: either(flag(r, "${prefix}pixelFlags_streak")?, flag(r, "${prefix}glint_trail")?),
             dipole: flag(r, "${prefix}isDipole")?,
             saturated: flag(r, "${prefix}pixelFlags_saturated")?,
             place,
@@ -89,63 +101,66 @@ priv fn read_rows(mut all: Vec<Gather>, json: [u8], prefix: str, time: str, id: 
 }
 
 /// Fink names bands; ALeRCE numbers them, 1 to 6 for g r i z y u.
-priv fn band_of(c: std.json.Cursor) -> Option<Band> fails { std.json.Bad } {
-    if c.kind()? is .Str { return band_named(c.as_str()?) }
-    match c.as_u64()? { 1 => .Some(.G), 2 => .Some(.R), 3 => .Some(.I), 4 => .Some(.Z), 5 => .Some(.Y), 6 => .Some(.U), _ => .None }
-}
-
-priv fn flag(r: std.json.Cursor, key: str) -> bool fails { std.json.Bad } {
-    let .Some(v) = r.get_field(key)? else { return false }
-    v.kind()? is .Bool && v.as_bool()?
-}
-
-/// Lookups are made per alert and some fail, so any that worked counts.
-priv fn look_up(mut g: Gather, r: std.json.Cursor) fails { std.json.Bad } {
-    keep(mut g.vsx, listed(r, "f:xm_vsx_Type")?)
-    keep(mut g.simbad, listed(r, "f:xm_simbad_otype")?)
-    keep(mut g.young, listed(r, "f:xm_spicy_class")?)
-    keep(mut g.galaxy, listed(r, "f:xm_milliquas_type")?)
-    keep(mut g.galaxy, listed(r, "f:xm_mangrove_HyperLEDA_name")?)
-}
-
-/// A name beats "nothing listed", which beats "could not ask".
-priv fn keep(mut have: Option<str>, new: Option<str>) {
-    if new is .Some(n) {
-        if !n.is_empty() || have.is_none() { have = .Some(n.clone()) }
+priv fn band_of(r: std.json.Cursor, key: str) -> Option<Band> fails { std.json.Bad } {
+    let .Some(c) = r.get_field(key)? else { return .None }
+    match c.kind()? {
+        .Str => band_named(c.as_str()?)
+        .Number => match c.as_u64()? { 1 => .Some(.G), 2 => .Some(.R), 3 => .Some(.I), 4 => .Some(.Z), 5 => .Some(.Y), 6 => .Some(.U), _ => .None }
+        _ => .None
     }
+}
+
+/// `.None` if the column is missing or holds anything but true or false.
+priv fn flag(r: std.json.Cursor, key: str) -> Option<bool> fails { std.json.Bad } {
+    let .Some(v) = r.get_field(key)? else { return .None }
+    if v.kind()? is .Bool { .Some(v.as_bool()?) } else { .None }
+}
+
+/// True if one is, `.None` unless both are known.
+priv fn either(a: Option<bool>, b: Option<bool>) -> Option<bool> {
+    if a == .Some(true) || b == .Some(true) { return .Some(true) }
+    if a.is_none() || b.is_none() { .None } else { .Some(false) }
+}
+
+/// What an alert says about the object itself. Lookups are made for each alert and some fail, so the
+/// first that worked is kept, and a name beats "not listed".
+priv fn about(mut g: Gather, r: std.json.Cursor, prefix: str) fails { std.json.Bad } {
+    if r.opt_f64("${prefix}extendedness")? is .Some(x) { g.extended.push(x) }
+    let solar_system: u64 = r.opt_u64("${prefix}ssObjectId")? ?? 0
+    if solar_system > 0 { g.star.catalogue.moving = true }
+    if r.get_field("f:xm_simbad_otype")? is .Some(v) && v.kind()? is .Str {
+        match v.as_str()? {
+            "Fail" | "None" | "" => {}
+            "nan" => if g.simbad.is_none() { g.simbad = .Some("") }
+            t => g.simbad = .Some(t.clone())
+        }
+    }
+    if text(r, "f:xm_vsx_Type")? is .Some(t) && t != "Fail" { g.vsx = .Some("type $t in VSX") }
+    if text(r, "f:xm_spicy_class")? is .Some(t) && t != "Fail" { g.young = .Some("class $t in SPICY") }
+    if text(r, "f:xm_milliquas_type")? is .Some(t) && t != "Fail" { g.galaxy = .Some("type $t in Milliquas") }
+    // Colours that fit a star say little: known galaxies get them too.
+    if r.opt_f64("f:xm_legacydr8_pstar")? is .Some(p) && p < 0.5 && g.galaxy.is_none() {
+        let far = if r.opt_f64("f:xm_legacydr8_zphot")? is .Some(z) { ", redshift about ${places(z, 1)}" } else { "" }
+        g.galaxy = .Some("its colours in the Legacy Surveys give a chance of ${places(p, 2)} that it is a star$far")
+    }
+    if text(r, "f:xm_tns_fullname")? is .Some(t) { g.transient = .Some("$t in the Transient Name Server") }
+    if text(r, "f:xm_tns_type")? is .Some(t) { g.transient = .Some("type $t in the Transient Name Server") }
 }
 
 priv fn finish(g: Gather) -> Star {
-    let references: Vec<Reference> = []
+    let star = g.star.clone()
     for band in BANDS {
         let of_band = [t.flux for t in g.templates if t.band == band]
-        if !of_band.is_empty() { references.push(Reference { band, flux: median(of_band) }) }
+        if !of_band.is_empty() { star.references.push(Reference { band, flux: median(of_band) }) }
     }
-    let simbad = g.simbad ?? ""
-    let is_galaxy = GALAXY_TYPES.contains(simbad)
-    let is_young = YOUNG_TYPES.contains(simbad)
-    // SIMBAD is the only lookup that covers all three questions, so without it "nothing listed" by
-    // the others is not an answer. A name from any of them is.
-    let variable = if is_galaxy || is_young || simbad.is_empty() || PLAIN_TYPES.contains(simbad) { "" } else { "type $simbad in SIMBAD" }
-    let extended = !g.extended.is_empty() && median(g.extended) > 0.5
-    Star {
-        id: g.star.id.clone(),
-        ra: g.star.ra,
-        dec: g.star.dec,
-        points: g.star.points.clone(),
-        references: move references,
-        forced: true,
-        catalogue: Catalogue {
-            variable: answer(g.vsx, variable, g.simbad),
-            young: answer(g.young, if is_young { "type $simbad in SIMBAD" } else { "" }, g.simbad),
-            galaxy: answer(g.galaxy, if is_galaxy { "type $simbad in SIMBAD" } else if extended { "an extended source on the images" } else { "" }, g.simbad),
-            moving: g.moving,
-        },
+    let galaxy = g.galaxy.clone()
+    if galaxy.is_none() && !g.extended.is_empty() && median(g.extended) > 0.5 { galaxy = .Some("an extended source on the images") }
+    star.catalogue = Catalogue {
+        variable: answer(g.simbad, VARIABLE_TYPES, g.vsx),
+        young: answer(g.simbad, YOUNG_TYPES, g.young),
+        galaxy: answer(g.simbad, GALAXY_TYPES, galaxy),
+        transient: answer(g.simbad, TRANSIENT_TYPES, g.transient),
+        moving: g.star.catalogue.moving,
     }
-}
-
-priv fn answer(special: Option<str>, general: str, simbad: Option<str>) -> Option<str> {
-    if special is .Some(s) { if !s.is_empty() { return .Some(s.clone()) } }
-    if !general.is_empty() { return .Some(general.clone()) }
-    if simbad.is_some() { .Some("") } else { .None }
+    star
 }

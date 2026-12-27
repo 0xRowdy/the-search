@@ -1,0 +1,77 @@
+namespace cli
+
+/// Stands in for curl and both brokers. `fink` is "good", "page" for one error page sent as data before
+/// the real answer, "broken" for error pages only, or "renamed" for a column under a new name.
+layer FakeBrokers(move fink: str): std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let url = std.text.join(cmd.args, " ")
+        let page = url.contains("/sources?")
+        let first = page && !std.sys.Fs.exists("asked")?
+        if page { std.sys.write_text("asked", "")? }
+        let body = if url.contains("alerce") {
+            if url.contains("list_objects") { "{\"items\": [{\"oid\": 7, \"n_det\": 3, \"lastmjd\": 61401.0}]}" } else {
+                "{\"detections\": [{\"visit\": 1, \"mjd\": 61400.0, \"band\": 1, \"ra\": 62.0, \"dec\": -48.0, \"scienceFlux\": 9.0, \"scienceFluxErr\": 1.0, \"templateFlux\": 9.0}], \"forced_photometry\": [{\"visit\": 2, \"mjd\": 61401.0, \"band\": 1, \"scienceFlux\": 9.0, \"scienceFluxErr\": 1.0}]}"
+            }
+        } else if url.contains("conesearch") {
+            "[{\"r:diaObjectId\": 5, \"r:nDiaSources\": 3, \"r:midpointMjdTai\": 61401.0, \"r:extendedness\": null}]"
+        } else if page && (fink == "broken" || (fink == "page" && first)) {
+            "<html>try again later</html>"
+        } else {
+            let row = "[{\"r:diaObjectId\": 5, \"r:visit\": ${if page { 1u64 } else { 2u64 }}, \"r:midpointMjdTai\": 61400.0, \"r:band\": \"g\", \"r:ra\": 62.0, \"r:dec\": -48.0, \"r:scienceFlux\": 9.0, \"r:scienceFluxErr\": 1.0, \"r:templateFlux\": 9.0}]"
+            if fink == "renamed" { row.replace("scienceFlux\"", "visitFlux\"") } else { row }
+        }
+        for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], body)? } }
+        std.sys.Output { status: .Code(0), stdout: "200", stderr: "" }
+    }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+/// Swallows the notice that Fink did not answer.
+layer Quiet(): std.sys.Stdio {
+    fn eprintln(s: str) { () }
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { 0 }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { () }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { () }
+    fn is_tty(fd: i32) -> bool { false }
+}
+
+/// Which broker the report came from, or why there is none.
+priv fn broker(r: evidence.Report) -> str { if r.searched.contains("from Fink") { "Fink" } else if r.searched.contains("from ALeRCE") { "ALeRCE" } else { "" } }
+
+test "sky: a good answer from Fink is used, and says what is not known" {
+    provide { std.sys.MemFs, Quiet, FakeBrokers("good"), std.tasks.PoolTasks } {
+        let r = ask_brokers()?
+        assert broker(r) == "Fink" && r.targets == 0
+        assert r.searched.contains("1 of the 1 objects asked for") && r.searched.contains("for 1 the broker's list does not say")
+    }
+}
+
+test "sky: one error page does not lose Fink, now or on the next run" {
+    provide { std.sys.MemFs, Quiet, FakeBrokers("page"), std.tasks.PoolTasks } {
+        assert broker(ask_brokers()?) == "Fink"
+        assert broker(ask_brokers()?) == "Fink"
+    }
+}
+
+test "sky: Fink answers that hold no brightness are never a quiet sky" {
+    for fink in ["broken", "renamed"] {
+        provide { std.sys.MemFs, Quiet, FakeBrokers(fink.clone()), std.tasks.PoolTasks } { assert broker(ask_brokers()?) == "ALeRCE" }
+    }
+}
+
+priv fn one(id: u64, detections: u64, last: f64, extendedness: Option<f64>) -> sky.Found { sky.Found { id, detections, last, extendedness } }
+
+test "sky: takes recent objects that do not look like galaxies, most detections first, each once" {
+    let list: Vec<sky.Found> = [
+        one(1, 5, 61400.0, .Some(0.4)), one(2, 9, 61401.0, .None), one(2, 9, 61401.0, .None),
+        // A galaxy, and an object last seen 31 days before the newest.
+        one(3, 50, 61401.0, .Some(0.6)), one(4, 50, 61370.0, .Some(0.0)),
+    ]
+    assert [f.id for f in recent(list)?] == [2, 1]
+    let galaxies: Vec<sky.Found> = [one(3, 50, 61401.0, .Some(0.6))]
+    assert (try recent(galaxies)) is .Err(_)
+}

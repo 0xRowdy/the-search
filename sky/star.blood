@@ -10,18 +10,19 @@ pub const BANDS: [Band; 6] = [Band.U, Band.G, Band.R, Band.I, Band.Z, Band.Y]
 /// One brightness measurement of a star itself, not of its change.
 @derive(Copy, Eq, Show)
 pub struct Point {
-    /// Modified Julian Date in days, in the time scale of the survey: UTC for ZTF, TAI for Rubin.
+    /// Modified Julian Date in days. ZTF's data releases give the time at the Sun and Rubin gives TAI at
+    /// the telescope. They differ by up to nine minutes, which no search here can tell.
     pub mjd: f64
     pub band: Band
     /// In any linear unit, the same for the whole star. Zero or negative is a valid measurement of
     /// a star that is not there.
     pub flux: f64
     pub err: f64
-    /// The survey marked this exposure as crossed by a satellite.
-    pub streak: bool = false
-    /// The survey marked it as a badly aligned subtraction.
-    pub dipole: bool = false
-    pub saturated: bool = false
+    /// The survey's own warnings, or `.None` where it does not say: crossed by a satellite, badly
+    /// aligned subtraction, too bright for the camera.
+    pub streak: Option<bool> = .None
+    pub dipole: Option<bool> = .None
+    pub saturated: Option<bool> = .None
     /// RA and Dec where this exposure shows the star, if the survey says.
     pub place: Option<(f64, f64)> = .None
 }
@@ -33,13 +34,24 @@ pub struct Reference {
     pub flux: f64
 }
 
-/// What catalogues say about the star at this position. `.None` means nobody could be asked, `.Some("")`
-/// that it was looked up and is not listed.
+/// What catalogues answer to one question about a star.
+@derive(Eq, Show)
+pub enum Listing {
+    /// Nobody could be asked, or nothing says whether anybody was.
+    NoAnswer
+    /// It was looked up and is not listed as such. `found` is what the catalogue does say.
+    NotListed { found: str }
+    Listed { what: str }
+}
+
+/// What catalogues say about the star at this position.
 @derive(Eq, Show)
 pub struct Catalogue {
-    pub variable: Option<str> = .None
-    pub young: Option<str> = .None
-    pub galaxy: Option<str> = .None
+    pub variable: Listing = .NoAnswer
+    pub young: Listing = .NoAnswer
+    pub galaxy: Listing = .NoAnswer
+    /// A supernova, nova or other outburst reported here.
+    pub transient: Listing = .NoAnswer
     /// The survey linked it to a known asteroid or comet.
     pub moving: bool = false
 }
@@ -61,8 +73,24 @@ pub struct Star {
 /// The time of the last measurement.
 pub fn Star.last(s: Star) -> f64 {
     let last: f64 = 0.0
-    for p in s.points { last = std.f64.max(last, p.mjd) }
+    for p in s.points { if p.usable() { last = std.f64.max(last, p.mjd) } }
     last
+}
+
+/// Whether it is a measurement at all. Dates outside 1995 to 2132 are mistakes, and one of them would
+/// make the searches that step through time run for hours.
+pub fn Point.usable(p: Point) -> bool {
+    p.err > 0.0 && p.err.is_finite() && p.flux.is_finite() && p.mjd > 50000.0 && p.mjd < 100000.0
+}
+
+/// Whether the star is clearly there. Survey limits are quoted at the same 5 errors.
+pub fn Point.seen(p: Point) -> bool { p.flux >= DETECTED * p.err }
+
+/// The measurements in one band, in time order.
+pub fn Star.measured(s: Star, band: Band) -> Vec<Point> {
+    let out = [p for p in s.points if p.band == band && p.usable()]
+    out.sort_by { a, b => a.mjd.cmp(b.mjd) }
+    out
 }
 
 /// One band of one star with at most one measurement a night, faint is up, in units of its own scatter.
@@ -85,13 +113,11 @@ const NIGHT_DAYS: f64 = 0.9
 /// Measurements below this many errors have no useful magnitude.
 const USABLE: f64 = 3.0
 
-/// A star this many errors bright is clearly there. Survey limits are quoted at the same 5.
 const DETECTED: f64 = 5.0
 
 /// The first usable measurement of each night in one band.
 pub fn Star.nights(s: Star, band: Band) -> Nights {
-    let good = [p for p in s.points if p.band == band && p.err > 0.0 && p.flux >= USABLE * p.err && p.flux.is_finite()]
-    good.sort_by { a, b => a.mjd.cmp(b.mjd) }
+    let good = [p for p in s.measured(band) if p.flux >= USABLE * p.err]
     let mjd: Vec<f64> = []
     let mag: Vec<f64> = []
     let err: Vec<f64> = []

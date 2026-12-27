@@ -37,13 +37,26 @@ priv fn during(s: Star, change: Point -> Point) -> Star {
 test "checks: a clean dip survives what can be tested, and says what cannot" {
     let s = dipper()
     let all = checks(s, event_of(s)?, others(10, []))
-    for name in ["camera or calibration fault", "satellite glint or streak", "bad subtraction", "too few points", "gap in the data", "dust", "moving object", "saturation"] {
+    for name in ["camera or calibration fault", "satellite glint or streak", "too few points", "gap in the data", "dust", "moving object", "supernova, nova or flare"] {
         assert outcome(all, name) is .Survived
     }
-    for name in ["seeing or crowding", "known variable star", "eclipsing binary", "known young star", "high proper motion or off-centre measurement", "known galaxy or active nucleus"] {
+    for name in ["seeing or crowding", "bad subtraction", "known variable star", "eclipsing binary", "known young star", "high proper motion or off-centre measurement", "known galaxy or active nucleus", "saturation"] {
         assert outcome(all, name) is .NotRun(_)
     }
-    assert all.len() == 14
+    assert all.len() == 15
+}
+
+// The rule every check has to keep: what could not be tested did not survive.
+test "checks: with nothing measured, nothing survives" {
+    let empty = Star { id: "empty", ra: 10.0, dec: 20.0, points: [] }
+    for kind in [Kind.Dip, .Fade, .Vanished] {
+        let e = Event { kind, first: .R, second: .G, from: 58570.0, to: 58630.0, depth: 0.4, nights: 0, summary: "" }
+        for c in checks(empty, e, others(10, [])) { assert c.outcome is .NotRun(_) }
+        let bad = empty.clone()
+        // Rows that measure nothing are the same as no rows.
+        for i in 0..100 { bad.points.push(Point { mjd: 58000.0 + 10.0 * i.to_f64(), band: .R, flux: std.f64.NAN, err: 1.0, place: .None }) }
+        for c in checks(bad, e, [bad.clone(), empty.clone()]) { assert c.outcome is .NotRun(_) }
+    }
 }
 
 test "camera: explained when the neighbours dim too, not run with four" {
@@ -54,23 +67,157 @@ test "camera: explained when the neighbours dim too, not run with four" {
     assert outcome(checks(s, e, others(4, [(200.0, 0.6, 10.0)])), name) is .NotRun(_)
     // Neighbours that dimmed at another time explain nothing.
     assert outcome(checks(s, e, others(10, [(100.0, 0.6, 10.0)])), name) is .Survived
+    // The star is not its own neighbour.
+    let field = others(4, [(200.0, 0.6, 10.0)])
+    field.push(s.clone())
+    assert outcome(checks(s, e, field), name) is .NotRun(_)
 }
 
-test "flags: a survey's own warnings explain a dip" {
-    assert alone(during(dipper()) { p => Point { streak: true, ..p } }, "satellite glint or streak")? is .Explained
-    assert alone(during(dipper()) { p => Point { dipole: true, ..p } }, "bad subtraction")? is .Explained
-    assert alone(during(dipper()) { p => Point { saturated: true, ..p } }, "saturation")? is .Explained
-}
-
-test "catalogue: listed explains, not listed does not, not asked is not run" {
-    for (answer, name) in [("type RR* in SIMBAD", "known variable star"), ("type TT* in SIMBAD", "known young star"), ("type QSO in SIMBAD", "known galaxy or active nucleus")] {
-        let s = dipper()
-        assert alone(s, name)? is .NotRun(_)
-        s.catalogue = Catalogue { variable: .Some(""), young: .Some(""), galaxy: .Some("") }
-        assert alone(s, name)? is .Survived
-        s.catalogue = Catalogue { variable: .Some(answer.clone()), young: .Some(answer.clone()), galaxy: .Some(answer.clone()) }
-        assert alone(s, name)? is .Explained
+test "camera: a third of the neighbours, half the depth, within 10 arcmin" {
+    let s = dipper()
+    let e = event_of(s)?
+    let name = "camera or calibration fault"
+    for (dim, explained) in [(4u64, true), (3u64, false)] {
+        let field = others(12, [])
+        for i in 0..dim { field[i].points = made_up(400, [(200.0, 0.6, 10.0)]).points }
+        assert (outcome(checks(s, e, field), name) is .Explained) == explained
     }
+    // Neighbours without measurements on those nights have no say.
+    let blind = others(16, [])
+    for i in 0..16 { blind[i].points = if i < 5 { made_up(400, [(200.0, 0.6, 10.0)]).points } else { [] } }
+    assert outcome(checks(s, e, blind), name) is .Explained
+    // Only the 30 nearest are asked. Here the 25 after them dimmed.
+    let crowd = others(55, [])
+    for i in 30..55 { crowd[i].points = made_up(400, [(200.0, 0.6, 10.0)]).points }
+    assert outcome(checks(s, e, crowd), name) is .Survived
+    // The dip takes 42% at its deepest, 0.6 mag. The neighbours take 0.4 or 0.2 mag.
+    assert outcome(checks(s, e, others(12, [(200.0, 0.4, 10.0)])), name) is .Explained
+    assert outcome(checks(s, e, others(12, [(200.0, 0.2, 10.0)])), name) is .Survived
+    for (arcsec, run) in [(590.0f64, true), (610.0f64, false)] {
+        let field = others(12, [])
+        for i in 0..12 { field[i].dec = s.dec + arcsec / 3600.0 }
+        assert (outcome(checks(s, e, field), name) is .NotRun(_)) != run
+    }
+}
+
+/// Stars that have been faint in all the data, but were brighter in the reference image.
+priv fn long_faded(r: f64, g: f64) -> Star {
+    let s = made_up(30, [])
+    s.references = [
+        Reference { band: .R, flux: std.f64.pow(10.0, -0.4 * (15.0 - r - 23.9)) },
+        Reference { band: .G, flux: std.f64.pow(10.0, -0.4 * (15.8 - g - 23.9)) },
+    ]
+    s
+}
+
+priv fn fade_of(s: Star) -> Event fails { std.NotFound } {
+    for e in look(s, Limits.rubin()) { if e.kind is .Fade { return e.clone() } }
+    fail std.NotFound {}
+}
+
+test "camera and dust: a fade as long as the data is measured from the reference image" {
+    let s = long_faded(0.5, 0.5)
+    let field = others(12, [])
+    for i in 0..12 {
+        field[i].points = s.points.clone()
+        field[i].references = s.references.clone()
+    }
+    let e = fade_of(s)?
+    assert outcome(checks(s, e, field), "camera or calibration fault") is .Explained
+    for i in 0..12 { field[i].references = made_up_reference() }
+    assert outcome(checks(s, e, field), "camera or calibration fault") is .Survived
+    assert outcome(checks(s, e, []), "dust") is .Survived
+    let red = long_faded(0.5, 0.71)
+    assert outcome(checks(red, fade_of(red)?, []), "dust") is .Explained
+}
+
+/// The reference of a star that never changed.
+priv fn made_up_reference() -> Vec<Reference> { long_faded(0.0, 0.0).references }
+
+test "flags: a survey's own warnings explain a dip when enough measurements carry them" {
+    let e = event_of(dipper())?
+    let inside = [p for p in dipper().points if p.mjd >= e.from && p.mjd <= e.to].len()
+    for (name, share) in [("satellite glint or streak", 0.5f64), ("bad subtraction", 0.5), ("saturation", 0.1)] {
+        for (times, explained) in [(1.4f64, true), (0.7f64, false)] {
+            let wanted = (times * share * inside.to_f64()).to_u64()
+            let s = dipper()
+            let done: u64 = 0
+            for i in 0..s.points.len() {
+                let p = s.points[i]
+                if p.mjd < e.from || p.mjd > e.to { continue }
+                let on: Option<bool> = .Some(done < wanted)
+                done += 1
+                s.points[i] = Point { streak: on, dipole: on, saturated: on, ..p }
+            }
+            assert (outcome(checks(s, e, []), name) is .Explained) == explained
+            if !explained { assert outcome(checks(s, e, []), name) is .Survived }
+        }
+    }
+}
+
+test "flags: missing is not the same as clean" {
+    let clean = during(dipper()) { p => Point { dipole: .Some(false), saturated: .Some(false), ..p } }
+    let e = event_of(dipper())?
+    for name in ["bad subtraction", "saturation"] {
+        assert outcome(checks(clean, e, []), name) is .Survived
+        assert outcome(checks(dipper(), e, []), name) is .NotRun(_)
+        // Three measurements that say so are enough, two are not.
+        for (keep, run) in [(3u64, true), (2u64, false)] {
+            let s = clean.clone()
+            let kept: u64 = 0
+            for i in 0..s.points.len() {
+                if s.points[i].dipole.is_none() || s.points[i].mjd < e.from || s.points[i].mjd > e.to { continue }
+                kept += 1
+                if kept > keep { s.points[i] = dipper().points[i] }
+            }
+            assert (outcome(checks(s, e, []), name) is .Survived) == run
+        }
+    }
+    // Only one of three measurements says it was misaligned, but it is the only one that says anything.
+    let one = dipper()
+    one.points[400].dipole = .Some(true)
+    assert outcome(checks(one, e, []), "bad subtraction") is .NotRun(_)
+}
+
+test "catalogue: listed explains, not listed does not, no answer is not run" {
+    let s = dipper()
+    let names = ["known variable star", "known young star", "known galaxy or active nucleus"]
+    for name in names { assert alone(s, name)? is .NotRun(_) }
+    let no: Listing = .NotListed { found: "not in SIMBAD" }
+    s.catalogue = Catalogue { variable: no.clone(), young: no.clone(), galaxy: no.clone(), transient: no.clone() }
+    for name in names { assert alone(s, name)? is .Survived }
+    let yes: Listing = .Listed { what: "type X" }
+    for (c, name) in [
+        (Catalogue { variable: yes.clone() }, "known variable star"),
+        (Catalogue { young: yes.clone() }, "known young star"),
+        (Catalogue { galaxy: yes.clone() }, "known galaxy or active nucleus"),
+        (Catalogue { transient: yes.clone() }, "supernova, nova or flare"),
+    ] {
+        s.catalogue = c.clone()
+        assert alone(s, name)? is .Explained
+        for other in names { if other != name { assert alone(s, other)? is .NotRun(_) } }
+    }
+}
+
+test "outburst: a star has to be at its usual brightness for a year outside the change" {
+    let name = "supernova, nova or flare"
+    let e = event_of(dipper())?
+    for (days, run) in [(370.0f64, true), (360.0f64, false)] {
+        let s = dipper()
+        s.points = [p for p in s.points if p.mjd >= e.from - days && p.mjd <= e.to]
+        assert (outcome(checks(s, e, []), name) is .Survived) == run
+        assert (outcome(checks(s, e, []), name) is .NotRun(_)) != run
+    }
+    // Faint for years, bright for 60 days, faint again: what "faded" is an outburst in the reference.
+    let nova = stepped(400, 0, 1.0)
+    for i in 0..nova.points.len() { if i / 2 >= 300 && i / 2 < 320 { nova.points[i].flux = made_up(400, []).points[i].flux } }
+    nova.references = made_up_reference()
+    let after = Event { kind: .Fade, first: .R, second: .G, from: 58960.0, to: 59197.1, depth: 0.6, nights: 100, summary: "" }
+    assert outcome(checks(nova, after, []), name) is .NotRun(_)
+    // Two nights a year apart are two nights.
+    let two = dipper()
+    two.points = [p for p in two.points if (p.mjd >= e.from && p.mjd <= e.to) || p.mjd < 58000.2 || p.mjd > 59196.9]
+    assert outcome(checks(two, e, []), name) is .NotRun(_)
 }
 
 test "moving object: linked to an asteroid, or no past at the same place" {
@@ -81,16 +228,29 @@ test "moving object: linked to an asteroid, or no past at the same place" {
     let from = event_of(young)?.from
     young.points = [p for p in young.points if p.mjd > from - 7.0]
     assert alone(young, "moving object")? is .NotRun(_)
+    // Looking at an empty place on earlier nights is not seeing the star there.
+    let new = dipper()
+    for i in 0..new.points.len() { if new.points[i].mjd < from - 7.0 { new.points[i].flux = 0.0 } }
+    assert alone(new, "moving object")? is .NotRun(_)
+    // Fink sends alerts and forced photometry one after the other, so times are not in order.
+    let mixed = dipper()
+    mixed.points = [p for p in mixed.points if p.mjd > from - 10.0]
+    mixed.points.reverse()
+    assert alone(mixed, "moving object")? is .Survived
 }
 
 // Seen in Rubin's Euclid Deep Field South: galaxies "dimmed" by half when measured 0.5 arcsec away.
 test "off centre: one Rubin pixel, 0.2 arcsec, explains a dip" {
-    for (shift, explained) in [(0.5f64, true), (0.05f64, false)] {
+    for (shift, explained) in [(0.5f64, true), (0.25f64, true), (0.15f64, false)] {
         let s = dipper()
         for i in 0..s.points.len() { s.points[i].place = .Some((10.0, 20.0)) }
         let moved = during(s) { p => Point { place: .Some((10.0, 20.0 + shift / 3600.0)), ..p } }
         let o = alone(moved, "high proper motion or off-centre measurement")?
         if explained { assert o is .Explained } else { assert o is .Survived }
+        // One or two positions are too few on either side.
+        let few = moved.clone()
+        for i in 2..few.points.len() { few.points[i].place = .None }
+        assert alone(few, "high proper motion or off-centre measurement")? is .NotRun(_)
     }
 }
 
@@ -103,6 +263,19 @@ test "gap: a dip that begins or ends unseen is not run" {
     let e = event_of(dipper())?
     e.to = 58605.0
     assert outcome(checks(cut, e, []), "gap in the data") is .NotRun(_)
+    let late = dipper()
+    late.points = [p for p in late.points if p.mjd > 58590.0]
+    for kind in [Kind.Dip, .Fade] {
+        let begun = Event { kind, ..event_of(dipper())? }
+        assert outcome(checks(late, begun, []), "gap in the data") is .NotRun(_)
+    }
+    // 57 days without data are allowed, 63 are not.
+    for (days, run) in [(57.0f64, true), (63.0f64, false)] {
+        let s = dipper()
+        s.points = [p for p in s.points if p.mjd <= 58620.2 || p.mjd >= 58620.0 + days]
+        let long = Event { to: 58690.0, ..event_of(dipper())? }
+        assert (outcome(checks(s, long, []), "gap in the data") is .Survived) == run
+    }
 }
 
 /// `dipper`, with the dimming in g this many times that in r.
@@ -126,6 +299,21 @@ test "dust: explained when blue dims more, survived when both dim alike" {
     // Between the two within the errors: nobody can say.
     let shallow = made_up(400, [(200.0, 0.06, 10.0)])
     assert alone(shallow, "dust")? is .NotRun(_)
+    // Colours taken five days apart are not a colour.
+    let apart = dipper()
+    for i in 0..apart.points.len() { if apart.points[i].band == .G { apart.points[i].mjd += 1.4 } }
+    assert alone(apart, "dust")? is .NotRun(_)
+}
+
+// The ratios of Schlafly & Finkbeiner 2011, Table 6, LSST filters, R_V = 3.1: 4.145, 3.237, 2.273, 1.684,
+// 1.323 and 1.088, by hand.
+test "dust: every pair of bands has its own ratio" {
+    for (blue, red, ratio) in [(Band.U, Band.G, "1.28"), (.G, .R, "1.42"), (.R, .I, "1.35"), (.I, .Z, "1.27"), (.Z, .Y, "1.22"), (.G, .I, "1.92")] {
+        let s = dipper()
+        for i in 0..s.points.len() { s.points[i].band = if s.points[i].band == .G { blue } else { red } }
+        let e = Event { first: red, second: blue, ..event_of(dipper())? }
+        for c in checks(s, e, []) { if c.name == "dust" { assert c.detail.contains("dust between the stars gives $ratio,") } }
+    }
 }
 
 /// A star that loses 40% of its light on the given nights.
@@ -146,6 +334,37 @@ test "eclipses: a period explains, chance nights do not" {
     assert outcome(checks(faint_on(random), e, []), "eclipsing binary") is .Survived
 }
 
+/// Eclipses of 40% for 6% of every `period` days, at uneven times, `most` of them at most.
+priv fn eclipsing(period: f64, most: u64) -> Star {
+    let r = std.rand.seeded(8)
+    let s = made_up(400, [])
+    let seen: u64 = 0
+    let last: u64 = 0
+    for i in 0..400 {
+        let shift = 0.6 * r.unit()
+        let phase = ((3.0 * i.to_f64() + shift) / period) % 1.0
+        // At least six ordinary nights in between, so that each is a separate time.
+        let dark = phase < 0.06 && seen < most && (seen == 0 || i > last + 6)
+        for k in [2 * i, 2 * i + 1] {
+            s.points[k].mjd = 58000.0 + 3.0 * i.to_f64() + shift
+            if dark { s.points[k].flux *= 0.6 }
+        }
+        if phase < 0.06 && !dark { s.points[2 * i].flux = -1.0; s.points[2 * i + 1].flux = -1.0 }
+        if dark { seen += 1; last = i }
+    }
+    s
+}
+
+// By hand: 1200 days hold 1200 / 0.2 x 200 = 1.2 million trials. For a chance below 1e-4 after those, n times
+// need 0.1^(n - 1) < 1e-4 / 1.2e6, so n is at least 12.
+test "eclipses: twelve times are enough to show a period, ten are not" {
+    let e = event_of(dipper())?
+    assert outcome(checks(eclipsing(7.31, 12), e, []), "eclipsing binary") is .Explained
+    assert outcome(checks(eclipsing(7.31, 10), e, []), "eclipsing binary") is .NotRun(_)
+    // Periods as short as a fifth of a day are tried.
+    assert outcome(checks(eclipsing(0.31, 14), e, []), "eclipsing binary") is .Explained
+}
+
 // An early version called this periodic: it counted every night of one long dip as a separate eclipse.
 test "eclipses: one long dip and two bad nights are not a period" {
     let s = faint_on(Vec.from_fn(400) { i => (i >= 200 && i < 217) || i == 40 || i == 370 })
@@ -154,8 +373,9 @@ test "eclipses: one long dip and two bad nights are not a period" {
 
 test "status: one exposure is never more than Unvetted, however good it looks" {
     let s = dipper()
-    s.catalogue = Catalogue { variable: .Some(""), young: .Some(""), galaxy: .Some("") }
-    let e = Event { kind: .Dip, first: .R, second: .G, from: 58600.0, to: 58600.0, depth: 0.9, nights: 1, ln_p: .Some(-500.0), summary: "one exposure" }
+    let no: Listing = .NotListed { found: "not in SIMBAD" }
+    s.catalogue = Catalogue { variable: no.clone(), young: no.clone(), galaxy: no.clone(), transient: no.clone() }
+    let e = Event { kind: .Dip, first: .R, second: .G, from: 58600.0, to: 58600.0, depth: 0.9, nights: 1, summary: "one exposure" }
     let source = evidence.Source { url: "https://example.org/x", sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", bytes: 3 }
     let d = detection(s, e, others(10, []), 1.0, [source])
     assert d.status() == .Unvetted
