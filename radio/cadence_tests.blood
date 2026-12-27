@@ -256,7 +256,7 @@ test "a small error in the noise's level does not make a very broad track loud" 
     let s = Spectra { rows: 16, width: WIDE, power }
     let noise = Noise { span: WIDE, mid: [16_000.0 - 0.08 * 120.0], sigma: [120.0] }
     let g = Signal { line: Hit { chan: 4000, steps: 12, wide: 1, snr: 30.0 }, from: 3000, to: 5012, low: 3000, high: 5000 }
-    let (heard, _) = loudest_on(g, 320.0, Look { on: false, start: 320.0, s, noise }, [], axis())
+    let (heard, _) = loudest_on(g, s, 320.0, Look { on: false, start: 320.0, s, noise }, [], axis())
     assert !loud(heard)
 }
 
@@ -323,4 +323,63 @@ test "a line sums to the same whether its samples are added one by one or as run
         assert (x.snr - y.snr).abs() < 1.0e-9 && (x.shape / y.shape - 1.0).abs() < 1.0e-9
         assert x.usable == y.usable && x.robbed == y.robbed
     }
+}
+
+/// What is followed through six scans of `rows` spectra each, 1000 s apart, in turn on and off the target. All hold
+/// the same tone, with 1 / 30 of `on` as its S/N in one sample, or of `off` in the scans of other places.
+priv fn uneven(rows: [u64; 6], rate: f64, on: f64, off: f64) -> Vec<Track> needs { std.tasks.Tasks } {
+    let looks: Vec<Look> = []
+    let kept = [spectra_with(rows[i], 1000.0 * i.to_f64(), rate, if i % 2 == 0 { on } else { off }, 70 + i) for i in 0..6]
+    for i in 0..6 {
+        let s = Spectra { rows: rows[i], width: WIDE, power: kept[i], over: counted_over(std.slice.to_vec(rows)) }
+        looks.push(Look { on: i % 2 == 0, start: 1000.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+    }
+    follow(looks, listen_to_all(looks, LIMITS), axis(), LIMITS)
+}
+
+/// A scan of `rows` spectra with a tone at channel 4000 when the cadence begins, `rate` channels per second.
+priv fn spectra_with(rows: u64, start: f64, rate: f64, each: f64, seed: u64) -> Vec<f32> {
+    let rng = std.rand.seeded(seed)
+    let power: Vec<f32> = Vec.from_fn(rows * WIDE) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+    for t in 0..rows {
+        let c = std.f64.round(4000.0 + rate * (start + t.to_f64() * axis().tsamp)).to_u64()
+        power[t * WIDE + c] = power[t * WIDE + c] + each.to_f32()
+    }
+    power
+}
+
+const LONG: [u64; 6] = [50, 9, 50, 9, 50, 9]
+
+test "a tone is followed through scans of different lengths, whichever way it drifts" {
+    provide { std.tasks.PoolTasks } {
+        // Also if the scans of the target are not equally long, or the shorter ones.
+        for (rows, rate) in [(LONG, 0.04f64), ([9u64, 50, 9, 50, 9, 50], 0.04), ([50u64, 9, 20, 9, 9, 50], -0.04)] {
+            let found = uneven(rows, rate, 200.0, 0.0)
+            assert found.len() == 1 && !found[0].also_elsewhere()
+            for i in 0..3 {
+                let line = found[0].on[i].line
+                assert (line.chan.to_f64() - 4000.0 - rate * 2000.0 * i.to_f64()).abs() <= 2.0
+                // Steps are counted over 63 spectra in every scan, and known to a channel at the scan's end.
+                let known = 63.0 / (rows[2 * i] - 1).to_f64()
+                assert (line.steps.to_f64() - rate * 63.0 * axis().tsamp).abs() <= 1.5 * known + 0.5
+            }
+        }
+    }
+}
+
+test "a tone that is also there in a short scan of another place is heard, though it is weaker there" {
+    provide { std.tasks.PoolTasks } {
+        // S/N 6 in each sample is 18 in a scan of 9 spectra. S/N 2 is 14 in one of 50, but only 6 in one of 9: too
+        // weak for the search, which needs 10.
+        for each in [180.0f64, 60.0] {
+            let found = uneven(LONG, 0.04, each, each)
+            assert found.len() == 1 && found[0].also_elsewhere()
+        }
+    }
+}
+
+test "scans of different lengths add up as if all their spectra were one scan" {
+    // The same power in each sample, S/N 2: 14.14 in 50 spectra, 6 in 9 and 15.36 in all 59.
+    let (snr, shape) = added([(14.1421, 500.0, 50), (6.0, 90.0, 9)])
+    assert (snr - 15.3623).abs() < 1.0e-4 && shape == 590.0
 }

@@ -29,13 +29,13 @@ priv fn off_source(k: Track) -> evidence.Check {
     evidence.Check { name, outcome: .Survived, detail: "Nothing above noise on the same track in $of (at most S/N ${fixed(worst, 1)})." }
 }
 
-/// A transmitter fixed to the ground, like the telescope, does not drift. Something in the sky drifts
-/// because the Earth turns, unless it was tuned for this one telescope.
-priv fn stands_still(k: Track, on: Vec<bool>, starts: Vec<f64>, axis: Axis, rows: u64) -> evidence.Check {
+/// A transmitter fixed to the ground, like the telescope, does not drift. Something in the sky drifts because the
+/// Earth turns, unless it was tuned for this one telescope. Steps are counted over `over` spectra.
+priv fn stands_still(k: Track, on: Vec<bool>, starts: Vec<f64>, axis: Axis, over: u64) -> evidence.Check {
     let name = "fixed-to-the-ground"
     let a = k.on[0]
     let b = k.on[k.on.len() - 1]
-    let t = span(axis, rows)
+    let t = over.to_f64() * axis.tsamp
     let first = starts[0]
     let last = starts[0]
     for i in 0..on.len() { if on[i] { last = starts[i] } }
@@ -49,9 +49,12 @@ priv fn stands_still(k: Track, on: Vec<bool>, starts: Vec<f64>, axis: Axis, rows
     evidence.Check { name, outcome: if by <= still { .Explained } else { .Survived }, detail }
 }
 
+/// A width of band, to the kilohertz if it is a narrow one.
+priv fn megahertz(mhz: f64) -> str { "${fixed(mhz, if mhz < 1.0 { 3 } else { 1 })} MHz" }
+
 /// Interference made inside one device often shows up at many frequencies that drift alike. Finding a
 /// copy that is also there when pointing elsewhere unmasked blc1 (Sheikh et al. 2021, arXiv:2111.06350).
-priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>, axis: Axis, h: Header) -> evidence.Check {
+priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>, rows: Vec<u64>, axis: Axis, h: Header) -> evidence.Check {
     let name = "lookalikes"
     let mhz = axis.channels * axis.width / 1.0e6
     if k.off.is_empty() {
@@ -61,13 +64,13 @@ priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec
     if moved_by(k.on[0], k.on[k.on.len() - 1]).abs().to_u64() <= 3 + k.on[0].line.wide {
         return evidence.Check { name, outcome: .NotRun("it moves too little to tell a copy from a tone that stands still"), detail: "" }
     }
-    let (found, chance) = copies(k, heard, on, starts, axis, h)
-    let detail = "Tones elsewhere in the ${fixed(mhz, 1)} MHz searched that move the same way and are also there when pointing elsewhere: $found. By chance: about ${fixed(chance, 1)}."
+    let (found, chance) = copies(k, heard, on, starts, rows, axis, h)
+    let detail = "Tones elsewhere in the ${megahertz(mhz)} searched that move the same way and are also there when pointing elsewhere: $found. By chance: about ${fixed(chance, 1)}."
     if found > 0 && more_than_chance(found, chance) { return evidence.Check { name, outcome: .Explained, detail } }
     if found > 0 { return evidence.Check { name, outcome: .NotRun("too much interference to tell copies from chance"), detail } }
     // blc1's copies sat megahertz apart, so a narrow band cannot rule them out.
     if mhz < 100.0 {
-        return evidence.Check { name, outcome: .NotRun("only ${fixed(mhz, 1)} MHz of the band was searched"), detail }
+        return evidence.Check { name, outcome: .NotRun("only ${megahertz(mhz)} of the band was searched"), detail }
     }
     evidence.Check { name, outcome: .Survived, detail }
 }

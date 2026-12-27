@@ -1,8 +1,8 @@
 namespace radio
 
-/// Strengths of the injected tones: the S/N one scan would give if all the tone's power fell in one
-/// channel at each spectrum. That never happens: a tone leaks into neighbouring channels, and a drifting
-/// one is spread out more, so it scores lower.
+/// Strengths of the injected tones: the S/N the longest ON scan would give if all the tone's power fell in one
+/// channel at each spectrum. That never happens: a tone leaks into neighbouring channels, and a drifting one is
+/// spread out more, so it scores lower. In a shorter scan the same tone scores lower too.
 const LEVELS: [f64; 7] = [8.0, 11.0, 15.0, 20.0, 30.0, 45.0, 70.0]
 
 @derive(Copy)
@@ -24,10 +24,8 @@ pub fn completeness(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limi
     needs { std.tasks.Tasks }
     requires looks.len() > 0 && seen.len() == looks.len() && limits.max_steps > 0
 {
-    let rows = looks[0].s.rows
-    let last = padded_rows(rows) - 1
-    let slow = last.to_f64() * axis.width / span(axis, rows)
-    let fast = limits.max_steps.to_f64() * axis.width / span(axis, rows)
+    let slow = axis.width / axis.tsamp
+    let fast = limits.max_steps.to_f64() * axis.width / span(axis, looks[0].s)
     let rng = std.rand.seeded(seed)
     let real = follow(looks, seen, axis, limits)
     let out: Vec<evidence.Recovery> = []
@@ -48,8 +46,10 @@ priv fn recovered(
     looks: Vec<Look>, real: Vec<Track>, axis: Axis, limits: Limits, level: f64, mut rng: std.rand.Rng,
 ) -> (evidence.Rate, evidence.Rate) needs { std.tasks.Tasks } {
     let s = looks[0].s
-    let last = padded_rows(s.rows) - 1
-    let t = span(axis, s.rows)
+    let last = s.last()
+    let t = span(axis, s)
+    let longest: u64 = 0
+    for l in looks { if l.on { longest = std.num.max(longest, l.s.rows) } }
     // Channels a tone can cross from the first scan to the end of the last.
     let sweep = (limits.max_steps.to_f64() * (looks[looks.len() - 1].start + t) / t).to_u64() + 1
     let slot = 2 * sweep + 2 * limits.max_steps
@@ -70,7 +70,7 @@ priv fn recovered(
             let start = place(tone, l, t)
             let sigma = l.noise.sigma[start.to_u64() / l.noise.span]
             if sigma.is_infinite() { continue }
-            add_tone(mut power[i], l.s, l.noise, start, tone.steps / last.to_f64(), level * sigma / s.rows.to_f64(), mut rng)
+            add_tone(mut power[i], l.s, l.noise, start, tone.steps / last.to_f64(), level * sigma / std.f64.sqrt((l.s.rows * longest).to_f64()), mut rng)
         }
     }
     let with = Vec.from_fn(looks.len()) { i => Look { s: Spectra { power: power[i], ..looks[i].s }, ..looks[i].clone() } }
