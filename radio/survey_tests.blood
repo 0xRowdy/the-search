@@ -151,17 +151,12 @@ priv fn bending(mhz: f64, i: u64) -> std.bytes.Bytes {
 
 test "a drift may change as fast as the Earth turns it at the frequency searched" {
     provide { std.tasks.PoolTasks } {
-        // The same tone at 1.4 GHz would have to change 19 times as fast as the Earth can make it.
-        for (mhz, found) in [(26_900.0f64, 1u64), (1420.0f64, 0u64)] {
-            assert surveyed([bending(mhz, i) for i in 0..5], .Real)?.detections.len() == found
-        }
-        // Each band has its own frequency.
+        // Two bands of the same scans, 1420 MHz and 26.9 GHz, with the same tone in both. In the lower one it would have to
+        // change 19 times as fast as the Earth can make it.
         let files: Vec<std.bytes.Bytes> = []
-        for i in 0..5 {
-            files.push(recording(1420.0, 320.0 * i.to_f64(), [], 21 + i))
-            files.push(bending(1420.0 + 9_119_647_000.0 * 2.7939677e-6, i))
-        }
-        assert surveyed_in(2, files)?.detections.len() == 1
+        for i in 0..5 { for mhz in [1420.0f64, 1420.0 + 9_119_647_000.0 * 2.7939677e-6] { files.push(bending(mhz, i)) } }
+        let r = surveyed_in(2, files)?
+        assert r.detections.len() == 1 && r.detections[0].summary.starts_with("A tone at 26900.")
     }
 }
 
@@ -370,15 +365,26 @@ priv fn lasting(rows: u64, after: f64, tones: [(f64, f64, f64)], seed: u64) -> s
     b
 }
 
-test "a tone is followed through scans of different lengths, with its true place and drift, and so are simulated ones" {
+test "a tone is followed through scans of different lengths, with its true place and drift, as are its copy and simulated ones" {
     provide { std.tasks.PoolTasks } {
         // Long scans of the target with short ones of other places in between: 50 spectra, then 9, 1000 s apart.
         // 0.05 channels a second is 0.191 Hz/s: 53 steps over the longest scan and 250 channels over the cadence.
-        let tone: Vec<(f64, f64, f64)> = [(30_000.0, 0.05, 180.0)]
-        let files = [if i % 2 == 0 { lasting(50, 1000.0 * i.to_f64(), tone, 50 + i) } else { lasting(9, 1000.0 * i.to_f64(), [], 50 + i) } for i in 0..6]
+        // The second tone moves alike and is also in the short scans. There it ends one channel further than it should, in
+        // 8 * 16.8 s, and nine spectra cannot tell drifts apart more finely than that.
+        let tones: Vec<(f64, f64, f64)> = [(30_000.0, 0.05, 180.0), (40_000.0, 0.05, 180.0)]
+        let off = 1.0 / (8.0 * 16.777216)
+        let files: Vec<std.bytes.Bytes> = []
+        for i in 0..6 {
+            let after = 1000.0 * i.to_f64()
+            files.push(if i % 2 == 0 { lasting(50, after, tones, 50 + i) } else { lasting(9, after, [(40_000.0 - off * after, 0.05 + off, 300.0)], 50 + i) })
+        }
         let r = surveyed_to(files, .Real, Limits { max_steps: 100, ..EASY })?
-        assert r.detections.len() == 1
+        // 100 steps of 3.814697 Hz in the 63 * 16.8 s that 50 spectra are padded to.
+        assert r.searched.starts_with("Narrow tones drifting up to 0.4 Hz/s")
+        assert r.detections.len() == 2
+        assert outcome(r.detections[1], "off-source") is .Explained
         let d = r.detections[0]
+        assert outcome(d, "lookalikes") is .Explained
         assert outcome(d, "seen-every-time") is .Survived && outcome(d, "off-source") is .Survived
         assert outcome(d, "fixed-to-the-ground") is .Survived
         let parts = d.summary.split(" ")
@@ -450,9 +456,16 @@ test "files that are not the bands of the same scans are refused" {
         for i in 0..9 { other[35 + i] = 88 }
         assert read_header(other)?.source_name == "XXXXXXXXX"
         assert (try surveyed_in(2, [a.clone(), std.bytes.Bytes.from_vec(move other)])) is .Err(.Unsupported(_))
-        // A band is missing from one of the scans.
-        let views: Vec<[u8]> = [a.view_of(), b.view_of(), a.view_of()]
-        assert (try survey(views, [true, false], [source() for _ in 0..3], .Real, EASY)) is .Err(.Unsupported(_))
+        // A band that lost its last spectrum.
+        let short = b.view_of()[0..b.len() - 4 * SMALL].to_vec()
+        assert read_header(short)?.nsamples == 15
+        assert (try surveyed_in(2, [a.clone(), std.bytes.Bytes.from_vec(move short)])) is .Err(.Unsupported(_))
+        // Three files for two scans: a band is missing from one of them, or there is a scan too many.
+        let later = recording(1420.0, 320.0, [], 7)
+        let missing: Vec<[u8]> = [a.view_of(), b.view_of(), later.view_of()]
+        let extra: Vec<[u8]> = [a.view_of(), later.view_of(), later.view_of()]
+        assert (try survey(missing, [true, false], [source() for _ in 0..3], .Real, EASY)) is .Err(.Unsupported(_))
+        assert (try survey(extra, [true, false], [source() for _ in 0..3], .Real, EASY)) is .Err(.Unsupported(_))
     }
 }
 
