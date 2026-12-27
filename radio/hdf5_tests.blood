@@ -1,0 +1,152 @@
+namespace radio
+
+// Both files are SYNTHETIC. h5py and hdf5plugin wrote them, and h5py computed every digest below:
+//   uv run --with h5py==3.14.0 --with hdf5plugin==5.1.0 --with numpy==2.3.1 \
+//       python radio/testdata/make_hdf5.py radio/testdata
+const PACKED: str = "radio/testdata/synthetic_bitshuffle.h5"
+const PLAIN: str = "radio/testdata/synthetic_unfiltered.h5"
+
+priv fn digest(g: Grid) -> str {
+    let b = std.bytes.Bytes.new()
+    for x in g.power { b.push_u32_le(x.to_bits()) }
+    let s = ""
+    std.enc.push_hex(mut s, std.crypto.sha256(b), 32)
+    s
+}
+
+/// A copy of `file` with `new` written at `at`.
+priv fn patched(file: [u8], at: u64, new: [u8]) -> Vec<u8> {
+    let copy = file.to_vec()
+    for i in 0..new.len() { copy[at + i] = new[i] }
+    copy
+}
+
+/// Why `file` is refused, or "" if it opens.
+priv fn refusal(file: [u8]) -> str {
+    try { let _ = Hdf5.open(file)?; "" } catch {
+        Bad.Truncated => "truncated"
+        Bad.Header { detail } => "header: $detail"
+        Bad.Unsupported { detail } => "unsupported: $detail"
+    }
+}
+
+test "a compressed file reads as h5py reads it, whole or by channel range" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let file = std.sys.Fs.read(PACKED)?
+        let f = Hdf5.open(file)?
+        assert f.header == Header {
+            source_name: "SYNTHETIC-A", ra_deg: 262.5, dec_deg: 12.183, tstart: 57650.78209490741,
+            tsamp: 18.253611008, fch1: 8421.386717353016, foff: -2.7939677238464355e-06,
+            nchans: 19432, nsamples: 8, data_at: 0,
+        }
+        let all = f.read(0, 19432)?
+        assert all.rows == 8 && all.width == 19432
+        assert digest(all) == "249de26df67a2e908a1806779af881cce0250de10bd02fa5b8b10617efe59f32"
+        assert all.power[3 * 19432 + 2049] == 4.2140544e9
+        assert digest(f.read(2048, 6144)?) == "42dfb00b3dcb89ab7fe298305f24e2627338c745b6cc3887c342c87ec9bf7a58"
+        assert digest(f.read(1000, 5001)?) == "4e93a263f75d4e18be98d69b2cee6ef4aadf233cdbd938f1597be5ac65472369"
+        assert digest(f.read(19431, 19432)?) == "f0f83e14531d08535afdf7d8bb351f3233d52bbf191c34bce3709d032500d67b"
+    }
+}
+
+test "an uncompressed file with rawspec's attribute types reads as h5py reads it, without threads" {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic } {
+        let file = std.sys.Fs.read(PLAIN)?
+        let f = Hdf5.open(file)?
+        assert f.header.source_name == "SYNTHETIC-B" && f.header.foff > 0.0
+        assert f.header.nchans == 700 && f.header.nsamples == 3
+        assert digest(f.read(0, 700)?) == "0d82333365683a378c04e4017013fc2c59552155ec993711f7dd8f958fd7c1c2"
+        assert digest(f.read(255, 513)?) == "9715651972ee60fa8a86f70d8011ea60dfc6606e84f99e08afb8feb1f9d44264"
+    }
+}
+
+test "what Breakthrough Listen does not write is refused by name" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read(PACKED)?
+        // Byte offsets into the file, found with a script that follows the format specification.
+        assert refusal(patched(file, 8, b"\x02")) == "unsupported: superblock version 2"
+        assert refusal(patched(file, 24, b"\x01")) == "unsupported: a file inside another file"
+        assert refusal(patched(file, 993, b"\x02")) == "unsupported: 2 dimensions"
+        assert refusal(patched(file, 1008, b"\x02")) == "unsupported: 2 IFs"
+        assert refusal(patched(file, 11340, b"\x08")) == "unsupported: samples of class 1, 8 bytes"
+        assert refusal(patched(file, 1112, b"\x01\0")) == "unsupported: 1 filters, the first with id 1"
+        assert refusal(patched(file, 1217, b"\x01")) == "unsupported: layout class 1, not chunked"
+        assert refusal(patched(file, 1227, b"\x02")) == "unsupported: chunks of 2 time steps"
+    }
+}
+
+test "a cycle in the file is an error, not a hang" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read(PACKED)?
+        // The root of the chunk tree is at 6144 = 0x1800; its first child address follows a 24-byte
+        // head and a 40-byte key. The group tree is at 136 and the first continuation at 1056.
+        assert refusal(patched(file, 6208, b"\0\x18\0\0\0\0\0\0")) == "header: bad B-tree node at byte 6144"
+        assert refusal(patched(file, 141, b"\xff")) == "header: a B-tree of 255 levels"
+        let deep = patched(file, 141, b"\x0a")
+        assert refusal(patched(deep, 168, b"\x88\0\0\0\0\0\0\0")) == "header: bad B-tree node at byte 136"
+        assert refusal(patched(file, 1056, b"\xd8\x03\0\0\0\0\0\0")) != ""
+    }
+}
+
+// LZ4 blocks carry no checksum, so most damage inside one decodes to wrong samples without an error.
+// Only the file's SHA-256 protects those.
+test "missing, repeated and undecodable chunks are errors, never invented samples" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let file = std.sys.Fs.read(PACKED)?
+        // The first leaf of the chunk tree is at 79397 and holds 57 of the 80 chunks.
+        assert refusal(patched(file, 79403, b"\x38")) == "header: 79 chunks where the shape needs 80"
+        assert refusal(patched(file, 79421 + 48 + 24, b"\0\0")) == "header: two chunks at time step 0, channel 0"
+        let twice = patched(file, 79421 + 48 + 40, file.view_of()[79421 + 40..79421 + 48])
+        assert refusal(twice).starts_with("header: chunks overlap at byte ")
+        let first = std.bytes.load_u32_le(file, 79421 + 40).to_u64()
+        let hurt = patched(file, first + 12, b"\xff\xff")
+        let f = Hdf5.open(hurt)?
+        assert (try f.read(0, 2048)) is .Err(.Header(_))
+        assert f.read(2048, 4096)?.width == 2048
+    }
+}
+
+test "a header that contradicts the data or the file's length is refused" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read(PACKED)?
+        // The value of the `nchans` attribute is at 12240, and the file's own idea of its length at 40.
+        assert refusal(patched(file, 12240, b"\xe9")) == "header: nchans is 19433 but /data has 19432 channels"
+        assert refusal(patched(file, 42, b"\x02")) == "truncated"
+    }
+}
+
+test "a file cut anywhere is refused, even if it lies about its length" {
+    provide { std.sys.Host } {
+        for (path, step) in [(PLAIN, 7u64), (PACKED, 101u64)] {
+            let file = std.sys.Fs.read(path)?
+            // Offset 40 holds the length the file claims.
+            let liar = patched(file, 40, b"\0\0\0\0\0\0\0\0")
+            assert refusal(liar) == ""
+            let n: u64 = 0
+            while n < file.len() {
+                assert refusal(file.view_of()[0..n]) != ""
+                assert refusal(liar.view_of()[0..n]) != ""
+                n += step
+            }
+        }
+    }
+}
+
+test "random damage gives an answer or an error, in memory the file can justify" (seed: u64) {
+    provide { std.sys.Host, std.tasks.Tasks.Deterministic } {
+        for path in [PLAIN, PACKED] {
+            let file = std.sys.Fs.read(path)?
+            let rng = std.rand.seeded(seed)
+            for _ in 0..50 {
+                let hurt = file.clone()
+                // All structure but one leaf of the tree is in the first 12 kB.
+                for _ in 0..1 + rng.below(4) { hurt[rng.below(12_400)] = rng.below(256).to_u8() }
+                let before = std.perf.heap_bytes()
+                if (try Hdf5.open(hurt)) is .Ok(f) {
+                    let _ = (try f.read(0, f.header.nchans)).is_ok()
+                }
+                assert std.perf.heap_bytes() - before < 300 * file.len()
+            }
+        }
+    }
+}

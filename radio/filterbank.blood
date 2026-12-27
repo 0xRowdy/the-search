@@ -1,0 +1,121 @@
+namespace radio
+
+/// Why a filterbank file cannot be used.
+@derive(Eq, Show)
+pub enum Bad {
+    /// The file ends before the header or data it promises.
+    Truncated
+    /// Not a filterbank file, or one whose header or index does not make sense.
+    Header { detail: str }
+    /// Readable, but not a kind of data this search handles.
+    Unsupported { detail: str }
+}
+
+/// What a filterbank header says. Field names follow the SIGPROC format's own keywords.
+@derive(Eq, Show)
+pub struct Header {
+    pub source_name: str
+    /// Right ascension and declination in degrees, J2000.
+    pub ra_deg: f64
+    pub dec_deg: f64
+    /// Start time, MJD.
+    pub tstart: f64
+    /// Seconds per time sample.
+    pub tsamp: f64
+    /// Centre of the first channel, MHz.
+    pub fch1: f64
+    /// Channel width, MHz. Negative when frequency falls with channel number.
+    pub foff: f64
+    pub nchans: u64
+    pub nsamples: u64
+    /// Where the data starts, in bytes. 0 for HDF5, whose data is in many separate chunks.
+    pub data_at: u64
+}
+
+/// Longest string the format's own reader accepts.
+const MAX_STRING: u64 = 80
+
+priv fn take_str(mut r: std.bytes.Reader) -> str fails { Bad } {
+    let .Some(n) = r.i32_le() else { fail Bad.Truncated }
+    if n < 1 || n.to_u64() > MAX_STRING { fail Bad.Header("string length $n") }
+    let .Some(raw) = r.take(n.to_u64()) else { fail Bad.Truncated }
+    std.text.from_utf8_lossy(raw)
+}
+
+priv fn take_int(mut r: std.bytes.Reader) -> i32 fails { Bad } {
+    let .Some(v) = r.i32_le() else { fail Bad.Truncated }
+    v
+}
+
+priv fn take_f64(mut r: std.bytes.Reader) -> f64 fails { Bad } {
+    let .Some(v) = r.u64_le() else { fail Bad.Truncated }
+    std.f64.from_bits(v)
+}
+
+/// SIGPROC packs angles as digits: 123456.7 is 12h34m56.7s or 12d34m56.7s.
+priv fn unpack_sexagesimal(x: f64) -> f64 {
+    let a = x.abs()
+    let whole = std.f64.floor(a / 10000.0)
+    let minutes = std.f64.floor((a - whole * 10000.0) / 100.0)
+    let seconds = a - whole * 10000.0 - minutes * 100.0
+    std.f64.copysign(whole + minutes / 60.0 + seconds / 3600.0, x)
+}
+
+/// Refuses a header whose time or frequency axis cannot be used.
+priv fn check_axes(h: Header) fails { Bad } {
+    if !(h.tsamp.is_finite() && h.tsamp > 0.0) { fail Bad.Header("tsamp ${h.tsamp}") }
+    if !(h.foff.is_finite() && h.foff != 0.0 && h.fch1.is_finite()) { fail Bad.Header("bad frequency axis") }
+}
+
+/// Reads the header of a whole filterbank file held in `file`. Only 32-bit float, single-IF data
+/// is accepted, which is what Breakthrough Listen's fine-resolution products are.
+pub fn read_header(file: [u8]) -> Header fails { Bad } {
+    let r = std.bytes.Reader.new(file)
+    if take_str(mut r)? != "HEADER_START" { fail Bad.Header("no HEADER_START") }
+    let h = Header {
+        source_name: "", ra_deg: 0.0, dec_deg: 0.0, tstart: 0.0, tsamp: 0.0, fch1: 0.0, foff: 0.0,
+        nchans: 0, nsamples: 0, data_at: 0,
+    }
+    let nbits: i32 = 0
+    let nifs: i32 = 1
+    while true {
+        let key = take_str(mut r)?
+        match key {
+            "HEADER_END" => break
+            "source_name" => h.source_name = take_str(mut r)?
+            "rawdatafile" => { let _ = take_str(mut r)? }
+            "src_raj" => h.ra_deg = unpack_sexagesimal(take_f64(mut r)?) * 15.0
+            "src_dej" => h.dec_deg = unpack_sexagesimal(take_f64(mut r)?)
+            "tstart" => h.tstart = take_f64(mut r)?
+            "tsamp" => h.tsamp = take_f64(mut r)?
+            "fch1" => h.fch1 = take_f64(mut r)?
+            "foff" => h.foff = take_f64(mut r)?
+            "az_start" | "za_start" | "refdm" | "period" => { let _ = take_f64(mut r)? }
+            "nchans" => {
+                let n = take_int(mut r)?
+                if n < 1 { fail Bad.Header("nchans $n") }
+                h.nchans = n.to_u64()
+            }
+            "nbits" => nbits = take_int(mut r)?
+            "nifs" => nifs = take_int(mut r)?
+            "telescope_id" | "machine_id" | "data_type" | "barycentric" | "pulsarcentric" | "nsamples"
+            | "nbeams" | "ibeam" => { let _ = take_int(mut r)? }
+            // A keyword's size is not written in the file, so an unknown one cannot be skipped.
+            _ => fail Bad.Header("unknown keyword $key")
+        }
+    }
+    if nbits != 32 { fail Bad.Unsupported("$nbits-bit samples") }
+    if nifs != 1 { fail Bad.Unsupported("$nifs IFs") }
+    if h.nchans == 0 { fail Bad.Header("no nchans") }
+    check_axes(h)?
+    h.data_at = r.pos()
+    // The file's length decides how many samples there are; the `nsamples` keyword is often wrong.
+    let samples = (file.len() - h.data_at) / 4
+    h.nsamples = samples / h.nchans
+    // A part of a spectrum, or of a sample, means the file was cut short.
+    if h.nsamples == 0 || samples % h.nchans != 0 || (file.len() - h.data_at) % 4 != 0 { fail Bad.Truncated }
+    h
+}
+
+/// Centre frequency of a channel, MHz.
+pub fn Header.freq(h: Header, chan: u64) -> f64 { h.fch1 + h.foff * chan.to_f64() }

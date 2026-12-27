@@ -1,0 +1,55 @@
+namespace radio
+
+/// Sum of all spectra, channel by channel, with no drift.
+pub fn total_power(s: Spectra) -> Vec<f32> requires s.bytes.len() >= s.rows * s.width * 4 {
+    let z: Vec<f32> = Vec.filled(s.width, 0.0)
+    for t in 0..s.rows {
+        for c in 0..s.width {
+            z[c] = z[c] + s.at(t, c)
+        }
+    }
+    z
+}
+
+/// Percentile of sorted values with linear interpolation, as numpy's default does it.
+priv fn percentile(sorted: [f32], q: f64) -> f64 requires sorted.len() > 0 {
+    let at = q * (sorted.len() - 1).to_f64()
+    let i = at.to_u64()
+    if i + 1 >= sorted.len() { return sorted[sorted.len() - 1].to_f64() }
+    std.f64.lerp(sorted[i].to_f64(), sorted[i + 1].to_f64(), at - i.to_f64())
+}
+
+/// turboSETI's noise: one median and one spread per coarse channel, the spread being the standard
+/// deviation of the central 90% of values. It includes the bandpass rolloff, so on real data it is 3 to 4
+/// times too large (Choza et al. 2024, arXiv:2312.03943). Kept only to compare with older searches.
+///
+/// A coarse channel with no usable spread (dropped data, or too many NaNs) gets infinite noise, so
+/// nothing is found there.
+pub fn legacy_noise(z: Vec<f32>, coarse: u64) -> Noise requires coarse > 0 {
+    let noise = Noise { span: coarse, mid: [], sigma: [] }
+    let from: u64 = 0
+    while from < z.len() {
+        let sorted = z.slice(from, std.num.min(from + coarse, z.len()))
+        std.slice.sort_f32(mut sorted.items.slice_mut(0, sorted.len()))
+        let lo = percentile(sorted, 0.05)
+        let hi = percentile(sorted, 0.95)
+        let n: f64 = 0.0
+        let sum: f64 = 0.0
+        for x in sorted {
+            if x.to_f64() >= lo && x.to_f64() <= hi { n += 1.0; sum += x.to_f64() }
+        }
+        let mean = sum / n
+        let squares: f64 = 0.0
+        for x in sorted {
+            if x.to_f64() >= lo && x.to_f64() <= hi { squares += (x.to_f64() - mean) * (x.to_f64() - mean) }
+        }
+        let mid = percentile(sorted, 0.5)
+        let sigma = std.f64.sqrt(squares / n)
+        // False for a NaN too.
+        let usable = sigma > 0.0
+        noise.mid.push(if usable { mid } else { 0.0 })
+        noise.sigma.push(if usable { sigma } else { std.f64.INFINITY })
+        from += coarse
+    }
+    noise
+}

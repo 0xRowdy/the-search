@@ -412,6 +412,10 @@ file size, because `nsamples` is often missing. Treat every length as hostile: c
 - Header keywords are **attributes on `/data`**. Here `src_raj` is decimal hours and `src_dej` decimal degrees, unlike `.fil`.
 - In the two files I opened at byte level: superblock version 0, `TREE`/`SNOD`/`HEAP` structures and no version-2 object headers,
   1,024 chunks of (1, 1, 16384), first chunk near byte 9,300.
+- Five more files read by HTTP range on 2026-12-26 (HIP99317, the simulated chirps, and the first `.h5` in each of `setigen/`,
+  `sawtooth_test_files/` and `mlc1/`) have the same superblock, one filter and one time step per chunk, with 65,536 or 1,048,576 channels per chunk.
+  In the `mlc1/` file the last chunk of each row runs past the last channel. The chirp file has 4-byte integer attributes,
+  fixed-length strings and an unlimited time axis, where the others have 8-byte integers, variable-length strings and a fixed one.
 - One filter: id **32008** (bitshuffle), optional flag, parameters `(0, 3, 4, 0, 2)` = version 0.3, element size 4, default block size, 2 = LZ4.
 - Ignore `/mask` and `DIMENSION_LABELS`. In the 2015 file the mask width does not match `/data` and the labels are in the wrong order.
 
