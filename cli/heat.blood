@@ -100,9 +100,9 @@ priv fn all_tiles() -> Vec<heat.Tile> needs { std.sys.Fs, std.sys.Process } fail
     heat.read_tiles(std.sys.Fs.read_text(archive.fetch_pinned(CACHE, TILES, TILES_SHA, 2_000_000)?.path) ?? "")?
 }
 
-/// Asks IRSA for pictures and dust, and two copies of VizieR for catalogued sources, at a star's place. What does not
-/// answer stays `None`, and the checks then say they could not run. A made-up swarm is in no picture, so
-/// for those `pictures` is false.
+/// Asks IRSA for pictures and dust, and two copies of VizieR for catalogued sources, at a star's place.
+/// What does not answer stays `None`, and the checks then say they could not run. A made-up swarm is in no
+/// picture, so for those `pictures` is false.
 priv fn look_around(s: heat.Star, tiles: Vec<heat.Tile>, pictures: bool) -> (heat.Surroundings, Vec<evidence.Source>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
 {
@@ -122,9 +122,7 @@ priv fn look_around(s: heat.Star, tiles: Vec<heat.Tile>, pictures: bool) -> (hea
         haze,
         w3: if pictures { ask(["$atlas-w3-$cut"], mut sources) { file => try heat.read_image(file) } } else { .None },
         w4: if pictures { ask(["$atlas-w4-$cut"], mut sources) { file => try heat.read_image(file) } } else { .None },
-        near: ask([
-            "https://vizier.cfa.harvard.edu$question", "https://vizier.idia.ac.za$question"
-        ], mut sources) { file =>
+        near: ask(["https://vizier.cfa.harvard.edu$question", "https://vizier.idia.ac.za$question"], mut sources) { file =>
             try heat.read_near(std.text.from_utf8_lossy(file))
         },
     }
@@ -158,27 +156,30 @@ const FAKE_KELVINS: [f64; 4] = [100.0, 200.0, 300.0, 600.0]
 const CHECKED: u64 = 300
 
 /// Completeness through the cuts and then the checks, for one kind of swarm. A true swarm behind bright dust
-/// or beside a neighbour is explained away like any other excess.
+/// or beside a neighbour is explained away like any other excess. Stars about which an archive did not answer
+/// are not counted at all.
 priv fn through_checks(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, tiles: Vec<heat.Tile>) -> evidence.Recovery
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
 {
     let n = std.num.min(CHECKED, random.len())
-    let back = std.tasks.for_n_bounded(n, 5) { i =>
+    let back: Vec<Option<bool>> = std.tasks.for_n_bounded(n, 5) { i =>
         let s = random[i * random.len() / n].clone()
         let rng = std.rand.seeded(2024 ^ s.id.to_u64())
         let star = heat.with_fake_swarm(s, tools.templates, 0.5, 200.0, mut rng)
         match heat.judge(star, tools.coarse, usual) {
             .Ok(fit) => {
                 let (around, _) = look_around(s, tiles, false)
+                if around.haze is .None || (around.near is .None && !heat.too_hazy(around.haze)) { return .None }
                 let checks = heat.checks(heat.Excess { star: star.clone(), fit: fit.clone() }, around, usual, searched)
-                !(std.slice.any(checks) { c => c.outcome is .Explained })
+                .Some(!(std.slice.any(checks) { c => c.outcome is .Explained }))
             }
-            .Err(_) => false
+            .Err(_) => .Some(false)
         }
     }
     let hits: u64 = 0
-    for b in back { if b { hits += 1 } }
-    evidence.Recovery { signal: "swarm at 200 K taking 50% of the light, through the checks too, except the pictures", rate: evidence.Rate.of(hits, n) }
+    let asked: u64 = 0
+    for b in back { if b is .Some(through) { asked += 1; if through { hits += 1 } } }
+    evidence.Recovery { signal: "swarm at 200 K taking 50% of the light, through the checks too, except the pictures", rate: evidence.Rate.of(hits, asked) }
 }
 
 /// Searches every star closer than `max_pc`: download, cuts, control, completeness, checks.
@@ -269,7 +270,7 @@ priv fn id_questions(ids: Vec<i64>) -> Vec<str> {
     out
 }
 
-/// The report as text: what was searched, what could have been found, and every candidate not explained.
+/// The report as text: what was searched, what could have been found, and every detection not explained.
 priv fn show_heat(r: evidence.Report, json: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     if json {
         std.sys.Stdio.write_out("${std.json.encode(r)}\n")?
