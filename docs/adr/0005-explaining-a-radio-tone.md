@@ -32,8 +32,15 @@ the tone moves too little to tell, the check is `NotRun`.
 
 **Bands clear almost nothing.** Only where all transmission is prohibited, as around the hydrogen line, does a
 frequency count in a tone's favour. In a band used by satellites, aircraft or the ground the check is
-`NotRun`, because we have no list of who was there. In the bands for deep space a tone is explained by a
+`NotRun`, because we do not know who was there, with the one exception that follows. In the bands for deep space a tone is explained by a
 spacecraft: the ON-OFF test cannot tell one from a star.
+
+**A satellite explains a tone only by its own bursts.** For Iridium we know who was up, from old public lists of
+orbits, and which channels each of them has. A tone is explained if no scan of the target would have shown it without the spectra
+where it lies in a burst that is centred on a channel of a satellite above the horizon, moved as its motion moves it, and
+if satellites at wrong times hardly ever do as well. That a satellite was up is not enough, because one always is. If anything is left
+the check stays `NotRun`, never `Survived`: a satellite missing from our list must not make a tone look better.
+[Research note 07](../research/07-satellites-overhead.md) has the measurements and what the check gets wrong.
 
 Consequences:
 

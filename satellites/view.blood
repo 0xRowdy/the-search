@@ -1,0 +1,77 @@
+namespace satellites
+
+/// A place on the Earth, turning with it: metres from its centre, ITRF.
+pub struct Telescope {
+    pub name: str
+    pub at: [f64; 3]
+}
+
+/// The telescope behind a SIGPROC `telescope_id`, if we know where it stands.
+///
+/// Numbers from SIGPROC's `aliases.c`; places from PINT 1.1.1, `data/runtime/observatories.json`.
+pub fn Telescope.numbered(id: u64) -> Option<Telescope> {
+    match id {
+        4 => .Some(Telescope { name: "Parkes", at: [-4554231.5, 2816759.1, -3454036.3] })
+        6 => .Some(Telescope { name: "Green Bank", at: [882589.289, -4924872.368, 3943729.418] })
+        _ => .None
+    }
+}
+
+/// What a satellite looks like from a telescope.
+@derive(Copy, Show)
+pub struct View {
+    /// Degrees above the horizon, without the bending of the air.
+    pub height: f64
+    pub km: f64
+    /// How fast it goes away, km/s.
+    pub away: f64
+    /// Where it is on the sky, a unit vector from the telescope, against the equator of the date.
+    towards: [f64; 3]
+}
+
+/// Radians per second: the Earth's turning, from the rate SGP4 itself uses (`rptim`).
+const SPIN: f64 = EARTH_RATE / 60.0
+/// First eccentricity squared of the WGS 84 ellipsoid.
+const FLAT: f64 = 6.694_379_990_14e-3
+
+/// Where a satellite is at `mjd` (UTC). The telescope is turned into the frame of SGP4 by Greenwich mean sidereal time, as
+/// Vallado et al. 2006, appendix C do. Leaving out polar motion and UT1 - UTC, under 0.9 s, moves it by at most 0.4 km.
+pub fn Telescope.sees(t: Telescope, o: Orbit, mjd: f64) -> View fails { Lost } {
+    let s = o.after((mjd - o.elements.epoch) * 1440.0)?
+    let (sin, cos) = std.f64.sin_cos(sidereal(mjd))
+    let (x, y, z) = (t.at[0] / 1000.0, t.at[1] / 1000.0, t.at[2] / 1000.0)
+    let here = [x * cos - y * sin, x * sin + y * cos, z]
+    let away = [s.at[0] - here[0], s.at[1] - here[1], s.at[2] - here[2]]
+    let km = std.f64.sqrt(dot(away, away))
+    let towards = [away[0] / km, away[1] / km, away[2] / km]
+    let moving = [s.moving[0] + SPIN * here[1], s.moving[1] - SPIN * here[0], s.moving[2]]
+    // Straight up from the ellipsoid; 1 km above it this is off by less than 1e-4 degrees.
+    let up = [here[0], here[1], here[2] / (1.0 - FLAT)]
+    View { height: degrees(std.f64.asin(dot(towards, up) / std.f64.sqrt(dot(up, up)))), km, away: dot(towards, moving), towards }
+}
+
+/// What its motion multiplies a frequency by: a tone it sends at `f` arrives at `f` times this. Left out are terms of
+/// (v / c)^2, under 1e-9, which is 2 Hz at 1.6 GHz.
+pub fn View.factor(v: View) -> f64 { 1.0 - v.away / 299_792.458 }
+
+/// Degrees on the sky between the satellite and a direction in J2000 degrees, such as where the telescope pointed.
+/// Precession after Lieske et al. 1977 (A&A 58, 1), table 5; nutation, under 0.01 degrees, is left out.
+pub fn View.from(v: View, ra: f64, dec: f64, mjd: f64) -> f64 {
+    let c = (mjd - 51544.5) / 36525.0
+    let second = std.f64.PI / 648000.0
+    let zeta = c * (2306.2181 + c * (0.30188 + c * 0.017998)) * second
+    let zed = c * (2306.2181 + c * (1.09468 + c * 0.018203)) * second
+    let theta = c * (2004.3109 - c * (0.42665 + c * 0.041833)) * second
+    let (sina, cosa) = std.f64.sin_cos(ra * std.f64.PI / 180.0 + zeta)
+    let (sind, cosd) = std.f64.sin_cos(dec * std.f64.PI / 180.0)
+    let (sint, cost) = std.f64.sin_cos(theta)
+    let a = cosd * sina
+    let b = cost * cosd * cosa - sint * sind
+    let (sinz, cosz) = std.f64.sin_cos(zed)
+    let beam = [b * cosz - a * sinz, b * sinz + a * cosz, sint * cosd * cosa + cost * sind]
+    degrees(std.f64.acos(std.f64.clamp(dot(v.towards, beam), -1.0, 1.0)))
+}
+
+priv fn dot(a: [f64; 3], b: [f64; 3]) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+
+priv fn degrees(x: f64) -> f64 { x * 180.0 / std.f64.PI }
