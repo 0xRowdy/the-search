@@ -75,26 +75,35 @@ priv struct Spot {
 @derive(Copy)
 priv struct Up { which: u64, shift: f64, swing: f64 }
 
+/// The files with one band of each scan of the target.
+priv struct BandFiles {
+    /// The number of its first channel. Channels are counted through all bands and the gaps between them.
+    first: u64
+    files: Vec<File>
+    heads: Vec<Header>
+}
+
 /// Asks of each tone that nobody else explains whether a satellite sent it, and says which were up.
 ///
 /// A satellite explains a tone only if no scan of the target would have shown it without the spectra where it lies in a
 /// burst centred on a channel of a satellite that was up, moved as its motion moves it, and only if satellites at wrong
 /// times hardly ever do as well. The answer is never `Survived`: a satellite that our list lacks
 /// must not make a tone look better.
-priv fn with_satellites(move r: evidence.Report, tracks: Vec<Track>, scans: Vec<[u8]>, on: Vec<bool>, min_snr: f64, lists: Vec<Orbits>) -> evidence.Report
+///
+/// Every band has the same scans. The steps of a tone are counted over `last` spectra after the first (see `Hit.steps`).
+priv fn with_satellites(move r: evidence.Report, tracks: Vec<Track>, bands: Vec<BandFiles>, last: u64, min_snr: f64, lists: Vec<Orbits>) -> evidence.Report
     needs { std.tasks.Tasks }
     fails { Bad }
-    requires tracks.len() == r.detections.len()
+    requires tracks.len() == r.detections.len() && !bands.is_empty()
 {
     if lists.is_empty() { return r }
     let lost = could_not_fetch(lists)
     if !lost.is_empty() { r.searched.push(" Satellites may be missing, because a list of their orbits could not be fetched: $lost.") }
     let sources = [x.1.clone() for l in lists if l.got is .Some(x)]
-    let files = [File.open(scans[i])? for i in 0..scans.len() if on[i]]
-    let heads = [f.header() for f in files]
+    let heads = bands[0].heads.clone()
     for x in sources { r.sources.push(x.clone()) }
     if !sources.is_empty() { r.terms.push("Orbits: US Space Command, which lets anyone pass them on if it is named, through CelesTrak and the Internet Archive.") }
-    r.searched.push(" Completeness counts a tone as found if it is in every scan of the target and not heard elsewhere, whatever the other checks say. So it does not tell how often satellites explain a steady tone by mistake.")
+    r.searched.push(" Nor does completeness tell how often satellites explain a steady tone by mistake.")
     for f in fleets() {
         let open: Vec<u64> = []
         for i in 0..tracks.len() {
@@ -106,7 +115,7 @@ priv fn with_satellites(move r: evidence.Report, tracks: Vec<Track>, scans: Vec<
         }
         if open.is_empty() { continue }
         let sky = Sky.over(f, heads, lists)
-        let said = std.tasks.par_map_dynamic(open, 1) { i => try sky.explains(tracks[i], files, heads, min_snr) }
+        let said = std.tasks.par_map_dynamic(open, 1) { i => try sky.explains(tracks[i], files_around(bands, tracks[i]), last, min_snr) }
         for k in 0..open.len() {
             let (outcome, detail) = match said[k] { .Ok(x) => x.clone(), .Err(e) => { fail e.clone() } }
             let d = answered(r.detections[open[k]], outcome, detail)
@@ -115,6 +124,13 @@ priv fn with_satellites(move r: evidence.Report, tracks: Vec<Track>, scans: Vec<
         }
     }
     r
+}
+
+/// The band a tone is in. It does not leave it (see `follow`).
+priv fn files_around(bands: Vec<BandFiles>, k: Track) -> BandFiles {
+    let b: u64 = 0
+    while b + 1 < bands.len() && bands[b + 1].first <= k.on[0].line.chan { b += 1 }
+    bands[b].clone()
 }
 
 /// The same detection with another answer to who else may have sent it.
@@ -224,8 +240,8 @@ priv fn who_was_up(orbits: Vec<satellites.Orbit>, place: satellites.Telescope, h
     "In $when ${if seen.is_empty() { "none" } else { "${seen.len()}" }} were up$who."
 }
 
-/// The outcome for one tone, and what there is to say about it.
-priv fn Sky.explains(sky: Sky, k: Track, files: Vec<File>, heads: Vec<Header>, min_snr: f64) -> (evidence.Outcome, str)
+/// The outcome for one tone in a band, and what there is to say about it.
+priv fn Sky.explains(sky: Sky, k: Track, band: BandFiles, last: u64, min_snr: f64) -> (evidence.Outcome, str)
     needs { std.tasks.Tasks }
     fails { Bad }
 {
@@ -234,8 +250,9 @@ priv fn Sky.explains(sky: Sky, k: Track, files: Vec<File>, heads: Vec<Header>, m
         return (.NotRun("we do not know at which frequencies the ${sky.fleet.who} sent, and that they were up fits any tone here"), sky.seen.clone())
     }
     let spots: Vec<Vec<Option<Spot>>> = []
-    for i in 0..files.len() {
-        let .Some(s) = look_at(files[i], heads[i], k.on[i].line)? else {
+    for i in 0..band.files.len() {
+        let line = Hit { chan: k.on[i].line.chan - band.first, ..k.on[i].line }
+        let .Some(s) = look_at(band.files[i], band.heads[i], line, last)? else {
             return (.NotRun("the tone is too near the edge of the band to see the shape of a burst around it"), sky.seen.clone())
         }
         spots.push(s)
@@ -323,15 +340,15 @@ pub fn off_channel(hz: f64) -> f64 {
 }
 
 /// What is where the tone passes in each spectrum of a scan; `None` for a spectrum without data there, and for the whole
-/// scan if the band ends too close to it.
-priv fn look_at(file: File, h: Header, line: Hit) -> Option<Vec<Option<Spot>>> needs { std.tasks.Tasks } fails { Bad } {
+/// scan if the band ends too close to it. The line's channel is counted from the first of the file, and its steps over `last`
+/// spectra after the first.
+priv fn look_at(file: File, h: Header, line: Hit, last: u64) -> Option<Vec<Option<Spot>>> needs { std.tasks.Tasks } fails { Bad } {
     let width = h.foff.abs() * 1.0e6
     let bin = bin_of(width)
     let shape = burst_shape(bin.to_f64() * width)
     let reach = (END_HZ / width).to_u64() / bin
     // Bins on each side of the tone.
     let half = shape.len() / 2 + reach
-    let last = padded_rows(h.nsamples) - 1
     let (a, b) = span_at(line, 0, last)
     let (c, d) = span_at(line, h.nsamples - 1, last)
     let margin = ((half + 1) * bin).to_i64()

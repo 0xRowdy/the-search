@@ -95,6 +95,34 @@ test "drift is counted over the rows a scan is padded to" {
     }
 }
 
+test "a short scan of a cadence gives steps over the longest one, and no drift beyond the limit" {
+    provide { std.tasks.PoolTasks } {
+        // 7 channels in 15 spectra are 59.3 in 127, and 20 are 169.3. That one is weak, or a part of it would do.
+        let power = scene(8192, [(3000, 7, 90.0), (5000, -7, 90.0), (6500, 20, 4.0)])
+        let s = Spectra { rows: 16, width: 8192, power, over: 127 }
+        let hits = search(s, legacy_noise(total_power(s), 8192), Limits { max_steps: 60, min_snr: 20.0, method: .TurboSeti(100) })
+        assert hits.len() == 2
+        assert hits[0].chan == 3000 && hits[0].steps == 59 && hits[1].chan == 5000 && hits[1].steps == -59
+    }
+}
+
+test "how many channels a line crosses in one spectrum does not depend on the other scans" {
+    provide { std.tasks.PoolTasks } {
+        // 40 channels in 15 spectra: 2.7 while each is taken.
+        let power = scene(8192, [(3000, 40, 90.0)])
+        let widths: Vec<u64> = []
+        for over in [15u64, 127] {
+            let s = Spectra { rows: 16, width: 8192, power, over }
+            let hits = search(s, local_noise(total_power(s), 1024), Limits { max_steps: 4 * over, min_snr: 20.0, method: .Full })
+            let best = hits[0]
+            for h in hits { if h.snr > best.snr { best = h } }
+            assert best.chan.to_i64() - 3000 <= 2 && (best.steps - (40 * over / 15).to_i64()).abs() <= (over / 5).to_i64()
+            widths.push(best.wide)
+        }
+        assert widths[0] > 1 && widths[0] == widths[1]
+    }
+}
+
 test "steps become the drift rates corrected turboSETI gives for Voyager 1" {
     // docs/research/01, "Known answer 1": 39 steps are -0.397966 Hz/s and 37 are -0.377557.
     let h = Header {
@@ -122,7 +150,11 @@ test "of two tones closer than the limit only the brighter is kept" {
 }
 
 /// Every line in 8192 channels of SIMULATED noise with the given tones: start channel, steps, S/N.
-priv fn lines_in(tones: [(u64, i64, f64)]) -> Vec<Hit> needs { std.tasks.Tasks } {
+priv fn lines_in(tones: [(u64, i64, f64)]) -> Vec<Hit> needs { std.tasks.Tasks } { lines_over(15, tones) }
+
+/// `lines_in` in a scan of a cadence whose steps are counted over `over` spectra. The steps of the tones are still
+/// channels in this scan of 16.
+priv fn lines_over(over: u64, tones: [(u64, i64, f64)]) -> Vec<Hit> needs { std.tasks.Tasks } {
     let rng = std.rand.seeded(5)
     let v: Vec<f32> = Vec.from_fn(16 * 8192) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
     for (chan, steps, level) in tones {
@@ -132,8 +164,8 @@ priv fn lines_in(tones: [(u64, i64, f64)]) -> Vec<Hit> needs { std.tasks.Tasks }
             v[t.to_u64() * 8192 + c] = v[t.to_u64() * 8192 + c] + (level * 120.0 / 16.0).to_f32()
         }
     }
-    let s = Spectra { rows: 16, width: 8192, power: v }
-    search(s, local_noise(total_power(s), 1024), Limits { max_steps: 60, min_snr: 10.0, method: .Full })
+    let s = Spectra { rows: 16, width: 8192, power: v, over }
+    search(s, local_noise(total_power(s), 1024), Limits { max_steps: 4 * over, min_snr: 10.0, method: .Full })
 }
 
 /// Whether a tone was found, give or take what it loses where something brighter covers its start.
@@ -148,6 +180,10 @@ test "tones that start in one channel are found one behind the other" {
         let hits = lines_in(tones)
         for (chan, steps, _) in tones { assert holds(hits, chan, steps) }
         assert hits.len() == 4
+        // The same in a cadence whose longest scan has 46 spectra: every step is a third as steep.
+        let steeper = [Hit { steps: std.f64.round(h.steps.to_f64() / 3.0).to_i64(), ..h } for h in lines_over(45, tones)]
+        for (chan, steps, _) in tones { assert holds(steeper, chan, steps) }
+        assert steeper.len() == 4
     }
 }
 
