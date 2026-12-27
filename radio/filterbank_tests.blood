@@ -38,10 +38,32 @@ priv fn file_of(nbits: u32, samples: u64) -> std.bytes.Bytes {
 test "a header is read with its units" {
     let h = read_header(file_of(32, 3))?
     assert h.source_name == "Voyager1"
-    assert (h.ra_deg - 258.0416666667).abs() < 1.0e-9
-    assert (h.dec_deg + 12.5125).abs() < 1.0e-9
+    assert h.ra_deg is .Some(ra) && (ra - 258.0416666667).abs() < 1.0e-9
+    assert h.dec_deg is .Some(dec) && (dec + 12.5125).abs() < 1.0e-9
     assert h.nchans == 4 && h.nsamples == 3
     assert h.freq(2) == 8420.0
+}
+
+test "a header that does not say where the telescope pointed gives no place" {
+    let whole = file_of(32, 1)
+    // The two fields follow HEADER_START, source_name and Voyager1. Each is a length, 7 letters and 8 bytes.
+    let at: u64 = 4 + 12 + 4 + 11 + 4 + 8
+    let without = std.bytes.Bytes.new()
+    without.push_bytes(whole.view_of()[0..at])
+    without.push_bytes(whole.view_of()[at + 38..])
+    let h = read_header(without)?
+    assert h.source_name == "Voyager1" && h.ra_deg is .None && h.dec_deg is .None && h.tstart == 57650.78
+    // No number, no angle, and an angle that does not exist.
+    for bad in [std.f64.NAN, std.f64.INFINITY, 1.0e300, 9999999.0, -9999999.0] {
+        for (value_at, ra) in [(at + 11, false), (at + 19 + 11, true)] {
+            let odd = std.bytes.Bytes.new()
+            odd.push_bytes(whole.view_of()[0..value_at])
+            odd.push_u64_le(bad.to_bits())
+            odd.push_bytes(whole.view_of()[value_at + 8..])
+            let read = read_header(odd)?
+            assert read.ra_deg.is_some() == ra && read.dec_deg.is_some() == !ra
+        }
+    }
 }
 
 test "a file cut anywhere in its header is refused, never a crash" {
