@@ -6,7 +6,7 @@ const ADDRESS: u64 = 160
 /// A report for a person to read, the same for every channel.
 priv fn text_of(r: evidence.Report) -> str {
     let s = "${name_of(r.channel)} channel"
-    if r.origin is .Simulated { s.push(", SIMULATED data") }
+    s.push(if r.origin is .Simulated { ", SIMULATED data" } else { ", real data" })
     s.push("\n\n${r.searched}\n\nTargets searched: ${r.targets}\n")
     if r.targets == 0 { s.push("Nothing was searched, so this says nothing about any target.\n") }
     else if r.detections.is_empty() { s.push("\nNothing found.\n") }
@@ -28,14 +28,21 @@ priv fn text_of(r: evidence.Report) -> str {
     if !r.terms.is_empty() { s.push("\nConditions on reuse\n") }
     for t in r.terms { s.push("  $t\n") }
     s.push("\nThe most a result can say is that a person should look. Nothing here says that life was found.\n")
-    s
+    harmless(s)
 }
 
 /// Everything with one status. Only what is settled is cut short: whatever nobody has explained is shown in full.
 priv fn group_text(mut s: str, some: Vec<evidence.Detection>, status: evidence.Status) {
     s.push("\n${some.len()} ${meaning(status)}\n")
     let settled = status is .Noise || status is .Rejected
-    if some.len() > SHOWN { for (name, n) in explanations(some) { s.push("  $n by ${name}\n") } }
+    if some.len() > SHOWN {
+        let named: u64 = 0
+        for (name, n) in explanations(some) {
+            s.push("  $n by $name\n")
+            named += n
+        }
+        if named > some.len() { s.push("  Some have more than one explanation.\n") }
+    }
     for d in some.slice(0, if settled { std.num.min(SHOWN, some.len()) } else { some.len() }) {
         s.push("\n  ${d.target.name}")
         // A file from the user does not say where in the sky it points.
@@ -51,10 +58,10 @@ priv fn group_text(mut s: str, some: Vec<evidence.Detection>, status: evidence.S
         }
         if status is .Rejected { continue }
         if status is .Unvetted && d.origin is .Real && !(d.checks.any { c => c.outcome is .NotRun(_) }) {
-            s.push("    Not fully checked, because its chance of being noise, its sources or a way to refute it are missing or incomplete.\n")
+            s.push("    Not fully checked, because its checks, its chance of being noise, its sources or a way to refute it are missing or incomplete.\n")
         }
-        let chance = if d.ln_p_local is .Some(p) { "${air.p_text(p)}, if the noise is as assumed" } else { "not known" }
-        s.push("    Chance that noise alone does this in one place: $chance. Places searched: ${fixed(d.trials, 0)}.\n")
+        let chance = if d.ln_p_local is .Some(p) && p.is_finite() && p <= 0.0 { "${air.p_text(p)}, if the noise is as assumed" } else { "not known" }
+        s.push("    Chance that noise alone does this in one place: $chance. Places searched: ${count_text(d.trials)}.\n")
         s.push("    Would refute it: ${d.refute}\n")
     }
     if settled { more(mut s, some.len()) }
@@ -69,24 +76,38 @@ priv fn explanations(some: Vec<evidence.Detection>) -> Vec<(str, u64)> {
 
 /// Signals are named "kind, strength". Those that differ only in the last part share a line.
 priv fn completeness_text(mut s: str, recovered: Vec<evidence.Recovery>) {
-    let tried = recovered.filter { x => x.rate.n > 0 }
-    if tried.is_empty() {
+    if !(recovered.any { x => x.rate.n > 0 }) {
         s.push("\nCompleteness was not measured, so finding nothing means nothing.\n")
         return
     }
-    s.push("\nCompleteness: simulated signals added to this data and found again, with 95% limits")
+    s.push("\nCompleteness: simulated signals put in and found again, with 95% limits")
     let line = ""
-    for x in tried {
+    for x in recovered {
         let parts = x.signal.split(", ")
         let kind = std.text.join(parts.slice(0, parts.len() - 1), ", ")
         s.push(if kind.is_empty() { "\n  ${x.signal}:" } else if kind == line { ", ${parts[parts.len() - 1]}" } else { "\n  $kind: ${parts[parts.len() - 1]}" })
         line = kind
-        s.push(" ${x.rate.hits} of ${x.rate.n} (${percent(x.rate.lo)} to ${percent(x.rate.hi)})")
+        s.push(if x.rate.n == 0 { " not measured" } else { " ${x.rate.hits} of ${x.rate.n} (${percent(x.rate.lo)} to ${percent(x.rate.hi)})" })
     }
     s.push("\n")
 }
 
 priv fn percent(x: f64) -> str { "${fixed(100.0 * x, 1)}%" }
+
+/// How many, with no more digits than the number has.
+priv fn count_text(x: f64) -> str {
+    if !(x >= 1.0 && x < 1.0e300) { return "not known" }
+    if x < 1.0e9 { return fixed(x, 0) }
+    let power = std.f64.floor(std.f64.log10(x))
+    "${fixed(x / std.f64.pow(10.0, power), 1)}e${power.to_u64()}"
+}
+
+/// Without the characters that steer a terminal. A star's name comes from a file, and a file can hold anything.
+priv fn harmless(s: str) -> str {
+    let out = ""
+    for c in s.chars() { if c == '\n' || (c >= ' ' && !(c >= '\u{7f}' && c <= '\u{9f}')) { out.push_char(c) } }
+    out
+}
 
 priv fn name_of(c: evidence.Channel) -> str {
     match c {
@@ -99,10 +120,10 @@ priv fn name_of(c: evidence.Channel) -> str {
 
 priv fn meaning(s: evidence.Status) -> str {
     match s {
-        .FollowUp => "survived every check. A person should look:"
-        .Unvetted => "not explained, but not every check could run:"
-        .Noise => "no stronger than noise in a search this size:"
-        .Rejected => "explained by something ordinary:"
+        .FollowUp => "FollowUp: survived every check, so a person should look"
+        .Unvetted => "Unvetted: not explained, but not fully checked"
+        .Noise => "Noise: no stronger than noise in a search this size"
+        .Rejected => "Rejected: explained by something ordinary"
     }
 }
 
