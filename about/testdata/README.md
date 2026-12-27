@@ -27,7 +27,7 @@ table, the rest of the page, blanks, and most of the 12,086 names in its list of
 | `jwst-wasp39.json` | JWST in `dbo.obspointing` within an arcminute of WASP-39, at <https://mast.stsci.edu/vo-tap/api/v0.1/caom/sync> | nothing |
 | `jwst-ross128.json` | the same at Ross 128 | nothing: there are no rows |
 | `jwst-sn2023ixf.json` | the same at the supernova SN 2023ixf, which has all three kinds of access | 143 of 147 rows |
-| `jwst-hd95086.json` | the same at HD 95086 | nothing |
+| `jwst-hd95086.json`, `jwst-hip65426.json` | the same at HD 95086 and HIP 65426 | nothing |
 | `jwst-gj832.json` | the same with RA 323.3 to 323.5 and Dec -49.05 to -48.95, around GJ 832 | the column `dataproduct_type` |
 | `curves-ross128.json` | TESS, Kepler and K2 in the same table within 5 arcseconds of Ross 128 | nothing |
 | `spectra-wasp39b.json` | `spectra` where `pl_name = 'WASP-39 b'` at <https://exoplanetarchive.ipac.caltech.edu/TAP/sync> | 27 of 31 rows |

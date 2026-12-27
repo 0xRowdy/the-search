@@ -47,7 +47,8 @@ MAST lists observations in `dbo.obspointing` ([CAOM by TAP](https://mast.stsci.e
 - An observation "of" a star is one that pointed within an arcminute of it. The star may still lie off the detector.
 - Files put together from several observations have a `c` in their number, as in `jw10758-c1004_t001_miri`. For most
   images behind a coronagraph MAST has only these at the place of the star: all four files at GJ 832 are of this
-  kind. They do not say how many observations there were, so the page counts "at least 1" for the programme.
+  kind, and so are the images of HIP 65426 b with NIRCam and MIRI, beside one observation with NIRISS. They do not say
+  how many observations there were, so the page counts "at least 1" for the programme, and names every instrument.
 - Asked for CSV, it answers a search without rows with an empty file, the same as a failure. JSON has the columns
   either way.
 - It leaves out exposures with the shutter closed. MAST's [other search](https://mast.stsci.edu/search/ui/#/jwst) lists two more

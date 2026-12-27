@@ -99,8 +99,30 @@ priv fn webb_part(d: Dossier) -> Part {
 
 priv fn planet_names(d: Dossier) -> str { if d.planets is .Got(known) { std.text.join([p.pl_name.clone() for p in known], ", ") } else { "" } }
 
-/// `9 observations`. One entry can stand for several: then it is a lowest number.
-priv fn observations(all: Vec<about.Webb>) -> str { "${if all.any({ w => w.observation is .None }) { "at least " } else { "" }}${count(all.len(), "observation")}" }
+/// The observations of one programme, and with what they were made.
+priv struct Programme { id: u64, n: u64, more: bool, with: Vec<str> }
+
+/// Files put together from several observations do not say how many those were, or whether they are among the others. So
+/// with them the number is a lowest one.
+priv fn by_programme(all: Vec<about.Webb>) -> Vec<Programme> {
+    let out: Vec<Programme> = []
+    for w in all {
+        let at = out.find_index { p => p.id == w.programme } ?? out.len()
+        if at == out.len() { out.push(Programme { id: w.programme, n: 0, more: false, with: [] }) }
+        if w.observation is .None { out[at].more = true } else { out[at].n += 1 }
+        for i in w.instruments { if !out[at].with.contains(i) { out[at].with.push(i.clone()) } }
+    }
+    [Programme { n: std.num.max(p.n, 1), ..p.clone() } for p in out]
+}
+
+priv fn at_least(more: bool) -> str { if more { "at least " } else { "" } }
+
+/// `9 observations`.
+priv fn observations(all: Vec<about.Webb>) -> str {
+    let n: u64 = 0
+    for p in by_programme(all) { n += p.n }
+    "${at_least(all.any({ w => w.observation is .None }))}${count(n, "observation")}"
+}
 
 const SPECTRA_PAGE: str = "https://exoplanetarchive.ipac.caltech.edu/cgi-bin/atmospheres/nph-firefly?atmospheres"
 
@@ -114,18 +136,9 @@ priv fn taken(all: Vec<about.Webb>) -> str {
     if a == b { ", taken on $a" } else { ", taken from $a to $b" }
 }
 
-/// `programme 1366 (4, NIRCAM NIRISS), 2783 (at least 1, MIRI)`: how many observations each has, and with what.
+/// `programme 1366 (4, NIRCAM NIRISS), 2783 (at least 1, MIRI)`.
 priv fn programmes(all: Vec<about.Webb>) -> str {
-    let ids: Vec<u64> = []
-    for w in all { if !ids.contains(w.programme) { ids.push(w.programme) } }
-    let each: Vec<str> = []
-    for id in ids {
-        let of = all.filter { w => w.programme == id }
-        let with: Vec<str> = []
-        for w in of { for i in w.instruments { if !with.contains(i) { with.push(i.clone()) } } }
-        each.push("$id (${if of[0].observation is .None { "at least " } else { "" }}${of.len()}, ${std.text.join(with, " ")})")
-    }
-    "programme ${std.text.join(each, ", ")}"
+    "programme ${std.text.join(["${p.id} (${at_least(p.more)}${p.n}, ${std.text.join(p.with, " ")})" for p in by_programme(all)], ", ")}"
 }
 
 priv fn roman_part_of(d: Dossier) -> Part {
