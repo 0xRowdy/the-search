@@ -61,7 +61,7 @@ pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
     let deaf: u64 = 0
     let dead: u64 = 0
     let gaps: u64 = 0
-    let swapped: u64 = 0
+    let swapped: Vec<Track> = []
     let places: Vec<Vec<evidence.Recovery>> = []
     // Completeness is measured in every `apart`-th window, spread over the bands.
     let apart = std.num.max(windows.len() / SAMPLED, 1)
@@ -78,14 +78,14 @@ pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
         deaf += w.deaf
         dead += w.dead
         gaps += w.gaps
-        swapped += w.swapped
+        for k in w.swapped { swapped.push(k.clone()) }
         if !w.recovered.is_empty() { places.push(w.recovered.clone()) }
     }
     let controls: Vec<evidence.Control> = []
     if ons > 1 && n > ons {
         controls.push(evidence.Control {
             what: "The same scans with the roles swapped: signals heard every time the telescope pointed elsewhere and never when it pointed at the target",
-            passed: swapped,
+            passed: swapped.len(),
         })
     }
     let report = evidence.Report {
@@ -93,7 +93,7 @@ pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
         origin,
         searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${by_place(places)}$CHECKS_LEFT_OUT",
         targets: if deaf == nchans { 0 } else { 1 },
-        detections: detections(worth_listing(tracks), heard, on, starts, rows, sources, origin, h, Axis { channels: axis.channels - dead.to_f64(), ..axis }, limits.min_snr),
+        detections: detections(worth_listing(tracks), swapped, heard, on, starts, rows, sources, origin, h, Axis { channels: axis.channels - dead.to_f64(), ..axis }, limits.min_snr),
         controls,
         recovered: over_places(places),
         terms: ["Breakthrough Listen states no data licence: link to the data, do not copy it."],
@@ -147,7 +147,7 @@ priv struct Window {
     /// Samples left out in the other channels, in all scans, because their block lost data in that spectrum.
     gaps: u64
     /// Tracks found with the roles of target and elsewhere swapped.
-    swapped: u64
+    swapped: Vec<Track>
     /// Empty if completeness was not measured here.
     recovered: Vec<evidence.Recovery>
 }
@@ -179,11 +179,11 @@ priv fn search_window(files: Vec<[u8]>, plan: Plan, index: u64, seed: Option<u64
     let by = plan.first + lo
     let heard = [[moved(g, by) for g in x.signals if within(g, from - lo, to - lo)] for x in seen]
     let tracks = [shifted(k, by) for k in follow(looks, seen, axis, limits) if within(k.on[0], from - lo, to - lo)]
-    let swapped: u64 = 0
+    let swapped: Vec<Track> = []
     if targets(on) > 1 && on.len() > targets(on) {
         let other = [Look { on: !l.on, ..l.clone() } for l in looks]
         for k in follow(other, seen, axis, limits) {
-            if !k.also_elsewhere() && within(k.on[0], from - lo, to - lo) { swapped += 1 }
+            if !k.also_elsewhere() && within(k.on[0], from - lo, to - lo) { swapped.push(shifted(k, by)) }
         }
     }
     let recovered = if seed is .Some(n) { completeness(looks, seen, axis, limits, n) } else { [] }
@@ -330,12 +330,14 @@ priv fn shifted(k: Track, by: u64) -> Track { Track { on: [moved(g, by) for g in
 priv fn fixed(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed(x, decimals) }
 
 priv fn detections(
-    tracks: Vec<Track>, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>, rows: Vec<u64>,
+    tracks: Vec<Track>, swapped: Vec<Track>, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>, rows: Vec<u64>,
     sources: Vec<evidence.Source>, origin: evidence.Origin, h: Header, axis: Axis, min_snr: f64,
 ) -> Vec<evidence.Detection> {
     let over = counted_over(rows)
     let t = over.to_f64() * axis.tsamp
     let sign = if h.foff < 0.0 { -1.0 } else { 1.0 }
+    let here = passing(tracks, on, rows, h)
+    let there = passing(swapped, [!x for x in on], rows, h)
     let out: Vec<evidence.Detection> = []
     for k in tracks {
         let g = k.on[0]
@@ -350,7 +352,7 @@ priv fn detections(
             summary,
             ln_p_local: .Some(std.f64.min(k.ln_p, 0.0)),
             trials: std.f64.max(k.looks, 1.0),
-            checks: [repeats(k), off_source(k, on, rows), stands_still(k, on, starts, axis, over), known_transmitters(mhz), lookalikes(k, heard, on, starts, rows, axis, h, min_snr)],
+            checks: [repeats(k), off_source(k, on, rows), stands_still(k, on, starts, axis, over), known_transmitters(mhz), lookalikes(k, heard, on, starts, rows, axis, h, min_snr), false_alarms_nearby(k, mhz, on, rows, here, there, min_snr)],
             refute: "It is heard when the telescope points elsewhere, or not heard when the target is observed again with another telescope.",
             sources: sources.clone(),
         })
