@@ -1,7 +1,7 @@
 # 0005: How a radio tone is explained away
 
 Nearly every tone a telescope records comes from people. Three five-minute scans of the star Ross 128 at 1.0
-to 1.9 GHz hold about 459,000 signals above S/N 8 (Green Bank, 2016; the files are listed below). So the value
+to 1.9 GHz hold about 453,000 signals above S/N 8 (Green Bank, 2016; the files are listed below). So the value
 of the radio channel lies in its checks, and in what it says when a check could not run.
 
 **One signal, not many lines.** A transmitter that carries data fills a block of channels with lines. Lines
@@ -127,6 +127,9 @@ real tone loses nothing by it outside the protected bands, because it cannot rea
 - *The real scans, 1024 to 1926 MHz.* From 1610 to 1626.5 MHz, the band of the satellite phones, 14 tones pass only on the target and 21 only
   elsewhere. That is 8 and 15 if lines closer than 1.5 kHz are one signal. All 14 get `NotRun`. One other tone passes, at 1555.5 MHz, with none elsewhere
   from 1518 to 1559 MHz. That is no more than chance allows, and satellites transmit there too, so it stays `Unvetted`. No status changes.
+- *Since then* the search no longer makes lines of nothing where it takes a bright one out ([0004](0004-radio-noise-is-local.md)), which it
+  did among those bursts. The numbers above and below are from before. In the same scans it is now 5 tones and 9, or 4 signals and 7,
+  and none at 1555.5 MHz in either role. All 5 still get `NotRun`.
 - *How firm the counts are.* For Voyager 1 in 2020 they are 3 and 0, as with turboSETI. Among the satellite phones it hangs on details which tones a search
   finds. If ours does not look again behind what it has found, it has 6 and 9. A plain sum along every line, written without our code
   (`tools/check/on_off_counts.py`), has 35 and 22, and hardly the same ones: 1 of our 14 and none of our 21. Both
