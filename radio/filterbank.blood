@@ -5,13 +5,13 @@ namespace radio
 pub enum Bad {
     /// The file ends before the header or data it promises.
     Truncated
-    /// Not a SIGPROC filterbank file, or a header this reader does not understand.
+    /// Not a filterbank file, or one whose header or index does not make sense.
     Header { detail: str }
     /// Readable, but not a kind of data this search handles.
     Unsupported { detail: str }
 }
 
-/// What a SIGPROC filterbank header says. Field names follow the format's own keywords.
+/// What a filterbank header says. Field names follow the SIGPROC format's own keywords.
 @derive(Eq, Show)
 pub struct Header {
     pub source_name: str
@@ -28,7 +28,7 @@ pub struct Header {
     pub foff: f64
     pub nchans: u64
     pub nsamples: u64
-    /// Where the data starts, in bytes.
+    /// Where the data starts, in bytes. 0 for HDF5, whose data is in many separate chunks.
     pub data_at: u64
 }
 
@@ -59,6 +59,12 @@ priv fn unpack_sexagesimal(x: f64) -> f64 {
     let minutes = std.f64.floor((a - whole * 10000.0) / 100.0)
     let seconds = a - whole * 10000.0 - minutes * 100.0
     std.f64.copysign(whole + minutes / 60.0 + seconds / 3600.0, x)
+}
+
+/// Refuses a header whose time or frequency axis cannot be used.
+priv fn check_axes(h: Header) fails { Bad } {
+    if !(h.tsamp.is_finite() && h.tsamp > 0.0) { fail Bad.Header("tsamp ${h.tsamp}") }
+    if !(h.foff.is_finite() && h.foff != 0.0 && h.fch1.is_finite()) { fail Bad.Header("bad frequency axis") }
 }
 
 /// Reads the header of a whole filterbank file held in `file`. Only 32-bit float, single-IF data
@@ -101,8 +107,7 @@ pub fn read_header(file: [u8]) -> Header fails { Bad } {
     if nbits != 32 { fail Bad.Unsupported("$nbits-bit samples") }
     if nifs != 1 { fail Bad.Unsupported("$nifs IFs") }
     if h.nchans == 0 { fail Bad.Header("no nchans") }
-    if !(h.tsamp.is_finite() && h.tsamp > 0.0) { fail Bad.Header("tsamp ${h.tsamp}") }
-    if !(h.foff.is_finite() && h.foff != 0.0 && h.fch1.is_finite()) { fail Bad.Header("bad frequency axis") }
+    check_axes(h)?
     h.data_at = r.pos()
     // The file's length decides how many samples there are; the `nsamples` keyword is often wrong.
     h.nsamples = (file.len() - h.data_at) / 4 / h.nchans

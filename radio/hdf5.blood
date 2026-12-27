@@ -1,0 +1,400 @@
+namespace radio
+
+// Structures and field offsets follow the HDF5 File Format Specification, version 3.0
+// (https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t3.html). Only the few that
+// Breakthrough Listen's files use are read: docs/research/01-technosignature-landscape.md, section 8.
+
+/// An HDF5 filterbank ("FBH5") file whose header and chunk index have been checked.
+pub struct Hdf5 {
+    pub header: Header
+    priv file: [u8]
+    /// By time step, then by channel. No two overlap, and together they cover the whole dataset.
+    priv chunks: Vec<Chunk>
+    /// Channels per chunk. A chunk is always one time step.
+    priv chunk_width: u64
+    priv packed: bool
+}
+
+/// Where a chunk is stored in the file. `len` is 0 until the chunk is found.
+@derive(Copy) priv struct Chunk { at: u64, len: u64 }
+
+@derive(Copy) priv struct Message { kind: u64, body: [u8] }
+
+@derive(Copy) priv struct Attribute { kind: [u8], value: [u8] }
+
+/// The filter id of bitshuffle in the HDF Group's registry.
+const BITSHUFFLE: u64 = 32008
+/// Bitshuffle's default block, in bytes and in 32-bit values (BSHUF_TARGET_BLOCK_SIZE_B).
+const BLOCK_BYTES: u64 = 8192
+const BLOCK: u64 = 2048
+/// LZ4 output is less than 255 times its input, because a length byte adds at most 255.
+const MAX_RATIO: u64 = 255
+/// Far more group nodes than a filterbank file needs: Breakthrough Listen's have one.
+const MAX_GROUP_NODES: u64 = 1000
+/// Nodes hold up to 64 chunks, so even half-full ones reach 2^50 chunks in this many levels.
+const MAX_LEVEL: u8 = 10
+
+/// `d[at..at + len]`, for an offset and a length that may be lies.
+priv fn part(d: [u8], at: u64, len: u64) -> [u8] fails { Bad } {
+    if at > d.len() || len > d.len() - at { fail Bad.Truncated }
+    d[at..at + len]
+}
+
+/// The little-endian integer in the `size` bytes at `at`.
+priv fn le(d: [u8], at: u64, size: u64) -> u64 fails { Bad } {
+    let v: u64 = 0
+    let shift: u64 = 0
+    for b in part(d, at, size)? {
+        v |= b.to_u64() << shift
+        shift += 8
+    }
+    v
+}
+
+/// `part`, for a structure that starts with a four-byte signature.
+priv fn signed(d: [u8], at: u64, len: u64, signature: str) -> [u8] fails { Bad } {
+    let got = part(d, at, len)?
+    if !std.bytes.eq(got[0..4], signature) { fail Bad.Header("no $signature at byte $at") }
+    got
+}
+
+/// The text before the first NUL.
+priv fn text(d: [u8]) -> str fails { Bad } {
+    let s = d[0..d.find_byte(0, d.len(), 0)]
+    if s.len() > MAX_STRING { fail Bad.Header("string length ${s.len()}") }
+    std.text.from_utf8_lossy(s)
+}
+
+priv fn pad8(n: u64) -> u64 { (n + 7) / 8 * 8 }
+
+/// Messages in the object header at `at`. A continuation block counts as a message, and the header
+/// says how many messages there are, so blocks that point at each other still end.
+priv fn messages(file: [u8], at: u64) -> Vec<Message> fails { Bad } {
+    let head = part(file, at, 16)?
+    if head[0] != 1 { fail Bad.Unsupported("object header version ${head[0]}") }
+    let count = le(head, 2, 2)?
+    let found: Vec<Message> = []
+    let blocks: Vec<[u8]> = [part(file, at + 16, le(head, 8, 4)?)?]
+    let next: u64 = 0
+    while next < blocks.len() {
+        let block = blocks[next]
+        let p: u64 = 0
+        while p + 8 <= block.len() && found.len() < count {
+            let kind = le(block, p, 2)?
+            let size = le(block, p + 2, 2)?
+            let body = part(block, p + 8, size)?
+            if kind == 0x10 { blocks.push(part(file, le(body, 0, 8)?, le(body, 8, 8)?)?) }
+            found.push(Message { kind, body })
+            p += 8 + size
+        }
+        next += 1
+    }
+    found
+}
+
+priv fn message(all: [Message], kind: u64, name: str) -> [u8] fails { Bad } {
+    for m in all { if m.kind == kind { return m.body } }
+    fail Bad.Header("no $name")
+}
+
+/// Positions of the leaf entries of the version 1 B-tree at `root`; each is a key, then an address.
+/// Levels must count down to 0 and none may have more than `most` entries, so a cycle ends.
+priv fn leaves(file: [u8], root: u64, kind: u8, key: u64, most: u64) -> Vec<u64> fails { Bad } {
+    let top = signed(file, root, 24, "TREE")?[5]
+    if top > MAX_LEVEL { fail Bad.Header("a B-tree of $top levels") }
+    loop (level: u8 = top, nodes: Vec<u64> = [root]) {
+        let found: Vec<u64> = []
+        for node in nodes {
+            let head = signed(file, node, 24, "TREE")?
+            let used = le(head, 6, 2)?
+            if head[4] != kind || head[5] != level || used == 0 || used > most - found.len() {
+                fail Bad.Header("bad B-tree node at byte $node")
+            }
+            let _ = part(file, node + 24, used * (key + 8))?
+            for i in 0..used { found.push(node + 24 + i * (key + 8)) }
+        }
+        if level == 0 { break found }
+        let children: Vec<u64> = []
+        for e in found { children.push(le(file, e + key, 8)?) }
+        continue(level - 1, move children)
+    }
+}
+
+/// The address of the object header of `/data`.
+priv fn find_data(file: [u8], root: u64) -> u64 fails { Bad } {
+    let all = messages(file, root)?
+    let table = message(all, 0x11, "symbol table")?
+    let heap = signed(file, le(table, 8, 8)?, 32, "HEAP")?
+    let names = part(file, le(heap, 24, 8)?, le(heap, 8, 8)?)?
+    for e in leaves(file, le(table, 0, 8)?, 0, 8, MAX_GROUP_NODES)? {
+        let node = le(file, e + 8, 8)?
+        let used = le(signed(file, node, 8, "SNOD")?, 6, 2)?
+        let entries = part(file, node + 8, used * 40)?
+        for i in 0..used {
+            if std.bytes.eq(part(names, le(entries, i * 40, 8)?, 5)?, b"data\0") {
+                return le(entries, i * 40 + 8, 8)?
+            }
+        }
+    }
+    fail Bad.Header("no /data")
+}
+
+priv fn attribute(all: [Message], name: str) -> Attribute fails { Bad } {
+    for m in all {
+        if m.kind != 0x0C { continue }
+        if le(m.body, 0, 1)? != 1 { fail Bad.Unsupported("attribute version ${m.body[0]}") }
+        let kind_at = 8 + pad8(le(m.body, 2, 2)?)
+        let space_at = kind_at + pad8(le(m.body, 4, 2)?)
+        let value_at = space_at + pad8(le(m.body, 6, 2)?)
+        if text(part(m.body, 8, le(m.body, 2, 2)?)?)? != name { continue }
+        return Attribute {
+            kind: part(m.body, kind_at, le(m.body, 4, 2)?)?,
+            value: part(m.body, value_at, m.body.len() - std.num.min(value_at, m.body.len()))?,
+        }
+    }
+    fail Bad.Header("no attribute $name")
+}
+
+priv fn float_attribute(all: [Message], name: str) -> f64 fails { Bad } {
+    let a = attribute(all, name)?
+    // Class 1 (floating point), version 1, little-endian IEEE 754, 8 bytes.
+    if !std.bytes.eq(part(a.kind, 0, 8)?, b"\x11\x20\x3f\0\x08\0\0\0") {
+        fail Bad.Unsupported("$name is not a 64-bit float")
+    }
+    std.f64.from_bits(le(a.value, 0, 8)?)
+}
+
+priv fn int_attribute(all: [Message], name: str) -> u64 fails { Bad } {
+    let a = attribute(all, name)?
+    let size = le(a.kind, 4, 4)?
+    // Class 0 (integer), version 1, little-endian, signed.
+    if le(a.kind, 0, 4)? != 0x0810 || (size != 4 && size != 8) { fail Bad.Unsupported("$name is not an integer") }
+    le(a.value, 0, size)?
+}
+
+/// blimpy writes variable-length strings, kept in a global heap; rawspec writes fixed-length ones.
+priv fn text_attribute(file: [u8], all: [Message], name: str) -> str fails { Bad } {
+    let a = attribute(all, name)?
+    let class = le(a.kind, 0, 1)?
+    if class == 0x13 { return text(part(a.value, 0, le(a.kind, 4, 4)?)?)? }
+    if class != 0x19 || le(a.kind, 1, 1)? % 16 != 1 { fail Bad.Unsupported("$name is not a string") }
+    let heap_at = le(a.value, 4, 8)?
+    let want = le(a.value, 12, 4)?
+    let heap = part(file, heap_at, le(signed(file, heap_at, 16, "GCOL")?, 8, 8)?)?
+    let p: u64 = 16
+    while p + 16 <= heap.len() {
+        let id = le(heap, p, 2)?
+        if id == 0 { break }
+        let size = le(heap, p + 8, 8)?
+        let body = part(heap, p + 16, size)?
+        if id == want { return text(part(body, 0, le(a.value, 0, 4)?)?)? }
+        p += 16 + pad8(size)
+    }
+    fail Bad.Header("$name is not in its heap")
+}
+
+/// Whether chunks are bitshuffled and compressed. Any filter but bitshuffle + LZ4 is refused.
+priv fn is_packed(all: [Message]) -> bool fails { Bad } {
+    for m in all {
+        if m.kind != 0x0B { continue }
+        if le(m.body, 0, 1)? != 1 { fail Bad.Unsupported("filter message version ${m.body[0]}") }
+        let count = le(m.body, 1, 1)?
+        if count == 0 { return false }
+        let id = le(m.body, 8, 2)?
+        if count != 1 || id != BITSHUFFLE { fail Bad.Unsupported("$count filters, the first with id $id") }
+        // Parameters: major and minor version, element size, block size (0: default), compressor.
+        let at = 16 + pad8(le(m.body, 10, 2)?)
+        let size = le(m.body, at + 8, 4)?
+        let block = le(m.body, at + 12, 4)?
+        let how = if le(m.body, 14, 2)? > 4 { le(m.body, at + 16, 4)? } else { 0 }
+        if size != 4 || block != 0 || how != 2 {
+            fail Bad.Unsupported("bitshuffle of $size-byte elements, block size $block, compressor $how")
+        }
+        return true
+    }
+    false
+}
+
+/// Reads the header and the chunk index of a whole file held in `file`, and decodes nothing.
+/// Anything Breakthrough Listen's files do not use is `Unsupported`.
+pub fn Hdf5.open(file: [u8]) -> Hdf5 fails { Bad } {
+    if !std.bytes.eq(part(file, 0, 8)?, b"\x89HDF\r\n\x1a\n") { fail Bad.Header("no HDF5 signature") }
+    let top = part(file, 0, 96)?
+    if top[8] != 0 { fail Bad.Unsupported("superblock version ${top[8]}") }
+    if top[13] != 8 || top[14] != 8 { fail Bad.Unsupported("${top[13]}-byte offsets, ${top[14]}-byte lengths") }
+    if le(top, 24, 8)? != 0 { fail Bad.Unsupported("a file inside another file") }
+    if le(top, 40, 8)? > file.len() { fail Bad.Truncated }
+    let all = messages(file, find_data(file, le(top, 64, 8)?)?)?
+
+    let space = message(all, 0x01, "dataspace")?
+    if le(space, 0, 1)? != 1 { fail Bad.Unsupported("dataspace version ${space[0]}") }
+    if le(space, 1, 1)? != 3 { fail Bad.Unsupported("${space[1]} dimensions") }
+    let rows = le(space, 8, 8)?
+    let ifs = le(space, 16, 8)?
+    let nchans = le(space, 24, 8)?
+    if ifs != 1 { fail Bad.Unsupported("$ifs IFs") }
+
+    let sample = message(all, 0x03, "datatype")?
+    // Class 1 (floating point), version 1, little-endian IEEE 754, 4 bytes.
+    if !std.bytes.eq(sample, b"\x11\x20\x1f\0\x04\0\0\0\0\0\x20\0\x17\x08\0\x17\x7f\0\0\0\0\0\0\0") {
+        fail Bad.Unsupported("samples of class ${le(sample, 0, 1)? % 16}, ${le(sample, 4, 4)?} bytes")
+    }
+
+    let layout = message(all, 0x08, "layout")?
+    if le(layout, 0, 1)? != 3 { fail Bad.Unsupported("layout version ${layout[0]}") }
+    // 0 is compact and 1 contiguous.
+    if le(layout, 1, 1)? != 2 { fail Bad.Unsupported("layout class ${layout[1]}, not chunked") }
+    let chunk_rows = le(layout, 11, 4)?
+    let chunk_width = le(layout, 19, 4)?
+    if layout[2] != 4 || chunk_width == 0 { fail Bad.Header("bad chunk shape") }
+    if chunk_rows != 1 { fail Bad.Unsupported("chunks of $chunk_rows time steps") }
+    let packed = is_packed(all)?
+    if packed && chunk_width % BLOCK != 0 { fail Bad.Unsupported("a compressed chunk of $chunk_width channels") }
+
+    // No file can hold more samples than this, which also keeps the products below from overflowing.
+    let most = file.len() * MAX_RATIO / 4
+    if rows == 0 || nchans == 0 || nchans > most || rows > most / nchans {
+        fail Bad.Header("$rows x $nchans samples in a file of ${file.len()} bytes")
+    }
+    let h = Header {
+        source_name: text_attribute(file, all, "source_name")?,
+        // Decimal hours and degrees here, unlike SIGPROC's packed digits.
+        ra_deg: float_attribute(all, "src_raj")? * 15.0,
+        dec_deg: float_attribute(all, "src_dej")?,
+        tstart: float_attribute(all, "tstart")?,
+        tsamp: float_attribute(all, "tsamp")?,
+        fch1: float_attribute(all, "fch1")?,
+        foff: float_attribute(all, "foff")?,
+        nchans, nsamples: rows, data_at: 0,
+    }
+    check_axes(h)?
+    let said = int_attribute(all, "nchans")?
+    if said != nchans { fail Bad.Header("nchans is $said but /data has $nchans channels") }
+    let chunks = index(file, le(layout, 3, 8)?, rows, nchans, chunk_width, packed)?
+    Hdf5 { header: move h, file, chunks: move chunks, chunk_width, packed }
+}
+
+/// Finds every chunk. A missing chunk is an error, never a run of made-up zeros.
+priv fn index(file: [u8], tree: u64, rows: u64, nchans: u64, width: u64, packed: bool) -> Vec<Chunk> fails { Bad } {
+    let per_row = (nchans - 1) / width + 1
+    let count = rows * per_row
+    // Each chunk needs an index entry of 48 bytes.
+    if count > file.len() / 48 { fail Bad.Header("$count chunks in a file of ${file.len()} bytes") }
+    let chunks: Vec<Chunk> = Vec.filled(count, Chunk { at: 0, len: 0 })
+    let entries = leaves(file, tree, 1, 40, count)?
+    if entries.len() != count { fail Bad.Header("${entries.len()} chunks where the shape needs $count") }
+    for e in entries {
+        let len = le(file, e, 4)?
+        let mask = le(file, e + 4, 4)?
+        let row = le(file, e + 8, 8)?
+        let chan = le(file, e + 24, 8)?
+        let at = le(file, e + 40, 8)?
+        if mask != 0 { fail Bad.Unsupported("a chunk with filter mask $mask") }
+        if row >= rows || chan >= nchans || chan % width != 0 || le(file, e + 16, 8)? != 0 {
+            fail Bad.Header("a chunk at time step $row, channel $chan")
+        }
+        let _ = part(file, at, len)?
+        if (if packed { width * 4 > len * MAX_RATIO } else { width * 4 != len }) {
+            fail Bad.Header("a chunk of $width channels in $len bytes")
+        }
+        let slot = row * per_row + chan / width
+        if chunks[slot].len != 0 { fail Bad.Header("two chunks at time step $row, channel $chan") }
+        chunks[slot] = Chunk { at, len }
+    }
+    // Shared bytes would repeat samples, and let a small file name one chunk a million times.
+    let placed = chunks.clone()
+    placed.sort_by { (a: Chunk, b: Chunk) -> Ordering => a.at.cmp(b.at) }
+    for i in 1..count {
+        if placed[i - 1].at + placed[i - 1].len > placed[i].at {
+            fail Bad.Header("chunks overlap at byte ${placed[i].at}")
+        }
+    }
+    chunks
+}
+
+/// Decodes channels `from..to` of every time step, in parallel if the caller's `Tasks` is.
+/// Only the chunks that hold those channels are read.
+pub fn Hdf5.read(h: Hdf5, from: u64, to: u64) -> Grid needs { std.tasks.Tasks } fails { Bad } requires from < to && to <= h.header.nchans {
+    let w = to - from
+    let cw = h.chunk_width
+    let per_row = (h.header.nchans - 1) / cw + 1
+    let grid = Grid { rows: h.header.nsamples, width: w, power: Vec.filled(h.header.nsamples * w, 0.0) }
+    // One chunk per job when the range lines up with the chunks, otherwise one time step.
+    let job = if from % cw == 0 && w % cw == 0 { cw } else { w }
+    let broken = std.sync.Mutex.new(std.u64.MAX)
+    std.tasks.par_for_chunks_mut(mut grid.power, job) { i, mut out =>
+        let row = i * job / w
+        let chan = from + i * job % w
+        let done: u64 = 0
+        while done < out.len() {
+            let c = h.chunks[row * per_row + (chan + done) / cw]
+            let skip = (chan + done) % cw
+            let n = std.num.min(cw - skip, out.len() - done)
+            let raw = h.file[c.at..c.at + c.len]
+            if h.packed {
+                if unpack(raw, cw, skip, mut out[done..done + n]) is .None {
+                    broken.with { mut at => at = std.num.min(at, c.at) }
+                }
+            } else {
+                copy_floats(mut out[done..done + n], raw, skip * 4)
+            }
+            done += n
+        }
+    }
+    let at = std.sync.Mutex.into_inner(move broken)
+    if at != std.u64.MAX { fail Bad.Header("the chunk at byte $at does not decompress") }
+    grid
+}
+
+/// Values `skip..skip + out.len()` of a bitshuffled chunk of `width` values, or `.None` if it is corrupt.
+///
+/// bitshuffle's HDF5 filter writes the unpacked size (u64) and block size (u32), then for each block
+/// a length (u32) and that many bytes of LZ4, all big-endian.
+priv fn unpack(chunk: [u8], width: u64, skip: u64, mut out: [f32]) -> Option<()> {
+    let r = std.bytes.Reader.new(chunk)
+    if r.u64_be()? != width * 4 || r.u32_be()?.to_u64() != BLOCK_BYTES { return .None }
+    let planes: [u8; 8192] = [0; 8192]
+    let values: [u8; 8192] = [0; 8192]
+    let end = skip + out.len()
+    let at: u64 = 0
+    while at < end {
+        let packed = r.take(r.u32_be()?.to_u64())?
+        if at + BLOCK > skip {
+            if (lz4.decompress_block_slice(packed, mut planes) ?? 0) != BLOCK_BYTES { return .None }
+            unshuffle(planes, mut values)
+            let a = std.num.max(at, skip)
+            let b = std.num.min(at + BLOCK, end)
+            copy_floats(mut out[a - skip..b - skip], values, (a - at) * 4)
+        }
+        at += BLOCK
+    }
+    .Some(())
+}
+
+/// Turns 32 planes of 256 bytes back into 2048 little-endian words: bit `v` of plane `p` is bit `p`
+/// of word `v`. Each of the 8 lanes transposes its own 32 x 32 bits, by swapping halves, then
+/// quarters and so on (Hacker's Delight, 2nd edition, section 7-3).
+priv fn unshuffle(planes: [u8], mut values: [u8]) {
+    let a: [simd<u32, 8>; 32] = [std.simd.u32x8.splat(0); 32]
+    for group in 0..8 {
+        for p in 0..32 { a[p] = std.simd.u32x8.load(planes, p * 256 + group * 32) }
+        let j: u64 = 16
+        let low: u32 = 0x0000_ffff
+        while j > 0 {
+            let mask = std.simd.u32x8.splat(low)
+            let k: u64 = 0
+            while k < 32 {
+                let t = ((a[k] >> j.to_u32()) ^ a[k + j]) & mask
+                a[k + j] = a[k + j] ^ t
+                a[k] = a[k] ^ (t << j.to_u32())
+                k = (k + j + 1) & ~j
+            }
+            j /= 2
+            low ^= low << j.to_u32()
+        }
+        for v in 0..32 {
+            let words = std.simd.u32x8.to_array(a[v])
+            for lane in 0..8 { std.bytes.store_u32_le_slice(mut values, (group * 256 + lane * 32 + v) * 4, words[lane]) }
+        }
+    }
+}
