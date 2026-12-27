@@ -1,0 +1,99 @@
+namespace sky
+
+/// The middle value; the mean of the two middle ones for an even count. NaN if empty.
+pub fn median(xs: [f64]) -> f64 {
+    let n = xs.len()
+    if n == 0 { return std.f64.NAN }
+    let v = xs.to_vec()
+    std.slice.sort_f64(mut v)
+    if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
+}
+
+priv fn median_distance(xs: [f64], from: f64) -> f64 {
+    median(Vec.from_fn(xs.len()) { i => (xs[i] - from).abs() })
+}
+
+/// Tukey's biweight centre: an average that ignores points far out. Same formula and constant
+/// (c = 6) as astropy.stats.biweight_location.
+pub fn biweight_centre(xs: [f64]) -> f64 {
+    let m = median(xs)
+    let mad = median_distance(xs, m)
+    if !(mad > 0.0) { return m }
+    let top: f64 = 0.0
+    let bottom: f64 = 0.0
+    for x in xs {
+        let u = (x - m) / (6.0 * mad)
+        if u.abs() >= 1.0 { continue }
+        let w = (1.0 - u * u) * (1.0 - u * u)
+        top += (x - m) * w
+        bottom += w
+    }
+    m + top / bottom
+}
+
+/// The spread that goes with it. Same formula and constant (c = 9) as astropy.stats.biweight_scale.
+pub fn biweight_spread(xs: [f64]) -> f64 {
+    let m = median(xs)
+    let mad = median_distance(xs, m)
+    if !(mad > 0.0) { return 0.0 }
+    let top: f64 = 0.0
+    let bottom: f64 = 0.0
+    for x in xs {
+        let u = (x - m) / (9.0 * mad)
+        if u.abs() >= 1.0 { continue }
+        let v = 1.0 - u * u
+        top += (x - m) * (x - m) * v * v * v * v
+        bottom += v * (1.0 - 5.0 * u * u)
+    }
+    std.f64.sqrt(xs.len().to_f64() * top) / bottom.abs()
+}
+
+/// How lopsided the values are: positive when the long tail is on the high side. As scipy.stats.skew.
+pub fn skewness(xs: [f64]) -> f64 {
+    let n = xs.len().to_f64()
+    let mean = mean_of(xs)
+    let m2: f64 = 0.0
+    let m3: f64 = 0.0
+    for x in xs {
+        let d = x - mean
+        m2 += d * d / n
+        m3 += d * d * d / n
+    }
+    if m2 > 0.0 { m3 / std.f64.pow(m2, 1.5) } else { 0.0 }
+}
+
+priv fn mean_of(xs: [f64]) -> f64 {
+    let sum: f64 = 0.0
+    for x in xs { sum += x }
+    sum / xs.len().to_f64()
+}
+
+/// Positions of the peaks at least `height` high, none within `apart` places of a higher one, in
+/// order. Matches scipy.signal.find_peaks(xs, height, distance=apart), flat tops included.
+pub fn peaks(xs: [f64], height: f64, apart: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let i: u64 = 1
+    while i + 1 < xs.len() {
+        if xs[i] > xs[i - 1] {
+            let j = i
+            while j + 1 < xs.len() && xs[j + 1] == xs[i] { j += 1 }
+            if j + 1 < xs.len() && xs[j + 1] < xs[i] && xs[i] >= height { found.push((i + j) / 2) }
+            i = j
+        }
+        i += 1
+    }
+    let by_height = found.clone()
+    // Highest first, and of two equal ones the later, as scipy does.
+    by_height.sort_by { a, b => xs[a].cmp(xs[b]) }
+    by_height.reverse()
+    let kept: Vec<u64> = []
+    for p in by_height {
+        let clear = true
+        for k in kept {
+            if (if p > k { p - k } else { k - p }) < apart { clear = false }
+        }
+        if clear { kept.push(p) }
+    }
+    kept.sort()
+    kept
+}
