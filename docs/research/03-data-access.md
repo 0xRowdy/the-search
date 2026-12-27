@@ -275,20 +275,26 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
   | What the exposure has there | Brighter than AB 21 | Fainter |
   |---|---|---|
   | a row without a usable fit within 0.2″: seen, not measured | 323 | 26 |
-  | another source measured within 0.2″ | 5,224 | 42,269 |
+  | a measurement 0.05 to 0.2″ off, nearly always of the star itself | 5,224 | 42,269 |
   | nothing: the place is outside the detector or at its edge | 21,962 | 59,939 |
   | nothing: not listed | 6,951 | 192,828 |
 
   Of 608 of those not listed and brighter than AB 21, 557 lie in the bounding box of a listed source, where 19% of the
   detector lies in one. So a neighbour's row probably took their light. `tools/check/roman_missing.py` says for any place
   what a catalogue has there, and checks the reasons that the command gives.
+
+  The second row of the table is hardly ever a neighbour. A [review](https://github.com/0xRowdy/the-search/pull/67#issuecomment-8130723354)
+  counted all 47,505 such points: in 99.4% of them the light curve of what was measured never has a point in the same
+  exposure as the star, and of the stars that do have their point only 0.007% have a second measured row that near. For
+  stars of AB 20 to 25 it is as bright as the star, within 3% in the middle case. So the star was measured off its place.
 - **How a row without a fit finds its star.** `ra` and `dec` are the middle of the light (`ra_centroid`, `dec_centroid`),
   finite in all 1,858 such rows. For stars that are measured well this is 21 mas from the usual fitted place in the
   middle case, below 84 mas for 95 in 100, and below 180 mas for 9 in 10 of those brighter than AB 16. Of the 1,858, 349
   lie within 200 mas of a star that lacks a point there. Moved by 1.5 to 3″ they do so 5 or 6 times on average, and 8 are
   expected from how many there are further out. Between 300 and 500 mas there are 24, and 31 after moving them.
-- **The outline of an exposure** (`s_region`) is good to 0.3″: measured sources lie up to 0.32″ outside it. From 0.25″
-  inside it on, stars brighter than AB 21 are measured nearly as often as elsewhere (96 to 99%).
+- **The outline of an exposure** (`s_region`) is good to 0.5″. On detector 1 measured sources lie up to 0.32″ outside it, and
+  from 0.25″ inside it on, stars brighter than AB 21 are measured nearly as often as elsewhere (96 to 99%). Over all 18
+  detectors the true edge lies between 0.50″ outside it and 0.40″ inside ([the same review](https://github.com/0xRowdy/the-search/pull/67#issuecomment-8130723354)).
 - An image flag only says that one of the source's pixels has a remark. Nearly every star brighter than AB 18
   has one, so flagged points are counted and shown, not left out. A flag on the fit is on 1 star in 10.
 - **STScI publishes no such numbers for catalogues.** The nearest is how still the telescope holds: about

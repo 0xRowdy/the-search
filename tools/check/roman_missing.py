@@ -34,7 +34,7 @@ def why(corners, t, ra, dec):
     if middle[i] <= 200 and not good[i]:
         what = "no fitted position" if not fitted[i] else "a fitted flux of zero or below" if t["psf_flux"][i] <= 0 else "no usable flux or error"
         return "seen, not measured: " + what, middle[i], i
-    if fit[j] <= 200: return "another source measured within 0.2 arcseconds", fit[j], j
+    if fit[j] <= 200: return "measured off its place: less than 0.2 arcseconds away, probably the star itself", fit[j], j
     x, y = flat(corners[:, 0], corners[:, 1], ra, dec); u, v = np.roll(x, -1), np.roll(y, -1)
     side = (x * v - u * y) / np.hypot(u - x, v - y)
     if not (side.min() >= 500 or side.max() <= -500): return "not covered: outside the exposure or at its edge", abs(side).min(), None
