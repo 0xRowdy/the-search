@@ -16,10 +16,10 @@ test "the survey's table is read, each object once and points told from galaxies
         assert others[1].extended && near(others[1].mag_z, 20.0, 1.0e-5)
         assert !others[2].extended && near(others[2].mag_z, 19.0, 1.0e-5)
         // Less than no light is no light.
-        assert others[3].extended && others[3].mag_z == std.f64.INFINITY && !others[3].dark
+        assert others[3].extended && others[3].mag_z == std.f64.INFINITY && !others[3].unmeasured
         // The same, but 4.5 errors below zero: 0.1 * sqrt(2000). The last two are 3.2 and 2.8 errors below.
-        assert others[10].mag_z == std.f64.INFINITY && others[10].dark && !others[1].dark
-        assert others[11].dark && !others[12].dark
+        assert others[10].mag_z == std.f64.INFINITY && others[10].unmeasured && !others[1].unmeasured
+        assert others[11].unmeasured && !others[12].unmeasured
     }
 }
 
@@ -77,7 +77,7 @@ const OPTICAL: str = "galaxy in sharper pictures"
 
 /// Something the survey lists, arcseconds east and north of (10, 20). The number is the cosine of 20 degrees.
 priv fn object(east: f64, north: f64, extended: bool, mag_z: f64) -> Listed {
-    Listed { ra: 10.0 + east / 3600.0 / 0.93969262, dec: 20.0 + north / 3600.0, extended, mag_z, dark: false }
+    Listed { ra: 10.0 + east / 3600.0 / 0.93969262, dec: 20.0 + north / 3600.0, extended, mag_z, unmeasured: false }
 }
 
 /// The surroundings of a star at (10, 20) if the survey lists these.
@@ -122,7 +122,7 @@ test "the galaxy is compared with where the star was when WISE looked" {
 
 test "a galaxy on the other side of 0 degrees is as close as it is" {
     let around = nothing_known()
-    around.survey = .Some(.Seen { ra: 359.9999, dec: 0.0, saturated: false, others: [Listed { ra: 0.0003, dec: 0.0, extended: true, mag_z: 18.0, dark: false }] })
+    around.survey = .Some(.Seen { ra: 359.9999, dec: 0.0, saturated: false, others: [Listed { ra: 0.0003, dec: 0.0, extended: true, mag_z: 18.0, unmeasured: false }] })
     assert outcome_of(OPTICAL, in_the_middle(), around) == "explained"
 }
 
@@ -141,20 +141,58 @@ test "a galaxy counts even if something else sits on the star, and no answer is 
     assert why_not(OPTICAL, s, around) == TOO_HAZY
 }
 
-priv fn dark(north: f64, extended: bool) -> Listed { Listed { dark: true, ..object(0.0, north, extended, std.f64.INFINITY) } }
+priv fn without_light(north: f64, extended: bool) -> Listed { Listed { unmeasured: true, ..object(0.0, north, extended, std.f64.INFINITY) } }
 
 test "a brightness the pictures cannot give is not known, within 3 arcseconds" {
     let s = in_the_middle()
-    assert outcome_of(OPTICAL, s, with_listed([dark(1.6, true)], false)) == "not run"
-    assert outcome_of(OPTICAL, s, with_listed([dark(0.6, true)], false)) == "not run"
-    assert outcome_of(OPTICAL, s, with_listed([dark(3.2, true)], false)) == "survived"
-    assert outcome_of(OPTICAL, s, with_listed([dark(1.6, false)], false)) == "survived"
-    assert outcome_of(OPTICAL, s, with_listed([dark(1.6, true), object(2.0, 0.0, true, 19.0)], false)) == "explained"
+    assert outcome_of(OPTICAL, s, with_listed([without_light(1.6, true)], false)) == "not run"
+    assert outcome_of(OPTICAL, s, with_listed([without_light(0.6, true)], false)) == "not run"
+    assert outcome_of(OPTICAL, s, with_listed([without_light(3.2, true)], false)) == "survived"
+    assert outcome_of(OPTICAL, s, with_listed([without_light(1.6, false)], false)) == "survived"
+    assert outcome_of(OPTICAL, s, with_listed([without_light(1.6, true), object(2.0, 0.0, true, 19.0)], false)) == "explained"
     // What counts is where the star was when WISE looked: here 3 arcseconds farther south.
     s.epoch3 = 2010.0
     s.pm_dec = 500.0
-    assert outcome_of(OPTICAL, s, with_listed([dark(-4.0, true)], false)) == "not run"
-    assert outcome_of(OPTICAL, s, with_listed([dark(1.6, true)], false)) == "survived"
+    assert outcome_of(OPTICAL, s, with_listed([without_light(-4.0, true)], false)) == "not run"
+    assert outcome_of(OPTICAL, s, with_listed([without_light(1.6, true)], false)) == "survived"
+}
+
+priv fn with_bytes(file: [u8], at: u64, new: [u8]) -> Vec<u8> {
+    let out = file.to_vec()
+    for i in 0..new.len() { out[at + i] = new[i] }
+    out
+}
+
+/// What the check says about a star at (10, 20) with this answer of the survey.
+priv fn says(file: [u8]) -> str {
+    let around = nothing_known()
+    around.haze = .Some(1.0)
+    around.survey = (try read_survey(file, D_ID)).ok()
+    outcome_of(OPTICAL, in_the_middle(), around)
+}
+
+test "a galaxy whose row holds no usable number is not taken for a faint one" {
+    provide { std.sys.Host } {
+        let file = survey_file()
+        // astropy: rows of 271 bytes start at 5760, with ra at 18, flux_z at 63 and its weight at 67. Row 1 is the
+        // star, row 2 the galaxy of magnitude 20 at 1.8 arcseconds.
+        let (star, galaxy) = (5760 + 271u64, 5760 + 2 * 271u64)
+        assert says(file) == "explained"
+        for flux in [b"\x7f\xc0\0\0", b"\xff\xc0\0\0", b"\x7f\x80\0\0"] { assert says(with_bytes(file, galaxy + 63, flux)) == "not run" }
+        // No weight: the pictures in z say nothing here, whatever the number.
+        assert says(with_bytes(file, galaxy + 67, b"\0\0\0\0")) == "not run"
+        assert says(with_bytes(file, galaxy + 63, b"\0\0\0\0\0\0\0\0")) == "not run"
+        for row in [star, galaxy] { for at in [18u64, 26] { assert survey_error(with_bytes(file, row + at, b"\x7f\xf8\0\0\0\0\0\0"), D_ID) == "something without a place" } }
+        // An error that hides it. Magnitude 21 is a flux of 3.98, three errors of 1.327: a weight of 0.568. The galaxy
+        // itself has a flux of 10, three errors of 3.33: a weight of 0.09. The faint one has 0.5, magnitude 23.25.
+        let faint = with_bytes(file, galaxy + 63, b"\x3f\0\0\0")
+        for (weight, for_faint, for_bright) in [(0.57f32, "survived", "explained"), (0.56, "not run", "explained"), (0.091, "not run", "explained"), (0.089, "not run", "not run")] {
+            let bits = std.bytes.Bytes.new()
+            bits.push_u32_be(weight.to_bits())
+            assert says(with_bytes(faint, galaxy + 67, bits.view_of())) == for_faint
+            assert says(with_bytes(file, galaxy + 67, bits.view_of())) == for_bright
+        }
+    }
 }
 
 test "the check names the brightest thing it finds, and a star that is saturated" {

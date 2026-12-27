@@ -66,6 +66,47 @@ test "a header that does not say where the telescope pointed gives no place" {
     }
 }
 
+/// Why the header is refused, or "" if it is read.
+priv fn why_refused(file: [u8]) -> str {
+    try { let _ = read_header(file)?; "" } catch { Bad.Truncated => "truncated", Bad.Header { detail } => detail, Bad.Unsupported { detail } => detail }
+}
+
+test "a header without a time or a name is refused, as an HDF5 file is" {
+    let whole = file_of(32, 1)
+    // Each field is a length, its key and its value.
+    for (key, value_len) in [("source_name", 4u64 + 8), ("tstart", 8)] {
+        let at = find_bytes(whole, std.bytes.of_str(key)) - 4
+        let without = std.bytes.Bytes.new()
+        without.push_bytes(whole.view_of()[0..at])
+        without.push_bytes(whole.view_of()[at + 4 + key.len() + value_len..])
+        assert why_refused(without) == "no $key"
+    }
+    assert why_refused(whole) == ""
+    // Any other time will do: 1995, 1859, and a start in seconds that somebody took for days.
+    let at = find_bytes(whole, std.bytes.of_str("tstart")) + 6
+    for (mjd, want) in [(49718.0f64, ""), (365.0, ""), (-0.0, "no tstart"), (4981046400.0, "tstart 4981046400.0")] {
+        let other = std.bytes.Bytes.new()
+        other.push_bytes(whole.view_of()[0..at])
+        other.push_u64_le(mjd.to_bits())
+        other.push_bytes(whole.view_of()[at + 8..])
+        assert why_refused(other) == want
+    }
+}
+
+test "a place of 0, 0 is one that nobody filled in" {
+    // Where the values are: see the test before the last. SIGPROC's send_coords writes a place it was not told as 0.
+    let whole = file_of(32, 1)
+    let (ra_at, dec_at) = (54u64, 73u64)
+    let zeros = whole.view_of().to_vec()
+    for i in 0..8 { zeros[ra_at + i] = 0; zeros[dec_at + i] = 0 }
+    let h = read_header(zeros)?
+    assert h.ra_deg is .None && h.dec_deg is .None
+    // One of the two can be 0.
+    for i in 0..8 { zeros[dec_at + i] = whole.byte(dec_at + i) }
+    let h = read_header(zeros)?
+    assert h.ra_deg == .Some(0.0) && h.dec_deg is .Some(dec) && (dec + 12.5125).abs() < 1.0e-9
+}
+
 test "a file cut anywhere in its header is refused, never a crash" {
     let whole = file_of(32, 1)
     let end = read_header(whole)?.data_at
