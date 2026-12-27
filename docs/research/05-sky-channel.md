@@ -25,7 +25,8 @@ nothing gets past `Unvetted`. That is on purpose. ZTF data also have no position
 **The checks count nights, not exposures, and look at each band by itself.** Measurements less than half a day
 apart are one night, and rows that measured nothing are left out before anything is counted. If a check
 explains the change in either band, it explains it. If either band has fewer than three nights that can
-answer, the check is "not run". It is never "passed" on the strength of the other band.
+answer, the check is "not run". It is never "passed" on the strength of the other band. Only the dust check
+looks at the two bands together, since it compares colours.
 
 No change is given a chance of being noise. Ordinary stars drift for months, so their nights are not
 independent, and a chance worked out as if they were is absurdly small. The upside-down control cannot give
@@ -232,4 +233,5 @@ field would rule out very little.
   with scripts that are not kept here. The printed log scores were read off the paper's figures.
 - *Faint nights kept*, *without the skewness cut* and *3 times instead of 5* came from this code with one place
   changed: `inject` in `sky/report.blood`, `Search.passes` in `sky/dips.blood` and `MIN_SURE` in `sky/fade.blood`.
+  For 3 against 5 on Rubin, the light curves were also held to the six that are quiet at both.
 - The counts of colours, shapes, flags and lookups in Rubin's alerts were made from that day's answers.
