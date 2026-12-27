@@ -263,6 +263,22 @@ by the limit on glowing dust, which closes off the sky near the Milky Way's plan
 the beam, 2 by a galaxy in sharper pictures and 1 by a radio source. WISE's pictures are not part of this number,
 because a made-up swarm is in no picture: the 1.6% above comes on top.
 
+### How rare that makes them
+
+No check explains 16 stars. Suppose all 16 have a swarm. By Poisson's distribution as many as 24.3 can then be expected (95%
+limit). Of 4,930,568 stars with a swarm at 200 K that hides 50%, at least 18.0% come through the cuts and the checks, and the pictures
+lose at most 2.2% of those, if noise alone moves their light. So:
+
+    24.3 / (4,930,568 x 0.180 x 0.978) = 2.8e-5
+
+**Fewer than 1 star in 35,000 within 300 pc has such a swarm**, if swarms are as we model them and are as likely around any star. The
+report says so, worked out from its own numbers.
+
+[Hephaistos I](https://arxiv.org/abs/2201.11123), Table 1, has 4.8e-4 for the same distance and the same 50%, at 300 K: 1 star in 2,100. That
+is the share of stars whose colours would fit a swarm, with no look at each one. Ours is 17 times lower because the checks explain nearly all
+of them. For 90% hidden the paper has 8.6e-5. We measured the way through the checks only for 200 K and 50%, so we give no other limit. 16
+stars that nobody has explained are no sign that swarms exist: see the control above.
+
 ## Limits of the archive
 
 ESA's Gaia archive stops an anonymous question after 60 seconds. The sample is therefore asked for in 241
