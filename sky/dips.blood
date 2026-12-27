@@ -41,7 +41,7 @@ const MIN_RSS: f64 = 1.0e-3
 /// How faint a night in the second band must be to confirm the dip. The text asks for 1 within two
 /// days; that lets noise through, and the authors' code ends with 2.
 const CONFIRM: f64 = 2.0
-/// Fewest faint nights in both bands together. Our reading of "at least three detections": the
+/// Fewest faint measurements, one a night in each band. Our reading of "at least three detections": the
 /// authors' code also counts the two ordinary nights on either side.
 const MIN_FAINT: u64 = 3
 
@@ -59,8 +59,8 @@ pub struct Dip {
     pub to: f64
     /// Width of the fitted Gaussian in days. Unreliable when the dip is not a bell shape.
     pub fwhm: f64
-    /// Nights at least `PEAK` faint in the first band and `CONFIRM` faint in the second.
-    pub faint: (u64, u64)
+    /// The nights at least `PEAK` faint in the first band and `CONFIRM` faint in the second.
+    pub faint: (Vec<f64>, Vec<f64>)
     /// This dip's part of the published score.
     pub part: f64
 }
@@ -125,20 +125,20 @@ priv fn score_of(dips: Vec<Dip>) -> f64 {
 priv fn measure(a: Nights, b: Nights, p: u64, edge: f64) -> Option<Dip> {
     let (lo, hi) = reach(a.dev, p)
     let (from, to) = (a.mjd[lo], a.mjd[hi])
-    let faint_a: u64 = 0
+    let faint_a: Vec<f64> = []
     let deepest = a.mag[p]
     for i in lo..=hi {
-        if a.dev[i] >= PEAK { faint_a += 1 }
+        if a.dev[i] >= PEAK { faint_a.push(a.mjd[i]) }
     }
-    let faint_b: u64 = 0
+    let faint_b: Vec<f64> = []
     let depth = depth_of(deepest - a.centre)
     for i in 0..b.mjd.len() {
         // The two bands are rarely taken on the same night, so look two days either side.
         if b.mjd[i] < from - 2.0 || b.mjd[i] > to + 2.0 { continue }
-        if b.dev[i] >= CONFIRM { faint_b += 1 }
+        if b.dev[i] >= CONFIRM { faint_b.push(b.mjd[i]) }
         depth = std.f64.max(depth, depth_of(b.mag[i] - b.centre))
     }
-    if faint_b == 0 || faint_a + faint_b < MIN_FAINT { return .None }
+    if faint_b.is_empty() || faint_a.len() + faint_b.len() < MIN_FAINT { return .None }
     let fit = fit_gaussian(a, a.mjd[p])
     let fwhm = FWHM_PER_SIGMA * fit.sigma
     if fwhm < MIN_FWHM { return .None }
@@ -166,7 +166,7 @@ priv fn measure(a: Nights, b: Nights, p: u64, edge: f64) -> Option<Dip> {
         }
     }
     let part = a.dev[p] / 2.0 * fwhm * count / std.f64.max(rss, MIN_RSS)
-    .Some(Dip { mjd: a.mjd[p], dev: a.dev[p], depth, from, to, fwhm, faint: (faint_a, faint_b), part })
+    .Some(Dip { mjd: a.mjd[p], dev: a.dev[p], depth, from, to, fwhm, faint: (move faint_a, move faint_b), part })
 }
 
 /// The nights around `p` until two in a row are within one deviation of normal.

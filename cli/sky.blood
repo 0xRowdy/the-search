@@ -214,14 +214,21 @@ priv fn from_alerce() -> evidence.Report
     let stars: Vec<sky.Star> = []
     let objects = recent(found)?
     for o in objects {
-        let (got, from) = try { alerce_star(night_cache(found), o.id, true)? } catch {
-            sky.Bad { .. } => alerce_star(night_cache(found), o.id, false)?
-            _ => ?
+        // As with Fink, a bad answer is asked for once more. One object that stays bad does not cost the rest.
+        for reuse in [true, false] {
+            let read = try {
+                let (got, from) = alerce_star(night_cache(found), o.id, reuse)?
+                stars.append_move(move got)
+                sources.push(from)
+                true
+            } catch {
+                sky.Bad { .. } => false
+                _ => ?
+            }
+            if read { break }
         }
-        stars.append_move(move got)
-        sources.push(from)
     }
-    // One object may have none, but not all of them.
+    // One object may have no forced photometry, but not all of them.
     if !stars.any({ s => s.forced }) { fail sky.Bad { why: "no brightness in any forced photometry" } }
     rubin_report(stars, objects, "ALeRCE", "ALeRCE broker: cite Forster et al. 2021 (arXiv:2008.03303)", sources)
 }
@@ -238,8 +245,10 @@ priv fn rubin_report(stars: Vec<sky.Star>, objects: Vec<sky.Found>, broker: str,
     needs { std.tasks.Tasks }
 {
     let unknown = objects.count { o => o.extendedness.is_none() }
+    let lost = objects.count { o => !stars.any({ s => s.id == "LSST ${o.id}" }) }
+    let unread = if lost == 0 { "" } else { " For the other $lost the broker sent no light curve that could be used." }
     sky.report(stars, sky.Limits.rubin(), sky.About {
-        searched: "Light curves of ${stars.len()} of the ${objects.len()} objects asked for, with recent public alerts from the Vera Rubin Observatory, from $broker, within $RADIUS_ARCSEC arcsec of RA $RA, Dec $DEC, up to MJD ${fixed(newest_of(objects), 1)} (TAI). Those that look like galaxies were left out, but for $unknown the broker's list does not say what they look like. Searched for dips, lasting fades and vanished stars where two bands have at least ten nights. Rubin only sends alerts for things that changed, so these are not typical stars.",
+        searched: "Light curves of ${stars.len()} of the ${objects.len()} objects asked for, with recent public alerts from the Vera Rubin Observatory, from $broker, within $RADIUS_ARCSEC arcsec of RA $RA, Dec $DEC, up to MJD ${fixed(newest_of(objects), 1)} (TAI).$unread Those that look like galaxies were left out, but for $unknown the broker's list does not say what they look like. Searched for dips, lasting fades and vanished stars where two bands have at least ten nights. Rubin only sends alerts for things that changed, so these are not typical stars.",
         terms: ["Rubin alerts are public: acknowledge the NSF-DOE Vera C. Rubin Observatory", cite.clone()],
         sources: sources.clone(),
     })
@@ -261,8 +270,8 @@ priv fn print_report(r: evidence.Report) needs { std.sys.Stdio } fails { std.sys
         t.push("  Would refute it: ${d.refute}\n")
     }
     for c in r.controls { t.push("\nControl: ${c.passed} from ${c.what}.\n") }
-    t.push("\nHow many made-up signals came back:\n")
-    for c in r.recovered { t.push("  ${c.rate.hits}/${c.rate.n}  ${c.signal}\n") }
+    t.push(if r.recovered.is_empty() { "\nHow much is missed was not measured.\n" } else { "\nHow many made-up signals came back, and the range that fits so few light curves:\n" })
+    for c in r.recovered { t.push("  ${c.rate.hits}/${c.rate.n}  ${fixed(100.0 * c.rate.lo, 0)} to ${fixed(100.0 * c.rate.hi, 0)}%  ${c.signal}\n") }
     t.push("\nThe strongest status is FollowUp: a person should look. Nothing here says that life was found.\n")
     for term in r.terms { t.push("$term\n") }
     std.sys.Stdio.write_out(t)?

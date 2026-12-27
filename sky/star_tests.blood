@@ -5,7 +5,7 @@ test "star: a magnitude needs three errors, a sighting five" {
         let p = Point { mjd: 60000.0, band: .R, flux, err: 1.0 }
         let s = Star { id: "test", ra: 0.0, dec: 0.0, points: [p] }
         assert s.nights(.R).mjd.is_empty() != usable
-        assert p.seen() == seen
+        assert s.table(.R)[0].seen() == seen
         assert s.measured(.R).len() == 1 && s.measured(.G).is_empty()
     }
 }
@@ -15,7 +15,7 @@ test "star: a row without a real date, brightness or error is no measurement" {
     assert good.usable()
     let endless = std.f64.INFINITY
     let bad: Vec<Point> = [
-        Point { mjd: 0.0, ..good }, Point { mjd: 1.0e18, ..good }, Point { mjd: std.f64.NAN, ..good }, Point { flux: endless, ..good }, Point { flux: std.f64.NAN, ..good },
+        Point { mjd: 0.0, ..good }, Point { mjd: 99999.0, ..good }, Point { mjd: 1.0e18, ..good }, Point { mjd: std.f64.NAN, ..good }, Point { flux: endless, ..good }, Point { flux: std.f64.NAN, ..good },
         Point { err: 0.0, ..good }, Point { err: -1.0, ..good }, Point { err: endless, ..good }, Point { err: std.f64.NAN, ..good },
     ]
     for p in bad { assert !p.usable() }
@@ -40,4 +40,35 @@ test "star: bands go by their own names" {
         assert band.name() == name && band_named(name) == .Some(band)
     }
     assert band_named("w").is_none()
+}
+
+// By hand: 10 +- 1 and 20 +- 2 weigh 1 and 1/4, so the mean is 15 / 1.25 = 12 and its error 1 / sqrt(1.25).
+test "star: the measurements of one night become one" {
+    let p = Point { mjd: 60000.0, band: .R, flux: 10.0, err: 1.0, streak: .Some(true), dipole: .Some(true), place: .Some((10.0, 20.0)) }
+    let s = Star { id: "test", ra: 10.0, dec: 20.0, points: [
+        // Two nights, 0.6 days apart. What is in another band or measures nothing is not in them.
+        Point { mjd: 60001.0, streak: .None, dipole: .None, place: .None, ..p },
+        p,
+        Point { mjd: 60000.4, flux: 20.0, err: 2.0, streak: .Some(false), dipole: .None, place: .Some((10.0, 20.2)), ..p },
+        Point { mjd: 60000.2, band: .G, ..p },
+        Point { mjd: 60000.7, flux: std.f64.NAN, ..p },
+        Point { mjd: 60000.7, err: 0.0, ..p },
+    ] }
+    let nights = s.table(.R)
+    assert nights.len() == 2
+    let n = nights[0]
+    assert n.from == 60000.0 && n.to == 60000.4
+    assert close(n.flux, 12.0, 1.0e-12) && close(n.err, 0.8944271909999159, 1.0e-12)
+    // One of two says a satellite crossed; the only one that says anything was misaligned.
+    assert n.streak == .Some(true) && n.dipole == .Some(true) && n.saturated.is_none()
+    assert close((n.place ?? (0.0, 0.0)).1, 20.1, 1.0e-9)
+    assert nights[1].streak.is_none() && nights[1].place.is_none()
+    assert s.table(.I).is_empty()
+}
+
+test "star: a night seen in two bands is one night" {
+    assert count_nights([60000.0, 60001.0], [60000.1, 60001.1, 60003.0]) == 3
+    // Eight nights in a row, r at dusk and g at dawn, are eight nights and not one long one.
+    assert count_nights(Vec.from_fn(8) { i => 60000.0 + i.to_f64() }, Vec.from_fn(8) { i => 60000.4 + i.to_f64() }) == 8
+    assert count_nights([], []) == 0
 }

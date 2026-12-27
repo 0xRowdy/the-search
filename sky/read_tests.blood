@@ -134,6 +134,44 @@ test "fink: each SIMBAD type answers its own question" {
     }
 }
 
+// SIMBAD's list of types, https://simbad.cds.unistra.fr/guide/otypes.labels.txt: each "variable" that a star
+// can be by itself or with a companion, each young star and each galaxy or active nucleus, with candidates.
+test "fink: no kind of variable, young star or galaxy is forgotten" {
+    let variable = "V* Ir* Er* RC* Ro* a2* El* BY* RS* Pu* RR* Ce* cC* WV* RV* bC* dS* gD* SX* LP* Mi* EB* CV* Sy* XB* LXB HXB V*? RC? RR? Ce? LP? Mi? EB? CV? Sy? XB? LX? HX?"
+    let young = "Y*O Y*? TT* TT? Or* Ae* Ae? HH"
+    let galaxy = "G G? LSB bCG SBG H2G EmG rG GiP GiG GiC BiC IG PaG PoG LeG LeI LeQ AGN AG? LIN SyG Sy1 Sy2 Bla Bz? BLL BL? QSO Q?"
+    for (types, question) in [(variable, 0u64), (young, 1u64), (galaxy, 2u64)] {
+        for t in types.split(" ") {
+            let c = alert("Fail", t)?.catalogue.clone()
+            let answers = [c.variable, c.young, c.galaxy, c.transient]
+            for i in 0..4 { assert (answers[i] is .Listed(_)) == (i == question) }
+        }
+    }
+}
+
+/// The star in `ALERT` when its two alerts carry these values of one column.
+priv fn two_alerts(column: str, first: str, second: str) -> Star fails { Bad } {
+    let one = ALERT.replace("\"r:ssObjectId\": 0, \"f:xm_simbad_otype\": \"Fail\"", "\"$column\": $first").replace("\"r:extendedness\": 0.1, ", "")
+    read_fink(b(one.replace("\"r:templateFlux\": 1010.0", "\"r:templateFlux\": 1010.0, \"$column\": $second")), b(FORCED))?[0].clone()
+}
+
+// Lookups are made for every alert, and Fink's real answers mix "Fail", "nan" and names.
+test "fink: a name in one alert is kept, whatever the others say" {
+    for other in ["\"nan\"", "\"Fail\"", "null"] {
+        for (first, second) in [("\"RR*\"", other.clone()), (other.clone(), "\"RR*\"")] {
+            assert two_alerts("f:xm_simbad_otype", first, second)?.catalogue.variable == .Listed { what: "type RR* in SIMBAD" }
+        }
+    }
+    for (first, second) in [("\"nan\"", "\"Fail\""), ("\"Fail\"", "\"nan\"")] {
+        assert two_alerts("f:xm_simbad_otype", first, second)?.catalogue.variable == .NotListed { found: "not in SIMBAD" }
+    }
+}
+
+test "fink: one extended look in two or three is not a galaxy" {
+    assert two_alerts("r:extendedness", "0.0", "0.9")?.catalogue.galaxy == .NoAnswer
+    assert two_alerts("r:extendedness", "0.6", "0.9")?.catalogue.galaxy is .Listed(_)
+}
+
 test "fink: each catalogue answers its own question, and only with a name" {
     for (column, value, question) in [
         ("xm_vsx_Type", "\"ROT\"", 0u64),
@@ -143,8 +181,9 @@ test "fink: each catalogue answers its own question, and only with a name" {
         ("xm_tns_type", "\"SN Ia\"", 3u64),
         ("xm_tns_fullname", "\"AT 2025alry\"", 3u64),
     ] {
-        for (given, listed) in [(value.clone(), true), ("\"nan\"", false), ("null", false)] {
-            if column == "xm_legacydr8_pstar" && given == "\"nan\"" { continue }
+        for (given, listed) in [(value.clone(), true), ("\"nan\"", false), ("\"Fail\"", false), ("null", false)] {
+            // This column holds numbers.
+            if column == "xm_legacydr8_pstar" && given.starts_with("\"") { continue }
             let c = with("\"f:$column\": $given")?.catalogue.clone()
             let answers = [c.variable, c.young, c.galaxy, c.transient]
             for i in 0..4 { assert (answers[i] is .Listed(_)) == (listed && i == question) && (listed && i == question || answers[i] == .NoAnswer) }
@@ -212,6 +251,8 @@ test "fink: the list of objects keeps every digit of an id, and says when the sh
         assert (try read_fink_cone(b(list.replace("r:$column", "r:new")))) is .Err(_)
     }
     assert (try read_fink_cone(b("[]"))) is .Err(_)
+    // 99999 stands for "no date". Taken as one, it would make every other object look old.
+    assert (try read_fink_cone(b(list.replace("61401.5", "99999.0")))) is .Err(_)
 }
 
 // Shaped like answers from api-lsst.alerce.online, where bands are numbers: 1 g, 2 r, 3 i, 4 z, 5 y, 6 u.

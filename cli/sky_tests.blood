@@ -2,6 +2,7 @@ namespace cli
 
 /// Stands in for curl and both brokers. `fink` is "good", "page" for one error page sent as data before
 /// the real answer, "broken" for error pages only, or "renamed" for a column under a new name.
+/// ALeRCE lists objects 7 and 8, and never has a reference brightness for 8.
 layer FakeBrokers(move fink: str): std.sys.Process needs { std.sys.Fs } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         let url = std.text.join(cmd.args, " ")
@@ -9,8 +10,9 @@ layer FakeBrokers(move fink: str): std.sys.Process needs { std.sys.Fs } {
         let first = page && !std.sys.Fs.exists("asked")?
         if page { std.sys.write_text("asked", "")? }
         let body = if url.contains("alerce") {
-            if url.contains("list_objects") { "{\"items\": [{\"oid\": 7, \"n_det\": 3, \"lastmjd\": 61401.0}]}" } else {
-                "{\"detections\": [{\"visit\": 1, \"mjd\": 61400.0, \"band\": 1, \"ra\": 62.0, \"dec\": -48.0, \"scienceFlux\": 9.0, \"scienceFluxErr\": 1.0, \"templateFlux\": 9.0}], \"forced_photometry\": [{\"visit\": 2, \"mjd\": 61401.0, \"band\": 1, \"scienceFlux\": 9.0, \"scienceFluxErr\": 1.0}]}"
+            if url.contains("list_objects") { "{\"items\": [{\"oid\": 8, \"n_det\": 4, \"lastmjd\": 61401.0}, {\"oid\": 7, \"n_det\": 3, \"lastmjd\": 61401.0}]}" } else {
+                let template = if url.contains("oid=8") { "null" } else { "9.0" }
+                "{\"detections\": [{\"visit\": 1, \"mjd\": 61400.0, \"band\": 1, \"ra\": 62.0, \"dec\": -48.0, \"scienceFlux\": 9.0, \"scienceFluxErr\": 1.0, \"templateFlux\": $template}], \"forced_photometry\": [{\"visit\": 2, \"mjd\": 61401.0, \"band\": 1, \"scienceFlux\": 9.0, \"scienceFluxErr\": 1.0}]}"
             }
         } else if url.contains("conesearch") {
             "[{\"r:diaObjectId\": 5, \"r:nDiaSources\": 3, \"r:midpointMjdTai\": 61401.0, \"r:extendedness\": null}]"
@@ -59,7 +61,12 @@ test "sky: one error page does not lose Fink, now or on the next run" {
 
 test "sky: Fink answers that hold no brightness are never a quiet sky" {
     for fink in ["broken", "renamed"] {
-        provide { std.sys.MemFs, Quiet, FakeBrokers(fink.clone()), std.tasks.PoolTasks } { assert broker(ask_brokers()?) == "ALeRCE" }
+        provide { std.sys.MemFs, Quiet, FakeBrokers(fink.clone()), std.tasks.PoolTasks } {
+            let r = ask_brokers()?
+            assert broker(r) == "ALeRCE"
+            // One object that cannot be read does not cost the other, and is not passed over in silence.
+            assert r.searched.contains("1 of the 2 objects asked for") && r.searched.contains("For the other 1 the broker sent no light curve")
+        }
     }
 }
 

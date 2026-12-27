@@ -70,6 +70,12 @@ pub struct Star {
     pub catalogue: Catalogue = Catalogue {}
 }
 
+/// How bright the reference image shows it in one band.
+pub fn Star.reference(s: Star, band: Band) -> Option<f64> {
+    for r in s.references { if r.band == band { return .Some(r.flux) } }
+    .None
+}
+
 /// The time of the last measurement.
 pub fn Star.last(s: Star) -> f64 {
     let last: f64 = 0.0
@@ -77,14 +83,12 @@ pub fn Star.last(s: Star) -> f64 {
     last
 }
 
-/// Whether it is a measurement at all. Dates outside 1995 to 2132 are mistakes, and one of them would
-/// make the searches that step through time run for hours.
-pub fn Point.usable(p: Point) -> bool {
-    p.err > 0.0 && p.err.is_finite() && p.flux.is_finite() && p.mjd > 50000.0 && p.mjd < 100000.0
-}
+/// Whether it is a measurement at all.
+pub fn Point.usable(p: Point) -> bool { p.err > 0.0 && p.err.is_finite() && p.flux.is_finite() && is_date(p.mjd) }
 
-/// Whether the star is clearly there. Survey limits are quoted at the same 5 errors.
-pub fn Point.seen(p: Point) -> bool { p.flux >= DETECTED * p.err }
+/// Dates outside 1995 to 2105 are mistakes, or stand for "none", as 99999 does. One of them would make
+/// the searches that step through time run for hours.
+priv fn is_date(mjd: f64) -> bool { mjd > 50000.0 && mjd < 90000.0 }
 
 /// The measurements in one band, in time order.
 pub fn Star.measured(s: Star, band: Band) -> Vec<Point> {
@@ -93,7 +97,88 @@ pub fn Star.measured(s: Star, band: Band) -> Vec<Point> {
     out
 }
 
-/// One band of one star with at most one measurement a night, faint is up, in units of its own scatter.
+/// One night in one band: what its measurements say together.
+@derive(Copy, Eq, Show)
+pub struct Night {
+    /// Its first and last measurement.
+    pub from: f64
+    pub to: f64
+    /// The mean brightness, weighted by 1 / err^2, and its error.
+    pub flux: f64
+    pub err: f64
+    /// What most measurements with this warning say, or `.None` if none carries it.
+    pub streak: Option<bool>
+    pub dipole: Option<bool>
+    pub saturated: Option<bool>
+    /// The middle of the places where it was seen.
+    pub place: Option<(f64, f64)>
+}
+
+/// This long without a measurement and the Sun was up in between.
+const DAYLIGHT: f64 = 0.5
+
+/// One band night by night. Every check works from this and never from single rows: rows that measured
+/// nothing are not in it, and ten exposures of one night count once.
+pub fn Star.table(s: Star, band: Band) -> Vec<Night> {
+    let out: Vec<Night> = []
+    let same: Vec<Point> = []
+    for p in s.measured(band) {
+        if !same.is_empty() && p.mjd - same[same.len() - 1].mjd >= DAYLIGHT {
+            out.push(night_of(same))
+            same = []
+        }
+        same.push(p)
+    }
+    if !same.is_empty() { out.push(night_of(same)) }
+    out
+}
+
+priv fn night_of(ps: Vec<Point>) -> Night {
+    let weight: f64 = 0.0
+    let sum: f64 = 0.0
+    for p in ps {
+        weight += 1.0 / (p.err * p.err)
+        sum += p.flux / (p.err * p.err)
+    }
+    let ra: Vec<f64> = []
+    let dec: Vec<f64> = []
+    for p in ps { if p.place is .Some(at) { ra.push(at.0); dec.push(at.1) } }
+    Night {
+        from: ps[0].mjd,
+        to: ps[ps.len() - 1].mjd,
+        flux: sum / weight,
+        err: 1.0 / std.f64.sqrt(weight),
+        streak: most([p.streak for p in ps]),
+        dipole: most([p.dipole for p in ps]),
+        saturated: most([p.saturated for p in ps]),
+        place: if ra.is_empty() { .None } else { .Some((median(ra), median(dec))) },
+    }
+}
+
+/// Whether at least half of those that say anything say yes.
+priv fn most(said: Vec<Option<bool>>) -> Option<bool> {
+    let yes = said.count { x => x == .Some(true) }
+    let no = said.count { x => x == .Some(false) }
+    if yes + no == 0 { .None } else { .Some(yes >= no) }
+}
+
+/// Whether the star is clearly there. Survey limits are quoted at the same 5 errors.
+pub fn Night.seen(n: Night) -> bool { n.flux >= DETECTED * n.err }
+
+/// Whether the night was good enough to show the star at half this brightness.
+pub fn Night.deep(n: Night, usual: f64) -> bool { DETECTED * n.err <= 0.5 * usual }
+
+/// How many different nights these dates of two bands fall on.
+priv fn count_nights(first: Vec<f64>, second: Vec<f64>) -> u64 {
+    let sorted = first.clone()
+    sorted.append_copy(second)
+    std.slice.sort_f64(mut sorted)
+    let n: u64 = 0
+    for i in 0..sorted.len() { if i == 0 || sorted[i] - sorted[i - 1] >= DAYLIGHT { n += 1 } }
+    n
+}
+
+/// One band as the published search sees it: at most one measurement a night, faint is up, in units of its own scatter.
 pub struct Nights {
     pub mjd: Vec<f64>
     pub mag: Vec<f64>
@@ -107,7 +192,7 @@ pub struct Nights {
 /// Magnitudes per unit of relative flux: 2.5 / ln 10.
 const MAG_PER_LN: f64 = 1.0857362047581296
 
-/// Two exposures closer than this are one night, as in the code of Tzanidakis et al.
+/// The search takes two exposures closer than this for one night, as the code of Tzanidakis et al. does.
 const NIGHT_DAYS: f64 = 0.9
 
 /// Measurements below this many errors have no useful magnitude.

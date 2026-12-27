@@ -31,10 +31,15 @@ pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report
         // A made-up star has no place in a galaxy's light curve.
         if events[i].is_empty() && !(searched[i].catalogue.galaxy is .Listed(_)) { quiet.push(searched[i].clone()) }
     }
+    let hidden = if quiet.is_empty() {
+        "What is missed was not measured: no light curve was left to hide made-up signals in."
+    } else {
+        "Made-up signals were hidden in the ${quiet.len()} light curves where nothing was found and that are not known to be galaxies, $PER_SIGNAL of each kind. The ranges given are those of one try on each light curve."
+    }
     evidence.Report {
         channel: .Sky,
         origin: .Real,
-        searched: "${about.searched} Made-up signals were hidden in the ${quiet.len()} light curves where nothing was found and that are not known to be galaxies. $PER_SIGNAL were tried of each kind, so with few light curves the rates are less certain than $PER_SIGNAL separate stars would make them.",
+        searched: "${about.searched} $hidden",
         targets: searched.len(),
         detections: move detections,
         controls: [evidence.Control {
@@ -147,9 +152,18 @@ priv fn completeness(quiet: Vec<Star>, field: Vec<Star>, limits: Limits, trials:
             let s = quiet[k * quiet.len() / PER_SIGNAL]
             comes_back(s, signal, field, limits, trials, SEED + k)
         }
-        out.push(evidence.Recovery { signal: signal.name(), rate: evidence.Rate.of(back.count { b => b }, PER_SIGNAL) })
+        out.push(evidence.Recovery { signal: signal.name(), rate: recovery_rate(back.count { b => b }, quiet.len()) })
     }
     out
+}
+
+/// `hits` of `PER_SIGNAL` tries came back. Tries on one light curve are not independent, so the interval
+/// is that of one try on each, rounded outwards.
+priv fn recovery_rate(hits: u64, curves: u64) -> evidence.Rate {
+    let n = std.num.min(curves, PER_SIGNAL)
+    let low = hits * n / PER_SIGNAL
+    let high = (hits * n + PER_SIGNAL - 1) / PER_SIGNAL
+    evidence.Rate { hits, n: PER_SIGNAL, lo: evidence.Rate.of(low, n).lo, hi: evidence.Rate.of(high, n).hi }
 }
 
 /// The grid: from what the published search finds easily to what it should miss.
