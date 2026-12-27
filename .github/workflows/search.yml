@@ -1,0 +1,87 @@
+name: search
+
+# Searches the newest public Rubin alerts for stars that dim, fade or vanish, another part of the sky each
+# night (docs/research/05-sky-channel.md). A red run means that a broker did not answer, so not everything
+# was searched. The report is kept either way.
+on:
+  schedule:
+    # The middle of the day in Chile, when the night's alerts are out.
+    - cron: "43 15 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: search
+
+jobs:
+  sky:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      follow_up: ${{ steps.search.outputs.follow_up }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Blood compiler
+        run: tools/install-blood.sh "$HOME/blood" >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          if [ -f package.lock ]; then blood pkg fetch; fi
+          mkdir -p bin
+          blood build cli.main -o bin/the-search
+      # Also reads the report when some stars could not be searched, because the others were.
+      - name: Search tonight's part of the sky
+        id: search
+        run: |
+          code=0
+          ./bin/the-search sky --json > sky.json || code=$?
+          if [ -s sky.json ]; then
+            jq -r '.report | .searched, "", "\(.targets) searched. \(.detections | length) change(s) passed the cuts."' sky.json >> "$GITHUB_STEP_SUMMARY"
+            stars=$(jq -r '[[.statuses, .report.detections] | transpose[] | select(.[0] == "FollowUp") | .[1].target.name] | unique | join(",")' sky.json)
+            echo "follow_up=$stars" >> "$GITHUB_OUTPUT"
+          else
+            rm sky.json
+          fi
+          exit "$code"
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sky-${{ github.run_id }}-${{ github.run_attempt }}
+          path: sky.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # One issue for each star, once: the search comes back to it every 16 nights.
+  follow-up:
+    if: always() && github.ref == 'refs/heads/main' && needs.sky.outputs.follow_up != ''
+    needs: sky
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Ask a person to look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STARS: ${{ needs.sky.outputs.follow_up }}
+        run: |
+          body="The nightly search found that this star got fainter, and none of its checks explains why. That is a
+          reason to look at the data, and nothing more. Expect an ordinary cause that the checks missed, such as a
+          fault in the data, dust or a companion star. Nothing here says that life was found.
+
+          The report is the artifact of $RUN, kept for 90 days. The skill \`verify-detection\` says how to check
+          it. Close this issue when the cause is known. The search will not open another for this star."
+          # Only this workflow's own issues: anyone can open one with the same title.
+          known=$(gh issue list --state all --author "github-actions[bot]" --limit 1000 --json title --jq '.[].title')
+          IFS=,
+          for star in $STARS; do
+            title="Sky search: a person should look at $star"
+            if ! printf '%s\n' "$known" | grep -qxF "$title"; then gh issue create --title "$title" --body "$body"; fi
+          done

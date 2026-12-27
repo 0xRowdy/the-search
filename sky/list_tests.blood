@@ -1,0 +1,49 @@
+namespace sky
+
+// Shaped like an answer from tap.alerce.online. The first id is above 2^53 = 9007199254740992 and odd, so a
+// float cannot hold it. Bands are numbers there.
+const LIST: str = """
+    oid,band,nnights,avgra,avgdec,newest
+    170019696279552195,1,12,60.10696752069547,-49.90163618647789,61383.323275120056
+    7,2,30,150.5,2.25,61401.5
+    170019696279552195,3,10,60.10696752069547,-49.90163618647789,61383.323275120056
+    170019696279552195,2,11,60.10696752069547,-49.90163618647789,61383.323275120056
+
+    """
+
+test "list: a star has the nights of its second best band, and every digit of its id" {
+    assert read_found(LIST)? == [
+        Found { id: 170019696279552195, ra: 60.10696752069547, dec: -49.90163618647789, last: 61383.323275120056, nights: 11 },
+        // Seen in one band only.
+        Found { id: 7, ra: 150.5, dec: 2.25, last: 61401.5, nights: 0 },
+    ]
+}
+
+test "list: an answer that is not whole is an error, not an empty sky" {
+    for column in ["oid", "band", "nnights", "avgra", "avgdec", "newest"] { assert (try read_found(LIST.replace(column, "new"))) is .Err(_) }
+    for (old, new) in [
+        ("170019696279552195", "1.70019696279552e17"), (",12,", ",,"), ("60.10696752069547", ""), ("-49.90163618647789", "null"),
+        // 99999 stands for "no date".
+        ("61401.5", "99999.0"), (",61401.5", ""),
+    ] { assert (try read_found(LIST.replace(old, new))) is .Err(_) }
+    for bad in ["", "<?xml version=\"1.0\"?><VOTABLE><INFO name=\"QUERY_STATUS\" value=\"ERROR\"/></VOTABLE>", LIST[0..LIST.find("\n")?]] {
+        assert (try read_found(bad)) is .Err(_)
+    }
+}
+
+// The service sends 200,000 rows by default and does not say when there were more.
+test "list: a list that may have been cut short is refused" {
+    let rows = Vec.from_fn(199_999) { _ => "7,1,12,60.1,-49.9,61401.5" }
+    let list = "oid,band,nnights,avgra,avgdec,newest\n${std.text.join(rows, "\n")}\n"
+    assert read_found(list)?.len() == 1
+    assert (try read_found("${list}7,1,12,60.1,-49.9,61401.5\n")) is .Err(_)
+}
+
+test "list: the question names the circles, the strip and the nights" {
+    let circles: Vec<Circle> = [Circle { ra: 58.9, dec: -49.32, radius: 2.5 }, Circle { ra: 63.6, dec: -47.6, radius: 2.5 }]
+    let all = star_query(circles, .None, 61371.0, 10)
+    assert all.contains("CIRCLE('ICRS', 58.9, -49.32, 2.5)) OR 1 = ") && all.contains("CIRCLE('ICRS', 63.6, -47.6, 2.5))")
+    assert all.contains("o.n_forced >= 20 AND o.lastmjd > 61371") && !all.contains("BETWEEN")
+    // Sixteen strips of 0.3 degrees repeat every 4.8. The tenth begins at 9/16.
+    assert star_query(circles, .Some(9), 61371.0, 10).contains("o.meandec / 4.8 - FLOOR(o.meandec / 4.8) BETWEEN 0.5625 AND 0.625 AND (1 = ")
+}

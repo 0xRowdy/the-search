@@ -11,7 +11,7 @@ wrong. Written in [Blood](https://blood-lang.org).
 |---|---|---|---|
 | Radio | narrow, drifting radio tones | Voyager 1 | being built |
 | Heat | stars with too much infrared light | Project Hephaistos | `the-search heat` |
-| Sky | stars that dim or vanish in odd ways | ZTF dippers | works on ZTF and live Rubin alerts |
+| Sky | stars that dim or vanish in odd ways | ZTF dippers | works on ZTF, and searches live Rubin alerts every night |
 | Air | gases in the air of other planets | CO2 on WASP-39 b | `the-search air` finds bumps where gases absorb; naming the gas is next |
 
 `the-search targets` says where to look first: known planets and nearby stars, grouped by which telescope

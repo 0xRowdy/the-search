@@ -1,0 +1,99 @@
+namespace sky
+
+/// A star in ALeRCE's list, before its light curve is fetched.
+@derive(Copy, Eq, Show)
+pub struct Found {
+    /// The survey's id. Above 2^53, so it must never pass through a float.
+    pub id: u64
+    pub ra: f64
+    pub dec: f64
+    /// Its latest alert, TAI.
+    pub last: f64
+    /// Nights with a measurement, in the band that has the second most.
+    pub nights: u64
+}
+
+/// A circle on the sky, in degrees.
+@derive(Copy, Eq, Show)
+pub struct Circle {
+    pub ra: f64
+    pub dec: f64
+    pub radius: f64
+}
+
+/// The sky is cut into strips of 0.3 degrees of declination, and every sixteenth belongs together. Strips
+/// and not a random share, because the camera check needs neighbours within 10 arcminutes. With 16 no strip
+/// had more than 400 stars to search on 2026-12-27 (docs/research/05).
+pub const STRIPS: u64 = 16
+const STRIP_DEG: f64 = 0.3
+
+/// The question to ALeRCE's tables, in ADQL, that `read_found` reads the answer to: how many nights each
+/// star in `circles` has in each band. `strip` picks one of `STRIPS`.
+///
+/// A star is an object within 1 arcsec of one in Gaia DR3 whose parallax or proper motion is more than 5
+/// times its error. That limit is ours. It leaves out galaxies, and stars too faint for Gaia. Only stars
+/// with an alert after `since` are listed, and only if they can have `min_nights` in two bands.
+pub fn star_query(circles: Vec<Circle>, strip: Option<u64>, since: f64, min_nights: u64) -> str {
+    let places = [
+        "1 = CONTAINS(POINT('ICRS', o.meanra, o.meandec), CIRCLE('ICRS', ${c.ra}, ${c.dec}, ${c.radius}))" for c in circles
+    ]
+    let part = if strip is .Some(k) {
+        let turn = "o.meandec / ${STRIPS.to_f64() * STRIP_DEG}"
+        "$turn - FLOOR($turn) BETWEEN ${k.to_f64() / STRIPS.to_f64()} AND ${(k + 1).to_f64() / STRIPS.to_f64()} AND "
+    } else { "" }
+    // Survey 1 is Rubin's objects outside the Solar System and catalogue 1 is Gaia. Half a day is taken off
+    // so that a night in Chile has one number.
+    """
+    SELECT f.oid, f.band, COUNT(DISTINCT FLOOR(f.mjd - 0.5)) AS nnights, MAX(o.meanra) AS avgra, MAX(o.meandec) AS avgdec, MAX(o.lastmjd) AS newest
+    FROM alerce_tap.forced_photometry AS f
+    JOIN alerce_tap.object AS o ON o.oid = f.oid AND o.sid = f.sid
+    JOIN alerce_tap.xmatch AS x ON x.oid = o.oid AND x.sid = o.sid
+    JOIN alerce_tap.gaiadr3_source AS g ON g.oid_catalog = x.oid_catalog
+    WHERE o.sid = 1 AND x.catid = 1 AND x.dist < 1 AND o.n_forced >= ${2 * min_nights} AND o.lastmjd > $since AND $part(${std.text.join(places, " OR ")})
+    AND (g.parallax > 5 * g.parallax_error OR POWER(g.pmra / g.pmra_error, 2) + POWER(g.pmdec / g.pmdec_error, 2) > 25)
+    GROUP BY f.oid, f.band
+    """
+}
+
+const LIST_COLUMNS: str = "oid,band,nnights,avgra,avgdec,newest"
+/// The service stops here without saying so (https://tap.alerce.online/tap/capabilities).
+const MOST_ROWS: u64 = 200_000
+
+/// Reads ALeRCE's CSV answer to `star_query`, in the order the stars first appear.
+pub fn read_found(csv: str) -> Vec<Found> fails { Bad } {
+    let lines = csv.trim().split("\n")
+    if lines[0].trim() != LIST_COLUMNS { fail Bad { why: "the list of stars does not start with $LIST_COLUMNS" } }
+    // An empty list is a fault of the broker or of the question, never an empty sky.
+    if lines.len() == 1 { fail Bad { why: "no star in the list" } }
+    if lines.len() > MOST_ROWS { fail Bad { why: "the list of stars is so long that its end is missing" } }
+    let out: Vec<Found> = []
+    let most: Vec<u64> = []
+    let at = Map.new<u64, u64>()
+    for i in 1..lines.len() {
+        let (star, nights) = row(lines[i]) ?? fail Bad { why: "line ${i + 1} of the list of stars cannot be read" }
+        let k = at.lookup(star.id) ?? out.len()
+        if k == out.len() {
+            at.insert(star.id, k)
+            out.push(star)
+            most.push(0)
+        }
+        // `nights` becomes the second largest of those seen so far.
+        out[k].nights = std.num.max(out[k].nights, std.num.min(most[k], nights))
+        most[k] = std.num.max(most[k], nights)
+    }
+    out
+}
+
+/// One star and its nights in one band.
+priv fn row(line: str) -> Option<(Found, u64)> {
+    let v = line.trim().split(",")
+    if v.len() != 6 { return .None }
+    let star = Found {
+        id: std.num.parse_u64(v[0]) ?? return .None,
+        ra: std.num.parse_f64(v[3]) ?? return .None,
+        dec: std.num.parse_f64(v[4]) ?? return .None,
+        last: std.num.parse_f64(v[5]) ?? return .None,
+        nights: 0,
+    }
+    if is_date(star.last) { .Some((star, std.num.parse_u64(v[2]) ?? return .None)) } else { .None }
+}

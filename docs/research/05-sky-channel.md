@@ -157,94 +157,159 @@ Lopsided dips cost little when wide. When 80% deep and 10 days wide, about a thi
 
 ## Rubin
 
-`the-search sky` searches recent public alerts around RA 62, Dec -48, the Euclid Deep Field South. It is the
-field with most nights so far. The paper asks for 50 nights in each of two bands and that would search nothing,
-so we ask for 10. That choice is ours.
+`the-search sky` searches recent public alerts in Rubin's deep drilling fields, another part of them each night.
+`the-search sky RA DEC ARCSEC [MOST]` searches around one place instead.
 
-On 2026-12-27 we asked for the 100 most often detected objects that do not look like galaxies in Fink's list.
-For 30 of them the list does not say. 33 had enough nights: 10 to 27 in each of two bands, over about a year.
+[A workflow](../../.github/workflows/search.yml) runs it every day and keeps the report. It opens an issue only for
+a star that reaches `FollowUp`. Today none can, because the check for seeing never runs.
 
-- **Most of the 33 are probably not stars.** 14 have colours unlike a star's in the Legacy Surveys, and 11
-  more look extended in most of their own alerts. That leaves eight.
-- **Two changes passed the cuts, and two passed with the light curves upside down**, where no real dimming
-  can be found. So the cuts alone say nothing on Rubin data yet.
-- **One check each explained them.** LSST 170028500058112099 is an extended source, so probably a galaxy. LSST
-  314007345844715621 was measured 0.37 arcsec away from its usual place in g. In i nobody knows: no place was
-  measured there during the change. Most other checks could not run on them, because they were clearly faint on
-  only one or two nights in one of the bands.
-- **One more was left out by a threshold we chose after seeing it.** LSST 171141218426159198 is 19% fainter in i
-  and g since MJD 61343 and still so at MJD 61401. That is more than 3 times what it does anyway, but not the 5 that
-  a fade needs. No check explained it, and nine of the 15 could not run. With a threshold of 3 it is reported, as
-  `Unvetted`. A quasar that slowly gets fainter would look the same.
-  ["Choices that are ours"](#choices-that-are-ours-not-published) says why it is 5.
+### Where it looks
 
-ALeRCE gave nine light curves on the same day, and no change in them passed the cuts. With a threshold of 3,
-three do. The checks explain one. They do not explain LSST 170028485667979414 and LSST 313985347983245314, which are
-`Unvetted`. ALeRCE sends no catalogues. With Fink's, the second is explained: its colours are not a star's.
+**Only the deep fields have enough nights so far.** The paper asks for 50 nights in each of two bands. That would
+search nothing, so we ask for ten, which is our choice. On 2026-12-27 ALeRCE listed about 26,000 stars with an alert
+in the last 30 days and at least 20 measurements, and about 4300 of them had ten nights in two bands. Both numbers
+are 13 times what we counted in every thirteenth object of the whole sky:
 
-Nothing here is a sign of life.
+| Field | Centre (RA, Dec) | Stars in the sample | With ten nights in two bands |
+|---|---|---|---|
+| Euclid Deep Field South, a and b | 58.90, -49.32 and 63.60, -47.60 | 764 | 216 |
+| COSMOS | 150.11, +2.23 | 1163 | 92 |
+| ELAIS-S1 | 9.45, -44.03 | 58 | 20 |
+| ECDFS | 52.98, -28.12 | 27 | 1 |
+| XMM-LSS | 35.58, -4.82 | 1 | 0 |
 
-**What is missed is most of it.** Those signals could only be hidden in **seven** light curves, the quiet ones that
-are not known galaxies. The range is what one try on each of them would tell:
+No star of the sample was outside these fields. The centres are those of [Rubin's
+scheduler](https://github.com/lsst/rubin_scheduler/blob/main/rubin_scheduler/utils/ddf_locations.py), and [its
+survey strategy](https://survey-strategy.lsst.io/baseline/ddf.html) describes the fields. Many exposures are not
+many nights: a typical star in COSMOS had 321 exposures on 5 nights.
+
+### Which stars it takes
+
+**ALeRCE says which stars there are, and Fink sends their light curves.** Fink's list cannot be asked for stars or
+for a number of nights. ALeRCE's tables can, in one question, but its light curves come without the catalogue
+lookups that the checks need.
+
+- **Only certain stars:** an object within 1 arcsec of one in Gaia DR3 whose parallax or proper motion is more than
+  5 times its error. That limit is ours. It leaves out most galaxies, every star too faint for Gaia (about magnitude
+  21), and stars that move more than about 0.1 arcsec a year, because Gaia's places are ten years old.
+- **Not only stars that got fainter.** ALeRCE could be asked for those: 16% of the alerts on such stars (1741 of
+  10,660 in a sample) are fainter than the reference image. But the control and the completeness would then be
+  measured on stars that were picked for dimming.
+
+**Sixteen nights for everything.** The sky is cut into strips of 0.3 degrees of declination, and every sixteenth is
+searched on the same night. The date alone says which, so nothing has to be remembered. Sixteen nights are fewer
+than the 30 days for which an alert counts as recent. If a night is skipped, its strips wait for 16 nights. We
+expect 180 to 400 stars a night. If a strip has more than 400, it is cut into parts that take turns, and the report
+says how many stars wait.
+
+**Strips, and not a random share,** because the camera check needs five neighbours within 10 arcminutes. In the
+first strip 85% of the stars had them. A random sixteenth would leave them less than one on average.
+
+### How we treat the brokers
+
+On 2026-12-27 we found no published limit at either. Fink asks not to "abuse" repeated questions
+([tips](https://doc.lsst.fink-broker.org/services/api/tips/)) and says that looping over "10,000+ sources" can
+"impact other users" ([cone search](https://doc.lsst.fink-broker.org/services/api/conesearch/)). ALeRCE recommends
+[its table service](https://science.alerce.online/services/accessing-data-tap/) for "bulk selection".
+
+One run asks one question at a time and waits 3 seconds before the next. It asks for at most 400 stars, 25 at a
+time, and at most 50 questions. The first night took 25 questions, 40 MB and four minutes. After three failures in a
+row it stops asking. Answers are kept for the day, so a second run asks nobody. Each question says that a program is
+asking, and not whose.
+
+If a broker fails, the report names the stars that were not searched and says why, and the program ends with an
+error, so the workflow turns red. Without ALeRCE's list there is no report at all.
+
+### What the first night found
+
+On 2026-12-27 it searched strip 10 of 16. ALeRCE listed 1980 certain stars there, 285 of them with ten nights in two
+bands: 142 in the Euclid Deep Field South, 131 in COSMOS and 12 in ELAIS-S1. Fink sent all 285 light curves, and 267
+still had ten nights in two bands after unusable measurements were left out.
+
+**16 changes passed the cuts, and all 16 stars were measured off-centre on the nights when they looked faint.** All
+are dips in February 2026 (MJD 61090 to 61098). 14 of the stars were then measured 0.5 to 1.4 arcsec from where
+Rubin measures them now, which costs about a third to half of the light. The other two were 0.2 to 0.4 arcsec off,
+which explains only a part of what they lost. One of those also had badly aligned images.
+
+The checks reject 12 of the 16. The other four are `Unvetted`: each lasted only two nights in at least one band, and
+the check needs three. We looked at their places by hand.
+
+Eight changes passed with the light curves upside down, where no real dimming can be found. So the cuts alone still
+say little on Rubin data.
+
+### Two mistakes that the first night showed
+
+Both were in how we read the alerts, since the first version of this channel. No limit of a check was changed.
+
+- **We took the shape of the leftovers for the shape of the star.** An alert's `extendedness` is measured on the
+  difference image ([Rubin's
+  schema](https://github.com/lsst/sdm_schemas/blob/main/python/lsst/sdm/schemas/apdb.yaml), `DiaSource`). It was
+  above 0.5 for 80% of the 285 certain stars, and for only 23% of 22 objects with colours unlike a star's. So the
+  check for galaxies "explained" any change in four out of five real stars. It no longer uses that value. An earlier
+  version of this page called 11 objects galaxies for that reason alone, and that was wrong.
+- **We ignored where forced photometry was measured.** It is measured where Rubin thought at the time that the
+  object is, and that place moves. Alerts measured 0.5 to 0.7 arcsec off show 69% of the star's usual light in the
+  middle, and those within 0.1 arcsec show 100%. Fink sends the place, and the check for off-centre measurements now
+  reads it.
+
+Read the old way, the same 16 changes passed the cuts. Eleven were rejected as galaxies, seven of them for that
+reason alone, and five were `Unvetted`. Made-up signals could be hidden in only 42 light curves.
+
+### What is missed
+
+Made-up signals were hidden in the 239 light curves in which nothing was found. Twelve more were left out because a
+catalogue calls the star a galaxy. The range is what one try on each of 100 light curves would tell.
 
 | Made-up signal | Comes back | Range |
 |---|---|---|
-| Dip, 40% deep, 50 days | 7% | 0 to 51% |
-| Dip, 40% deep, 150 days | 26% | 3 to 64% |
-| Lasting fade of 40% | 31% | 8 to 75% |
-| Star gone for 60 days | 42% | 8 to 75% |
+| Dip, 40% deep, 10 days | 38% | 29 to 48% |
+| Dip, 40% deep, 50 days | 17% | 11 to 26% |
+| Dip, 40% deep, 150 days | 23% | 16 to 32% |
+| Lasting fade of 40% | 37% | 28 to 47% |
+| Star gone for 60 days | 59% | 49 to 68% |
 
-**One star flatters the fades.** LSST 171141218426159198, the one above, is among the seven, and a made-up fade on
-top of its own is easy to find. It gives every fade of 10% or 20% that comes back, and 15 of the 31 of 40%. On
-the other six, fades of 40% come back in 17%. Finding nothing in this field would rule out very little.
+So most dips are missed. Finding nothing in a strip rules out little, and only for stars that Gaia sees and that
+sent an alert.
 
-**Things to know about these data**
+### Things to know about these data
 
-- **Most measurements carry no flags.** Only alerts say whether an exposure was misaligned, crossed by a
-  satellite or too bright: 24% of the visits here. The rest is forced photometry. A check on flags counts
-  only the nights that have them and is not run on fewer than three.
-- **The place that is measured moves.** On galaxies the centre used by Rubin shifted by 0.3 to 0.8 arcsec
-  between seasons, and the brightness changed by up to 4 times. That looked just like dimming stars. A check
-  compares the middle of the places during the change with the middle at other times. More than one pixel (0.2
-  arcsec) between them explains a change, even if the place also jumps about. If the middles are closer than that
-  and the place jumps about by more than a pixel, the check is "not run".
-- **Fink's lookups can fail, and only SIMBAD says so.** `Fail` means that the lookup did not work and `nan`
-  that it worked and found nothing. Here 94 of 100 objects had one that worked. A column with no value at all
-  is left out of the answer. For the other catalogues, "not listed" and "not asked" look the same
-  ([Fink's code](https://github.com/astrolabsoftware/fink-science), `rubin/xmatch/processor.py`), so they can
-  explain a change and never clear it.
-- **The list of supernovae has never met real data.** Fink can name an object in the Transient Name Server, and
-  that would explain a change. Not one of these 5114 alerts had such a name, so only made-up rows test it.
-- **Fink's HyperLEDA column is not used.** It names the nearest galaxy within 60 arcsec, and one galaxy came
-  back for a dozen different objects.
-- **The Legacy Surveys can only say "not a star".** A low chance of being a star explains a change. A high one
-  says nothing, because known galaxies get it too.
-- **A broken answer is an error, not a quiet sky.** If an answer holds no objects or no brightness, it is
-  asked for once more, then ALeRCE is asked instead. If Fink takes more than two minutes for an answer, ALeRCE is
-  asked at once, and the program says so. Fink's nine answers took less than half a minute together. ALeRCE is
-  asked for one object at a time. If one cannot be had, the report names it, says why, and says that nothing was
-  run on it. After three failures in a row the rest are not asked for. ALeRCE has no catalogue lookups and says
-  nothing about shape.
-- **Only things that changed are in it.** Rubin sends alerts only for differences from the reference image, so
-  these objects are not typical stars.
+- **Most measurements carry no flags.** Only alerts say whether an exposure was misaligned, crossed by a satellite
+  or too bright. The rest is forced photometry. A check on flags counts only the nights that have them and is not
+  run on fewer than three.
+- **Fink's lookups can fail, and only SIMBAD says so.** `Fail` means that the lookup did not work and `nan` that it
+  worked and found nothing. A column with no value at all is left out of the answer. For the other catalogues, "not
+  listed" and "not asked" look the same ([Fink's code](https://github.com/astrolabsoftware/fink-science),
+  `rubin/xmatch/processor.py`), so they can explain a change and never clear it.
+- **The list of supernovae has never met real data.** Fink can name an object in the Transient Name Server, and that
+  would explain a change. We have not seen an alert with such a name, so only made-up rows test it.
+- **Fink's HyperLEDA column is not used.** It names the nearest galaxy within 60 arcsec, and one galaxy came back
+  for a dozen different objects.
+- **The Legacy Surveys can only say "not a star".** A low chance of being a star explains a change. A high one says
+  nothing, because known galaxies get it too.
+- **A broken answer is an error, not a quiet sky.** If an answer holds no stars or no brightness, it is asked for
+  once more, and then counts as a failure.
+- **Only things that changed are in it.** Rubin sends alerts only for differences from the reference image, so these
+  are not typical stars.
 - `scienceFlux` is the star itself. `psfFlux` is only the difference, so a depth cannot be read from it.
 
 ## Choices that are ours, not published
 
-- **Fades:** five nights, and 5 times the largest of: the scatter, how much the star wanders anyway, and
-  ZTF's 2% calibration. **We chose 5 after seeing what it removes.** It was 5, then 3, and at 3 LSST
-  171141218426159198 is reported and nothing explains it. The only reason for 5 is the control: with the same
-  light curves upside down, where every change is a brightening, 3 lets five through and 5 lets two. ZTF gives no
-  reason either way: 0 of 82 stars at both values, and 0 upside down.
+- **Fades:** five nights, and 5 times the largest of: the scatter, how much the star wanders anyway, and ZTF's 2%
+  calibration. **We chose 5 after seeing what it removes.** It was 5, then 3, and at 3 one star of our first Rubin
+  search, LSST 171141218426159198, was reported and nothing explained it. The only reason for 5 is the control. On
+  the first night's 267 stars both values report the same 16 changes, but with the light curves upside down, where
+  every change is a brightening, 3 lets 19 through and 5 lets eight. ZTF gives no reason either way: 0 of 82 stars
+  at both values, and 0 upside down.
 
   | Of 100 made-up signals in the same light curves | At 5 | At 3 |
   |---|---|---|
-  | Rubin: lasting fade of 40% | 17 | 19 |
-  | Rubin: dip, 40% deep, 50 days | 7 | 12 |
-  | Rubin: dip, 40% deep, 150 days | 13 | 21 |
+  | Rubin: lasting fade of 20% | 19 | 28 |
+  | Rubin: lasting fade of 40% | 37 | 39 |
+  | Rubin: dip, 40% deep, 50 days | 17 | 20 |
+  | Rubin: dip, 40% deep, 150 days | 23 | 26 |
   | ZTF: lasting fade of 40% | 52 | 55 |
 
-  So 5 also misses more. The Rubin rows use the six light curves that are quiet at both values.
+  So 5 also misses more.
 - **Vanished:** two nights seen and two missing in each band, half the usual brightness in the reference
   image, and one night in ten allowed to fail before that.
 - **Checks:** at least three nights in each band before a check says anything, and 60 days that count as a gap. A
@@ -253,7 +318,7 @@ the other six, fades of 40% come back in 17%. Finding nothing in this field woul
   whether neighbours lost half as much, and is not run if the star itself lost less than 3.7%: half of that can be
   ZTF's calibration alone. To call something a star and not an outburst, it has to be at its usual brightness for
   365 days and on more than half of the nights outside the change.
-- **Rubin:** 10 nights.
+- **Rubin:** ten nights, and what counts as a certain star.
 
 ## How to get these numbers again
 
@@ -261,7 +326,7 @@ the other six, fades of 40% come back in 17%. Finding nothing in this field woul
 |---|---|
 | The seven stars, and "What is missed" but for "faint nights kept" and the dark spells | `the-search verify sky` |
 | "Ours, release 24" for all 81 stars, and the 11 we lose | `blood run dippers.main` (in `tools/check/dippers`) |
-| Rubin | `the-search sky`, on whatever alerts are public that day |
+| Rubin | `the-search sky`, on the strip of that night and whatever alerts are public by then |
 
 **The rest cannot be repeated with what is in this repository.** We made them once, outside it:
 
@@ -270,6 +335,7 @@ the other six, fades of 40% come back in 17%. Finding nothing in this field woul
 - *Faint nights kept*, *without the skewness cut* and *3 times instead of 5* came from this code with one place
   changed. In `inject` in `sky/report.blood`, the brightness and its error were both scaled, with no noise added
   and no night dropped. The other two are `Search.passes` in `sky/dips.blood` and `MIN_SURE` in `sky/fade.blood`.
-  For 3 against 5 on Rubin, the light curves were also held to the six that are quiet at both. For ALeRCE, Fink's
-  address was made wrong. The stars that go dark at once were made up in a test that is not kept.
-- The counts of colours, shapes, flags and lookups in Rubin's alerts were made from that day's answers.
+  The stars that go dark at once were made up in a test that is not kept.
+- Rubin's fields, neighbours, shapes and places were counted from the brokers' answers of that day, with scripts
+  that are not kept here. The 22 objects with colours unlike a star's are from our first search, of 100 objects
+  around RA 62, Dec -48 (commit b63105b).

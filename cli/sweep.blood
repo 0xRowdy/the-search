@@ -1,0 +1,224 @@
+namespace cli
+
+/// Where one run looks for stars, and how many it takes.
+struct Sweep {
+    fields: Vec<Field>
+    /// Around each field's centre, in degrees.
+    radius: f64
+    /// Whether to look only at tonight's strips, so that the next nights look at others.
+    by_night: bool
+    most: u64
+}
+
+struct Field { name: str, ra: f64, dec: f64 }
+
+/// Rubin's deep drilling fields, one of them two pointings wide. On 2026-12-27 stars had ten nights in two
+/// bands nowhere else (docs/research/05). Centres: `ddf_locations` in
+/// https://github.com/lsst/rubin_scheduler/blob/main/rubin_scheduler/utils/ddf_locations.py
+const FIELDS: Vec<Field> = [
+    Field { name: "ELAIS-S1", ra: 9.45, dec: -44.025 },
+    Field { name: "XMM-LSS", ra: 35.575, dec: -4.8167 },
+    Field { name: "ECDFS", ra: 52.9792, dec: -28.1167 },
+    Field { name: "EDFS a", ra: 58.9, dec: -49.32 },
+    Field { name: "EDFS b", ra: 63.6, dec: -47.6 },
+    Field { name: "COSMOS", ra: 150.1083, dec: 2.2336 },
+]
+/// The stars found there lay within 2.3 degrees of a centre.
+const FIELD_RADIUS: f64 = 2.5
+/// The widest circle a person can ask for, so that one question stays small.
+const WIDEST_ARCSEC: f64 = 3600.0
+
+/// Stars without an alert in the last month are not looked at.
+const RECENT_DAYS: u64 = 30
+/// Most light curves in one run.
+const MOST_STARS: u64 = 400
+/// Light curves in one question.
+const PAGE: u64 = 25
+/// Most questions in one run: one for the list, two for each page, and some to ask again.
+const MOST_QUESTIONS: u64 = 50
+/// Seconds between two questions.
+const PAUSE: i64 = 3
+const MAX_ANSWER: u64 = 100_000_000
+/// Seconds to wait for one answer of a broker.
+const BROKER_SECONDS: u64 = 120
+/// After this many pages in a row that the broker did not answer for, the rest are not asked for.
+const MAX_FAILURES: u64 = 3
+const AGENT: str = "light-curve-reader (automated; one request at a time)"
+
+const FINK: str = "https://api.lsst.fink-portal.org/api/v1"
+const ALERCE: str = "https://tap.alerce.online/tap/sync"
+
+/// Reads `[RA DEC ARCSEC [MOST]]`. `.None` if it is something else.
+priv fn sweep_of(args: Vec<str>) -> Option<Sweep> {
+    if args.is_empty() { return .Some(Sweep { fields: FIELDS.clone(), radius: FIELD_RADIUS, by_night: true, most: MOST_STARS }) }
+    if args.len() < 3 || args.len() > 4 { return .None }
+    let ra = std.num.parse_f64(args[0]) ?? return .None
+    let dec = std.num.parse_f64(args[1]) ?? return .None
+    let arcsec = std.num.parse_f64(args[2]) ?? return .None
+    let most = if args.len() == 4 { std.num.parse_u64(args[3]) ?? return .None } else { MOST_STARS }
+    let ok = ra >= 0.0 && ra < 360.0 && dec >= -90.0 && dec <= 90.0 && arcsec > 0.0 && arcsec <= WIDEST_ARCSEC && most > 0 && most <= MOST_STARS
+    if !ok { return .None }
+    .Some(Sweep { fields: [Field { name: "RA ${args[0]}, Dec ${args[1]}", ra, dec }], radius: arcsec / 3600.0, by_night: false, most })
+}
+
+/// Searches the light curves of recent public Rubin alerts. ALeRCE says which stars there are, and Fink
+/// sends their light curves with what the catalogues say about them. False if Fink failed on some of them.
+priv fn rubin_report(sweep: Sweep) -> (evidence.Report, bool)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, sky.Bad }
+{
+    let night = tonight()
+    // Answers are kept for the day, so a second run asks nobody.
+    let cache = std.path.join(CACHE, "rubin-$night")
+    let limits = sky.Limits.rubin()
+    let asked: u64 = 0
+    let (found, list) = star_list(sweep, night, limits.min_nights, cache, mut asked)?
+    let ready = [f for f in found if f.nights >= limits.min_nights]
+    let chosen = choose(ready, sweep, night)
+    let sources: Vec<evidence.Source> = [list]
+    let stars: Vec<sky.Star> = []
+    // A page that cannot be had does not cost the rest. The report names its stars and says why.
+    let not_run: Vec<str> = []
+    let complete = true
+    let failures: u64 = 0
+    let next: u64 = 0
+    while next < chosen.len() {
+        let page = [f.id for f in chosen[next..std.num.min(next + PAGE, chosen.len())]]
+        next += PAGE
+        let why = if failures == MAX_FAILURES { "not asked for, after $failures failures in a row" } else { "" }
+        // A broker can send an error page as if it were data, so an answer that cannot be used is asked for once more.
+        for reuse in [true, false] {
+            if failures == MAX_FAILURES { break }
+            let answered = true
+            why = try {
+                let (got, by) = fink_page(cache, std.text.join(["$id" for id in page], ","), reuse, mut asked)?
+                let absent = ["LSST $id" for id in page if !got.any({ s => s.id == "LSST $id" })]
+                if !absent.is_empty() { not_run.push("${std.text.join(absent, ", ")} (not in its answer)") }
+                stars.append_move(move got)
+                sources.append_move(move by)
+                ""
+            } catch {
+                sky.Bad { why } => why
+                archive.Error.Transfer { detail, .. } => { answered = false; last_line(detail) }
+                _ => ?
+            }
+            failures = if answered { 0 } else { failures + 1 }
+            // curl has already tried again.
+            if why.is_empty() || !answered { break }
+        }
+        if !why.is_empty() {
+            complete = false
+            not_run.push("${std.text.join(["LSST $id" for id in page], ", ")} ($why)")
+        }
+    }
+    let r = sky.report(stars, limits, sky.About {
+        searched: "${searched(sweep, night, found, ready)} ${received(chosen, ready.len(), sweep.by_night, stars.len(), not_run)} Searched for dips, lasting fades and vanished stars where two bands have at least ${limits.min_nights} nights. Rubin only sends alerts for things that changed, so these are not typical stars.",
+        terms: [
+            "Rubin alerts are public: acknowledge the NSF-DOE Vera C. Rubin Observatory",
+            "Fink broker: cite Moller et al. 2021 (arXiv:2009.10185)",
+            "ALeRCE broker: cite Forster et al. 2021 (arXiv:2008.03303)",
+            "Gaia DR3 says which objects are stars",
+            GAIA_TERMS[1],
+            GAIA_TERMS[2],
+        ],
+        sources: move sources,
+    })
+    (r, complete)
+}
+
+/// The date as a whole number, the MJD, which changes at midnight UTC: evening in Chile.
+priv fn tonight() -> u64 needs { std.sys.Clock } { 40587 + std.sys.Clock.wall().ns.to_u64() / 86_400_000_000_000 }
+
+/// Asks a broker one question, unless its answer is kept. There is a pause between two questions.
+priv fn ask_broker(cache: str, url: str, reuse: bool, mut asked: u64) -> archive.Fetched
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    fails { archive.Error, std.sys.IoError }
+{
+    if !reuse || !archive.has_answer(cache, url)? {
+        if asked == MOST_QUESTIONS { fail archive.Error.Transfer { url: url.clone(), detail: "not asked for: one run asks no more than $asked questions" } }
+        if asked > 0 { std.time.sleep(std.time.seconds(PAUSE)) }
+        asked += 1
+    }
+    archive.fetch_live(cache, url, MAX_ANSWER, reuse, BROKER_SECONDS, AGENT)?
+}
+
+priv fn star_list(sweep: Sweep, night: u64, min_nights: u64, cache: str, mut asked: u64) -> (Vec<sky.Found>, evidence.Source)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    fails { archive.Error, std.sys.IoError, sky.Bad }
+{
+    let circles = [sky.Circle { ra: f.ra, dec: f.dec, radius: sweep.radius } for f in sweep.fields]
+    let strip: Option<u64> = if sweep.by_night { .Some(night % sky.STRIPS) } else { .None }
+    let url = "$ALERCE$QUESTION"
+    std.enc.push_percent(mut url, sky.star_query(circles, strip, (night - RECENT_DAYS).to_f64(), min_nights), .Component)
+    let got = ask_broker(cache, url, true, mut asked)?
+    let found = try { sky.read_found(std.sys.Fs.read_text(got.path) ?? "")? } catch {
+        // As for a page of light curves.
+        sky.Bad { .. } => {
+            got = ask_broker(cache, url, false, mut asked)?
+            sky.read_found(std.sys.Fs.read_text(got.path) ?? "")?
+        }
+    }
+    (found, got.source.clone())
+}
+
+/// The stars to look at in this run, neighbours together. Around a place those are the nearest. By night,
+/// if a strip has more than one run may take, it is cut into parts that take turns.
+priv fn choose(ready: Vec<sky.Found>, sweep: Sweep, night: u64) -> Vec<sky.Found> {
+    let out = ready.clone()
+    let n = out.len()
+    if !sweep.by_night {
+        let centre = sweep.fields[0]
+        out.sort_by { a, b => sky.arcsec_between(a.ra, a.dec, centre.ra, centre.dec).cmp(sky.arcsec_between(b.ra, b.dec, centre.ra, centre.dec)) }
+        out.truncate(sweep.most)
+        return out
+    }
+    out.sort_by { a, b => a.ra.cmp(b.ra) }
+    let parts = std.num.max(1, (n + sweep.most - 1) / sweep.most)
+    let part = night / sky.STRIPS % parts
+    out.slice(n * part / parts, n * (part + 1) / parts)
+}
+
+/// Where the list comes from and what it holds in each field.
+priv fn searched(sweep: Sweep, night: u64, found: Vec<sky.Found>, ready: Vec<sky.Found>) -> str {
+    let min = sky.Limits.rubin().min_nights
+    let all = Vec.filled<u64>(sweep.fields.len(), 0)
+    let enough = all.clone()
+    for f in found { all[nearest(sweep.fields, f)] += 1 }
+    for f in ready { enough[nearest(sweep.fields, f)] += 1 }
+    let counts = Vec.from_fn(all.len()) { i => "${sweep.fields[i].name}: ${enough[i]} with at least $min nights in two bands, ${all[i] - enough[i]} without" }
+    let strip = if sweep.by_night { ", in strip ${night % sky.STRIPS + 1} of ${sky.STRIPS} by declination: each night looks at another" } else { "" }
+    "Public alerts from the Vera Rubin Observatory. ALeRCE lists the stars that sent one since MJD ${night - RECENT_DAYS} and were measured at least ${2 * min} times, within ${fixed(sweep.radius, 2)} degrees of ${if sweep.by_night { "the centre of each deep drilling field" } else { "one place" }}$strip. Only what Gaia knows for certain to be a star counts, so nothing fainter than about magnitude 21. ${std.text.join(counts, "; ")}."
+}
+
+priv fn nearest(fields: Vec<Field>, f: sky.Found) -> u64 {
+    let best: u64 = 0
+    for i in 1..fields.len() {
+        if sky.arcsec_between(f.ra, f.dec, fields[i].ra, fields[i].dec) < sky.arcsec_between(f.ra, f.dec, fields[best].ra, fields[best].dec) { best = i }
+    }
+    best
+}
+
+/// How many light curves came, and what became of the other stars with enough nights.
+priv fn received(chosen: Vec<sky.Found>, ready: u64, by_night: bool, stars: u64, not_run: Vec<str>) -> str {
+    let newest: f64 = 0.0
+    for f in chosen { newest = std.f64.max(newest, f.last) }
+    let out = "Fink sent light curves of $stars of the ${chosen.len()} stars asked for, up to MJD ${fixed(newest, 1)} (TAI)."
+    if ready > chosen.len() { out.push(" ${ready - chosen.len()} more ${if by_night { "in this strip wait for its next turn" } else { "farther from the centre were left out" }}.") }
+    if !not_run.is_empty() { out.push(" No search or check was run on the others: ${std.text.join(not_run, "; ")}.") }
+    out
+}
+
+/// curl says what went wrong once for each try.
+priv fn last_line(s: str) -> str {
+    let lines = s.split("\n")
+    lines[lines.len() - 1].clone()
+}
+
+priv fn fink_page(cache: str, ids: str, reuse: bool, mut asked: u64) -> (Vec<sky.Star>, Vec<evidence.Source>)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    fails { archive.Error, std.sys.IoError, sky.Bad }
+{
+    let alerts = ask_broker(cache, "$FINK/sources?diaObjectId=$ids&columns=${sky.FINK_SOURCES}&output-format=json", reuse, mut asked)?
+    let forced = ask_broker(cache, "$FINK/fp?diaObjectId=$ids&columns=${sky.FINK_FORCED}&output-format=json", reuse, mut asked)?
+    (sky.read_fink(std.sys.Fs.read(alerts.path)?, std.sys.Fs.read(forced.path)?)?, [alerts.source.clone(), forced.source.clone()])
+}
