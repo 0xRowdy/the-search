@@ -24,9 +24,16 @@ const ABSURD: f32 = 1.0e25
 ///
 /// The middle channel of each `coarse` channels holds the receiver's own DC spike, so it gets the mean of
 /// its neighbours. A block of `span` channels that holds a value which is no power at all, such as a
-/// NaN, is emptied, and `local_noise` over the same `span` then calls it unusable.
+/// NaN, is emptied, and `local_noise` over the same `span` then calls it unusable. So is a block that has lost a
+/// quarter of its spectra or more. If it has lost fewer, they get the mean of the others.
 pub fn clean(mut g: Grid, first: u64, coarse: u64, span: u64) requires coarse > 1 && span > 0 {
     let w = g.width
+    let from: u64 = 0
+    while from < w {
+        let to = std.num.min(from + span, w)
+        fill_lost(mut g, from, to)
+        from = to
+    }
     for t in 0..g.rows {
         for c in 0..w {
             // Written so that a NaN fails it too.
@@ -43,6 +50,27 @@ pub fn clean(mut g: Grid, first: u64, coarse: u64, span: u64) requires coarse > 
             }
             dc += coarse.to_i64()
         }
+    }
+}
+
+/// Mends channels `from..to` where whole spectra were lost. A lost one has the same value everywhere.
+priv fn fill_lost(mut g: Grid, from: u64, to: u64) {
+    let w = g.width
+    let lost: Vec<u64> = []
+    for t in 0..g.rows {
+        let c = from + 1
+        while c < to && g.power[t * w + c] == g.power[t * w + from] { c += 1 }
+        if c == to { lost.push(t) }
+    }
+    if lost.is_empty() { return }
+    if 4 * lost.len() >= g.rows {
+        for t in 0..g.rows { std.slice.fill(mut g.power.items.slice_mut(t * w + from, t * w + to), 0.0) }
+        return
+    }
+    for c in from..to {
+        let sum: f64 = 0.0
+        for t in 0..g.rows { if !lost.contains(t) { sum += g.power[t * w + c].to_f64() } }
+        for t in lost { g.power[t * w + c] = (sum / (g.rows - lost.len()).to_f64()).to_f32() }
     }
 }
 

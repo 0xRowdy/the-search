@@ -120,3 +120,58 @@ test "of two tones closer than the limit only the brighter is kept" {
         assert hits.len() == 1 && hits[0].chan == 3060
     }
 }
+
+/// Every line in 8192 channels of SIMULATED noise with the given tones: start channel, steps, S/N.
+priv fn lines_in(tones: [(u64, i64, f64)]) -> Vec<Hit> needs { std.tasks.Tasks } {
+    let rng = std.rand.seeded(5)
+    let v: Vec<f32> = Vec.from_fn(16 * 8192) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+    for (chan, steps, level) in tones {
+        for t in 0..16i64 {
+            let c = (chan.to_i64() + std.f64.round(steps.to_f64() * t.to_f64() / 15.0).to_i64()).to_u64()
+            // The sum of 16 samples has a spread of 30 * 4.
+            v[t.to_u64() * 8192 + c] = v[t.to_u64() * 8192 + c] + (level * 120.0 / 16.0).to_f32()
+        }
+    }
+    let s = Spectra { rows: 16, width: 8192, power: v }
+    search(s, local_noise(total_power(s), 1024), Limits { max_steps: 60, min_snr: 10.0, method: .Full })
+}
+
+/// Whether a tone was found, give or take what it loses where something brighter covers its start.
+priv fn holds(hits: Vec<Hit>, chan: u64, steps: i64) -> bool {
+    hits.any { h => (h.chan.to_i64() - chan.to_i64()).abs() <= 3 && (h.steps - steps).abs() <= 2 }
+}
+
+test "tones that start in one channel are found one behind the other" {
+    provide { std.tasks.PoolTasks } {
+        // Only the best line from each channel is seen at a time, so each of these hides the next.
+        let tones: [(u64, i64, f64); 4] = [(3000, 3, 200.0), (3000, -50, 130.0), (3000, 55, 90.0), (3000, -24, 60.0)]
+        let hits = lines_in(tones)
+        for (chan, steps, _) in tones { assert holds(hits, chan, steps) }
+        assert hits.len() == 4
+    }
+}
+
+test "a tone behind something bright is found though it starts in the tile before" {
+    provide { std.tasks.PoolTasks } {
+        // Tiles start at multiples of 4096. The bright line spills over 36 channels to each side, which does not
+        // reach the first tile. But a line that starts at 4085 and climbs 55 channels ends in it, with a
+        // sixteenth of its S/N or more: 187, against the tone's 40.
+        let hits = lines_in([(4140, 1, 3000.0), (4085, -20, 40.0)])
+        assert holds(hits, 4085, -20)
+    }
+}
+
+test "a line that crosses a brighter one gets no strength from it" {
+    provide { std.tasks.PoolTasks } {
+        // Steps of 50 and 1: they share a sample or two, each worth 60 of the bright one's 1000.
+        for h in lines_in([(3000, 1, 1000.0), (2975, 50, 40.0)]) { if h.steps > 40 { assert h.snr < 45.0 } }
+        // Before the bright one is taken out, what is left of the other counts for no more than it is.
+        let rng = std.rand.seeded(6)
+        let v: Vec<f32> = Vec.from_fn(16 * 1024) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+        let s = Spectra { rows: 16, width: 1024, power: v }
+        let bright = Hit { chan: 500, steps: 1, wide: 1, snr: 1000.0 }
+        let claimed = Hit { chan: 475, steps: 50, wide: 1, snr: 90.0 }
+        let (clear, robbed) = unexplained([claimed, bright], s, local_noise(total_power(s), 1024), std.f64.NEG_INFINITY)
+        assert clear == [bright] && robbed.len() == 1 && robbed[0].snr < 5.0
+    }
+}

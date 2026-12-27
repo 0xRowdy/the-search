@@ -15,9 +15,15 @@ priv fn percentile(sorted: [f32], q: f64) -> f64 requires sorted.len() > 0 {
     std.f64.lerp(sorted[i].to_f64(), sorted[i + 1].to_f64(), at - i.to_f64())
 }
 
+/// The most a tone can stand above the noise. Voltages are kept with 8 bits and split by a transform of about a
+/// million points (Lebofsky et al. 2019, arXiv:1906.07391). A tone that fills all 8 bits then stands
+/// 2^20 * 127^2 / 2 = 8e9 above a noise of one unit. More than that is damage, and its spill would hide all around it.
+const LOUDEST: f64 = 1.0e10
+
 /// Noise measured where it is used: the median and the median absolute deviation of every `span`
 /// channels. It follows the receiver's bandpass and ignores up to half a span of interference. A span
-/// with no spread at all (dropped data) gets infinite noise, so nothing can be found there.
+/// with no spread at all (dropped data), or with a value no receiver can give, gets infinite noise, so nothing
+/// can be found there.
 pub fn local_noise(z: Vec<f32>, span: u64) -> Noise requires span > 0 {
     let noise = Noise { span, mid: [], sigma: [] }
     let from: u64 = 0
@@ -25,13 +31,15 @@ pub fn local_noise(z: Vec<f32>, span: u64) -> Noise requires span > 0 {
         let v = z.slice(from, std.num.min(from + span, z.len()))
         std.slice.sort_f32(mut v.items.slice_mut(0, v.len()))
         let mid = percentile(v, 0.5)
+        let damaged = mid > 0.0 && v[v.len() - 1].to_f64() > LOUDEST * mid
         for i in 0..v.len() { v[i] = (v[i].to_f64() - mid).abs().to_f32() }
         std.slice.sort_f32(mut v.items.slice_mut(0, v.len()))
         // 1.4826 turns a median absolute deviation into a standard deviation for a normal curve.
         let sigma = 1.4826 * percentile(v, 0.5)
-        noise.mid.push(if sigma > 0.0 { mid } else { 0.0 })
         // False for a NaN too.
-        noise.sigma.push(if sigma > 0.0 { sigma } else { std.f64.INFINITY })
+        let usable = sigma > 0.0 && !damaged
+        noise.mid.push(if usable { mid } else { 0.0 })
+        noise.sigma.push(if usable { sigma } else { std.f64.INFINITY })
         from += span
     }
     noise

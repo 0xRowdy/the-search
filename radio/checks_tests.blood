@@ -30,7 +30,7 @@ priv fn quiet() -> Heard { Heard { snr: 1.0, ln_p: .Some(-0.3) } }
 
 /// The track of a tone that starts at channel 5 million.
 priv fn track(steps: f64) -> Track {
-    Track { on: [drifting(5.0e6, steps, i) for i in 0..6 if TURNS[i]], off: [quiet(), quiet(), quiet()], ln_p: -400.0, looks: 1.0e9 }
+    Track { on: [drifting(5.0e6, steps, i) for i in 0..6 if TURNS[i]], off: [quiet(), quiet(), quiet()], together: .Some(-0.3), ln_p: -400.0, looks: 1.0e9 }
 }
 
 /// The verdict on a tone drifting `steps` a scan when `others` are heard too: a start channel, a drift,
@@ -67,10 +67,61 @@ test "what moves another way, or is only there with the target, is no copy" {
     assert copied(1400.0, 9.0, []) is .Survived
     assert copied(1400.0, 9.0, [(12.0e6, 20.0, ALL), (13.0e6, 0.0, ALL), (14.0e6, -20.0, ALL)]) is .Survived
     assert copied(1400.0, 9.0, [(12.0e6, 9.0, TURNS)]) is .Survived
-    // In one scan only, of either kind.
+    // In one scan of another place only, or in that and one more. Two scans always fit some drift.
     assert copied(1400.0, 9.0, [(12.0e6, 9.0, [false, true, false, false, false, false])]) is .Survived
-    // The track itself, heard elsewhere: that is what the off-source check is for.
-    assert copied(1400.0, 9.0, [(5.0e6 + 600.0, 9.0, ALL)]) is .Survived
+    assert copied(1400.0, 9.0, [(12.0e6, 9.0, [false, true, true, false, false, false])]) is .Survived
+}
+
+test "a copy may be close by, up to where the track itself is" {
+    for apart in [20.0f64, 60.0, 600.0, 990.0, 1100.0] {
+        assert copied(1400.0, 9.0, [(5.0e6 + apart, 9.0, ALL), (5.0e6, 9.0, TURNS)]) is .Explained
+        assert copied(1400.0, 9.0, [(5.0e6 - apart, 9.0, ALL), (5.0e6, 9.0, TURNS)]) is .Explained
+        assert copied(1400.0, 9.0, [(5.0e6 + apart, 9.0, TURNS), (5.0e6, 9.0, TURNS)]) is .Survived
+    }
+    // The track is not a copy of itself, and nothing that is with it in the scans of the target makes it one.
+    assert copied(1400.0, 9.0, [(5.0e6, 9.0, TURNS)]) is .Survived
+}
+
+/// A block of channels from `low` to `low + across` that moves `steps` a scan. Its brightest line starts at another
+/// place in each scan and crosses the block another way.
+priv fn band_of(low: f64, across: u64, steps: f64, i: u64) -> Signal {
+    let from = drifting(low, steps, i).line.chan
+    let line = Hit { chan: from + (i * 37) % (across + 1), steps: [30i64, -25, 9, 40, -38, 2][i], wide: 1, snr: 50.0 }
+    Signal { line, from, to: from + across, low: from, high: from + across }
+}
+
+/// The verdict on a tone drifting `steps` a scan when a block `across` channels wide moves `other` a scan.
+priv fn beside_block(steps: f64, across: u64, other: f64, there: [bool; 6]) -> evidence.Outcome {
+    let heard = [[band_of(12.0e6, across, other, i) for _ in 0..1 if there[i]] for i in 0..6]
+    let h = band(1400.0)
+    lookalikes(track(steps), heard, std.slice.to_vec(TURNS), starts(), whole(h), h).outcome
+}
+
+test "a copy may be broader than the tone" {
+    for across in [40u64, 88, 300] {
+        assert beside_block(9.0, across, 9.0, ALL) is .Explained
+        assert beside_block(9.0, across, -9.0, ALL) is .Explained
+        assert beside_block(9.0, across, 9.0, TURNS) is .Survived
+        // 25 steps apart is 29 channels from one scan to the next.
+        assert beside_block(9.0, across, 34.0, ALL) is .Survived
+    }
+}
+
+test "what stands still is no copy of a tone that moves, however slowly" {
+    // The tone moves 3.5 channels from one scan to the next: two scans in a row cannot tell it from one at rest.
+    assert copied(1400.0, 3.0, [(12.0e6, 0.0, ALL)]) is .Survived
+    assert copied(1400.0, 3.0, [(12.0e6, 3.0, ALL)]) is .Explained
+    for across in [88u64, 5000] { assert beside_block(9.0, across, 0.0, ALL) is .Survived }
+    // One that moves less than places are known to cannot be told from it at all.
+    assert copied(1400.0, 0.5, [(12.0e6, 0.5, ALL)]) is .NotRun(_)
+}
+
+test "a comb of lines that move with the tone never leaves it unexplained" {
+    // 36 channels apart: a comb also fits some of the decoys.
+    for apart in [18.0f64, 36.0, 40.0, 100.0, 3000.0] {
+        let comb: Vec<(f64, f64, [bool; 6])> = [(12.0e6 + apart * i.to_f64(), 9.0, ALL) for i in 0..30]
+        assert !(copied(1400.0, 9.0, comb) is .Survived)
+    }
 }
 
 test "a copy has to drift within each scan as it moves between them" {
@@ -130,6 +181,19 @@ test "a scan without data on the track was not listened to" {
     // What the others heard still counts.
     assert elsewhere([.Some(1.0e-9), .None, .Some(0.9)]) is .Explained
     assert elsewhere([]) is .NotRun(_)
+    // Other signals hide the path through all of them.
+    assert off_source(Track { together: .None, ..track(9.0) }).outcome is .NotRun(_)
+}
+
+test "what no single scan shows counts when all of them together do" {
+    assert off_source(Track { together: .Some(std.f64.ln(0.011)), ..track(9.0) }).outcome is .Survived
+    assert off_source(Track { together: .Some(std.f64.ln(0.009)), ..track(9.0) }).outcome is .Explained
+}
+
+test "a tone has to be there in three scans of the target" {
+    let k = track(9.0)
+    assert repeats(k).outcome is .Survived
+    assert repeats(Track { on: k.on.slice(0, 2), ..k.clone() }).outcome is .NotRun(_)
 }
 
 priv fn block(line: u64, low: u64, high: u64) -> Signal {
