@@ -1,0 +1,104 @@
+namespace air
+
+/// The best flat line through a spectrum and how badly it misses. A planet with no visible air has a flat
+/// spectrum, so this is the first thing any detected gas must beat.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Flat {
+    /// Weighted mean depth, ppm.
+    pub mean: f64
+    pub chi2: f64
+    pub dof: u64
+    /// ln of the chance that a flat planet looks this bumpy, if the error bars are right and independent.
+    pub ln_p: f64
+}
+
+pub fn flat_line(bins: [Bin]) -> Flat requires bins.len() > 1 {
+    let (mean, _) = mean_of(bins) { _ => true } ?? (0.0, 0.0)
+    let chi2: f64 = 0.0
+    for b in bins {
+        let z = (b.depth - mean) / b.err
+        chi2 += z * z
+    }
+    let dof = bins.len() - 1
+    Flat { mean, chi2, dof, ln_p: ln_chi2_sf(chi2, dof) }
+}
+
+/// ln of the highest p a flat line can have after leaving out one point.
+priv fn without_one(bins: [Bin]) -> f64 {
+    let flat = flat_line(bins)
+    if bins.len() < 3 { return flat.ln_p }
+    let weight: f64 = 0.0
+    for b in bins { weight += 1.0 / (b.err * b.err) }
+    let most: f64 = 0.0
+    for b in bins {
+        // How much chi-squared falls without this point, with the line fitted again.
+        let w = 1.0 / (b.err * b.err)
+        most = std.f64.max(most, w * (b.depth - flat.mean) * (b.depth - flat.mean) * weight / (weight - w))
+    }
+    ln_chi2_sf(std.f64.max(flat.chi2 - most, 0.0), flat.dof - 1)
+}
+
+/// Weighted mean of the bins whose centre passes `keep`, and its error.
+priv fn mean_of(bins: [Bin], keep: f64 -> bool) -> Option<(f64, f64)> {
+    let sum: f64 = 0.0
+    let weight: f64 = 0.0
+    for b in bins {
+        if !keep(b.wave) { continue }
+        let w = 1.0 / (b.err * b.err)
+        sum += w * b.depth
+        weight += w
+    }
+    if weight > 0.0 { .Some((sum / weight, 1.0 / std.f64.sqrt(weight))) } else { .None }
+}
+
+/// ln of the upper tail of the chi-squared distribution, which stays finite where the tail itself underflows.
+/// Series and continued fraction for the incomplete gamma function: Numerical Recipes 3rd ed., section 6.2.
+pub fn ln_chi2_sf(chi2: f64, dof: u64) -> f64 requires dof > 0 {
+    let a = dof.to_f64() / 2.0
+    let x = chi2 / 2.0
+    if !(x > 0.0) { return 0.0 }
+    let ln_front = a * std.f64.ln(x) - x - ln_gamma(a)
+    if x < a + 1.0 {
+        // The lower tail as a series.
+        let term = 1.0 / a
+        let sum = term
+        let n = a
+        while term > sum * 1.0e-17 {
+            n += 1.0
+            term = term * x / n
+            sum += term
+        }
+        return std.f64.log1p(-std.f64.exp(ln_front + std.f64.ln(sum)))
+    }
+    // The upper tail as a continued fraction, by Lentz's method.
+    let b = x + 1.0 - a
+    let c = 1.0e300
+    let d = 1.0 / b
+    let h = d
+    for i in 1..100_000 {
+        let k = i.to_f64()
+        let an = -k * (k - a)
+        b += 2.0
+        d = 1.0 / nonzero(an * d + b)
+        c = nonzero(b + an / c)
+        let step = c * d
+        h = h * step
+        if (step - 1.0).abs() < 1.0e-15 { break }
+    }
+    ln_front + std.f64.ln(h)
+}
+
+priv fn nonzero(x: f64) -> f64 { if x.abs() < 1.0e-300 { 1.0e-300 } else { x } }
+
+/// ln of the gamma function for x > 0: Stirling's series (Abramowitz & Stegun 6.1.41) after moving x above 10.
+priv fn ln_gamma(x: f64) -> f64 {
+    let shift: f64 = 0.0
+    let y = x
+    while y < 10.0 {
+        shift += std.f64.ln(y)
+        y += 1.0
+    }
+    let y2 = y * y
+    let series = (1.0 / 12.0 - (1.0 / 360.0 - (1.0 / 1260.0 - 1.0 / (1680.0 * y2)) / y2) / y2) / y
+    (y - 0.5) * std.f64.ln(y) - y + 0.5 * std.f64.ln(std.f64.TAU) + series - shift
+}
