@@ -227,6 +227,18 @@ test "curl is told to keep to the protocol, the size limit, and our settings onl
     assert std.text.join(curl_args(URL, "out", 100, "=https", "", 90), " ").contains("--max-time 90 --retry 4 --retry-connrefused --retry-max-time 90 ")
 }
 
+/// The answer to a request for several ranges, laid out as Berkeley's server does (RFC 9110, section 14.6).
+priv fn in_pieces(body: str, ranges: str) -> str {
+    let s = ""
+    for r in ranges.split(",") {
+        let ends = r.split("-")
+        let (from, last) = (std.num.parse_u64(ends[0]) ?? 0, std.num.parse_u64(ends[1]) ?? 0)
+        s.push("\r\n--00000000000000327340\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes $r/${body.len()}\r\n\r\n${body[from..last + 1]}")
+    }
+    s.push("\r\n--00000000000000327340--\r\n")
+    s
+}
+
 /// Stands in for curl and a server that can send parts of `body`, which it tags `tag`.
 layer FakeServer(move body: str, move tag: str): std.sys.Process needs { std.sys.Fs } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
@@ -238,6 +250,10 @@ layer FakeServer(move body: str, move tag: str): std.sys.Process needs { std.sys
             if cmd.args[i] == "--output" { to = cmd.args[i + 1].clone() }
             if cmd.args[i] == "--range" { range = cmd.args[i + 1].clone() }
             if cmd.args[i] == "--write-out" { said = cmd.args[i + 1].clone() }
+        }
+        if range.contains(",") {
+            std.sys.write_text(to, in_pieces(body, range))?
+            return std.sys.Output { status: .Code(0), stdout: said.replace("%{http_code}", "206").replace("\\n", "\n"), stderr: "" }
         }
         let ends = range.split("-")
         let last = std.num.parse_u64(ends[1]) ?? 0
@@ -442,5 +458,51 @@ test "a NASA page that names no folder is an error" {
         provide { std.sys.MemFs, FakeNasa(page.clone()) } {
             assert nasa_trouble("1/x.tbl", ABC)? == "the page names no folder"
         }
+    }
+}
+
+// SHA-256 of "abcxyz": `printf abcxyz | shasum -a 256`.
+const ABCXYZ: str = "f312795e322c87461a6f3c49e09897c59ca0d5a36245d2a00f08cbc66eee976d"
+
+/// What went wrong with fetching bytes 0 to 2 and 6 to 8, or "" if nothing did.
+priv fn pieces_trouble(sha: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    try { let _ = fetch_pieces("c", URL, [(0, 3), (6, 3)], sha)?; "" } catch {
+        Error.Digest { want, got, .. } => "want $want got $got"
+        Error.Transfer { detail, .. } => detail.clone()
+        Error.Changed { want, got, .. } => "want $want got $got"
+        _ => ?
+    }
+}
+
+test "pieces of a file come with one request, joined in the order asked for" {
+    provide { std.sys.MemFs, FakeServer("abcdefxyz", "\"v1\"") } {
+        let got = fetch_pieces("c", URL, [(0, 3), (6, 3)], ABCXYZ)?
+        assert got.path == "c/$ABCXYZ" && std.sys.Fs.read_text(got.path)? == "abcxyz"
+        assert got.source == evidence.Source { url: "$URL#bytes=0-2,6-8", sha256: ABCXYZ, bytes: 6 }
+        // Bytes that look like the end of a piece's header are data like any other.
+        provide { FakeServer("ab\r\n\r\ncd-\r\n\r\n", "") } {
+            let odd = fetch_pieces("c", URL, [(9, 4), (0, 6)], hex(std.crypto.sha256("\r\n\r\nab\r\n\r\n")))?
+            assert odd.source.bytes == 10
+        }
+        // Then no network is needed, and nothing is left over.
+        provide { FakeCurl("", "") } { assert fetch_pieces("c", URL, [(0, 3), (6, 3)], ABCXYZ)? == got }
+        assert std.sys.Fs.list("c/part")?.is_empty() && files("c")? == 2
+    }
+}
+
+test "answers that are not the pieces are errors that say why, and are not kept" {
+    let other = "sent other pieces than it was asked for"
+    provide { std.sys.MemFs } {
+        provide { FakeServer("abcdefabc", "") } { assert pieces_trouble(ABCXYZ)?.starts_with("want $ABCXYZ got ") }
+        // Everything, one piece alone, the pieces the other way round, a piece cut short, and rubbish.
+        provide { FakeCurl("abcdefxyz", "200") } { assert pieces_trouble(ABCXYZ)? == "unexpected HTTP status 200" }
+        for ranges in ["0-2", "6-8,0-2", "0-2,6-7", "0-3,6-8"] {
+            provide { FakeCurl(in_pieces("abcdefxyz", ranges), "206") } { assert pieces_trouble(ABCXYZ)? == other }
+        }
+        let whole = in_pieces("abcdefxyz", "0-2,6-8")
+        for n in [whole.len() - 31, 130, 60, 0] {
+            provide { FakeCurl(whole[0..n].clone(), "206") } { assert pieces_trouble(ABCXYZ)? == other }
+        }
+        assert files("c")? == 0 && std.sys.Fs.list("c/part")?.is_empty()
     }
 }

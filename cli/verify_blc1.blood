@@ -1,0 +1,209 @@
+namespace cli
+
+// blc1, a tone at 982.002 MHz that Parkes heard towards Proxima Centauri on 2019-04-29 and not when it pointed
+// elsewhere. Copies of it at other frequencies, there in all directions, showed that it was interference (Sheikh
+// et al. 2021, arXiv:2111.06350, and docs/research/06).
+
+/// Where Berkeley keeps the scans. Each folder holds a band 128 MHz wide.
+const PARKES: str = "http://blpd2.ssl.berkeley.edu/PKSUWL"
+/// Channels in a spectrum of the original files, and in the cuts.
+const PARKES_CHANNELS: u64 = 33_554_432
+const CUT_CHANNELS: u64 = 2048
+/// The bands, and the first channel of the cut in each: 1024 below those of 712.002, 856.0023 and 982.0026 MHz.
+const CUT_BANDS: [(str, u64); 3] = [("blc01", 2_096_652), ("blc02", 6_291_035), ("blc03", 5_766_826)]
+/// The first nine scans, which hold the first four sightings of blc1: name, spectra, bytes in the header, and the
+/// SHA-256 of the cut in each band. `tools/cut_blc1.py` makes the cuts and their digests again.
+const CUT_SCANS: [(str, u64, u64, [str; 3]); 9] = [
+    ("ProxCen_S_2019-04-29T13:02:35", 107, 306, [
+        "21d7b74a9d796886cf04de63ff76ad1cba2b16aa1006c04799922cace0204b6e",
+        "d34aaa145f0c082d6cfd6a41e99bd71e35ca99e4db9b93c431086641459e262d",
+        "0b1e8b42e97d3329618db348334130574789534bbf178306d3de7c519129a062",
+    ]),
+    ("1421-490_S_2019-04-29T13:34:59", 18, 307, [
+        "4ac92a7b810180941f6bf92c76c406a70c14764c22346059b65cd3e975b80b81",
+        "e6195b9e631d891493e5ac3c5f59d8fbcbbd33167f1a3d03575919f906315a9e",
+        "546e23a5cbcff57e0f87b81c87985b023e2fea9e3ad672065584f19173d2bdee",
+    ]),
+    ("ProxCen_S_2019-04-29T13:47:46", 107, 306, [
+        "bbe89c91087e00ad1e4f64f0efd80b8eb34a6fca731f57bb8db7a0a5d3b47488",
+        "0509021faacccc809096d5518dfba777b5b04099bad55878768c3b5d1b7ecaac",
+        "0d3ea10cc9c78ac1b570fb716b9c80255084fc238b95a05df74423088b0b90ee",
+    ]),
+    ("1934-638_S_2019-04-29T14:21:18", 18, 307, [
+        "bd4dec268e6d2cf60a8ab1c6ec09a5098b84b1ba97e31d81eb2999d7f0c9bfe1",
+        "18d67ebec9989ffbb8cfcab80d323f03cc1b954a18ea7b4c4c3863c41bd90bf2",
+        "602ad7ec81a58ac08c337250aeeb4ad2ed770fb879da6853dc86600d70c400a4",
+    ]),
+    ("J1644-4559_S_2019-04-29T14:34:27", 18, 309, [
+        "f456e5629839b44f4491a71a3078e8551839012862c4240e03687b9543dbd296",
+        "b698c493f68fa36272a9e18572c8ef957a1155b3bc65ee40707ff7a8428ae924",
+        "3d9c8b27f3a340510b36ca9acd276dd78dc76ed5b50c7468c7560f7428d31f5c",
+    ]),
+    ("ProxCen_S_2019-04-29T14:43:40", 107, 306, [
+        "c336338b316a74d37b13c79b54429cf90951daa0d24669ff5306c345c0156318",
+        "35ce2d942a5058c99f28d2adaa7bbd787a56db9038843567d6ebfa5bafee44fb",
+        "49b1a0a88080a897179425461a464c16b2a6e9105f172f03e454ad0c4a40de49",
+    ]),
+    ("1421-490_S_2019-04-29T15:15:10", 18, 307, [
+        "2108d0bf3c2ccd34843133003cab054e8233ceafac11563bd4904c1fc8df6950",
+        "dc5f7025fcd5bac62b0b35fcdd8c44bf9effb0fc9cea3718094853a349cac4d0",
+        "3802138f168c805480402de59dc43c697be86709d3a4b74047722fc54d361a10",
+    ]),
+    ("ProxCen_S_2019-04-29T15:21:41", 107, 306, [
+        "d17ad248a64988bee607ca9bbc3dfa10845e608cfbcb45707643783647dfc748",
+        "353d9e8121c1f1472e27816fcd110f568c2a569972b7ef9eaa4323e0a0d27f2f",
+        "3e457b23df48a721cfb12d43248c8efdcbea0b4f312659860bb4abf86695f041",
+    ]),
+    ("1421-490_S_2019-04-29T15:53:15", 18, 307, [
+        "cee505cc8effff5959838f7d8097121ac1d4b841c9f862c94a2fe0e6a4ce0c6a",
+        "42ff2a784833adb08d762533f87d0a84f53f6bfc257eadd4432a8d6d24056755",
+        "f3615c9048362013ce986c9e3418ee9fea18f3e340ccaad06c74c76d1894e3b8",
+    ]),
+]
+
+/// Copies of the header and of a few channels of every spectrum, out of one file: 877 kB of 14.4 GB.
+priv fn blc1_cut(band: u64, scan: u64) -> (Vec<u8>, evidence.Source)
+    needs { std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError, radio.Bad }
+{
+    let (folder, first) = CUT_BANDS[band]
+    let (name, spectra, header, digests) = CUT_SCANS[scan]
+    let pieces: Vec<(u64, u64)> = [(0, header)]
+    for row in 0..spectra { pieces.push((header + 4 * (row * PARKES_CHANNELS + first), 4 * CUT_CHANNELS)) }
+    let got = archive.fetch_pieces(CACHE, "$PARKES/$folder/PKSUWL/${folder}_$name.000.fil", pieces, digests[band])?
+    (narrowed(std.sys.Fs.read(got.path)?, header, first, CUT_CHANNELS)?, got.source)
+}
+
+/// A filterbank file whose spectra were cut down to `width` channels from channel `first`, with a header that says so.
+/// `at` is where the spectra begin.
+priv fn narrowed(cut: Vec<u8>, at: u64, first: u64, width: u64) -> Vec<u8> fails { radio.Bad } {
+    if at > cut.len() { fail radio.Bad.Truncated }
+    let file = std.bytes.Bytes.from_vec(cut.clone())
+    let (start, step, count) = (value_at(cut, at, "fch1")?, value_at(cut, at, "foff")?, value_at(cut, at, "nchans")?)
+    let mhz = float_at(cut, start) + first.to_f64() * float_at(cut, step)
+    file.put_u64_le(start, mhz.to_bits())
+    file.put_u32_le(count, width.to_u32())
+    file.into_vec()
+}
+
+/// Where the value of a keyword of 8 bytes stands, in the first `end` bytes. A keyword comes after its length.
+priv fn value_at(file: Vec<u8>, end: u64, keyword: str) -> u64 fails { radio.Bad } {
+    let want = std.bytes.Bytes.new()
+    want.push_u32_le(keyword.len().to_u32())
+    want.push_str(keyword)
+    let n = want.len()
+    for i in 0..end.saturating_sub(n + 8) {
+        if std.slice.eq(file.view_of()[i..i + n], want.view_of()) { return i + n }
+    }
+    fail radio.Bad.Header("no $keyword")
+}
+
+priv fn float_at(file: Vec<u8>, at: u64) -> f64 {
+    let bits: u64 = 0
+    for i in 0..8 { bits = bits << 8 | file[at + 7 - i].to_u64() }
+    std.f64.from_bits(bits)
+}
+
+/// What the paper says of blc1 (supplementary table 1, which gives frequencies to 10 Hz): where it is and how it
+/// drifts when it is first seen, 13:17:35, and where it is when the last scan used here begins, 15:21:41.
+const BLC1_MHZ: f64 = 982.00241
+const BLC1_DRIFT: f64 = 0.0312
+/// The paper's "error proxy" for that drift.
+const BLC1_DRIFT_ERROR: f64 = 0.151
+const BLC1_LAST_MHZ: f64 = 982.00264
+/// Seconds from the start of the first scan, 13:02:35, to the first sighting.
+const BLC1_AFTER: f64 = 900.0
+/// How far below blc1 two of its lookalikes are, in MHz (figure 5b: 126.000305 from one to blc1, and 144.000351 from the
+/// other to the first).
+const BLC1_BELOW: [f64; 2] = [126.000305, 126.000305 + 144.000351]
+/// How closely we can tell a place: two channels of 3.8 Hz, and half of the 10 Hz to which the paper gives its own, or
+/// two channels again for a distance. In MHz.
+const NEAR: f64 = 15.0e-6
+
+/// Follows blc1 through its first four scans and explains it as the paper does. It is quiet in the scans of other
+/// places, and only its copies, which are not, give it away. The cuts are where the paper says that the copies are.
+/// So this shows that the checks work once the copies are in view. In a search of the whole band with blc1 they are not:
+/// it is found there, but not explained (docs/research/06).
+priv fn blc1() -> Known
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, radio.Bad }
+{
+    let bands = CUT_BANDS.len()
+    let sources: Vec<evidence.Source> = []
+    let cuts: Vec<Vec<u8>> = []
+    for scan in 0..CUT_SCANS.len() {
+        for band in 0..bands {
+            let (cut, source) = blc1_cut(band, scan)?
+            cuts.push(cut)
+            sources.push(source)
+        }
+    }
+    let name = "blc1 and two of its lookalikes (Parkes, 2019)"
+    let detail = ""
+    let r = cadence([c.view_of() for c in cuts], sources, .Real)?
+    let .Some(d) = tone_near(r, BLC1_MHZ - BLC1_DRIFT * BLC1_AFTER * 1.0e-6) else {
+        return Known { name, ok: false, detail: "\n    not followed: no tone where blc1 is" }
+    }
+    let (mhz, drift) = (mhz_of(d), drift_of(d))
+    let ok = close(mut detail, "MHz when it is first seen", mhz + drift * BLC1_AFTER * 1.0e-6, BLC1_MHZ, NEAR)
+    if !close(mut detail, "Hz/s then", drift, BLC1_DRIFT, BLC1_DRIFT_ERROR * BLC1_DRIFT) { ok = false }
+    if !close(mut detail, "MHz in its fourth scan", mhz + moved_hz(d) * 1.0e-6, BLC1_LAST_MHZ, NEAR) { ok = false }
+    if !told(mut detail, "quiet in the scans of other places", found_by(d, "off-source") is .Survived) { ok = false }
+    if !told(mut detail, "explained by its lookalikes and by nothing else", r.status(d) == .Rejected && explained_by(d) == ["lookalikes"]) { ok = false }
+    for below in BLC1_BELOW {
+        let copy = tone_near(r, mhz - below)
+        if !close(mut detail, "MHz from a lookalike to blc1", mhz - (if copy is .Some(c) { mhz_of(c) } else { 0.0 }), below, NEAR) { ok = false }
+        let there = if copy is .Some(c) { found_by(c, "off-source") is .Explained } else { false }
+        if !told(mut detail, "which is there in the scans of other places too", there) { ok = false }
+    }
+    // The band with blc1 alone, 7.8 kHz of it, holds no copies. The answer must then be that nobody knows.
+    let own = [i for i in 0..cuts.len() if i % bands == bands - 1]
+    let alone = cadence([cuts[i].view_of() for i in own], [sources[i].clone() for i in own], .Real)?
+    let open = if tone_near(alone, mhz) is .Some(a) { alone.status(a) == .Unvetted && found_by(a, "lookalikes") is .NotRun(_) } else { false }
+    if !told(mut detail, "not explained, and not cleared, without the bands of the lookalikes", open) { ok = false }
+    Known { name, ok, detail }
+}
+
+/// The tone closest to a frequency, if one starts within 40 Hz of it.
+priv fn tone_near(r: evidence.Report, mhz: f64) -> Option<evidence.Detection> {
+    let best: Option<evidence.Detection> = .None
+    let least: f64 = 40.0e-6
+    for d in r.detections {
+        let off = (mhz_of(d) - mhz).abs()
+        if off < least { least = off; best = .Some(d.clone()) }
+    }
+    best
+}
+
+/// The numbers in a detection's sentences, or 0 where there is none: the frequency at the start of the first scan, the
+/// drift there, and how far the tone moved from the first scan of the target to the last.
+priv fn mhz_of(d: evidence.Detection) -> f64 { number_after(d.summary, "A tone at ") }
+priv fn drift_of(d: evidence.Detection) -> f64 { number_after(d.summary, " MHz drifting by ") }
+priv fn moved_hz(d: evidence.Detection) -> f64 {
+    for c in d.checks { if c.name == "fixed-to-the-ground" { return number_after(c.detail, "It moved by ") } }
+    0.0
+}
+
+priv fn number_after(text: str, before: str) -> f64 {
+    let parts = text.split(before)
+    if parts.len() < 2 { return 0.0 }
+    std.num.parse_f64(parts[1].split(" ")[0]) ?? 0.0
+}
+
+priv fn found_by(d: evidence.Detection, check: str) -> evidence.Outcome {
+    for c in d.checks { if c.name == check { return c.outcome.clone() } }
+    .NotRun("no such check")
+}
+
+priv fn explained_by(d: evidence.Detection) -> Vec<str> { [c.name.clone() for c in d.checks if c.outcome == .Explained] }
+
+priv fn told(mut detail: str, what: str, yes: bool) -> bool {
+    detail.push("\n    ${if yes { "same" } else { "DIFFERENT" }}: $what")
+    yes
+}
+
+/// Whether a number is the paper's, to within `far`.
+priv fn close(mut detail: str, what: str, got: f64, want: f64, far: f64) -> bool {
+    let (a, b, c) = (std.text.fmt_f64_fixed(got, 6), std.text.fmt_f64_fixed(want, 6), std.text.fmt_f64_fixed(far, 6))
+    told(mut detail, "$a $what; the paper has $b, and may differ by $c", (got - want).abs() <= far)
+}

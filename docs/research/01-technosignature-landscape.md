@@ -225,7 +225,8 @@ blc1 was a drifting signal near 982 MHz seen towards Proxima Centauri. It passed
 ([Smith+ 2021](https://arxiv.org/abs/2111.08007)). [Sheikh+ 2021](https://arxiv.org/abs/2111.06350) showed it was interference: many
 "lookalikes" with the same drift shape (36 of 111 matches, plus 27 mirrored) sat at other frequencies, some visible in OFF scans, at spacings matching common clock
 oscillators (about 2 MHz among them). It was an intermodulation product whose on-off pattern happened to follow the cadence.
-Re-observation did not see it again.
+Re-observation did not see it again. What the signal and two of its lookalikes look like in the public files, scan by scan, and what our
+program says about them, is in [06](06-blc1.md).
 
 Their ten steps, mapped to our `Check`s:
 
@@ -345,7 +346,7 @@ Voyager 1, 2020, full six-scan ON-OFF cadence at 2.79 Hz. Base `https://bldata.b
 | `single_coarse_guppi_59046_81310_DIAG_VOYAGER-1_0015.rawspec.0000.h5` | ON | 49,483,521 | `e8c009f829a117d875e179a49e36b19e540e50f4a803bee4d68638b0f98dd469` |
 | `single_coarse_guppi_59046_81628_DIAG_VOYAGER-1_0016.rawspec.0000.h5` | OFF | 49,866,964 | `361039b1a7d036c93cc6b3532ea3b45914d7666916fb55463bedaca8f6a85031` |
 
-Tell ON from OFF by position in the cadence: file names say VOYAGER-1 for all six. The headers say `VOYAGER-1` or `VOYAGER-1 OFF`.
+Tell ON from OFF by the headers, which say `VOYAGER-1` or `VOYAGER-1 OFF`. The file names say VOYAGER-1 for all six.
 
 Injection and calibration, base `https://bldata.berkeley.edu/seti_benchmarking/`:
 
@@ -436,7 +437,6 @@ with a shorter block and possibly raw bytes ([bitshuffle](https://github.com/kiy
 ## 9. UNVERIFIED
 
 - Breakthrough Listen data licence or terms of use.
-- Direct URLs of the blc1 observations. The [blc1 page](http://seti.berkeley.edu/blc1/) works, but my API query returned nothing.
 - Houston 2023 and 2025 dB figures, and NIROSETI's numbers: excerpt only.
 - Whether the UCLA pipeline's code is public.
 - octodrift, turboSETI-rs and MitraSETI performance: the authors' own claims, not repeated here.

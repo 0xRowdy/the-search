@@ -1,0 +1,37 @@
+namespace cli
+
+priv fn put_word(mut b: std.bytes.Bytes, s: str) { b.push_u32_le(s.len().to_u32()); b.push_str(s) }
+priv fn put_float(mut b: std.bytes.Bytes, key: str, x: f64) { put_word(mut b, key); b.push_u64_le(x.to_bits()) }
+priv fn put_count(mut b: std.bytes.Bytes, key: str, n: u32) { put_word(mut b, key); b.push_u32_le(n) }
+
+test "narrowed: the header of a cut names its own channels and is otherwise the original's" {
+    // SIMULATED: the header of a band of 2^25 channels from 960 MHz up, then two spectra of 4 channels.
+    let b = std.bytes.Bytes.new()
+    put_word(mut b, "HEADER_START")
+    put_word(mut b, "source_name")
+    put_word(mut b, "ProxCen_S")
+    put_float(mut b, "fch1", 960.0)
+    put_float(mut b, "foff", 3.814697265625e-6)
+    put_float(mut b, "tstart", 58602.5)
+    put_float(mut b, "tsamp", 16.777216)
+    put_count(mut b, "nchans", 33_554_432)
+    put_count(mut b, "nbits", 32)
+    put_word(mut b, "HEADER_END")
+    let at = b.len()
+    for i in 0..8 { b.push_u32_le((i.to_f64() + 0.5).to_f32().to_bits()) }
+    let cut = narrowed(b.view_of().to_vec(), at, 5_767_850, 4)?
+    let h = radio.read_header(cut)?
+    // 960 MHz and 5767850 channels of 128 / 2^25 MHz.
+    assert (h.fch1 - 982.0026016235).abs() < 1.0e-9 && h.nchans == 4 && h.nsamples == 2 && h.data_at == at
+    assert h.source_name == "ProxCen_S" && h.tstart == 58602.5 && h.tsamp == 16.777216 && h.foff == 3.814697265625e-6
+    assert cut.view_of()[at..cut.len()] == b.view_of()[at..b.len()]
+    // What is no header, or too short for one, is an error.
+    assert (try narrowed(b.view_of().to_vec(), 20, 0, 4)) is .Err(.Header(_))
+    assert (try narrowed([1, 2, 3], 306, 0, 4)) is .Err(.Truncated)
+}
+
+test "number_after: the numbers in a report's sentences are read back" {
+    let s = "A tone at 982.002396 MHz drifting by -0.027 Hz/s, S/N 34.3"
+    assert number_after(s, "A tone at ") == 982.002396 && number_after(s, " MHz drifting by ") == -0.027
+    assert number_after(s, "It moved by ") == 0.0 && number_after("A tone at MHz", "A tone at ") == 0.0
+}
