@@ -4,9 +4,13 @@ name: release
 # Anyone can check that:  gh attestation verify FILE --repo 0xRowdy/the-search
 on:
   push:
-    tags: ["v*"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
 permissions: {}
+
+# One release at a time, so the newest tag ends up marked as the latest.
+concurrency:
+  group: release
 
 jobs:
   build:
@@ -25,16 +29,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Only commits that were reviewed and merged may be released
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - name: Install the pinned Blood compiler
         run: tools/install-blood.sh "$HOME/blood" >> "$GITHUB_PATH"
+      - name: Link for older Linux systems too
+        if: runner.os == 'Linux'
+        run: echo "BLOOD_CC=$PWD/tools/cc-portable.sh" >> "$GITHUB_ENV"
       # Leaves the program it tested in bin/. That very file is published.
       - name: Gate
         run: tools/gate.sh
       - name: Pack
         run: |
+          test "v$(bin/the-search version)" = "$GITHUB_REF_NAME"
           dir="the-search-$GITHUB_REF_NAME-$NAME"
-          mkdir "$dir"
+          mkdir -p "$dir/blood-licenses"
           cp bin/the-search LICENSE README.md "$dir"
+          # The program contains Blood's runtime, whose licences ask to travel with copies.
+          cp "$HOME/blood/LICENSE" "$HOME/blood/THIRD-PARTY-NOTICES.md" "$HOME/blood/UNICODE-LICENSE.txt" "$dir/blood-licenses"
           tar -czf "$dir.tar.gz" "$dir"
         env:
           NAME: ${{ matrix.name }}
@@ -61,7 +74,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          NOTES: |
+            Needs `curl`. The Linux program needs glibc 2.34 or later and a processor with AVX2.
+            The macOS program is not notarised by Apple, so a copy downloaded with a browser must be
+            allowed once: `xattr -d com.apple.quarantine the-search`.
+
+            Check a download with `gh attestation verify FILE --repo 0xRowdy/the-search`.
         run: |
           sha256sum the-search-*.tar.gz > SHA256SUMS
           cat SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes the-search-*.tar.gz SHA256SUMS
+          # The tag must still be the commit that was built.
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --notes "$NOTES" the-search-*.tar.gz SHA256SUMS
