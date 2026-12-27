@@ -199,26 +199,27 @@ test "a narrow line that is on only during a satellite's bursts is not explained
 
 test "a line is compared with the channels 17 to 40 Hz beside it, and strays by the noise and by all of the burst's power" {
     // Noise that scatters by a tenth, as with 50 samples of each of two polarisations. So that everything can be worked out by hand,
-    // it is not random: each value is as far from the mean as half of all are if it is. Around the tone there is none.
+    // it is not random: each value is as far from the mean as half of all are if it is. Right beside the tone there is none. The mean is
+    // taken to lie a third of scatter^2 above the middle, as in a gamma distribution: so 301/300 of 1 where there is no burst.
     let width = -STEP_MHZ * 1.0e6
     let h = Header { source_name: "", ra_deg: .None, dec_deg: .None, tstart: 0.0, tsamp: 50.0 / width, fch1: 1622.0, foff: STEP_MHZ, nchans: 40_000, nsamples: 1, data_at: 0 }
     let shape = burst_shape(64.0 * width)
     let half = shape.len() / 2 + 96
     let mid = half * 64 + 32
     // The burst's own power, the line's channels, and by hand: the line above what is beside it, how far that strays, and the
-    // line's S/N above the quiet band and above the 1 kHz around it.
+    // line's S/N above the quiet band and above the 1 kHz around it. With q = 301/300 for the mean of the quiet band:
     for (burst, to, narrow, strays, above, beside) in [
-        // 9 - 3, sqrt(2^2 + (3 * 0.1)^2 * (1 + 1/18)), (9 - 1) / 0.1 and (9 / 3 - 1) / 0.1.
-        (2.0f64, mid, 6.0f64, 2.023610f64, 80.0f64, 20.0f64),
-        // (9 + 3) / 2 - 3, sqrt(2^2 + (3 * 0.1)^2 * (1/2 + 1/18)), (6 - 1) * sqrt(2) / 0.1 and (6 / 3 - 1) * sqrt(2) / 0.1.
-        (2.0, mid + 1, 3.0, 2.012461, 70.7107, 14.1421),
-        // 7 - 1, 0.1 * sqrt(1 + 1/18), and twice (7 - 1) / 0.1.
-        (0.0, mid, 6.0, 0.102740, 60.0, 60.0),
+        // (9 - 3) / q, sqrt((3 / q - 1)^2 + (3 / q * 0.1 / q)^2 * (1 + 1/18)), (9 - q) / 0.1 and (9 / 3 - 1) * q / 0.1.
+        (2.0f64, mid, 5.980066f64, 2.013449f64, 79.966667f64, 20.066667f64),
+        // (6 - 3) / q, the same with 1/2 for 1, (6 - q) * sqrt(2) / 0.1 and (6 / 3 - 1) * q * sqrt(2) / 0.1.
+        (2.0, mid + 1, 2.990033, 2.002391, 70.663538, 14.189276),
+        // (7 - 1) / q, 0.1 / q * sqrt(1 + 1/18), (7 - q) / 0.1 and (7 - 1) * q / 0.1.
+        (0.0, mid, 5.980066, 0.102399, 59.966667, 60.2),
     ] {
         let power: Vec<f32> = Vec.from_fn((2 * half + 1) * 64) { c =>
             let away = (c.to_f64() - mid.to_f64()).abs() * width
             let near = c.to_i64() - mid.to_i64()
-            let noise: f64 = if away < 1000.0 { 0.0 } else if c % 2 == 0 { 0.1 / 1.4826 } else { -0.1 / 1.4826 }
+            let noise: f64 = if away < 57.0 { 0.0 } else if c % 2 == 0 { 0.1 / 1.4826 } else { -0.1 / 1.4826 }
             // In a burst it scatters by a tenth of all the power there, which is not the noise of the quiet band.
             ((1.0 + (if away < 7500.0 { burst } else { 0.0 })) * (1.0 + noise) + (if near == 0 { 6.0 } else { 0.0 })).to_f32()
         }
@@ -230,6 +231,72 @@ test "a line is compared with the channels 17 to 40 Hz beside it, and strays by 
         // Where nothing scatters there is no data.
         assert spot([1.0f32 for _ in power], mid, to, 64, half, shape, h, 0) is .None
     }
+}
+
+/// The power of noise in one channel, of which the mean is 1: `samples` squares added up have a gamma distribution. Drawn as Marsaglia and
+/// Tsang do (2000, ACM Transactions on Mathematical Software 26, 363).
+priv fn power_of_noise(mut rng: std.rand.Rng, samples: f64) -> f64 {
+    let d = samples - 1.0 / 3.0
+    loop {
+        let x = rng.normal()
+        let v = 1.0 + x / std.f64.sqrt(9.0 * d)
+        if v <= 0.0 { continue }
+        let cube = v * v * v
+        if std.f64.ln(1.0 - rng.unit()) < 0.5 * x * x + d * (1.0 - cube + std.f64.ln(cube)) { return d * cube / samples }
+    }
+}
+
+test "a line with nothing on it has S/N 0 on average, however many channels it crosses and however full of bursts the band is" {
+    // 102 samples in each channel, as in the files of Breakthrough Listen. The line lies halfway between two channels of Iridium's, where
+    // bursts leave 6.7 kHz free, or in the middle of a faint burst. The numbers are those of a scan of 16 spectra.
+    let width = -STEP_MHZ * 1.0e6
+    let h = Header { source_name: "", ra_deg: .None, dec_deg: .None, tstart: 0.0, tsamp: 51.0 / width, fch1: 1622.0, foff: STEP_MHZ, nchans: 40_000, nsamples: 1, data_at: 0 }
+    let shape = burst_shape(64.0 * width)
+    let half = shape.len() / 2 + 96
+    let mid = half * 64 + 32
+    let rng = std.rand.seeded(72)
+    for bursts in [0u64, 1, 2, 3] {
+        let sums = [0.0f64; 4]
+        let lines: f64 = 0.0
+        for _ in 0..8 {
+            let power: Vec<f32> = Vec.from_fn((2 * half + 1) * 64 + 400) { c =>
+                let hz = (c.to_f64() - 200.0 - mid.to_f64()) * width
+                // One lies on one side only, two on both, and the last one on the line. Their power is that of one stretch of a random signal.
+                let away = if bursts == 3 { hz.abs() } else { (hz.abs() - CHANNEL_HZ / 2.0).abs() }
+                let there = if bursts > 1 || (bursts == 1 && hz > 0.0) { 0.5 + 0.5 * std.f64.cos(std.f64.PI * std.f64.clamp((away - 7500.0) / 10000.0, 0.0, 1.0)) } else { 0.0 }
+                (power_of_noise(mut rng, 102.0) + (if bursts == 3 { 0.5 } else { 2.0 }) * there * power_of_noise(mut rng, 1.0)).to_f32()
+            }
+            // Lines that share no channel.
+            for k in 0..14 {
+                let part = power.view_of()[k * 28..k * 28 + (2 * half + 1) * 64]
+                let .Some(narrow) = spot(part, mid, mid, 64, half, shape, h, 0) else { assert false; return }
+                let .Some(steep) = spot(part, mid - 13, mid + 13, 64, half, shape, h, 0) else { assert false; return }
+                sums[0] += narrow.above
+                sums[1] += narrow.beside
+                sums[2] += steep.above
+                sums[3] += steep.beside
+                lines += 1.0
+            }
+        }
+        // A burst scatters far more than noise, so on the burst this is known less well. Compared with the middle of its neighbours, and
+        // not with their mean, the line would have about 22: half the power is below 1.36, and the mean is 1.5.
+        if bursts == 3 { assert (4.0 * sums[3] / lines).abs() < 6.0 } else { for x in sums { assert (4.0 * x / lines).abs() < 1.0 } }
+    }
+}
+
+test "the level of noise is its mean, although one channel stands far above it" {
+    // Every value of a gamma distribution of shape 2 as often as it comes, by its quantiles: 1 - (1 + 2x) exp(-2x) is the share below x, and
+    // the mean is 1. By scipy its middle is 0.8392 and half lie within 0.4100 of that, so 0.8392 + (1.4826 * 0.4100)^2 / (3 * 0.8392) = 0.9859.
+    let v: Vec<f32> = []
+    let x: f64 = 0.0
+    for i in 0..1001 {
+        while 1.0 - (1.0 + 2.0 * x) * std.f64.exp(-2.0 * x) < (i.to_f64() + 0.5) / 1001.0 { x += 0.0001 }
+        v.push(if i == 1000 { 1000.0f32 } else { x.to_f32() })
+    }
+    let (mean, scatter) = level(v)
+    assert (mean - 0.986).abs() < 0.002 && (scatter - 0.608).abs() < 0.002
+    let (none, _) = level([2.0f32 for _ in 0..100])
+    assert !none.is_finite()
 }
 
 test "a tone in one of two bands is looked at in the files of that band and of the scans of the target" {
@@ -366,15 +433,19 @@ test "a steady line under the bursts is not explained by them" {
 
 test "a line is counted in the noise that the file has, whether it adds up one polarisation or two" {
     provide { std.tasks.PoolTasks } {
+        let both: Vec<f64> = []
         for polarisations in [1.0f64, 2.0] {
             // Too weak for the search to find in what is left, but it is there.
             let weak = why(Made { hump: 0.0, thin: 10.0, steady: 8.0, polarisations }, [list(IRIDIUM_98)])?
             assert weak.starts_with("in scan 1 of the target the power on its line has S/N") && weak.contains("in the 13 of 16 spectra")
-            // 13 of 16 equal parts of S/N 8, over the two channels that the search adds up: 8 * sqrt(13 / 16) / sqrt(2) = 5.1. Counted
-            // as if it were one polarisation it would be 3.6 for two, and the other way round 7.2.
-            let left = std.num.parse_f64(weak.split("satellite that was up it has ")[1].split(",")[0]) ?? 0.0
-            assert (left - 5.1).abs() < 1.0
+            both.push(std.num.parse_f64(weak.split("satellite that was up it has ")[1].split(",")[0]) ?? 0.0)
+            // 13 of 16 equal parts of S/N 8, over the two channels that the search adds up: 8 * sqrt(13 / 16) / sqrt(2) = 5.1. Noise
+            // scatters by 1.
+            assert (both[both.len() - 1] - 5.1).abs() < 2.0
         }
+        // The files have the same draws of noise, once 1.41 times as far from the mean. So a check that takes one number of polarisations for
+        // granted would be off by 1.41 times in one of them.
+        assert (both[0] / both[1] - 1.0).abs() < 0.1
     }
 }
 
@@ -428,12 +499,11 @@ test "a steady line that crosses ten channels in each spectrum is measured over 
 
 test "without bursts a line that crosses ten channels keeps all of its S/N" {
     provide { std.tasks.PoolTasks } {
-        // Without any burst nothing is left out, and both numbers are the S/N that was put in, or a little more: they are
-        // counted from the quietest tenth of the band.
+        // Without any burst nothing is left out, and both numbers are the S/N that was put in. Noise scatters by 1.
         let bare = why(Made { slope: 10, lit: [[], [], []], steady: 20.0 }, [list(IRIDIUM_98)])?
         let whole = bare.split("has S/N ")[1].split(",")[0]
         assert bare.contains("in the 16 of 16 spectra without a burst of a satellite that was up it has $whole, of which ")
-        assert ((std.num.parse_f64(whole) ?? 0.0) - 22.0).abs() < 3.0
+        assert ((std.num.parse_f64(whole) ?? 0.0) - 20.0).abs() < 2.5
     }
 }
 
@@ -444,9 +514,9 @@ test "bursts of somebody else are not explained by the satellite" {
         assert w.starts_with("in scan 1 of the target the power on its line has S/N") && w.contains("in the 13 of 16 spectra")
         // The search asks for S/N 10 here. By how much a burst this strong lifts the line was read off this check itself: what
         // the test fixes is that the limit is the search's own, and not one a fifth higher or a tenth lower.
-        let over = why(Made { strange: 2.5 }, [list(IRIDIUM_98)])?
+        let over = why(Made { strange: 2.7 }, [list(IRIDIUM_98)])?
         assert over.contains(" it has 11.") && over.contains(", of which 1.")
-        assert why(Made { strange: 2.0 }, [list(IRIDIUM_98)])? == "explained"
+        assert why(Made { strange: 2.1 }, [list(IRIDIUM_98)])? == "explained"
     }
 }
 
@@ -478,11 +548,11 @@ test "without a working satellite, a readable list or room beside the tone the c
     }
 }
 
-test "with channels too wide to measure the noise the check does not run" {
+test "with channels too wide to tell a line from a burst the check does not run" {
     provide { std.tasks.PoolTasks } {
         // 181 Hz are 16 channels of 11.6 Hz, and 15 of 11.8 Hz.
         assert !why(Made { step: -11.6e-6 }, [list(IRIDIUM_98)])?.contains("too wide")
-        assert why(Made { step: -11.8e-6 }, [list(IRIDIUM_98)])?.starts_with("channels 11.8 Hz wide are too wide to measure the noise beside a burst")
+        assert why(Made { step: -11.8e-6 }, [list(IRIDIUM_98)])?.starts_with("channels 11.8 Hz wide are too wide to tell a narrow line from a burst")
     }
 }
 
