@@ -1,0 +1,39 @@
+namespace archive
+
+const NASA: str = "https://exoplanetarchive.ipac.caltech.edu"
+const NASA_PAGE: str = "$NASA/cgi-bin/atmospheres/nph-firefly?atmospheres"
+
+/// Gets spectrum files of the NASA Exoplanet Archive, given as (path, SHA-256). They have no lasting URL: opening
+/// the archive's page makes a temporary folder that holds them. So the source cites the page, with the path after a `#`,
+/// and the digest is what proves the contents (docs/research/02, section 4.1).
+pub fn fetch_nasa_spectra(cache: str, files: Vec<(str, str)>, max_bytes: u64) -> Vec<Fetched>
+    needs { std.sys.Fs, std.sys.Process }
+    fails { Error, std.sys.IoError }
+    requires max_bytes > 0
+{
+    let folder = ""
+    let out: Vec<Fetched> = []
+    for (path, sha) in files {
+        let cite = "$NASA_PAGE#$path"
+        if cached(cache, cite, sha) is .Some(got) { out.push(got); continue }
+        if folder.is_empty() { folder = nasa_folder(cache)? }
+        let got = download(cache, "$NASA$folder/atmospheres/tab1/data/$path", max_bytes, .Some(sha.clone()), "=https", "")?.file
+        out.push(Fetched { path: got.path.clone(), source: evidence.Source { url: cite, ..got.source.clone() } })
+    }
+    out
+}
+
+priv fn nasa_folder(cache: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let page = std.sys.Fs.read(fetch_live(cache, NASA_PAGE, 10_000_000, false)?.path)?
+    let start = "/workspace/TMP_"
+    let from = std.bytes.find(page, 0, page.len(), start)
+    let to = std.num.min(from + start.len(), page.len())
+    // The page is not ours, so only a plain name is taken from it.
+    while to < page.len() && is_name_byte(page[to]) { to += 1 }
+    if to <= from + start.len() { fail Error.Transfer { url: NASA_PAGE, detail: "the page names no folder" } }
+    std.text.from_utf8_lossy(page[from..to])
+}
+
+priv fn is_name_byte(b: u8) -> bool {
+    (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || b == 0x5f
+}

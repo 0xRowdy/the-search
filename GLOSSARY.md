@@ -46,4 +46,7 @@ like.
 
 **Source**: the URL and SHA-256 of the exact bytes a number came from.
 
+**Reduction**: one team's way of turning a telescope's raw data into a spectrum. Two reductions of the same
+transits share their noise. A second transit does not.
+
 **Technosignature**: evidence of technology. **Biosignature**: evidence of biology.

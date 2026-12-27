@@ -1,0 +1,48 @@
+namespace cli
+
+/// A report as text for people. The same for every channel.
+priv fn show_report(r: evidence.Report) -> str {
+    let s = "${r.searched}\nTargets: ${r.targets}.\n"
+    if r.origin is .Simulated { s.push("SIMULATED DATA\n") }
+    if r.detections.is_empty() { s.push("Found: nothing.\n") }
+    for d in r.detections {
+        s.push("Found: ${d.summary}\n")
+        let chance = if d.ln_p_local is .Some(p) { air.p_text(p) } else { "not known" }
+        s.push("  Status ${status_text(r.status(d))}. Chance of this from noise in one test, if the error bars are right: $chance. Tests: ${std.text.fmt_f64_fixed(d.trials, 0)}.\n")
+        for c in d.checks {
+            match c.outcome {
+                .Survived => s.push("  survived   ${c.name}: ${c.detail}\n")
+                .Explained => s.push("  EXPLAINED  ${c.name}: ${c.detail}\n")
+                .NotRun(why) => s.push("  not run    ${c.name}: $why.\n")
+            }
+        }
+        s.push("  Would refute it: ${d.refute}\n")
+    }
+    for c in r.controls { s.push("Control: ${c.passed} ${c.what}.\n") }
+    if r.recovered.is_empty() { s.push("Completeness was not measured, so finding nothing means nothing.\n") }
+    else { s.push("How often a signal added to this data's own noise was found, with 95% limits:\n") }
+    // Signals are named "where, what". Those with the same "where" share a line.
+    let line = ""
+    for c in r.recovered {
+        let parts = c.signal.split(", ")
+        let rate = " ${parts[parts.len() - 1]} ${percent(c.rate.lo)}-${percent(c.rate.hi)}%"
+        if parts[0] == line { s.push(",$rate"); continue }
+        if !line.is_empty() { s.push("\n") }
+        line = parts[0].clone()
+        s.push("  $line:$rate")
+    }
+    if !line.is_empty() { s.push("\n") }
+    for t in r.terms { s.push("Terms: $t\n") }
+    s
+}
+
+priv fn percent(x: f64) -> str { std.text.fmt_f64_fixed(100.0 * x, 0) }
+
+priv fn status_text(s: evidence.Status) -> str {
+    match s {
+        .Rejected => "Rejected: an ordinary explanation fits"
+        .Noise => "Noise: expected by chance"
+        .Unvetted => "Unvetted: some checks could not run"
+        .FollowUp => "FollowUp: a person should look"
+    }
+}

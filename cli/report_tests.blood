@@ -1,0 +1,77 @@
+namespace cli
+
+priv fn a_report(outcome: evidence.Outcome, ln_p: f64) -> evidence.Report {
+    let source = evidence.Source { url: "https://example.org/x", sha256: "0".repeat(64), bytes: 1 }
+    let d = evidence.Detection {
+        id: "x", channel: .Air, origin: .Real, target: evidence.Target { name: "p", ra: 0.0, dec: 0.0 },
+        summary: "A bump.", ln_p_local: .Some(ln_p), trials: 52.0,
+        checks: [evidence.Check { name: "Star", outcome: outcome.clone(), detail: "the detail" }],
+        refute: "No bump next time.", sources: [source.clone()],
+    }
+    evidence.Report {
+        channel: .Air, origin: .Real, searched: "Some spectra.", targets: 9, detections: [d],
+        controls: [evidence.Control { what: "dips", passed: 0 }],
+        recovered: [
+            evidence.Recovery { signal: "CO2 band of p, no bump", rate: evidence.Rate.of(0, 400) },
+            evidence.Recovery { signal: "CO2 band of p, 60 ppm", rate: evidence.Rate.of(200, 400) },
+            evidence.Recovery { signal: "CH4 band of p, no bump", rate: evidence.Rate.of(0, 400) },
+        ],
+        terms: ["cite them"], sources: [source],
+    }
+}
+
+test "a printed report says in words what each check did" {
+    // 95% limits after Wilson, by hand: 0 of 400 is 0 to 1.0%, 200 of 400 is 45.1 to 54.9%. p = e^-20 = 2.1e-9.
+    let want = """
+        Some spectra.
+        Targets: 9.
+        Found: A bump.
+          Status Unvetted: some checks could not run. Chance of this from noise in one test, if the error bars are right: 2.1e-9. Tests: 52.
+          not run    Star: needs a model.
+          Would refute it: No bump next time.
+        Control: 0 dips.
+        How often a signal added to this data's own noise was found, with 95% limits:
+          CO2 band of p: no bump 0-1%, 60 ppm 45-55%
+          CH4 band of p: no bump 0-1%
+        Terms: cite them
+
+        """
+    assert show_report(a_report(.NotRun("needs a model"), -20.0)) == want
+}
+
+test "a printed status is the one the evidence supports" {
+    let cases: Vec<(evidence.Outcome, f64, str, str)> = [
+        (.Survived, -20.0, "Status FollowUp: a person should look.", "  survived   Star: the detail"),
+        (.NotRun("no model"), -20.0, "Status Unvetted: some checks could not run.", "  not run    Star: no model."),
+        (.Explained, -20.0, "Status Rejected: an ordinary explanation fits.", "  EXPLAINED  Star: the detail"),
+        // e^-5 in each of 52 tests is expected by chance.
+        (.Survived, -5.0, "Status Noise: expected by chance.", "  survived   Star: the detail"),
+    ]
+    for (outcome, ln_p, status, line) in cases {
+        let text = show_report(a_report(outcome, ln_p))
+        for want in [status.clone(), line.clone()] { if !text.contains(want) { std.test.fail_msg("no '$want' in:\n$text") } }
+        assert text.split("Status ").len() == 2
+    }
+}
+
+test "a printed report never passes off a missing number or simulated data" {
+    let r = a_report(.Survived, -20.0)
+    let unmeasured = show_report(evidence.Report { recovered: [], detections: [], ..r.clone() })
+    assert unmeasured.contains("Found: nothing.") && unmeasured.contains("Completeness was not measured, so finding nothing means nothing.")
+    assert show_report(evidence.Report { origin: .Simulated, ..r.clone() }).contains("SIMULATED DATA")
+    let d = evidence.Detection { ln_p_local: .None, ..r.detections[0].clone() }
+    assert show_report(evidence.Report { detections: [d], ..r.clone() }).contains("if the error bars are right: not known.")
+}
+
+test "the table of spectra prints its warnings and both chances" {
+    let flat = air.Flat { mean: 2800.0, chi2: 76.0, dof: 27, ln_p: -13.5 }
+    let m = air.Measured {
+        planet: "K2-18 b", version: "MIRI", points: 28, flat, ln_p_without_one: -5.32,
+        contrasts: [.Some(air.Contrast { ppm: 61.2, err: 32.4 }), .None, .None], caution: "Shared noise.",
+    }
+    let text = show_measured([m.clone(), air.Measured { caution: "", ..m }])
+    // e^-13.5 = 1.4e-6 and e^-5.32 = 4.9e-3.
+    let row = "K2-18 b, MIRI: 28 points, p 1.4e-6 (4.9e-3), CO2 61 ± 32\n"
+    assert text.ends_with("$row  CAUTION: Shared noise.\n$row\n")
+    assert text.contains("if the error bars are right")
+}
