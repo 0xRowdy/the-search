@@ -37,15 +37,46 @@ priv fn voyager_2015() -> Known
     Known { name: "Voyager 1 (Green Bank, 2015)", ok, detail }
 }
 
-/// Reproduces every known answer. Exit status 1 if any published result is not reproduced.
-priv fn verify() -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
-    fails { archive.Error, std.sys.IoError, radio.Bad, air.Bad, std.json.Bad }
+/// Reproduces every known answer. Exit status 1 if any published result is not reproduced. With `live`, the
+/// archives are asked again where recorded answers would do.
+///
+/// Each part stands alone: data that cannot be had hides no other part's answers.
+priv fn verify(live: bool) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
 {
     let failed: u8 = 0
-    let known = known_targets()?
-    known.push(voyager_2015()?)
-    known.append_move(air_known()?)
+    for part in ["targets", "radio", "air", "roman", "heat", "heat-offsets", "heat-radio"] {
+        if part == "heat-radio" && !live {
+            std.sys.Stdio.eprintln("not run: heat-radio, which has to ask VizieR. `the-search verify --live` does.")
+            continue
+        }
+        let args: Vec<str> = ["verify", part.clone()]
+        if live { args.push("--live") }
+        if guarded(args) != 0 {
+            std.sys.Stdio.eprintln("failed: verify $part")
+            failed = 1
+        }
+    }
+    failed
+}
+
+/// One part of `verify`, or `None` if there is no such part.
+priv fn known_answers(part: str, live: bool) -> Option<Vec<Known>>
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, heat.Bad, radio.Bad, air.Bad, std.json.Bad, RomanFailure }
+{
+    if part == "targets" { return .Some(known_targets()?) }
+    if part == "radio" { return .Some([voyager_2015()?]) }
+    if part == "air" { return .Some(air_known()?) }
+    if part == "roman" { return .Some([roman_periods()?]) }
+    if part == "heat" { return .Some(heat_answers(live)?) }
+    if part == "heat-offsets" { return .Some([heat_places(live)?]) }
+    if part == "heat-radio" { return .Some([radio_sources()?]) }
+    .None
+}
+
+priv fn show_known(known: Vec<Known>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let failed: u8 = 0
     for k in known {
         std.sys.Stdio.write_out("${if k.ok { "ok  " } else { "FAIL" }} ${k.name}${k.detail}\n")?
         if !k.ok { failed = 1 }
