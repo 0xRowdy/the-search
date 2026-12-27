@@ -18,7 +18,7 @@ those is also there when the telescope points elsewhere.
 | | |
 |---|---|
 | Lists used | [CelesTrak](https://celestrak.org) of 2016 [May 7](https://web.archive.org/web/20160507190630id_/http://celestrak.com:80/NORAD/elements/iridium.txt) and [June 8](https://web.archive.org/web/20160608015935id_/http://celestrak.com/NORAD/elements/iridium.txt) (Iridium, 17 days before the scans and 14 after) and [May 19](https://web.archive.org/web/20160519123223id_/http://www.celestrak.com:80/NORAD/elements/geo.txt) (geostationary), as the Internet Archive kept them. SHA-256 in `cli/orbits.blood` |
-| Terms | The data are the US Space Command's. Its [documentation page](https://www.space-track.org/documentation) gives everyone permission to pass on two-line elements if the source is named. The report names it. We link to the lists and fetch them, and keep only the two lines of one satellite in the code |
+| Terms | The data are the US Space Command's. Its [documentation page](https://www.space-track.org/documentation) gives everyone permission to pass on two-line elements if the source is named. The report names it. We link to the lists and fetch them, and keep only the lines of three satellites in the code: Iridium 39 for `verify`, Iridium 98 and GOES 13 for the tests |
 | What is missing | The Archive keeps a copy when it happens to, some weeks apart. Satellites whose orbits are not published are missing, and one that was moved between two lists can be in the wrong place in both. So a list can say who was up, never that nobody was |
 
 Space-Track itself has the full history, but it needs an account, so it is not used.
@@ -115,7 +115,7 @@ In every other case the answer is `NotRun`, with the reason. It is never `Surviv
 and that must not make a tone look better. If the lists cannot be fetched or are too old, or the telescope is not
 Green Bank or Parkes, it is `NotRun` too. The report names each list that could not be fetched, because even one
 changes the result (see the table below). It also says that completeness does not include this check: a tone counts
-as found whatever its checks say.
+as found if it is in every scan of the target and not heard elsewhere, whatever the other checks say.
 
 **Choices that are ours, made with these tones in view.** 1000 Hz comes from the table above. The contrast from which
 a bump counts as a burst (0.1), the S/N of 3 for a line that is left, and 2 of 40 wrong times are round numbers. A
@@ -210,8 +210,10 @@ if
 - something else, however short, crosses the line in one scan.
 
 **A transmitter from elsewhere that sends in bursts like Iridium's, on Iridium's channels, at the moments when a
-satellite is up, would be explained away.** So would a tone that is only there while such bursts are. That is the
-price of any check like this.
+satellite is up, would be explained away.** So would a tone that is only there while such bursts are: in the second
+review that happened to 4 of 10 made-up ones. This check does not look at how narrow the line inside a burst is, and
+that could tell the two apart. A burst of 20 ms cannot make a line narrower than about 50 Hz
+([issue 52](https://github.com/0xRowdy/the-search/issues/52)).
 
 **A tone in this band can still not reach `FollowUp`.** The check can only take away.
 

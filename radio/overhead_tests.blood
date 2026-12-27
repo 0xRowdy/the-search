@@ -173,7 +173,7 @@ test "the report names a list that could not be fetched, and says what completen
         let (r, c) = told(Made {}, [gone.clone(), list(IRIDIUM_98)])?
         assert c.outcome == .Explained && r.sources.len() == 4 && r.terms.len() == 2
         assert r.searched.contains(" Satellites may be missing, because a list of their orbits could not be fetched: a lost list.")
-        assert r.searched.contains(" Completeness counts a tone as found whatever its checks say.")
+        assert r.searched.contains(" Completeness counts a tone as found if it is in every scan of the target and not heard elsewhere, whatever the other checks say.")
         let (none, open) = told(Made {}, [gone])?
         assert open.outcome == .NotRun("no list of the Iridium satellites from within 20 days, but these could not be fetched: a lost list")
         assert none.sources.len() == 3 && none.terms.len() == 1 && none.searched.contains("a lost list")
@@ -218,14 +218,46 @@ test "a steady line under the bursts is not explained by them" {
     }
 }
 
+test "what is left without a satellite's bursts is counted from the spectra that are left" {
+    // Nine spectra, each with S/N 6 on the line and 3 above its neighbours. S/N adds up as the number of spectra over its
+    // root: 6 * 9 / 3 for all of them, 6 * 4 / 2 and 3 * 4 / 2 for the four without the burst.
+    let burst: Option<f64> = .Some(1_622_020_833.0)
+    let spots: Vec<Option<Spot>> = Vec.from_fn(9) { i => .Some(Spot { above: 6.0, beside: 3.0, burst: if i < 5 { burst } else { .None } }) }
+    let overhead: Vec<Vec<Up>> = Vec.from_fn(9) { _ => [Up { which: 7, shift: 1.0, swing: 0.0 }] }
+    let s = shared(spots, overhead)
+    assert s.who == [7] && s.left == 4 && s.of == 9
+    assert (s.whole - 18.0).abs() < 1.0e-9 && (s.above - 12.0).abs() < 1.0e-9 && (s.beside - 6.0).abs() < 1.0e-9
+    // Nobody up: nothing is left out, and no satellite is named.
+    let none = shared(spots, Vec.from_fn(9) { _ => [] })
+    assert none.who.is_empty() && none.left == 9 && (none.above - 18.0).abs() < 1.0e-9
+}
+
+test "a satellite accounts for a scan only if it had a burst there and less than S/N 3 of a narrow line is left" {
+    for (above, beside, fits) in [(5.0f64, 2.9f64, true), (5.0, 3.1, false), (9.9, 0.0, true), (10.1, 0.0, false)] {
+        let s = Share { who: [7], left: 4, of: 9, whole: 18.0, above, beside }
+        assert nothing_left(s, 10.0) == fits
+        s.who = []
+        assert !nothing_left(s, 10.0)
+    }
+}
+
+// Three tests, because one alone takes a while: a slope of ten channels makes the search try many more tracks.
+test "a line that crosses ten channels in each spectrum is explained by the bursts if nothing else is on it" {
+    provide { std.tasks.PoolTasks } { assert why(Made { slope: 10 }, [list(IRIDIUM_98)])? == "explained" }
+}
+
 test "a steady line that crosses ten channels in each spectrum is measured over all ten" {
     provide { std.tasks.PoolTasks } {
-        assert why(Made { slope: 10 }, [list(IRIDIUM_98)])? == "explained"
         let w = why(Made { slope: 10, steady: 8.0 }, [list(IRIDIUM_98)])?
         assert w.contains("in the 13 of 16 spectra")
         // 13 of 16 equal parts of S/N 8 are S/N 8 * sqrt(13 / 16). Noise scatters by 1.
         let left = std.num.parse_f64(w.split("of which ")[1].split(" ")[0]) ?? 0.0
         assert (left - 7.2).abs() < 1.0
+    }
+}
+
+test "without bursts a line that crosses ten channels keeps all of its S/N" {
+    provide { std.tasks.PoolTasks } {
         // Without any burst nothing is left out, and both numbers are the S/N that was put in, or a little more: they are
         // counted from the quietest tenth of the band.
         let bare = why(Made { slope: 10, lit: [[], [], []], steady: 20.0 }, [list(IRIDIUM_98)])?
