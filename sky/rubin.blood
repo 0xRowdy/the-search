@@ -1,15 +1,16 @@
 namespace sky
 
 /// Columns `read_fink` needs from `sources` and from `fp`.
-pub const FINK_SOURCES: str = "r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:ra,r:dec,r:scienceFlux,r:scienceFluxErr,r:templateFlux,r:isDipole,r:glint_trail,r:pixelFlags_streak,r:pixelFlags_saturated,r:extendedness,r:ssObjectId,f:xm_simbad_otype,f:xm_vsx_Type,f:xm_spicy_class,f:xm_milliquas_type,f:xm_legacydr8_pstar,f:xm_legacydr8_zphot,f:xm_tns_type,f:xm_tns_fullname"
-pub const FINK_FORCED: str = "r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:scienceFlux,r:scienceFluxErr"
+pub const FINK_SOURCES: str = "r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:ra,r:dec,r:scienceFlux,r:scienceFluxErr,r:templateFlux,r:isDipole,r:glint_trail,r:pixelFlags_streak,r:pixelFlags_saturated,f:xm_simbad_otype,f:xm_vsx_Type,f:xm_spicy_class,f:xm_milliquas_type,f:xm_legacydr8_pstar,f:xm_legacydr8_zphot,f:xm_tns_type,f:xm_tns_fullname"
+pub const FINK_FORCED: str = "r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:ra,r:dec,r:scienceFlux,r:scienceFluxErr,r:psfFlux"
 
 /// What is gathered about one object while its rows go by.
 priv struct Gather {
     star: Star
-    visits: Set<u64>
-    templates: Vec<Reference>
-    extended: Vec<f64>
+    /// Which point each visit gave.
+    visits: Map<u64, u64>
+    /// When it was last measured where the survey thinks that it is. `star` has that place.
+    placed: f64 = 0.0
     /// SIMBAD's type, "" if it was asked and has none.
     simbad: Option<str>
     vsx: Option<str>
@@ -19,94 +20,73 @@ priv struct Gather {
 }
 
 /// Joins Fink's `sources` (alerts) and `fp` (forced photometry) answers into stars, in the order they
-/// first appear. Brightness is `scienceFlux`, the star itself on the visit image in nJy; `psfFlux`
-/// would be only its change.
+/// first appear. Brightness is `scienceFlux`, the star itself on the visit image in nJy, and `psfFlux` is
+/// that on the difference image at the same place.
+///
+/// An alert is measured where the change was brightest, which can be more than an arcsec from the star.
+/// Forced photometry is measured where the survey thought at the time that the object is. So a visit that
+/// is in both has the brightness of the second and the warnings of the first, which only an alert has.
 ///
 /// `Bad` when a part holds no brightness at all: that is a changed or broken answer, not a quiet sky.
 pub fn read_fink(sources: [u8], forced: [u8]) -> Vec<Star> fails { Bad } {
-    let stars = match try fink(sources, forced) { .Ok(v) => v, .Err(e) => fail bad(e) }
-    if !stars.any({ s => s.forced }) { fail Bad { why: "no brightness in its forced photometry" } }
-    whole(stars)?
-}
-
-priv fn fink(sources: [u8], forced: [u8]) -> Vec<Star> fails { std.json.Bad } {
     let all: Vec<Gather> = []
-    // Alerts first: when a visit is in both answers, only the alert carries the flags.
-    read_rows(mut all, sources, "r:", "r:midpointMjdTai", .None, false)?
-    read_rows(mut all, forced, "r:", "r:midpointMjdTai", .None, true)?
+    if (try read_rows(mut all, sources, false)) is .Err(e) { fail bad(e) }
+    if !all.any({ g => !g.star.points.is_empty() }) { fail Bad { why: "no brightness in its alerts" } }
+    if (try read_rows(mut all, forced, true)) is .Err(e) { fail bad(e) }
+    if !all.any({ g => g.star.forced }) { fail Bad { why: "no brightness in its forced photometry" } }
     [finish(g) for g in all]
 }
 
-/// Reads ALeRCE's `lightcurve` answer for one object. It carries no catalogue lookups.
-pub fn read_alerce(json: [u8], id: u64) -> Vec<Star> fails { Bad } {
-    match try alerce(json, id) { .Ok(v) => whole(v)?, .Err(e) => fail bad(e) }
-}
-
-priv fn alerce(json: [u8], id: u64) -> Vec<Star> fails { std.json.Bad } {
-    let all: Vec<Gather> = []
-    let c = std.json.Cursor.new(json)
-    read_rows(mut all, c.field("detections")?.raw()?, "", "mjd", .Some(id), false)?
-    read_rows(mut all, c.field("forced_photometry")?.raw()?, "", "mjd", .Some(id), true)?
-    [finish(g) for g in all]
-}
-
-/// Only alerts carry positions and reference images, so an answer without them had no usable alert.
-priv fn whole(stars: Vec<Star>) -> Vec<Star> fails { Bad } {
-    if !stars.any({ s => s.points.any { p => p.place.is_some() } }) { fail Bad { why: "no brightness in its alerts" } }
-    if !stars.any({ s => !s.references.is_empty() }) { fail Bad { why: "no reference image brightness in it" } }
-    stars.clone()
-}
-
-/// `id` is for answers whose rows do not name their object. Rows without a date, a band or a brightness
-/// are left out, and so are objects that have no alert: nothing says where those are.
-priv fn read_rows(mut all: Vec<Gather>, json: [u8], prefix: str, time: str, id: Option<u64>, forced: bool) fails { std.json.Bad } {
+/// Rows without a date, a band, a place or a brightness are left out, on either image for forced photometry.
+/// So are objects that have no alert.
+priv fn read_rows(mut all: Vec<Gather>, json: [u8], forced: bool) fails { std.json.Bad } {
     let rows = std.json.Cursor.new(json)
     loop {
         let .Some(r) = rows.next_elem()? else { break }
-        let own = if id is .Some(i) { i } else { r.field("${prefix}diaObjectId")?.as_u64()? }
-        let name = "LSST $own"
+        let name = "LSST ${r.field("r:diaObjectId")?.as_u64()?}"
         let at = all.find_index { g => g.star.id == name } ?? all.len()
         if at == all.len() {
             if forced { continue }
             all.push(Gather {
-                star: Star { id: name, ra: r.field("${prefix}ra")?.as_f64()?, dec: r.field("${prefix}dec")?.as_f64()?, points: [] },
-                visits: Set.new<u64>(),
-                templates: [],
-                extended: [],
+                star: Star { id: name, ra: r.field("r:ra")?.as_f64()?, dec: r.field("r:dec")?.as_f64()?, points: [] },
+                visits: Map.new<u64, u64>(),
                 simbad: .None, vsx: .None, young: .None, galaxy: .None, transient: .None,
             })
         }
-        if !forced { about(mut all[at], r, prefix)? }
-        let .Some(band) = band_of(r, "${prefix}band")? else { continue }
-        if r.opt_f64("${prefix}templateFlux")? is .Some(f) { all[at].templates.push(Reference { band, flux: f }) }
-        let .Some(mjd) = r.opt_f64(time)? else { continue }
-        let .Some(flux) = r.opt_f64("${prefix}scienceFlux")? else { continue }
-        let .Some(err) = r.opt_f64("${prefix}scienceFluxErr")? else { continue }
-        let .Some(visit) = r.opt_u64("${prefix}visit")? else { continue }
-        if forced { all[at].star.forced = true }
-        if !all[at].visits.insert(visit) { continue }
-        // Forced photometry looks at a fixed place, so only an alert says where it saw the star.
-        let place: Option<(f64, f64)> = if forced { .None } else { .Some((r.field("${prefix}ra")?.as_f64()?, r.field("${prefix}dec")?.as_f64()?)) }
-        all[at].star.points.push(Point {
-            mjd,
-            band,
-            flux,
-            err,
-            streak: either(flag(r, "${prefix}pixelFlags_streak")?, flag(r, "${prefix}glint_trail")?),
-            dipole: flag(r, "${prefix}isDipole")?,
-            saturated: flag(r, "${prefix}pixelFlags_saturated")?,
-            place,
-        })
-    }
-}
-
-/// Fink names bands; ALeRCE numbers them, 1 to 6 for g r i z y u.
-priv fn band_of(r: std.json.Cursor, key: str) -> Option<Band> fails { std.json.Bad } {
-    let .Some(c) = r.get_field(key)? else { return .None }
-    match c.kind()? {
-        .Str => band_named(c.as_str()?)
-        .Number => match c.as_u64()? { 1 => .Some(.G), 2 => .Some(.R), 3 => .Some(.I), 4 => .Some(.Z), 5 => .Some(.Y), 6 => .Some(.U), _ => .None }
-        _ => .None
+        if !forced { about(mut all[at], r)? }
+        let .Some(name) = text(r, "r:band")? else { continue }
+        let .Some(band) = band_named(name) else { continue }
+        let .Some(mjd) = r.opt_f64("r:midpointMjdTai")? else { continue }
+        let .Some(flux) = r.opt_f64("r:scienceFlux")? else { continue }
+        let .Some(err) = r.opt_f64("r:scienceFluxErr")? else { continue }
+        let .Some(visit) = r.opt_u64("r:visit")? else { continue }
+        let .Some(ra) = r.opt_f64("r:ra")? else { continue }
+        let .Some(dec) = r.opt_f64("r:dec")? else { continue }
+        let p = Point { mjd, band, flux, err, place: .Some((ra, dec)) }
+        let known = all[at].visits.lookup(visit)
+        if forced {
+            let .Some(change) = r.opt_f64("r:psfFlux")? else { continue }
+            p.reference = .Some(flux - change)
+            all[at].star.forced = true
+            if mjd > all[at].placed {
+                all[at].placed = mjd
+                all[at].star.ra = ra
+                all[at].star.dec = dec
+            }
+            if known is .Some(i) {
+                let of = all[at].star.points[i]
+                all[at].star.points[i] = Point { streak: of.streak, dipole: of.dipole, saturated: of.saturated, ..p }
+                continue
+            }
+        } else {
+            p.reference = r.opt_f64("r:templateFlux")?
+            p.streak = either(flag(r, "r:pixelFlags_streak")?, flag(r, "r:glint_trail")?)
+            p.dipole = flag(r, "r:isDipole")?
+            p.saturated = flag(r, "r:pixelFlags_saturated")?
+        }
+        if known.is_some() { continue }
+        all[at].visits.insert(visit, all[at].star.points.len())
+        all[at].star.points.push(p)
     }
 }
 
@@ -124,10 +104,7 @@ priv fn either(a: Option<bool>, b: Option<bool>) -> Option<bool> {
 
 /// What an alert says about the object itself. Lookups are made for each alert and some fail, so the
 /// first that worked is kept, and a name beats "not listed".
-priv fn about(mut g: Gather, r: std.json.Cursor, prefix: str) fails { std.json.Bad } {
-    if r.opt_f64("${prefix}extendedness")? is .Some(x) { g.extended.push(x) }
-    let solar_system: u64 = r.opt_u64("${prefix}ssObjectId")? ?? 0
-    if solar_system > 0 { g.star.catalogue.moving = true }
+priv fn about(mut g: Gather, r: std.json.Cursor) fails { std.json.Bad } {
     if r.get_field("f:xm_simbad_otype")? is .Some(v) && v.kind()? is .Str {
         match v.as_str()? {
             "Fail" | "None" | "" => {}
@@ -147,20 +124,48 @@ priv fn about(mut g: Gather, r: std.json.Cursor, prefix: str) fails { std.json.B
     if text(r, "f:xm_tns_type")? is .Some(t) { g.transient = .Some("type $t in the Transient Name Server") }
 }
 
+/// A place within one of Rubin's pixels, 0.2 arcsec (Ivezic et al. 2019, arXiv:0805.2366, Table 1), is on the
+/// star. Farther off the reference image is too faint: over all alerts of a star, by more than 10% in one band of
+/// four (docs/research/05).
+const ON_STAR_ARCSEC: f64 = 0.2
+
+/// Where Rubin has no difference image the change is not missing: it is 0, or nearly. Noise alone puts 8 of 100
+/// changes this close to 0, in errors. On 2026-12-27 it was over 3 of 10 in 61 of 1392 bands of stars, and in the
+/// others 3 of 100 and never exactly 0 (docs/research/05).
+const NO_CHANGE: f64 = 0.1
+
+/// Forgets a reference image that was worked out from such changes. It would be the star itself, and dim with it.
+priv fn drop_empty(mut s: Star, band: Band) {
+    let (n, empty): (u64, u64) = (0, 0)
+    for p in s.points {
+        let still = p.reference ?? continue
+        if p.band != band { continue }
+        n += 1
+        if (p.flux - still).abs() < NO_CHANGE * p.err { empty += 1 }
+    }
+    for i in 0..s.points.len() {
+        let p = s.points[i]
+        // A change that was measured is never exactly 0.
+        if p.band == band && (10 * empty > 3 * n || p.reference == .Some(p.flux)) { s.points[i].reference = .None }
+    }
+}
+
 priv fn finish(g: Gather) -> Star {
     let star = g.star.clone()
     for band in BANDS {
-        let of_band = [t.flux for t in g.templates if t.band == band]
-        if !of_band.is_empty() { star.references.push(Reference { band, flux: median(of_band) }) }
+        drop_empty(mut star, band)
+        let on_star: Vec<f64> = []
+        for p in star.points {
+            let (at, flux) = (p.place ?? continue, p.reference ?? continue)
+            if p.band == band && arcsec_between(at.0, at.1, star.ra, star.dec) <= ON_STAR_ARCSEC { on_star.push(flux) }
+        }
+        if !on_star.is_empty() { star.references.push(Reference { band, flux: median(on_star) }) }
     }
-    let galaxy = g.galaxy.clone()
-    if galaxy.is_none() && !g.extended.is_empty() && median(g.extended) > 0.5 { galaxy = .Some("an extended source on the images") }
     star.catalogue = Catalogue {
         variable: answer(g.simbad, VARIABLE_TYPES, g.vsx),
         young: answer(g.simbad, YOUNG_TYPES, g.young),
-        galaxy: answer(g.simbad, GALAXY_TYPES, galaxy),
+        galaxy: answer(g.simbad, GALAXY_TYPES, g.galaxy),
         transient: answer(g.simbad, TRANSIENT_TYPES, g.transient),
-        moving: g.star.catalogue.moving,
     }
     star
 }
