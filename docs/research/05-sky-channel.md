@@ -86,6 +86,10 @@ So the printed scores fit ZTF's own releases better than the Zubercal photometry
 asks for the number of dips that *this* code found when it was written. That last one is not a known answer.
 It only shows when the search changes.
 
+`verify` would not notice a missing cut: none of the 82 stars around these seven passes even without the score
+cut or without the skewness cut. The tests check both cuts instead, with stars just inside and just outside and
+values from the authors' code.
+
 **The stars we lose.** On Zubercal there are two. RA 84.7738 dims by 7% and has a skewness of 0.56, which the
 authors' code also rejects. RA 303.0248 is faint on a single night, and we ask for three faint measurements.
 On release 24 there are 11: six have no dip confirmed in the second band (RA 345.3749, 3.1959, 308.8228,
