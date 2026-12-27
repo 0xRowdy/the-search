@@ -65,7 +65,8 @@ test "what Breakthrough Listen does not write is refused by name" {
         let file = std.sys.Fs.read(PACKED)?
         // Byte offsets into the file, found with a script that follows the format specification.
         assert refusal(patched(file, 8, b"\x01")) == "unsupported: superblock version 1"
-        assert refusal(patched(file, 24, b"\x01")) == "unsupported: a file inside another file"
+        // The data cannot start after its end.
+        assert refusal(patched(file, 31, b"\x01")) == "truncated"
         assert refusal(patched(file, 993, b"\x02")) == "unsupported: 2 dimensions"
         assert refusal(patched(file, 1008, b"\x02")) == "unsupported: 2 IFs"
         assert refusal(patched(file, 11340, b"\x08")) == "unsupported: samples that are not little-endian 32-bit floats: other floats, 8 bytes each"
@@ -187,6 +188,15 @@ test "a soft link to the samples is refused by name" {
         let link = b"\x08\0\0\0\0\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\x02\0\0\0\0\0\0\0\x08\0\0\0\0\0\0\0"
         assert std.bytes.eq(file[node + 8..node + 16], link[0..8])
         assert refusal(patched(file, node + 8, link)) == "unsupported: /data is only a link to data"
+        // Type 1 is a group that is stored with its address, and that address counts.
+        assert refusal(patched(file, node + 24, b"\x01")) == ""
+        // A longer name than a filterbank header may hold is cut short. The heap with the names is moved to the end
+        // of the file for that: its size is at 8 and its address at 24.
+        let heap = find_bytes(file, b"HEAP")
+        let long = patched(patched(patched(file, node + 8, link), heap + 8, b"\x74"), heap + 24, eight(file.len()))
+        long.append_copy(b"\0\0\0\0\0\0\0\0data\0\0\0\0")
+        long.append_copy(Vec.filled(100, 0x72u8))
+        assert refusal(patched(long, node + 32, b"\x10")) == "unsupported: /data is only a link to ${"r".repeat(80)}"
         // A name past the end of the heap is damage.
         assert refusal(patched(file, node + 32, b"\xff\xff\xff\xff")) == ""
         let far = patched(file, node + 8, link)
