@@ -41,10 +41,10 @@ more of them than if the signal stood still, because most interference does. In 
 always fits by chance, so we count how many fit at eight wrong offsets too. If the difference is not clear, or
 the tone moves too little to tell, the check is `NotRun`.
 
-The search has to find a copy by itself in each of three scans, and in a short scan only a strong one is found. A copy may also
-be off during one turn away. So copies are ruled out only if scans in two turns away, at least, each give a tone 0.9 of the S/N
-it has in the longest scan of the target: 0.81 of the spectra, if the noise is the same. If not, the check is `NotRun` and says how
-strong a copy would have to be.
+The search has to find a copy by itself in three scans, and in a short scan only a strong one is found. A copy may also be off
+during one turn away, as the tone may. So copies are ruled out only if three scans remain, one of them elsewhere, that each give a
+tone 0.9 of the S/N it has in the longest scan of the target, whichever turn away is left out. That is 0.81 of the spectra, if the noise is
+the same. If not, the check is `NotRun` and says how strong a copy would have to be.
 
 **Bands clear almost nothing.** Only where all transmission is prohibited, as around the hydrogen line, does a
 frequency count in a tone's favour. In a band used by satellites, aircraft or the ground the check is
@@ -69,8 +69,8 @@ Consequences:
 
 - `FollowUp` is hard to reach on purpose: three or more scans of the target, two turns away between them, at least
   100 MHz of band with data in every scan, a protected frequency, and nothing else on the track in any scan.
-- **Where all scans of other places but those of one turn are much shorter than the longest of the target, `FollowUp` cannot be
-  reached at all.** That is so in
+- **Where the scans of other places are much shorter than the longest of the target, in all turns away or all but one, `FollowUp`
+  cannot be reached at all.** Nor where only one scan of the target is long, unless there are three long turns away. That is so in
   the cadence of Proxima Centauri with blc1. A tone there is `Unvetted` at best, because a weaker copy could have been missed.
   Adding up all the short scans along the track of a copy, as is done for the tone itself, would change that. It is not built.
 - The drift of a tone may change only as fast as the turning Earth changes it. A transmitter on a fast orbit
@@ -117,7 +117,8 @@ that drift by 5 to 14 channels a scan.
   The report gives the threshold. Those are scans of 16 spectra. In long ones a line is spread over more channels, and a
   copy is missed more often. With six scans of 107 spectra: in 66 of 118 cases at 12, 19 of 118 at 13 and 1 of 118 at 15. With 87
   spectra elsewhere, the fewest that will do: 79, 35 and 2 of 120. A copy that is off during one turn away is missed more often
-  still: in 8 of 40 cases at 14 and none of 40 at 18.
+  still: in 8 of 40 cases at 14 and none of 40 at 18. If only three scans are then left that can show it, in 39 of 80 at 14, 10 of
+  80 at 16, 2 of 80 at 18 and none of 80 at 22.
 - **In a band with many drifting lines, unrelated ones can explain away a real tone.** They only have to drift alike and be there in
   every scan. The number that fits at wrong places does not warn of it, because an unrelated line that fits the track of the tone
   fits none of the shifted ones: the report gave 0.0 in every case below. An independent reviewer simulated real tones of S/N 40 in six scans of 107
