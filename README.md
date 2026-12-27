@@ -78,6 +78,7 @@ would really be left. Heat's row is its best case: swarms that take 3% of the li
     bin/the-search sky                       # tonight's part of Rubin's deep fields
     bin/the-search heat 100                  # stars within 100 parsecs
     bin/the-search targets                   # where to look first, and why
+    bin/the-search about "Ross 128"          # one star: what is public, searched and found
     bin/the-search radio on1.h5 off1.h5 on2.h5 off2.h5 on3.h5 off3.h5
 
 `radio` needs scans that you have downloaded, in the order in which they were made. The six of
