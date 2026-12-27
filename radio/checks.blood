@@ -115,23 +115,23 @@ priv fn stands_still(k: Track, on: Vec<bool>, starts: Vec<f64>, axis: Axis, over
 /// longest scan of the target, whichever turn away is left out. The limit in docs/adr/0005 was measured on such cadences.
 const KEEN: f64 = 0.9
 
-/// The S/N that a tone as loud as on the target would have, or more, in three scans, one of them elsewhere, if it was off
-/// during one turn away: that turn for which this is lowest. 0 if there are no such scans. There has to be a turn away. Between
-/// scans of the target only the length makes a difference here.
-priv fn in_three_scans(k: Track, on: Vec<bool>, rows: Vec<u64>) -> f64 {
-    let all: u64 = 0
-    for i in 0..on.len() { if on[i] { all += rows[i] } }
+/// The S/N that a tone as loud as on the target would have, or more, in three scans in which `copies` could tell it from a line
+/// that stands still, if it was off during one turn away: that turn for which this is lowest. 0 if there are no such scans. One of
+/// the three points elsewhere, and in another the track is further away from there than such a line can seem to be.
+priv fn in_three_scans(k: Track, on: Vec<bool>, path: Vec<Place>) -> f64 {
+    let still = (3 + 2 * k.on[0].line.wide).to_f64()
     let least = k.snr
     for (from, to) in turned_away(on).0 {
-        let each: Vec<f64> = []
-        let (away, seen) = (0.0f64, 0u64)
-        for i in 0..on.len() {
-            if on[i] { each.push(k.snr * std.f64.sqrt(rows[i].to_f64() / all.to_f64())); continue }
-            if i < from || i >= to { each.push(k.off[seen].expected); away = std.f64.max(away, k.off[seen].expected) }
-            seen += 1
+        let best = 0.0f64
+        let left = [i for i in 0..on.len() if i < from || i >= to]
+        for i in left {
+            if on[i] { continue }
+            for j in left {
+                if (path[j].chan - path[i].chan).abs() <= still { continue }
+                for m in left { if m != i && m != j { best = std.f64.max(best, std.f64.min(k.would[i], std.f64.min(k.would[j], k.would[m]))) } }
+            }
         }
-        each.sort_by { a, b => b.cmp(a) }
-        least = std.f64.min(least, if each.len() < 3 { 0.0 } else { std.f64.min(away, each[2]) })
+        least = std.f64.min(least, best)
     }
     least
 }
@@ -163,7 +163,7 @@ priv fn lookalikes(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec
     // may be too weak in a short one.
     let (longest, all) = (0u64, 0u64)
     for i in 0..on.len() { if on[i] { longest = std.num.max(longest, rows[i]); all += rows[i] } }
-    let share = in_three_scans(k, on, rows) / (k.snr * std.f64.sqrt(longest.to_f64() / all.to_f64()))
+    let share = in_three_scans(k, on, places(k.on, on, starts, counted_over(rows).to_f64() * axis.tsamp)) / (k.snr * std.f64.sqrt(longest.to_f64() / all.to_f64()))
     if !(share >= KEEN) {
         let why = if share > 0.0 { "a copy needs S/N ${fixed(min_snr / share, 1)} in the longest scan of the target to be found in three scans if it was off during one turn away" } else { "a copy could not be found if it was off during one turn away" }
         return evidence.Check { name, outcome: .NotRun(why), detail }

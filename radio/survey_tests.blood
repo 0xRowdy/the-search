@@ -87,6 +87,8 @@ test "a tone only in the scans of the target is reported, but not as survived: t
         assert snr > 0.8 * 103.9 && snr < 103.9 + 3.0
         assert r.controls.len() == 1 && r.controls[0].passed == 0
         assert r.recovered.len() == 21
+        // What it takes to count as found.
+        for x in r.recovered { assert x.signal.starts_with("steady tone followed and not heard elsewhere, S/N ") }
         // The rates say nothing about the check that keeps this tone from `FollowUp`, and the report says so.
         assert r.searched.ends_with(" Where lookalikes or another check cannot run, no tone reaches FollowUp.")
     }
@@ -234,6 +236,22 @@ test "channels without usable data are counted as not searched" {
             let file = holed(wider(1410.0, 187.5 / 64.0 / 16384.0, 0.0, [], 1), 16, 0, to)?
             assert survey([file.view_of()], [true], [source()], .Real, EASY)?.targets == targets
         }
+    }
+}
+
+test "what a band lost is counted as a share of all bands, and the others are searched all the same" {
+    provide { std.tasks.PoolTasks } {
+        // Two bands side by side, on the target and elsewhere. On the target the first band has no data and the second lost 3 of
+        // its 16 spectra. Elsewhere the upper half of the second has none.
+        let files = [recording(1420.0 + (i % 2 * SMALL).to_f64() * 2.7939677e-6, 320.0 * (i / 2).to_f64(), [], 1 + i) for i in 0..4]
+        files[0] = cut_short(files[0].clone(), 16)?
+        files[1] = cut_short(files[1].clone(), 3)?
+        files[3] = holed(files[3].clone(), 16, SMALL / 2, SMALL)?
+        let r = surveyed_in(2, files)?
+        assert r.targets == 1
+        assert r.searched.contains(" 50.0% of the band had no usable data in a scan of the target and was not searched. 25.0% of the band had no usable data in a scan of another place,")
+        // What is left has 32 spectra.
+        assert r.searched.contains(" 9.4% of the samples in the rest were left out,")
     }
 }
 
@@ -642,10 +660,10 @@ test "a report names the places it took for elsewhere, each once" {
 
 test "interference in every scan is not called silent where scans elsewhere are too short to hear it" {
     provide { std.tasks.PoolTasks } {
-        // S/N 1.3 in each sample is 13 in the 100 spectra of a scan of the target, and 1.8 in two. Noise hides that, but not
-        // always: a few of these are heard all the same.
-        let tones: Vec<(f64, f64, f64)> = [(4_000.0 + 6_000.0 * i.to_f64(), 0.01, 39.0) for i in 0..10]
-        let files = [lasting(if i % 2 == 0 { 100 } else { 2 }, 2000.0 * i.to_f64(), tones, 80 + i) for i in 0..5]
+        // S/N 1.7 in each sample is 14 in the 64 spectra of a scan of the target, and 2.5 in two. Noise hides that, but not
+        // always: most of these are heard in one scan or the other.
+        let tones: Vec<(f64, f64, f64)> = [(4_000.0 + 6_000.0 * i.to_f64(), 0.01, 52.0) for i in 0..10]
+        let files = [lasting(if i % 2 == 0 { 64 } else { 2 }, 2000.0 * i.to_f64(), tones, 80 + i) for i in 0..5]
         let r = surveyed_to(files, .Real, Limits { min_snr: 8.0, ..EASY })?
         assert r.detections.len() >= 8
         let untested: u64 = 0
@@ -653,6 +671,6 @@ test "interference in every scan is not called silent where scans elsewhere are 
             assert outcome(d, "off-source") != .Survived
             if outcome(d, "off-source") is .NotRun(_) { untested += 1 }
         }
-        assert untested >= 4
+        assert untested >= 2
     }
 }
