@@ -40,10 +40,10 @@ test "checks: a clean dip survives what can be tested, and says what cannot" {
     for name in ["camera or calibration fault", "satellite glint or streak", "too few points", "gap in the data", "dust", "moving object", "supernova, nova or flare"] {
         assert outcome(all, name) is .Survived
     }
-    for name in ["seeing or crowding", "bad subtraction", "known variable star", "eclipsing binary", "known young star", "high proper motion or off-centre measurement", "known galaxy or active nucleus", "saturation"] {
+    for name in ["seeing or crowding", "bad subtraction", "known variable star", "eclipsing binary", "known young star", "high proper motion or off-centre measurement", "known galaxy or active nucleus", "saturation", "no change on the difference image"] {
         assert outcome(all, name) is .NotRun(_)
     }
-    assert all.len() == 15
+    assert all.len() == 16
 }
 
 // The rule every check has to keep: what could not be tested did not survive.
@@ -55,7 +55,7 @@ test "checks: with nothing measured, nothing survives" {
         let bad = empty.clone()
         // Rows that measure nothing are the same as no rows, whatever else they carry.
         for i in 0..100 {
-            let row = Point { mjd: 58000.0 + 10.0 * i.to_f64(), band: .R, flux: 1.0, err: 1.0, streak: .Some(false), dipole: .Some(false), saturated: .Some(false), place: .Some((10.0, 20.0)) }
+            let row = Point { mjd: 58000.0 + 10.0 * i.to_f64(), band: .R, flux: 1.0, err: 1.0, streak: .Some(false), dipole: .Some(false), saturated: .Some(false), place: .Some((10.0, 20.0)), reference: .Some(1.0) }
             for band in [Band.R, Band.G] { bad.points.append_copy([Point { band, flux: std.f64.NAN, ..row }, Point { band, err: 0.0, ..row }, Point { band, mjd: 0.0, ..row }]) }
         }
         for c in checks(bad, e, [bad.clone(), empty.clone()]) { assert c.outcome is .NotRun(_) }
@@ -393,10 +393,7 @@ test "outburst: a star has to be at its usual brightness for a year outside the 
     assert outcome(checks(two, e, []), name) is .NotRun(_)
 }
 
-test "moving object: linked to an asteroid, or no past at the same place" {
-    let s = dipper()
-    s.catalogue = Catalogue { moving: true }
-    assert alone(s, "moving object")? is .Explained
+test "moving object: it needs a past at the same place" {
     let young = dipper()
     let from = event_of(young)?.from
     young.points = [p for p in young.points if p.mjd > from - 7.0]
@@ -412,9 +409,107 @@ test "moving object: linked to an asteroid, or no past at the same place" {
     assert alone(mixed, "moving object")? is .Survived
 }
 
-// Seen in Rubin's Euclid Deep Field South: galaxies "dimmed" by half when measured 0.5 arcsec away.
-test "off centre: one Rubin pixel, 0.2 arcsec, explains a dip" {
-    for (shift, explained) in [(0.5f64, true), (0.25f64, true), (0.15f64, false)] {
+// A Gaussian star of FWHM 0.68 arcsec fitted by the same Gaussian beside it, summed on a grid of 0.01 arcsec.
+test "off centre: how much light it costs at most" {
+    for (arcsec, lost) in [(0.0f64, 0.0f64), (0.2, 0.1130101), (0.35, 0.3073705), (0.5, 0.5274021), (0.8, 0.8532092)] { assert close(missed(arcsec), lost, 1.0e-6) }
+}
+
+/// A steady star with this share of its light left on ten nights from 58600 to 58627, and the change.
+priv fn dimmed(left: f64) -> Star {
+    let s = made_up(400, [])
+    for i in 2 * 200..2 * 210 { s.points[i].flux *= left }
+    s
+}
+
+priv fn ten_nights() -> Event { Event { kind: .Dip, first: .R, second: .G, from: 58600.0, to: 58627.1, depth: 0.4, faint: ([], []), summary: "" } }
+
+// The review of eab37fb: 0.21 arcsec "explained" a loss of 43%, of which it can cost 12%.
+test "off centre: it explains a loss only if it can cost half as much" {
+    for (left, arcsec, explained) in [(0.6f64, 0.35f64, true), (0.6, 0.2, false), (0.8, 0.2, true), (0.75, 0.2, false), (0.1, 0.5, true), (0.1, 0.35, false)] {
+        let s = dimmed(left)
+        for i in 0..s.points.len() { s.points[i].place = .Some((10.0, if i >= 2 * 200 && i < 2 * 210 { 20.0 + arcsec / 3600.0 } else { 20.0 })) }
+        let o = outcome(checks(s, ten_nights(), []), "high proper motion or off-centre measurement")
+        if explained { assert o is .Explained } else { assert o is .Survived }
+    }
+    // Nothing was lost, so there is nothing to explain.
+    let s = dimmed(1.05)
+    for i in 0..s.points.len() { s.points[i].place = .Some((10.0, 20.0)) }
+    assert outcome(checks(s, ten_nights(), []), "high proper motion or off-centre measurement") is .NotRun(_)
+}
+
+/// `s` as a survey sends it that has a reference image. At `left` of its light there on the nights of the
+/// change, it was measured off centre.
+priv fn compared(s: Star, usual: f64, left: f64) -> Star {
+    let out = s.clone()
+    let steady = made_up(400, [])
+    for i in 0..out.points.len() { out.points[i].reference = .Some(usual * steady.points[i].flux * if i >= 2 * 200 && i < 2 * 210 { left } else { 1.0 }) }
+    out
+}
+
+test "difference image: a loss that it does not show is a fault of the measurement" {
+    let name = "no change on the difference image"
+    let e = ten_nights()
+    // The star lost 40%. If the reference image lost 15% at those places, 1 - 0.6 / 0.85 = 29% is left to
+    // explain, and if it lost 30%, 1 - 0.6 / 0.7 = 14%, less than half. The same for a star that is always
+    // 1.25 times as bright as in the reference image.
+    for usual in [1.0f64, 0.8] {
+        for (left, explained) in [(1.0f64, false), (0.85, false), (0.7, true), (0.6, true)] {
+            let o = outcome(checks(compared(dimmed(0.6), usual, left), e, []), name)
+            if explained { assert o is .Explained } else { assert o is .Survived }
+        }
+    }
+    // One night of the change is enough, and none is not. The other nights need three.
+    for (nights, run) in [(1u64, true), (0u64, false)] {
+        let s = compared(dimmed(0.6), 1.0, 1.0)
+        for i in 2 * (200 + nights)..2 * 210 { s.points[i].reference = .None }
+        assert (outcome(checks(s, e, []), name) is .Survived) == run && (outcome(checks(s, e, []), name) is .NotRun(_)) != run
+    }
+    for (nights, run) in [(3u64, true), (2u64, false)] {
+        let s = compared(dimmed(0.6), 1.0, 1.0)
+        for i in 2 * nights..2 * 200 { s.points[i].reference = .None }
+        for i in 2 * 210..2 * 400 { s.points[i].reference = .None }
+        assert (outcome(checks(s, e, []), name) is .Survived) == run && (outcome(checks(s, e, []), name) is .NotRun(_)) != run
+    }
+    // They can also all come after the change.
+    let after = compared(dimmed(0.6), 1.0, 1.0)
+    for i in 0..2 * 200 { after.points[i].reference = .None }
+    assert outcome(checks(after, e, []), name) is .Survived
+    // Next to a brighter star the reference image can hold less than no light. Six such nights of ten say nothing.
+    let negative = compared(dimmed(0.6), 1.0, 0.6)
+    for i in 2 * 200..2 * 206 { negative.points[i].reference = .Some(-negative.points[i].flux) }
+    assert outcome(checks(negative, e, []), name) is .Explained
+    // Both bands have to show it.
+    for band in [Band.R, Band.G] {
+        let (s, off) = (compared(dimmed(0.6), 1.0, 1.0), compared(dimmed(0.6), 1.0, 0.6))
+        for i in 0..s.points.len() { if s.points[i].band == band { s.points[i].reference = off.points[i].reference } }
+        assert outcome(checks(s, e, []), name) is .Explained
+        for i in 0..s.points.len() { if s.points[i].band == band { s.points[i].reference = .None } }
+        assert outcome(checks(s, e, []), name) is .NotRun(_)
+    }
+    // Errors of 10% of the light are 3% over ten nights, and five of those are less than 20%. Errors of 20% are not.
+    for (err, run) in [(0.1f64, true), (0.2f64, false)] {
+        let s = compared(dimmed(0.6), 1.0, 1.0)
+        for i in 0..s.points.len() { s.points[i].err = err * made_up(400, []).points[i % 2].flux }
+        assert (outcome(checks(s, e, []), name) is .Survived) == run && (outcome(checks(s, e, []), name) is .NotRun(_)) != run
+    }
+    // A loss of 3% is no more than calibration can be off.
+    assert outcome(checks(compared(dimmed(0.97), 1.0, 0.97), e, []), name) is .NotRun(_)
+}
+
+test "difference image: a fade is a change since the reference image" {
+    let s = long_faded(0.5, 0.5)
+    let e = fade_of(s)?
+    let name = "no change on the difference image"
+    assert outcome(checks(s, e, []), name) is .NotRun(_)
+    for i in 0..s.points.len() { s.points[i].reference = s.reference(s.points[i].band) }
+    assert outcome(checks(s, e, []), name) is .Survived
+    for i in 0..s.points.len() { s.points[i].reference = .Some(s.points[i].flux) }
+    assert outcome(checks(s, e, []), name) is .Explained
+}
+
+// Seen in Rubin's Euclid Deep Field South: stars "dimmed" by half when measured 0.5 arcsec away.
+test "off centre: a place beside the star explains a dip" {
+    for (shift, explained) in [(0.5f64, true), (0.1f64, false)] {
         let s = dipper()
         for i in 0..s.points.len() { s.points[i].place = .Some((10.0, 20.0)) }
         let moved = during(s) { p => Point { place: .Some((10.0, 20.0 + shift / 3600.0)), ..p } }
@@ -459,15 +554,15 @@ test "off centre: each band is compared with itself" {
             if p.band == second && p.place.is_none() { jumpy.points[i].place = .Some((10.0, 20.0 + half * ((i / 2 % 3).to_f64() - 1.0))) }
         }
         assert alone(jumpy, name)? is .NotRun(_)
-        // A jump of 0.25 arcsec is more than a pixel, and one of 0.15 less.
-        for (arcsec, run) in [(0.25f64, false), (0.15f64, true)] {
+        // A jump of 0.4 arcsec can cost 38% of the light, and one of 0.1 only 3%.
+        for (arcsec, run) in [(0.4f64, false), (0.1f64, true)] {
             let small = placed(s, second, true, 20.0)
             for i in 0..small.points.len() {
                 if small.points[i].band == second && small.points[i].place.is_none() { small.points[i].place = .Some((10.0, 20.0 + arcsec / 3600.0 * ((i / 2 % 3).to_f64() - 1.0))) }
             }
             assert (alone(small, name)? is .Survived) == run && (alone(small, name)? is .NotRun(_)) != run
         }
-        // A greater move than a pixel explains the dip, even if the place jumps about as well.
+        // A move that can cost enough explains the dip, even if the place jumps about as well.
         let both = placed(s, second, true, 20.0 + 1.2 * half)
         for i in 0..both.points.len() { if both.points[i].band == second && both.points[i].place.is_none() { both.points[i].place = jumpy.points[i].place } }
         assert alone(both, name)? is .Explained

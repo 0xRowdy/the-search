@@ -66,15 +66,20 @@ priv fn dippers(live: bool) -> Vec<Known>
     }
     let about = sky.About { searched: "", terms: [], sources: [] }
     let r = sky.report(ordinary, limits, about)
-    let upside_down = r.controls[0].passed
+    let upside_down: u64 = 0
+    for c in r.controls { upside_down += c.passed }
     out.push(Known {
         name: "ordinary stars around them stay quiet",
         ok: r.detections.is_empty() && upside_down == 0,
         detail: "\n    ${r.detections.len()} of ${r.targets} pass the cuts, and $upside_down upside down",
     })
-    // The paper keeps nights that dim below ZTF's limit, where ZTF would list nothing, so its rates
-    // compare best with stars that stay above that limit.
-    let bright = sky.report([s.clone() for s in ordinary if stays_visible(s)], limits, about)
+    // As we read it, the paper hides its dips on nights with data ("randomly sampled from the time axis" of the
+    // light curve, Section 3.5). It keeps nights that dim below ZTF's limit, where ZTF would list nothing, so its rates compare best
+    // with stars that stay above that limit.
+    let enough = [s.clone() for s in ordinary if limits.can_search(s)]
+    let visible = [s.clone() for s in enough if stays_visible(s)]
+    let bright = sky.completeness(visible, visible, limits, .MeasuredNight)
+    let all = sky.completeness(enough, ordinary, limits, .MeasuredNight)
     let detail = ""
     let compared = [
         ("even dip, 40% deep, 50 days wide", "about 100%"),
@@ -88,11 +93,11 @@ priv fn dippers(live: bool) -> Vec<Known>
         ("lopsided dip, 80% deep, 10 days wide", ""),
     ]
     for (signal, published) in compared {
-        detail.push("\n    $signal: ${fixed(100.0 * share(bright, signal), 0)}% on stars that stay visible, ${fixed(100.0 * share(r, signal), 0)}% on all${if published.is_empty() { "" } else { "; published $published" }}")
+        detail.push("\n    $signal: ${fixed(100.0 * share(bright, signal), 0)}% on stars that stay visible, ${fixed(100.0 * share(all, signal), 0)}% on all${if published.is_empty() { "" } else { "; published $published" }}; deepest on any day, measured or not: ${fixed(100.0 * share(r.recovered, signal), 0)}% on all")
     }
     out.push(Known {
         name: "share of made-up dips found",
-        ok: share(bright, "even dip, 40% deep, 50 days wide") >= 0.9 && share(r, "even dip, 40% deep, 10 days wide") >= 0.2,
+        ok: share(bright, "even dip, 40% deep, 50 days wide") >= 0.9 && share(all, "even dip, 40% deep, 10 days wide") >= 0.2,
         detail,
     })
     out
@@ -107,55 +112,21 @@ priv fn stays_visible(s: sky.Star) -> bool {
     true
 }
 
-priv fn share(r: evidence.Report, signal: str) -> f64 {
-    for c in r.recovered { if c.signal == signal { return c.rate.hits.to_f64() / c.rate.n.to_f64() } }
+priv fn share(rates: Vec<evidence.Recovery>, signal: str) -> f64 {
+    for c in rates { if c.signal == signal { return c.rate.hits.to_f64() / c.rate.n.to_f64() } }
     0.0
 }
 
-/// The Euclid Deep Field South. Rubin returns to it so often that its stars have 20 to 30 nights in
-/// two bands so far; most of the sky has fewer than ten.
-const RA: f64 = 62.0
-const DEC: f64 = -48.0
-const RADIUS_ARCSEC: u64 = 900
-/// Objects without an alert in the last month are not looked at.
-const RECENT_DAYS: f64 = 30.0
-const OBJECTS: u64 = 100
-const PAGE: u64 = 25
-const MAX_ANSWER: u64 = 100_000_000
-/// Seconds to wait for one answer of a broker.
-const BROKER_SECONDS: u64 = 120
-/// After this many objects in a row that the broker did not answer for, the rest are not asked for.
-const MAX_FAILURES: u64 = 3
-
-const FINK: str = "https://api.lsst.fink-portal.org/api/v1"
-const ALERCE: str = "https://api-lsst.alerce.online"
-
-/// Searches the light curves of recent public Rubin alerts.
-priv fn sky_now(json: bool) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+/// Prints what one sweep found. Ends with 1 if a broker failed on some of the stars, or none was searched.
+priv fn sky_now(sweep: Sweep, json: bool) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, sky.Bad }
 {
-    let r = ask_brokers()?
+    let (r, complete) = rubin_report(sweep)?
     if json { std.sys.Stdio.write_out("${std.json.encode(Answer { statuses: [r.status(d) for d in r.detections], report: r.clone() })}\n")? } else { print_report(r)? }
-    0
-}
-
-/// Fink, or ALeRCE if Fink does not answer or its answer cannot be used.
-priv fn ask_brokers() -> evidence.Report
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
-    fails { archive.Error, std.sys.IoError, sky.Bad }
-{
-    try { from_fink()? } catch {
-        archive.Error.Transfer { url, detail } => {
-            std.sys.Stdio.eprintln("Fink did not answer (${last_line(detail)}: $url). Asking ALeRCE.")
-            from_alerce()?
-        }
-        sky.Bad { why } => {
-            std.sys.Stdio.eprintln("Fink's answer could not be used ($why). Asking ALeRCE.")
-            from_alerce()?
-        }
-        _ => ?
-    }
+    if !complete { std.sys.Stdio.eprintln("Fink did not answer for every star. The report names those that were not searched, and why.") }
+    if r.targets == 0 { std.sys.Stdio.eprintln("No star was searched.") }
+    if complete && r.targets > 0 { 0 } else { 1 }
 }
 
 /// What `--json` prints. `statuses` are those of `report.detections`, in order.
@@ -165,131 +136,8 @@ struct Answer {
     report: evidence.Report
 }
 
-/// The most often detected objects among those seen lately that do not look like galaxies.
-priv fn recent(found: Vec<sky.Found>) -> Vec<sky.Found> fails { sky.Bad } {
-    let newest = newest_of(found)
-    let out: Vec<sky.Found> = []
-    for f in found { if f.last >= newest - RECENT_DAYS && (f.extendedness ?? 0.0) <= 0.5 && !out.any({ o => o.id == f.id }) { out.push(f) } }
-    if out.is_empty() { fail sky.Bad { why: "every object in its list looks like a galaxy" } }
-    out.sort_by { a, b => b.detections.cmp(a.detections) }
-    out.truncate(OBJECTS)
-    out
-}
-
-priv fn newest_of(found: Vec<sky.Found>) -> f64 {
-    let newest: f64 = 0.0
-    for f in found { newest = std.f64.max(newest, f.last) }
-    newest
-}
-
-/// Light curves only change when a new alert arrives, so answers are kept per night of the newest one.
-priv fn night_cache(found: Vec<sky.Found>) -> str { std.path.join(CACHE, "rubin-${newest_of(found).to_u64()}") }
-
-priv fn from_fink() -> evidence.Report
-    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
-    fails { archive.Error, std.sys.IoError, sky.Bad }
-{
-    let list = archive.fetch_live(CACHE, "$FINK/conesearch?ra=$RA&dec=$DEC&radius=$RADIUS_ARCSEC&startdate=2026-01-01&kind=across&columns=${sky.FINK_CONE}&output-format=json", MAX_ANSWER, false, BROKER_SECONDS)?
-    let found = sky.read_fink_cone(std.sys.Fs.read(list.path)?)?
-    let objects = recent(found)?
-    let sources: Vec<evidence.Source> = [list.source.clone()]
-    let stars: Vec<sky.Star> = []
-    let at: u64 = 0
-    while at < objects.len() {
-        let ids = ""
-        for o in objects[at..std.num.min(at + PAGE, objects.len())] { ids.push("${if ids.is_empty() { "" } else { "," }}${o.id}") }
-        // A broker can send an error page as if it were data, so a kept one is asked for once more.
-        let (got, from) = try { fink_page(night_cache(found), ids, true)? } catch {
-            sky.Bad { .. } => fink_page(night_cache(found), ids, false)?
-            _ => ?
-        }
-        stars.append_move(move got)
-        sources.append_move(move from)
-        at += PAGE
-    }
-    rubin_report(stars, objects, [], "Fink", "Fink broker: cite Moller et al. 2021 (arXiv:2009.10185)", sources)
-}
-
-priv fn fink_page(cache: str, ids: str, reuse: bool) -> (Vec<sky.Star>, Vec<evidence.Source>)
-    needs { std.sys.Fs, std.sys.Process }
-    fails { archive.Error, std.sys.IoError, sky.Bad }
-{
-    let alerts = archive.fetch_live(cache, "$FINK/sources?diaObjectId=$ids&columns=${sky.FINK_SOURCES}&output-format=json", MAX_ANSWER, reuse, BROKER_SECONDS)?
-    let forced = archive.fetch_live(cache, "$FINK/fp?diaObjectId=$ids&columns=${sky.FINK_FORCED}&output-format=json", MAX_ANSWER, reuse, BROKER_SECONDS)?
-    (sky.read_fink(std.sys.Fs.read(alerts.path)?, std.sys.Fs.read(forced.path)?)?, [alerts.source.clone(), forced.source.clone()])
-}
-
-/// Fewer objects than from Fink, because each needs its own question.
-priv fn from_alerce() -> evidence.Report
-    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
-    fails { archive.Error, std.sys.IoError, sky.Bad }
-{
-    let list = archive.fetch_live(CACHE, "$ALERCE/object_api/list_objects?survey_id=lsst&page_size=$PAGE&ra=$RA&dec=$DEC&radius=$RADIUS_ARCSEC&order_by=n_det&order_mode=DESC", MAX_ANSWER, false, BROKER_SECONDS)?
-    let found = sky.read_alerce_list(std.sys.Fs.read(list.path)?)?
-    let sources: Vec<evidence.Source> = [list.source.clone()]
-    let stars: Vec<sky.Star> = []
-    let objects = recent(found)?
-    // One object that cannot be had does not cost the rest. The report names it and says why.
-    let not_run: Vec<str> = []
-    let failures: u64 = 0
-    for o in objects {
-        if failures == MAX_FAILURES { not_run.push("LSST ${o.id} (not asked for, after $failures failures in a row)"); continue }
-        let answered = true
-        let why = ""
-        // As with Fink, an answer that cannot be used is asked for once more.
-        for reuse in [true, false] {
-            why = try {
-                let (got, from) = alerce_star(night_cache(found), o.id, reuse)?
-                stars.append_move(move got)
-                sources.push(from)
-                ""
-            } catch {
-                sky.Bad { why } => why
-                archive.Error.Transfer { detail, .. } => { answered = false; last_line(detail) }
-                _ => ?
-            }
-            // curl has already tried again.
-            if why.is_empty() || !answered { break }
-        }
-        failures = if answered { 0 } else { failures + 1 }
-        if !why.is_empty() { not_run.push("LSST ${o.id} ($why)") }
-    }
-    // One object may have no forced photometry, but not all of them.
-    if !stars.any({ s => s.forced }) {
-        fail sky.Bad { why: "ALeRCE sent no brightness in any forced photometry. Not run: ${std.text.join(not_run, ", ")}" }
-    }
-    rubin_report(stars, objects, not_run, "ALeRCE", "ALeRCE broker: cite Forster et al. 2021 (arXiv:2008.03303)", sources)
-}
-
-priv fn alerce_star(cache: str, id: u64, reuse: bool) -> (Vec<sky.Star>, evidence.Source)
-    needs { std.sys.Fs, std.sys.Process }
-    fails { archive.Error, std.sys.IoError, sky.Bad }
-{
-    let got = archive.fetch_live(cache, "$ALERCE/lightcurve_api/lightcurve?survey_id=lsst&oid=$id", MAX_ANSWER, reuse, BROKER_SECONDS)?
-    (sky.read_alerce(std.sys.Fs.read(got.path)?, id)?, got.source.clone())
-}
-
-priv fn last_line(s: str) -> str {
-    let lines = s.split("\n")
-    lines[lines.len() - 1].clone()
-}
-
-/// `not_run` names the objects a broker failed on, and why.
-priv fn rubin_report(stars: Vec<sky.Star>, objects: Vec<sky.Found>, not_run: Vec<str>, broker: str, cite: str, sources: Vec<evidence.Source>) -> evidence.Report
-    needs { std.tasks.Tasks }
-{
-    let unknown = objects.count { o => o.extendedness.is_none() }
-    let lost = objects.count { o => !stars.any({ s => s.id == "LSST ${o.id}" }) }
-    let unread = if lost == 0 { "" } else { " For the other $lost the broker sent no light curve that could be used, so no search or check was run on them${if not_run.is_empty() { "" } else { ": " }}${std.text.join(not_run, ", ")}." }
-    sky.report(stars, sky.Limits.rubin(), sky.About {
-        searched: "Light curves of ${stars.len()} of the ${objects.len()} objects asked for, with recent public alerts from the Vera Rubin Observatory, from $broker, within $RADIUS_ARCSEC arcsec of RA $RA, Dec $DEC, up to MJD ${fixed(newest_of(objects), 1)} (TAI).$unread Those that look like galaxies were left out, but for $unknown the broker's list does not say what they look like. Searched for dips, lasting fades and vanished stars where two bands have at least ten nights. Rubin only sends alerts for things that changed, so these are not typical stars.",
-        terms: ["Rubin alerts are public: acknowledge the NSF-DOE Vera C. Rubin Observatory", cite.clone()],
-        sources: sources.clone(),
-    })
-}
-
 priv fn print_report(r: evidence.Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let t = "${r.searched}\n\n${r.targets} had enough data to search. ${r.detections.len()} change(s) passed the cuts.\n"
+    let t = "${r.searched}\n\n${r.targets} had enough data to search. ${r.detections.len()} change(s) passed the cuts: ${std.text.join(["${r.detections.count { d => d.id.ends_with(" ${kind.name()}") }} ${kind.plural()}" for kind in [sky.Kind.Dip, .Fade, .Vanished]], ", ")}.\n"
     if r.targets == 0 { t.push("Nothing was searched, so this says nothing about these objects.\n") }
     for d in r.detections {
         t.push("\n${status_name(r.status(d))}  ${d.target.name}  RA ${fixed(d.target.ra, 5)}  Dec ${fixed(d.target.dec, 5)}\n  ${d.summary}\n")
@@ -303,8 +151,9 @@ priv fn print_report(r: evidence.Report) needs { std.sys.Stdio } fails { std.sys
         }
         t.push("  Would refute it: ${d.refute}\n")
     }
-    for c in r.controls { t.push("\nControl: ${c.passed} from ${c.what}.\n") }
-    t.push(if r.recovered.is_empty() { "\nHow much is missed was not measured.\n" } else { "\nHow many made-up signals came back, and the range that fits so few light curves:\n" })
+    t.push("\nWhat passes the same cuts where nothing can have dimmed:\n")
+    for c in r.controls { t.push("  ${c.passed} ${c.what}.\n") }
+    t.push(if r.recovered.is_empty() { "\nHow much is missed was not measured.\n" } else { "\nHow many made-up signals are found, out of 100 hidden in these light curves, and the range that fits so few:\n" })
     for c in r.recovered { t.push("  ${c.rate.hits}/${c.rate.n}  ${fixed(100.0 * c.rate.lo, 0)} to ${fixed(100.0 * c.rate.hi, 0)}%  ${c.signal}\n") }
     t.push("\nThe strongest status is FollowUp: a person should look. Nothing here says that life was found.\n")
     for term in r.terms { t.push("$term\n") }
