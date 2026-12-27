@@ -17,7 +17,9 @@ priv fn scene(width: u64, tones: [(u64, i64, f32)]) -> Vec<f32> {
 }
 
 priv fn find(power: Vec<f32>, width: u64, coarse: u64) -> Vec<Hit> needs { std.tasks.Tasks } {
-    let s = Spectra { rows: 16, width, first: 0, coarse, power }
+    let g = Grid { rows: 16, width, power: power.clone() }
+    clean(mut g, 0, coarse, 1024)
+    let s = Spectra { rows: 16, width, power: g.power }
     let noise = legacy_noise(total_power(s), width)
     search(s, noise, Limits { max_steps: 40, min_snr: 20.0, method: .TurboSeti(100) })
 }
@@ -48,7 +50,7 @@ test "a dead coarse channel holds nothing and hides nothing beside it" {
         for dead in [0.0f32, std.f32.NAN, 7.0] {
             let v = scene(2 * n, [(5000, 12, 90.0), (n - 300, -8, 90.0), (n - 12, 20, 90.0)])
             for t in 0..16 { for c in n..2 * n { v[t * 2 * n + c] = dead } }
-            let s = Spectra { rows: 16, width: 2 * n, first: 0, coarse: n, power: v }
+            let s = Spectra { rows: 16, width: 2 * n, power: v }
             let noise = legacy_noise(total_power(s), n)
             let hits = search(s, noise, Limits { max_steps: 40, min_snr: 20.0, method: .TurboSeti(100) })
             assert hits.len() == 3
@@ -71,7 +73,9 @@ test "each coarse channel is judged by its own noise and loses its own DC spike"
                 for c in 0..n { v.push(one[t * n + c] * gain) }
             }
         }
-        let s = Spectra { rows: 16, width: 3 * n, first: 0, coarse: n, power: v }
+        let g = Grid { rows: 16, width: 3 * n, power: v.clone() }
+        clean(mut g, 0, n, 1024)
+        let s = Spectra { rows: 16, width: 3 * n, power: g.power }
         let hits = search(s, legacy_noise(total_power(s), n), Limits { max_steps: 40, min_snr: 20.0, method: .TurboSeti(100) })
         assert hits.len() == 3
         for i in 0..3 {
@@ -85,7 +89,7 @@ test "drift is counted over the rows a scan is padded to" {
     provide { std.tasks.PoolTasks } {
         // Ten spectra, one channel each: 9 channels by the last spectrum, 15 by the sixteenth row.
         let v = scene(4096, [(700, 15, 90.0)])
-        let s = Spectra { rows: 10, width: 4096, first: 0, coarse: 20_000, power: v.view_of()[0..40_960] }
+        let s = Spectra { rows: 10, width: 4096, power: v.view_of()[0..40_960] }
         let hits = search(s, legacy_noise(total_power(s), 4096), Limits { max_steps: 40, min_snr: 20.0, method: .TurboSeti(100) })
         assert hits.len() == 1 && hits[0].chan == 700 && hits[0].steps == 15
     }

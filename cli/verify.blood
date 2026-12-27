@@ -43,9 +43,10 @@ priv fn same_as_turboseti(scan: radio.File, want: Vec<Line>, mut detail: str) ->
 {
     let h = scan.header()
     let grid = scan.read(0, h.nchans)?
-    let s = radio.Spectra { rows: h.nsamples, width: h.nchans, first: 0, coarse: h.coarse(), power: grid.power }
+    radio.clean(mut grid, 0, h.coarse(), 1024)
+    let s = radio.Spectra { rows: h.nsamples, width: h.nchans, power: grid.power }
     let limits = radio.Limits { max_steps: 375, min_snr: 10.0, method: .TurboSeti(784) }
-    let hits = radio.search(s, radio.legacy_noise(radio.total_power(s), s.coarse), limits)
+    let hits = radio.search(s, radio.legacy_noise(radio.total_power(s), h.coarse()), limits)
     let ok = hits.len() == want.len()
     for i in 0..hits.len() {
         let g = hits[i]
@@ -96,9 +97,11 @@ priv fn voyager_2020() -> Known
     for i in 0..bytes.len() {
         if !same_as_turboseti(radio.File.open(bytes[i])?, want[i], mut detail)? { ok = false }
     }
-    let r = cadence([b.view_of() for b in bytes], sources)?
+    let r = cadence([b.view_of() for b in bytes], sources, .Real)?
     detail.push("\n    followed through the cadence:")
     for d in r.detections { detail.push("\n      ${if r.status(d) == .Rejected { "explained" } else { "NOT EXPLAINED" }}: ${d.summary}") }
+    // Voyager 1 moves away from us and the Earth's turning adds to it: the drift is downwards.
+    if !(r.detections.all { d => d.summary.contains(" MHz drifting by -0.357 Hz/s, ") }) { ok = false }
     // The channels turboSETI gives in the first scan are 8419.565, 8419.543 and 8419.520 MHz.
     let ids = [d.id.clone() for d in r.detections]
     if ids != ["radio-59046.92634-8419.565071", "radio-59046.92634-8419.542734", "radio-59046.92634-8419.520077"] { ok = false }
@@ -109,12 +112,14 @@ priv fn voyager_2020() -> Known
         if c.passed > 0 { ok = false }
     }
     // Slow tones well above the threshold must come back.
+    let measured: u64 = 0
     for x in r.recovered {
-        if !x.signal.starts_with("steady tone, S/N 30 per scan, drift up to") { continue }
+        if !x.signal.starts_with(radio.slow_tones(30.0)) { continue }
+        measured += 1
         detail.push("\n    found again of ${x.rate.n} simulated tones (${x.signal}): ${x.rate.hits}")
         if x.rate.lo < 0.9 { ok = false }
     }
-    if r.controls.len() != 1 || r.recovered.is_empty() { ok = false }
+    if r.controls.len() != 1 || measured != 1 { ok = false }
     Known { name: "Voyager 1 in an ON-OFF cadence (Green Bank, 2020)", ok, detail }
 }
 

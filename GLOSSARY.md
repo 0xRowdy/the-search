@@ -31,6 +31,12 @@ when the telescope points *away* from the star. Whatever passes is a false alarm
 **Cadence**: radio scans that point at the target and away from it in turn. A signal from the target is
 there each time the telescope points at it (**ON**) and never when it does not (**OFF**).
 
+**Track**: a radio signal followed from one ON scan to the next. A track is not a detection until its checks
+have been written down.
+
+**Copy**: a tone at another frequency that moves as a track does. One that is also there in the OFF scans
+explains the track as interference.
+
 **S/N**: how far a signal stands above the noise, in standard deviations of that noise. Tools measure the
 noise differently, so S/N values from two tools are not comparable (docs/adr/0004).
 
