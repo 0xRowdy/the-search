@@ -1,0 +1,215 @@
+namespace about
+
+const CAOM: str = "https://mast.stsci.edu/vo-tap/api/v0.1/caom/sync"
+
+/// Rows MAST is asked for at most. An answer that long is not the whole one.
+pub const MOST_ROWS: u64 = 5000
+
+/// The first full year that any archive asked here has data for: positions are kept as in the year 2000, and so are
+/// those of observations that are only planned.
+const FIRST: f64 = 2000.0
+
+/// The rows of a list that MAST did not cut off.
+priv fn whole(json: [u8], columns: Vec<str>) -> Vec<Vec<Option<Cell>>> fails { Bad } {
+    let rows = table(json, "info", columns)?
+    if rows.len() >= MOST_ROWS { fail Bad { why: "more than $MOST_ROWS files, so the end of the list is missing" } }
+    rows
+}
+
+/// James Webb looked at the star if it was pointed this close to it.
+pub const JWST_ARCSEC: f64 = 60.0
+
+const JWST_COLUMNS: [str; 10] = ["obs_id", "target_name", "calib_level", "datarights", "t_min", "t_obs_release", "instrument_name", "proposal_id", "s_ra", "s_dec"]
+
+/// Asks MAST for what James Webb took or will take around the star, from the year 2000 to `now`.
+pub fn jwst_url(p: Place, now: f64) -> str {
+    tap(CAOM, "select top $MOST_ROWS ${std.text.join(columns(JWST_COLUMNS), ", ")} from dbo.obspointing where obs_collection='JWST' and ${p.box("s_ra", "s_dec", FIRST, now, JWST_ARCSEC)}")
+}
+
+/// Whether anyone can have an observation.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Access {
+    Public
+    /// Taken, but for now only for the team that asked for it.
+    Exclusive
+    /// Not taken yet.
+    Planned
+}
+
+/// One observation of James Webb, which can be thousands of files. One that anyone can have in part is here twice.
+@derive(Eq, Show, std.Json)
+pub struct Webb {
+    pub programme: u64
+    /// Its number within the programme. `None` stands for files put together from several observations, of which one at
+    /// least was of the star. Most images behind a coronagraph are listed only so (docs/research/08).
+    pub observation: Option<u64>
+    pub target: str
+    pub instruments: Vec<str>
+    pub access: Access
+    /// When it began, if it has.
+    pub mjd: Option<f64>
+    /// When the last of its files becomes public, if they are not.
+    pub opens_mjd: Option<f64>
+}
+
+/// Every observation pointed within `JWST_ARCSEC` of the star, by programme.
+pub fn read_jwst(json: [u8], p: Place, now: f64) -> Vec<Webb> fails { Bad } {
+    let out: Vec<Webb> = []
+    for r in whole(json, columns(JWST_COLUMNS))? {
+        let programme = std.num.parse_u64(words(r[7])) ?? fail Bad { why: "an observation without a programme: ${words(r[0])}" }
+        let observation = observation_of(words(r[0]))
+        // What was taken pointed at the star only if it was there on that day.
+        let day = number(r[4])?
+        if p.apart(given(r[8])?, given(r[9])?, if day is .Some(t) { year_of(t) } else { FIRST }, if day is .Some(t) { year_of(t) } else { now }) > JWST_ARCSEC { continue }
+        let access: Access = if number(r[2])? == .Some(-1.0) { .Planned } else if words(r[3]) == "PUBLIC" { .Public } else { .Exclusive }
+        let at = out.find_index { w => w.programme == programme && w.observation == observation && w.access == access } ?? out.len()
+        if at == out.len() { out.push(Webb { programme, observation, target: words(r[1]), instruments: [], access, mjd: .None, opens_mjd: .None }) }
+        // `NIRSPEC/SLIT` is the instrument and how it was used.
+        let with = words(r[6]).split("/")[0].clone()
+        if !with.is_empty() && !out[at].instruments.contains(with) { out[at].instruments.push(with) }
+        if day is .Some(t) { out[at].mjd = .Some(std.f64.min(t, out[at].mjd ?? t)) }
+        if access is .Exclusive && number(r[5])? is .Some(t) { out[at].opens_mjd = .Some(std.f64.max(t, out[at].opens_mjd ?? t)) }
+    }
+    // What was taken is no longer planned.
+    let once = out.filter { w => !(w.access is .Planned) || !out.any { o => o.programme == w.programme && o.observation == w.observation && !(o.access is .Planned) } }
+    once.sort_by { a, b => (a.programme * 1000 + (a.observation ?? 0)).cmp(b.programme * 1000 + (b.observation ?? 0)) }
+    once
+}
+
+/// `jw01331002001_...` and `jw01331-o002_...` are both observation 2 of programme 1331. `jw10758-c1004_...` is of several.
+priv fn observation_of(id: str) -> Option<u64> {
+    let from: u64 = if id.contains("-o") { 9 } else { 7 }
+    if id.len() < from + 3 || !id.is_char_boundary(from) || !id.is_char_boundary(from + 3) { return .None }
+    .Some(std.num.parse_u64(id[from..from + 3]) ?? return .None)
+}
+
+/// A planet in NASA's table of confirmed ones, `ps`.
+@derive(Eq, Show, std.Json)
+pub struct Planet {
+    pub pl_name: str
+    /// 1 if the archive says that the planet has been called into question.
+    pub pl_controv_flag: u64
+}
+
+/// Asks which of these names are in the table. Withdrawn planets are not.
+pub fn planets_url(names: Vec<str>) -> str { nasa("select pl_name,pl_controv_flag from ps where default_flag=1 and pl_name in (${listed(names)}) order by pl_name") }
+
+pub fn read_planets(json: [u8]) -> Vec<Planet> fails { Bad } { match try std.json.decode_bytes<Vec<Planet>>(json) { .Ok(v) => v, .Err(e) => fail bad(e) } }
+
+priv fn nasa(query: str) -> str { "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=${escaped(query)}&format=json" }
+
+priv fn listed(names: Vec<str>) -> str { std.text.join([quoted(n) for n in names], ",") }
+
+/// One published spectrum of a planet, as the NASA Exoplanet Archive lists it.
+@derive(Eq, Show, std.Json)
+pub struct Spectrum {
+    pub pl_name: str
+    pub spec_type: str
+    pub facility: str
+    pub instrument: str
+    pub authors: str
+    /// Its file at the archive.
+    pub spec_path: str
+}
+
+pub fn spectra_url(planets: Vec<str>) -> str { nasa("select pl_name,spec_type,facility,instrument,authors,spec_path from spectra where pl_name in (${listed(planets)}) order by spec_path") }
+
+pub fn read_spectra(json: [u8]) -> Vec<Spectrum> fails { Bad } {
+    match try std.json.decode_bytes<Vec<Spectrum>>(json) { .Ok(v) => v, .Err(e) => fail bad(e) }
+}
+
+pub fn Spectrum.is_webb(s: Spectrum) -> bool { s.facility.contains("JWST") }
+
+/// Light curves that TESS or Kepler made of the star.
+@derive(Eq, Show, std.Json)
+pub struct Curves {
+    /// "TESS", "Kepler", or "K2" for Kepler's second mission.
+    pub telescope: str
+    /// Sectors of TESS or campaigns of K2. Empty for Kepler: MAST lists its quarters together, under the number 0.
+    pub runs: Vec<u64>
+}
+
+/// Light curves are listed under the star's place in the year 2000, give or take.
+const CURVE_ARCSEC: f64 = 5.0
+const CURVE_COLUMNS: [str; 5] = ["obs_collection", "sequence_number", "s_ra", "s_dec", "dataproduct_type"]
+
+/// Asks for everything they have there: asking for light curves only takes MAST minutes instead of half a second.
+pub fn curves_url(p: Place) -> str {
+    tap(CAOM, "select top $MOST_ROWS ${std.text.join(columns(CURVE_COLUMNS), ", ")} from dbo.obspointing where obs_collection in ('TESS', 'Kepler', 'K2') and ${p.box("s_ra", "s_dec", FIRST, 2020.0, CURVE_ARCSEC)}")
+}
+
+pub fn read_curves(json: [u8], p: Place) -> Vec<Curves> fails { Bad } {
+    let out: Vec<Curves> = []
+    for r in whole(json, columns(CURVE_COLUMNS))? {
+        if words(r[4]) != "timeseries" || p.apart(given(r[2])?, given(r[3])?, FIRST, 2020.0) > CURVE_ARCSEC { continue }
+        let telescope = words(r[0])
+        let at = out.find_index { c => c.telescope == telescope } ?? out.len()
+        if at == out.len() { out.push(Curves { telescope: telescope.clone(), runs: [] }) }
+        if telescope == "Kepler" { continue }
+        let run = given(r[1])?.to_u64()
+        if !out[at].runs.contains(run) { out[at].runs.push(run) }
+    }
+    for c in mut out { c.runs.sort() }
+    out
+}
+
+/// Where a question about Roman is sent. The question after the `#` stays here, and tells one from another.
+pub fn roman_url(question: str) -> str { "https://mast.stsci.edu/search/roman_wfi/api/v0.1/search#${escaped(question)}" }
+
+/// Asks STScI which images hold one place, by the outline of each. MAST's tables cannot be asked this: they give a
+/// mosaic the centre of its sky tile, which can lie degrees away.
+pub fn roman_question(ra: f64, dec: f64) -> str {
+    "{\"target\":[\"${fixed(ra, 6)} ${fixed(dec, 6)}\"],\"radius\":0.01,\"radius_units\":\"arcminutes\",\"limit\":$MOST_ROWS,\"select_cols\":[\"fileSetName\",\"optical_element\",\"program\",\"exposure_start_time\",\"access\"]}"
+}
+
+/// The files of one Roman programme that hold the star.
+@derive(Eq, Show, std.Json)
+pub struct RomanSet {
+    pub programme: u64
+    pub filters: Vec<str>
+    pub files: u64
+    /// How many of them are of one exposure. The others are put together from several, and are blank where none was.
+    pub single: u64
+    pub closed: u64
+    /// First and last date.
+    pub from: str
+    pub to: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RomanLook {
+    /// Files the archive counts, and those it listed: it can count more than it lists.
+    pub counted: u64
+    pub listed: u64
+    /// Files taken with the shutter closed.
+    pub dark: u64
+    pub sets: Vec<RomanSet>
+}
+
+pub fn read_roman(json: [u8]) -> RomanLook fails { Bad } {
+    match try roman(json) { .Ok(r) => r, .Err(e) => fail bad(e) }
+}
+
+priv fn roman(json: [u8]) -> RomanLook fails { std.json.Bad } {
+    let c = std.json.Cursor.new(json)
+    let look = RomanLook { counted: c.field("totalResults")?.as_u64()?, listed: 0, dark: 0, sets: [] }
+    let rows = c.field("results")?
+    loop {
+        let .Some(r) = rows.next_elem()? else { break }
+        look.listed += 1
+        let filter = r.field("optical_element")?.as_str()?
+        if filter == "DARK" { look.dark += 1; continue }
+        let programme = r.field("program")?.as_u64()?
+        let day = r.str_or("exposure_start_time", "")?.split("T")[0].clone()
+        let at = look.sets.find_index { s => s.programme == programme } ?? look.sets.len()
+        if at == look.sets.len() { look.sets.push(RomanSet { programme, filters: [], files: 0, single: 0, closed: 0, from: day.clone(), to: day.clone() }) }
+        look.sets[at].files += 1
+        if !look.sets[at].filters.contains(filter) { look.sets[at].filters.push(filter) }
+        if day < look.sets[at].from { look.sets[at].from = day.clone() }
+        if day > look.sets[at].to { look.sets[at].to = day.clone() }
+        if r.field("access")?.as_str()? != "PUBLIC" { look.sets[at].closed += 1 }
+        // `r0100601001001001023_0001_wfi11_f213` is of detector 11.
+        if r.field("fileSetName")?.as_str()?.contains("_wfi") { look.sets[at].single += 1 }
+    }
+    look
+}
