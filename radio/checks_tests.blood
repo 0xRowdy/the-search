@@ -37,28 +37,44 @@ priv fn track(steps: f64) -> Track {
     Track { on: [drifting(5.0e6, steps, i) for i in 0..6 if TURNS[i]], off: [quiet(), quiet(), quiet()], would: [30.0 for _ in 0..6], together: .Some(-0.3), snr: 52.0, shape: 50_000.0, ln_p: -400.0, looks: 1.0e9 }
 }
 
+/// What `lookalikes` says in a search that goes to 392 steps and S/N 8.
+priv fn judged(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, when: Vec<f64>, rows: Vec<u64>, axis: Axis, h: Header) -> evidence.Check {
+    lookalikes(k, heard, without_still(heard), on, when, rows, axis, h, Limits { max_steps: 392, min_snr: 8.0, method: .Full })
+}
+
 /// The verdict on a tone drifting `steps` a scan when `others` are heard too: a start channel, a drift,
 /// and the scans it is in.
 priv fn copied(from_mhz: f64, steps: f64, others: [(f64, f64, [bool; 6])]) -> evidence.Outcome {
     let heard = [[drifting(chan, drift, i) for (chan, drift, there) in others if there[i]] for i in 0..6]
     let h = band(from_mhz)
-    lookalikes(track(steps), heard, std.slice.to_vec(TURNS), starts(), even(), whole(h), h, 8.0).outcome
+    judged(track(steps), heard, std.slice.to_vec(TURNS), starts(), even(), whole(h), h).outcome
 }
 
 const ALL: [bool; 6] = [true, true, true, true, true, true]
 
 test "a tone elsewhere that moves the same way and is there in every scan explains the track" {
-    assert copied(1400.0, 9.0, [(12.0e6, 9.0, ALL)]) is .Explained
-    // Measured two steps off, which over three scans is within the width of the lines.
-    assert copied(1400.0, 9.0, [(12.0e6, 11.0, ALL)]) is .Explained
+    assert copied(1400.0, 30.0, [(12.0e6, 30.0, ALL)]) is .Explained
+    // It ends two channels off after 1600 s.
+    assert copied(1400.0, 30.0, [(12.0e6, 30.4, ALL)]) is .Explained
     // It fades in one scan of the target, or in two scans of other places.
-    assert copied(1400.0, 9.0, [(12.0e6, 9.0, [true, true, false, true, true, true])]) is .Explained
-    assert copied(1400.0, 9.0, [(12.0e6, 9.0, [true, true, true, false, true, false])]) is .Explained
+    assert copied(1400.0, 30.0, [(12.0e6, 30.0, [true, true, false, true, true, true])]) is .Explained
+    assert copied(1400.0, 30.0, [(12.0e6, 30.0, [true, true, true, false, true, false])]) is .Explained
 }
 
 /// A signal that moves `rate` channels a second, as seen `i` times 2000 s after the first scan. Steps are counted
 /// over 127 spectra of 16.777216 s, and it seems to drift `off` of them too much.
 priv fn moving(chan: f64, rate: f64, i: u64, off: f64) -> Signal { at(chan + rate * 2000.0 * i.to_f64(), rate * 127.0 * 16.777216 + off) }
+
+test "a tone is compared only with drifts that the search could have found" {
+    // Next to the line of 30.4 steps are three other drifts out of 400 if the search goes to 392 steps, and five if it ends at 36 (from the
+    // separate program named at the test of `odds`). Three are few enough.
+    let heard: Vec<Vec<Signal>> = [[drifting(6.0e6, 30.4, i)] for i in 0..6]
+    let h = band(1400.0)
+    for (max_steps, few) in [(392u64, true), (36, false)] {
+        let check = lookalikes(track(30.0), heard, without_still(heard), std.slice.to_vec(TURNS), starts(), even(), whole(h), h, Limits { max_steps, min_snr: 8.0, method: .Full })
+        assert (check.outcome is .Explained) == few && !(check.outcome is .Survived)
+    }
+}
 
 test "a short scan shows a copy too, though its drift is known less well there" {
     // Scans of 107 spectra on the target and of 18 elsewhere: steps are counted over 127, and one channel at the end
@@ -71,7 +87,7 @@ test "a short scan shows a copy too, though its drift is known less well there" 
         let heard: Vec<Vec<Signal>> = [[moving(12.0e6, rate, i, if i % 2 == 1 { off } else { 0.0 })] for i in 0..6]
         // The first scan of the target may be a short one too.
         for first in [107u64, 18] {
-            assert (lookalikes(k, heard, std.slice.to_vec(TURNS), when, [first, 18, 107, 18, 107, 18], axis, h, 8.0).outcome is .Explained) == copy
+            assert (judged(k, heard, std.slice.to_vec(TURNS), when, [first, 18, 107, 18, 107, 18], axis, h).outcome is .Explained) == copy
         }
     }
 }
@@ -97,15 +113,14 @@ test "what moves another way, or is only there with the target, is no copy" {
 }
 
 test "a copy may be close by, up to where the track itself is" {
-    // 80 is where one of the decoys is: the track must not count as a chance match for its own copy.
     for apart in [20.0f64, 60.0, 80.0, 600.0, 990.0, 1100.0] {
-        assert copied(1400.0, 9.0, [(5.0e6 + apart, 9.0, ALL), (5.0e6, 9.0, TURNS)]) is .Explained
-        assert copied(1400.0, 9.0, [(5.0e6 - apart, 9.0, ALL), (5.0e6, 9.0, TURNS)]) is .Explained
-        assert copied(1400.0, 9.0, [(5.0e6 + apart, 9.0, [true, true, true, false, true, false]), (5.0e6, 9.0, TURNS)]) is .Explained
-        assert copied(1400.0, 9.0, [(5.0e6 + apart, 9.0, TURNS), (5.0e6, 9.0, TURNS)]) is .Survived
+        assert copied(1400.0, 30.0, [(5.0e6 + apart, 30.0, ALL), (5.0e6, 30.0, TURNS)]) is .Explained
+        assert copied(1400.0, 30.0, [(5.0e6 - apart, 30.0, ALL), (5.0e6, 30.0, TURNS)]) is .Explained
+        assert copied(1400.0, 30.0, [(5.0e6 + apart, 30.0, [true, true, true, false, true, false]), (5.0e6, 30.0, TURNS)]) is .Explained
+        assert copied(1400.0, 30.0, [(5.0e6 + apart, 30.0, TURNS), (5.0e6, 30.0, TURNS)]) is .Survived
     }
     // The track is not a copy of itself, and nothing that is with it in the scans of the target makes it one.
-    assert copied(1400.0, 9.0, [(5.0e6, 9.0, TURNS)]) is .Survived
+    assert copied(1400.0, 30.0, [(5.0e6, 30.0, TURNS)]) is .Survived
 }
 
 /// A block of channels from `low` to about `low + across` that moves `steps` a scan. Its brightest line starts at
@@ -115,7 +130,7 @@ priv fn band_of(low: f64, across: u64, steps: f64, i: u64) -> Signal {
     let ragged = std.num.min(across / 18, 4) * [0u64, 2, 4, 1, 3, 5][i]
     let filled = across - 2 * ragged
     let from = drifting(low, steps, i).line.chan + ragged
-    let line = Hit { chan: from + (i * 37) % (filled + 1), steps: [30i64, -25, 9, 40, -38, 2][i], wide: 1, snr: 50.0 }
+    let line = Hit { chan: from + (i * 37) % (filled + 1), steps: steps.to_i64() + [21i64, -34, 0, 31, -38, -7][i], wide: 1, snr: 50.0 }
     Signal { line, from, to: from + filled, low: from, high: from + filled }
 }
 
@@ -123,13 +138,17 @@ priv fn band_of(low: f64, across: u64, steps: f64, i: u64) -> Signal {
 priv fn beside_block(steps: f64, across: u64, other: f64, there: [bool; 6]) -> evidence.Outcome {
     let heard = [[band_of(12.0e6, across, other, i) for _ in 0..1 if there[i]] for i in 0..6]
     let h = band(1400.0)
-    lookalikes(track(steps), heard, std.slice.to_vec(TURNS), starts(), even(), whole(h), h, 8.0).outcome
+    judged(track(steps), heard, std.slice.to_vec(TURNS), starts(), even(), whole(h), h).outcome
 }
 
 test "a copy may be broader than the tone" {
     for across in [40u64, 88, 300] {
-        assert beside_block(9.0, across, 9.0, ALL) is .Explained
-        assert beside_block(9.0, across, -9.0, ALL) is .Explained
+        for way in [100.0f64, -100.0] {
+            // Any drift fits a block of 300 channels within one scan, and its ragged sides fit about four of the 400 from scan to scan: it
+            // is a copy or could be chance.
+            let copy = beside_block(100.0, across, way, ALL)
+            assert if across < 300 { copy is .Explained } else { !(copy is .Survived) }
+        }
         assert beside_block(9.0, across, 9.0, TURNS) is .Survived
         // 25 steps apart is 29 channels from one scan to the next.
         assert beside_block(9.0, across, 34.0, ALL) is .Survived
@@ -139,14 +158,16 @@ test "a copy may be broader than the tone" {
 test "what stands still is no copy of a tone that moves, however slowly" {
     // The tone moves 3.5 channels from one scan to the next: two scans in a row cannot tell it from one at rest.
     assert copied(1400.0, 3.0, [(12.0e6, 0.0, ALL)]) is .Survived
-    assert copied(1400.0, 3.0, [(12.0e6, 3.0, ALL)]) is .Explained
+    // Nor can two that move so little tell whether they belong together: any slow line would do.
+    assert copied(1400.0, 3.0, [(12.0e6, 3.0, ALL)]) is .NotRun(_)
+    // These move 7.6 channels in all, less than the slowest drift that one could be compared with.
+    assert copied(1400.0, 1.3, [(12.0e6, 1.3, [true, true, false, false, true, true])]) is .NotRun(_)
     for across in [88u64, 5000] { assert beside_block(9.0, across, 0.0, ALL) is .Survived }
     // One that moves less than places are known to cannot be told from it at all.
     assert copied(1400.0, 0.5, [(12.0e6, 0.5, ALL)]) is .NotRun(_)
 }
 
 test "a comb of lines that move with the tone never leaves it unexplained" {
-    // 36 channels apart: a comb also fits some of the decoys.
     for apart in [18.0f64, 36.0, 40.0, 100.0, 3000.0] {
         let comb: Vec<(f64, f64, [bool; 6])> = [(12.0e6 + apart * i.to_f64(), 9.0, ALL) for i in 0..30]
         assert !(copied(1400.0, 9.0, comb) is .Survived)
@@ -158,7 +179,7 @@ test "a copy has to drift within each scan as it moves between them" {
     let heard: Vec<Vec<Signal>> = []
     for i in 0..6 { heard.push([at(12.0e6 + 9.0 * 320.0 * i.to_f64() / 273.804165, 14.0)]) }
     let h = band(1400.0)
-    assert lookalikes(track(9.0), heard, std.slice.to_vec(TURNS), starts(), even(), whole(h), h, 8.0).outcome is .Survived
+    assert judged(track(9.0), heard, std.slice.to_vec(TURNS), starts(), even(), whole(h), h).outcome is .Survived
 }
 
 test "a band so crowded that anything has a copy proves nothing either way" {
@@ -175,16 +196,8 @@ test "a band so crowded that anything has a copy proves nothing either way" {
         heard.push(scan)
     }
     let h = band(1400.0)
-    let check = lookalikes(track(9.0), heard, std.slice.to_vec(TURNS), starts(), even(), whole(h), h, 8.0)
+    let check = judged(track(9.0), heard, std.slice.to_vec(TURNS), starts(), even(), whole(h), h)
     assert check.outcome is .NotRun(_)
-}
-
-test "copies count when chance would give as many less than once in a hundred times" {
-    // Poisson's distribution by hand, with 0.5 expected: three or more 1 - 0.60653 * (1 + 0.5 + 0.125) = 1.4%, four or
-    // more 1.4% - 0.60653 * 0.020833 = 0.18%.
-    assert !more_than_chance(3, 0.5) && more_than_chance(4, 0.5)
-    // With 0.4, three or more: 1 - 0.67032 * (1 + 0.4 + 0.08) = 0.79%.
-    assert more_than_chance(3, 0.4) && !more_than_chance(2, 0.4)
 }
 
 test "a tone has to move seven channels before copies can be told from what stands still" {
@@ -197,7 +210,7 @@ test "too narrow a band cannot rule copies out" {
     let h = Header { nchans: 30_000_000, ..band(1400.0) }
     let axis = Axis { channels: 30.0e6, ..whole(band(1400.0)) }
     let none: Vec<Vec<Signal>> = [[] for _ in 0..6]
-    assert lookalikes(track(9.0), none, std.slice.to_vec(TURNS), starts(), even(), axis, h, 8.0).outcome is .NotRun(_)
+    assert judged(track(9.0), none, std.slice.to_vec(TURNS), starts(), even(), axis, h).outcome is .NotRun(_)
 }
 
 priv fn elsewhere(p: Vec<Option<f64>>) -> evidence.Outcome {
@@ -300,7 +313,7 @@ priv fn copies_with(short: u64) -> evidence.Outcome {
     let when: Vec<f64> = [2000.0 * i.to_f64() for i in 0..6]
     let off = [Heard { expected: 30.0 * std.f64.sqrt(short.to_f64() / 107.0), ..quiet() } for _ in 0..3]
     let k = Track { on: [moving(5.0e6, 0.01, 2 * i, 0.0) for i in 0..3], off, would: [30.0 * std.f64.sqrt((if i % 2 == 0 { 107u64 } else { short }).to_f64() / 107.0) for i in 0..6], snr: 30.0 * std.f64.sqrt(3.0), ..track(9.0) }
-    lookalikes(k, none, std.slice.to_vec(TURNS), when, [107, short, 107, short, 107, short], whole(h), h, 8.0).outcome
+    judged(k, none, std.slice.to_vec(TURNS), when, [107, short, 107, short, 107, short], whole(h), h).outcome
 }
 
 test "copies are not ruled out by scans too short to show them" {
@@ -327,7 +340,7 @@ priv fn copies_at(rate: f64, order: str, rows: Vec<u64>, noise: Vec<f64>) -> evi
     let would = [30.0 * std.f64.sqrt(rows[i].to_f64() / longest.to_f64()) / noise[i] for i in 0..on.len()]
     let k = Track { on: [moving(5.0e6, rate, i, 0.0) for i in 0..on.len() if on[i]], off, would, snr: 30.0 * std.f64.sqrt(all.to_f64() / longest.to_f64()), ..track(9.0) }
     let none: Vec<Vec<Signal>> = [[] for _ in on]
-    lookalikes(k, none, on, when, rows, whole(h), h, 8.0).outcome
+    judged(k, none, on, when, rows, whole(h), h).outcome
 }
 
 test "copies are not ruled out unless one that was off during one turn away could be found in three scans" {
@@ -362,7 +375,7 @@ test "copies are not ruled out if the strength of the tone is not a number" {
     let none: Vec<Vec<Signal>> = [[] for _ in 0..6]
     for (snr, enough) in [(52.0f64, true), (std.f64.NAN, false)] {
         let k = Track { on: [moving(5.0e6, 0.01, 2 * i, 0.0) for i in 0..3], snr, ..track(9.0) }
-        assert (lookalikes(k, none, std.slice.to_vec(TURNS), [2000.0 * i.to_f64() for i in 0..6], [107 for _ in 0..6], whole(h), h, 8.0).outcome == .Survived) == enough
+        assert (judged(k, none, std.slice.to_vec(TURNS), [2000.0 * i.to_f64() for i in 0..6], [107 for _ in 0..6], whole(h), h).outcome == .Survived) == enough
     }
 }
 

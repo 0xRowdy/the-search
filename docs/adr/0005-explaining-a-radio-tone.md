@@ -37,9 +37,22 @@ recordings of one moment are one sighting.
 unmasked blc1 ([Sheikh et al. 2021](https://arxiv.org/abs/2111.06350)). We look for signals that move as the
 tone does, by as many hertz, in proportion to their frequency, or mirrored, and that are also there when
 pointing elsewhere. They may be right beside the tone, and broader than it. At least three scans must agree, and
-more of them than if the signal stood still, because most interference does. In a crowded band something
-always fits by chance, so we count how many fit at eight wrong offsets too. If the difference is not clear, or
-the tone moves too little to tell, the check is `NotRun`.
+more of them than if the signal stood still, because most interference does. If the tone moves too little to tell, the
+check is `NotRun`.
+
+**A copy explains a tone only if chance would not.** There are two kinds of chance, and each has to be less than one in a hundred.
+If one of them is not, the check is `NotRun`: something fits, so the tone has not survived, and it could be chance, so it is not explained.
+
+- Signals that come and go agree with a tone by accident. How often follows from how many there are close by in each scan.
+- One line that lasts, or a family of them, may happen to drift as the tone does. Then it agrees in every scan. More scans do not
+  help, nor does counting such lines, because they belong together. What helps is that a tone from far away has a drift of its own, which has
+  nothing to do with the band. So we ask how well the band follows 400 other drifts that the tone could have had, evenly spread in their
+  logarithm, as many slower as faster, and at most as fast as the search goes. The tone is explained only if at most three of them do as
+  well as its own. That is right about 99 times in 100 if the tone could as well have had any of those drifts. If tones and interference
+  keep to the same narrow range of drifts it is wrong more often: for up to 5 tones in 100 in simulated bands where both have 0.05 to 0.15 Hz/s.
+
+Lines that stand still are left out before this, or something would fit every slow tone in a crowded band.
+[Research note 09](../research/09-copies-by-chance.md) has the measurements.
 
 The search has to find a copy by itself in three scans, and in a short scan only a strong one is found. A copy may also be off
 during one turn away, as the tone may. So copies are ruled out only if three scans remain, one of them elsewhere, that each give a
@@ -172,8 +185,7 @@ Consequences:
 - The search tries 392 steps of drift. That is 4 Hz/s in Green Bank's scans of 5 minutes but 0.7 Hz/s in Parkes'
   scans of 30. The report gives the number.
 
-- In a band full of interference, copies cannot be told from chance. The count at wrong offsets is also too high there.
-  That errs towards `NotRun`, but it hides copies ([issue 30](https://github.com/0xRowdy/the-search/issues/30)). Of
+- In a band full of interference, copies cannot be told from chance. That errs towards `NotRun`, but it hides copies. Of
   87,033 tones followed in the 128 MHz around blc1 four are left, blc1 among them, and all four stay `Unvetted`. We
   chose the four scans because blc1 is in all of them. With cuts from the bands of its lookalikes, made where the paper has them, blc1 is explained
   ([06](../research/06-blc1.md)).
@@ -196,22 +208,16 @@ that drift by 5 to 14 channels a scan.
   spectra elsewhere, the fewest that will do: 79, 35 and 2 of 120. A copy that is off during one turn away is missed more often
   still: in 8 of 40 cases at 14 and none of 40 at 18. If only three scans are then left that can show it, in 39 of 80 at 14, 10 of
   80 at 16, 2 of 80 at 18 and none of 80 at 22.
-- **In a band with many drifting lines, unrelated ones can explain away a real tone.** They only have to drift alike and be there in
-  every scan. The number that fits at wrong places does not warn of it, because an unrelated line that fits the track of the tone
-  fits none of the shifted ones: the report gave 0.0 in every case below. An independent reviewer simulated real tones of S/N 40 in six scans of 107
-  spectra and 105 MHz of band, with unrelated lines in every scan, and counted how many of 60 were `Rejected` by `lookalikes` alone:
-
-  | Unrelated lines in the band | Real tones lost, of 60 |
-  |---|---|
-  | none | 0 |
-  | 5, one in five as slow as blc1 | 16 |
-  | 5, all drifting by 0.02 to 0.3 Hz/s | 14 |
-  | 5, all as slow as blc1 | 47 |
-  | 20, one in five as slow as blc1 | 42 |
-  | 20, all as slow as blc1 | 59 |
-
-  More bands make it worse: with 5 lines in each, one in five drifting, 4, 7 and 15 of 23 were lost with 1, 4 and 8 bands. The report
-  says so where the check is `Explained`. See [issue 30](https://github.com/0xRowdy/the-search/issues/30).
+- **Unrelated lines that drift still explain away about one real tone in a hundred.** They only have to drift alike and be there in every scan.
+  Simulated with 5 to 100 such lines in the band: 0.6 to 1.4% of tones. In real scans: 7 of 1000 made-up tones in those of Ross 128, and 1 of
+  600 in those with blc1. Until the band was asked about other drifts it was 14 to 91% in the same simulated bands.
+  That is an average over drifts, and the mistakes come together. The harmonics of 12.5 MHz in the scans of Ross 128 drift by 102 to 106 parts in
+  10^12 of their frequency each second. Of made-up tones that do so too, 45 of 90 are explained away, and 1 of 130 with 96 to 100 parts.
+  Steady tones of one star in one night all have the same share: that night the turning Earth gave those of Ross 128 about 89.
+- **Copies seldom explain a slow tone, or any tone in a crowded band.** In a quiet simulated band one copy explains 294 of 300 tones that move
+  150 to 300 channels during the scans, 198 of 300 that move 60 to 150, and 4 of 300 that move 8 to 20. In the scans of Ross 128 ten strong copies
+  explain 5 of 60. The rest is `NotRun`. A drift is known to one or two parts in a hundred, so in a band with several families of drifting
+  lines it cannot tell a copy from chance ([09](../research/09-copies-by-chance.md)).
 - A transmitter that is much weaker while the telescope points elsewhere, as one seen through a sidelobe is, can pass for a tone from
   the target. Simulated by an independent reviewer with six scans of 107 spectra, `FollowUp` in 40 cases each:
 
