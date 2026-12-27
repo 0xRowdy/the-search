@@ -1,0 +1,306 @@
+namespace satellites
+
+/// How the Sun or the Moon sways an orbit, by the names of the paper: how much each element swings, and how much it
+/// drifts for good, per minute.
+priv struct Body {
+    /// Radians per minute along its own orbit, how far that orbit is from a circle, and where it was at the epoch.
+    rate: f64
+    ecc: f64
+    phase: f64
+    e2: f64
+    e3: f64
+    i2: f64
+    i3: f64
+    l2: f64
+    l3: f64
+    l4: f64
+    g2: f64
+    g3: f64
+    g4: f64
+    h2: f64
+    h3: f64
+    de: f64
+    di: f64
+    dl: f64
+    dg: f64
+    dh: f64
+}
+
+/// One term of a resonance: `size` times the sine of `a` perigees and `b` longitudes, less `phase`.
+@derive(Copy)
+priv struct Term { size: f64, a: f64, b: f64, phase: f64 }
+
+/// Orbits of about 12 or 24 hours pass the same bumps of the Earth again and again, and the small pulls add up.
+priv struct Resonance {
+    half_day: bool
+    terms: Vec<Term>
+    /// Longitude at the epoch, and how fast it moves apart from the mean motion.
+    longitude: f64
+    rate: f64
+}
+
+priv struct Deep {
+    sun: Body
+    moon: Body
+    /// Drift of the elements, per minute, by the Sun and the Moon together.
+    de: f64
+    di: f64
+    danomaly: f64
+    dnode: f64
+    dperigee: f64
+    resonance: Option<Resonance>
+    /// The Earth's angle at the epoch, and what the resonance needs of the orbit there.
+    sidereal: f64
+    perigee: f64
+    perigee_rate: f64
+    motion: f64
+}
+
+/// The Earth's turning, radians per minute (`rptim`).
+const EARTH_RATE: f64 = 4.375_269_088_011_299_66e-3
+
+/// Greenwich mean sidereal time, IAU 1982, radians: `gstime`, with UTC for UT1, which differ by less than 0.9 s.
+priv fn sidereal(mjd: f64) -> f64 {
+    let c = (mjd - 51544.5) / 36525.0
+    let s = 67_310.548_41 + c * (876_600.0 * 3600.0 + 8_640_184.812_866 + c * (0.093_104 - 6.2e-6 * c))
+    std.f64.rem_euclid(s / 240.0 * std.f64.PI / 180.0, TURN)
+}
+
+/// The orbit of the Sun or the Moon, as the orbit of a satellite needs it.
+priv struct Pull { size: f64, sing: f64, cosg: f64, sini: f64, cosi: f64, sinh: f64, cosh: f64, rate: f64, ecc: f64, phase: f64 }
+
+/// Vallado et al. 2006, the body of the loop in `dscom` and the first part of `dsinit`, which are the same for both.
+priv fn swayed_by(p: Pull, e: Elements, motion: f64) -> Body {
+    let (ecc, ecc2) = (e.eccentricity, e.eccentricity * e.eccentricity)
+    let left = 1.0 - ecc2
+    let (sini, cosi) = std.f64.sin_cos(e.inclination)
+    let (sinw, cosw) = std.f64.sin_cos(e.perigee)
+    let a1 = p.cosg * p.cosh + p.sing * p.cosi * p.sinh
+    let a3 = -p.sing * p.cosh + p.cosg * p.cosi * p.sinh
+    let a7 = -p.cosg * p.sinh + p.sing * p.cosi * p.cosh
+    let a8 = p.sing * p.sini
+    let a9 = p.sing * p.sinh + p.cosg * p.cosi * p.cosh
+    let a10 = p.cosg * p.sini
+    let a2 = cosi * a7 + sini * a8
+    let a4 = cosi * a9 + sini * a10
+    let a5 = -sini * a7 + cosi * a8
+    let a6 = -sini * a9 + cosi * a10
+    let x1 = a1 * cosw + a2 * sinw
+    let x2 = a3 * cosw + a4 * sinw
+    let x3 = -a1 * sinw + a2 * cosw
+    let x4 = -a3 * sinw + a4 * cosw
+    let (x5, x6, x7, x8) = (a5 * sinw, a6 * sinw, a5 * cosw, a6 * cosw)
+    let z31 = 12.0 * x1 * x1 - 3.0 * x3 * x3
+    let z32 = 24.0 * x1 * x2 - 6.0 * x3 * x4
+    let z33 = 12.0 * x2 * x2 - 3.0 * x4 * x4
+    let z1 = 2.0 * (3.0 * (a1 * a1 + a2 * a2) + z31 * ecc2) + left * z31
+    let z2 = 2.0 * (6.0 * (a1 * a3 + a2 * a4) + z32 * ecc2) + left * z32
+    let z3 = 2.0 * (3.0 * (a3 * a3 + a4 * a4) + z33 * ecc2) + left * z33
+    let z11 = -6.0 * a1 * a5 + ecc2 * (-24.0 * x1 * x7 - 6.0 * x3 * x5)
+    let z12 = -6.0 * (a1 * a6 + a3 * a5) + ecc2 * (-24.0 * (x2 * x7 + x1 * x8) - 6.0 * (x3 * x6 + x4 * x5))
+    let z13 = -6.0 * a3 * a6 + ecc2 * (-24.0 * x2 * x8 - 6.0 * x4 * x6)
+    let z21 = 6.0 * a2 * a5 + ecc2 * (24.0 * x1 * x5 - 6.0 * x3 * x7)
+    let z22 = 6.0 * (a4 * a5 + a2 * a6) + ecc2 * (24.0 * (x2 * x5 + x1 * x6) - 6.0 * (x4 * x7 + x3 * x8))
+    let z23 = 6.0 * a4 * a6 + ecc2 * (24.0 * x2 * x6 - 6.0 * x4 * x8)
+    let s3 = p.size / motion
+    let s2 = -0.5 * s3 / std.f64.sqrt(left)
+    let s4 = s3 * std.f64.sqrt(left)
+    let s1 = -15.0 * ecc * s4
+    let s5 = x1 * x3 + x2 * x4
+    let s6 = x2 * x3 + x1 * x4
+    let s7 = x2 * x4 - x1 * x3
+    // Within 3 degrees of the equator the node means little, and dividing by its sine would blow up.
+    let flat = e.inclination < 5.235_987_7e-2 || e.inclination > std.f64.PI - 5.235_987_7e-2
+    let dh = if flat { 0.0 } else { -p.rate * s2 * (z21 + z23) / sini }
+    Body {
+        rate: p.rate, ecc: p.ecc, phase: p.phase,
+        e2: 2.0 * s1 * s6, e3: 2.0 * s1 * s7,
+        i2: 2.0 * s2 * z12, i3: 2.0 * s2 * (z13 - z11),
+        l2: -2.0 * s3 * z2, l3: -2.0 * s3 * (z3 - z1), l4: -2.0 * s3 * (-21.0 - 9.0 * ecc2) * p.ecc,
+        g2: 2.0 * s4 * z32, g3: 2.0 * s4 * (z33 - z31), g4: -18.0 * s4 * p.ecc,
+        h2: -2.0 * s2 * z22, h3: -2.0 * s2 * (z23 - z21),
+        de: s1 * p.rate * s5, di: s2 * p.rate * (z11 + z13), dl: -p.rate * s3 * (z1 + z3 - 14.0 - 6.0 * ecc2),
+        dg: s4 * p.rate * (z31 + z33 - 6.0) - cosi * dh, dh,
+    }
+}
+
+/// `dscom` and `dsinit`.
+priv fn deepened(e: Elements, pull: f64, motion: f64, anomaly_rate: f64, perigee_rate: f64, node_rate: f64) -> Deep {
+    // Days since noon on the last day of 1899.
+    let day = e.epoch - 15019.5
+    let (sinn, cosn) = std.f64.sin_cos(e.node)
+    // The Moon's orbit turns once in 18.6 years.
+    let turned = turn(4.523_602_0 - 9.242_202_9e-4 * day)
+    let (stem, ctem) = std.f64.sin_cos(turned)
+    let cosil = 0.913_751_64 - 0.035_680_96 * ctem
+    let sinil = std.f64.sqrt(1.0 - cosil * cosil)
+    let sinhl = 0.089_683_511 * stem / sinil
+    let coshl = std.f64.sqrt(1.0 - sinhl * sinhl)
+    let gam = 5.835_151_4 + 0.001_944_368_0 * day
+    let zx = gam + std.f64.atan2(0.397_854_16 * stem / sinil, coshl * ctem + 0.917_448_67 * sinhl * stem) - turned
+    let sun = swayed_by(Pull {
+        size: 2.986_479_7e-6, cosg: 0.194_590_5, sing: -0.980_884_58, cosi: 0.917_448_67, sini: 0.397_854_16, cosh: cosn, sinh: sinn,
+        rate: 1.194_59e-5, ecc: 0.016_75, phase: turn(6.256_583_7 + 0.017_201_977 * day),
+    }, e, motion)
+    let moon = swayed_by(Pull {
+        size: 4.796_806_5e-7, cosg: std.f64.cos(zx), sing: std.f64.sin(zx), cosi: cosil, sini: sinil,
+        cosh: coshl * cosn + sinhl * sinn, sinh: sinn * coshl - cosn * sinhl,
+        rate: 1.583_521_8e-4, ecc: 0.054_90, phase: turn(4.719_967_2 + 0.229_971_50 * day - gam),
+    }, e, motion)
+    let d = Deep {
+        de: sun.de + moon.de, di: sun.di + moon.di, danomaly: sun.dl + moon.dl, dnode: sun.dh + moon.dh, dperigee: sun.dg + moon.dg,
+        sun: move sun, moon: move moon, resonance: .None, sidereal: sidereal(e.epoch), perigee: e.perigee, perigee_rate, motion,
+    }
+    let ecc = e.eccentricity
+    let size = std.f64.pow(motion / pull, 2.0 / 3.0)
+    if motion > 0.003_490_658_5 && motion < 0.005_235_987_7 {
+        d.resonance = .Some(Resonance {
+            half_day: false, terms: day_terms(e, motion, size),
+            longitude: turn(e.anomaly + e.node + e.perigee - d.sidereal),
+            rate: anomaly_rate + perigee_rate + node_rate - EARTH_RATE + d.danomaly + d.dperigee + d.dnode - motion,
+        })
+    } else if motion >= 8.26e-3 && motion <= 9.24e-3 && ecc >= 0.5 {
+        d.resonance = .Some(Resonance {
+            half_day: true, terms: half_day_terms(e, motion, size),
+            longitude: turn(e.anomaly + 2.0 * (e.node - d.sidereal)),
+            rate: anomaly_rate + d.danomaly + 2.0 * (node_rate + d.dnode - EARTH_RATE) - motion,
+        })
+    }
+    d
+}
+
+/// `dsinit`, for orbits of about a day.
+priv fn day_terms(e: Elements, motion: f64, size: f64) -> Vec<Term> {
+    let (sini, cosi) = std.f64.sin_cos(e.inclination)
+    let ecc2 = e.eccentricity * e.eccentricity
+    let g200 = 1.0 + ecc2 * (-2.5 + 0.8125 * ecc2)
+    let g310 = 1.0 + 2.0 * ecc2
+    let g300 = 1.0 + ecc2 * (-6.0 + 6.609_37 * ecc2)
+    let f220 = 0.75 * (1.0 + cosi) * (1.0 + cosi)
+    let f311 = 0.9375 * sini * sini * (1.0 + 3.0 * cosi) - 0.75 * (1.0 + cosi)
+    let f330 = 1.875 * cube(1.0 + cosi)
+    let del = 3.0 * motion * motion * size * size
+    [
+        Term { size: del * f311 * g310 * 2.146_074_8e-6 * size, a: 0.0, b: 1.0, phase: 0.131_309_08 },
+        Term { size: 2.0 * del * f220 * g200 * 1.789_167_9e-6, a: 0.0, b: 2.0, phase: 2.0 * 2.884_319_8 },
+        Term { size: 3.0 * del * f330 * g300 * 2.212_301_5e-7 * size, a: 0.0, b: 3.0, phase: 3.0 * 0.374_480_87 },
+    ]
+}
+
+priv fn cubic(x: f64, a: f64, b: f64, c: f64, d: f64) -> f64 { a + x * (b + x * (c + x * d)) }
+
+/// `dsinit`, for stretched orbits of about half a day, such as Molniya's.
+priv fn half_day_terms(e: Elements, motion: f64, size: f64) -> Vec<Term> {
+    let ecc = e.eccentricity
+    let g201 = -0.306 - (ecc - 0.64) * 0.440
+    let low = ecc <= 0.65
+    let g211 = if low { cubic(ecc, 3.616, -13.2470, 16.2900, 0.0) } else { cubic(ecc, -72.099, 331.819, -508.738, 266.724) }
+    let g310 = if low { cubic(ecc, -19.302, 117.3900, -228.4190, 156.5910) } else { cubic(ecc, -346.844, 1582.851, -2415.925, 1246.113) }
+    let g322 = if low { cubic(ecc, -18.9068, 109.7927, -214.6334, 146.5816) } else { cubic(ecc, -342.585, 1554.908, -2366.899, 1215.972) }
+    let g410 = if low { cubic(ecc, -41.122, 242.6940, -471.0940, 313.9530) } else { cubic(ecc, -1052.797, 4758.686, -7193.992, 3651.957) }
+    let g422 = if low { cubic(ecc, -146.407, 841.8800, -1629.014, 1083.4350) } else { cubic(ecc, -3581.690, 16178.110, -24462.770, 12422.520) }
+    let g520 = if low { cubic(ecc, -532.114, 3017.977, -5740.032, 3708.2760) } else if ecc > 0.715 { cubic(ecc, -5149.66, 29936.92, -54087.36, 31324.56) } else { cubic(ecc, 1464.74, -4664.75, 3763.64, 0.0) }
+    let near = ecc < 0.7
+    let g533 = if near { cubic(ecc, -919.22770, 4988.6100, -9064.7700, 5542.21) } else { cubic(ecc, -37995.780, 161616.52, -229838.20, 109377.94) }
+    let g521 = if near { cubic(ecc, -822.71072, 4568.6173, -8491.4146, 5337.524) } else { cubic(ecc, -51752.104, 218913.95, -309468.16, 146349.42) }
+    let g532 = if near { cubic(ecc, -853.66600, 4690.2500, -8624.7700, 5341.4) } else { cubic(ecc, -40023.880, 170470.89, -242699.48, 115605.82) }
+
+    let (s, c) = std.f64.sin_cos(e.inclination)
+    let (s2, c2) = (s * s, c * c)
+    let f220 = 0.75 * (1.0 + 2.0 * c + c2)
+    let f221 = 1.5 * s2
+    let f321 = 1.875 * s * (1.0 - 2.0 * c - 3.0 * c2)
+    let f322 = -1.875 * s * (1.0 + 2.0 * c - 3.0 * c2)
+    let f441 = 35.0 * s2 * f220
+    let f442 = 39.3750 * s2 * s2
+    let f522 = 9.843_75 * s * (s2 * (1.0 - 2.0 * c - 5.0 * c2) + 0.333_333_33 * (-2.0 + 4.0 * c + 6.0 * c2))
+    let f523 = s * (4.921_875_12 * s2 * (-2.0 - 4.0 * c + 10.0 * c2) + 6.562_500_12 * (1.0 + 2.0 * c - 3.0 * c2))
+    let f542 = 29.531_25 * s * (2.0 - 8.0 * c + c2 * (-12.0 + 8.0 * c + 10.0 * c2))
+    let f543 = 29.531_25 * s * (-2.0 - 8.0 * c + c2 * (12.0 + 8.0 * c - 10.0 * c2))
+
+    let k2 = 3.0 * motion * motion * size * size
+    let (r22, r32) = (k2 * 1.789_167_9e-6, k2 * size * 3.739_379_2e-7)
+    let (r44, r52) = (2.0 * k2 * size * size * 7.363_695_3e-9, k2 * cube(size) * 1.142_863_9e-7)
+    let r54 = 2.0 * k2 * cube(size) * 2.176_580_3e-9
+    [
+        Term { size: r22 * f220 * g201, a: 2.0, b: 1.0, phase: 5.768_639_6 },
+        Term { size: r22 * f221 * g211, a: 0.0, b: 1.0, phase: 5.768_639_6 },
+        Term { size: r32 * f321 * g310, a: 1.0, b: 1.0, phase: 0.952_408_98 },
+        Term { size: r32 * f322 * g322, a: -1.0, b: 1.0, phase: 0.952_408_98 },
+        Term { size: r44 * f441 * g410, a: 2.0, b: 2.0, phase: 1.801_499_8 },
+        Term { size: r44 * f442 * g422, a: 0.0, b: 2.0, phase: 1.801_499_8 },
+        Term { size: r52 * f522 * g520, a: 1.0, b: 1.0, phase: 1.050_833_0 },
+        Term { size: r52 * f523 * g532, a: -1.0, b: 1.0, phase: 1.050_833_0 },
+        Term { size: r54 * f542 * g521, a: 1.0, b: 2.0, phase: 4.410_889_8 },
+        Term { size: r54 * f543 * g533, a: -1.0, b: 2.0, phase: 4.410_889_8 },
+    ]
+}
+
+/// What the Sun, the Moon and a resonance have done to the mean elements by `t` minutes after the epoch: `dspace`.
+priv fn drifted(d: Deep, m: Mean, t: f64) -> Mean {
+    let out = Mean {
+        e: m.e + d.de * t, i: m.i + d.di * t, node: m.node + d.dnode * t,
+        perigee: m.perigee + d.dperigee * t, anomaly: m.anomaly + d.danomaly * t, motion: m.motion,
+    }
+    let .Some(r) = d.resonance else { return out }
+    // Steps of half a day from the epoch, as in the original: other steps would give other numbers.
+    let step = if t > 0.0 { 720.0 } else { -720.0 }
+    let at = 0.0
+    let motion = d.motion
+    let longitude = r.longitude
+    loop {
+        let faster = 0.0
+        let more = 0.0
+        for x in r.terms {
+            let (s, c) = std.f64.sin_cos(x.a * (d.perigee + d.perigee_rate * at) + x.b * longitude - x.phase)
+            faster += x.size * s
+            more += x.b * x.size * c
+        }
+        let speed = motion + r.rate
+        more *= speed
+        let ahead = if (t - at).abs() >= 720.0 { step } else { t - at }
+        longitude += speed * ahead + faster * ahead * ahead * 0.5
+        motion += faster * ahead + more * ahead * ahead * 0.5
+        if (t - at).abs() < 720.0 { break }
+        at += step
+    }
+    let earth = turn(d.sidereal + t * EARTH_RATE)
+    out.motion = motion
+    out.anomaly = if r.half_day { longitude - 2.0 * out.node + 2.0 * earth } else { longitude - out.node - out.perigee + earth }
+    out
+}
+
+/// The loop of `dpper`: the swing of each element at `t` minutes. The node here is still times the sine of the inclination.
+priv fn sway(b: Body, t: f64) -> Mean {
+    let zm = b.phase + b.rate * t
+    let (s, c) = std.f64.sin_cos(zm + 2.0 * b.ecc * std.f64.sin(zm))
+    let f2 = 0.5 * s * s - 0.25
+    let f3 = -0.5 * s * c
+    Mean {
+        e: b.e2 * f2 + b.e3 * f3, i: b.i2 * f2 + b.i3 * f3, node: b.h2 * f2 + b.h3 * f3,
+        perigee: b.g2 * f2 + b.g3 * f3 + b.g4 * s, anomaly: b.l2 * f2 + b.l3 * f3 + b.l4 * s, motion: 0.0,
+    }
+}
+
+/// The swings that come and go with the Sun and the Moon: the rest of `dpper`.
+priv fn swung(d: Deep, m: Mean, t: f64) -> Mean {
+    let (sun, moon) = (sway(d.sun, t), sway(d.moon, t))
+    let (pe, pinc, pl, pgh, ph) = (sun.e + moon.e, sun.i + moon.i, sun.anomaly + moon.anomaly, sun.perigee + moon.perigee, sun.node + moon.node)
+    let out = Mean { e: m.e + pe, i: m.i + pinc, node: m.node, perigee: m.perigee, anomaly: m.anomaly + pl, motion: m.motion }
+    let (sini, cosi) = std.f64.sin_cos(out.i)
+    if out.i >= 0.2 {
+        out.node += ph / sini
+        out.perigee += pgh - cosi * ph / sini
+        return out
+    }
+    // Near the equator the node swings wildly for small pushes, so Lyddane's way goes through its sine and cosine.
+    let (sinn, cosn) = std.f64.sin_cos(m.node)
+    let node = turn(m.node)
+    let alfdp = sini * sinn + ph * cosn + pinc * cosi * sinn
+    let betdp = sini * cosn - ph * sinn + pinc * cosi * cosn
+    let sum = m.anomaly + m.perigee + cosi * node + pl + pgh - pinc * node * sini
+    out.node = std.f64.atan2(alfdp, betdp)
+    if (node - out.node).abs() > std.f64.PI { out.node += if out.node < node { TURN } else { -TURN } }
+    out.perigee = sum - out.anomaly - cosi * out.node
+    out
+}
