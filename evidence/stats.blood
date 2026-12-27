@@ -50,14 +50,31 @@ pub fn Rate.of(hits: u64, n: u64) -> Rate requires hits <= n {
     }
 }
 
-/// The largest share of targets that could have such a signal when `n` distinct ones were searched and
-/// none was found, at 95% confidence: ln(20) / (n * completeness). Uses the low end of the completeness
+/// The largest share of targets that could have such a signal when `n` distinct ones were searched and `left` finds
+/// are unexplained, at 95% confidence and even if all of those are real. Uses the low end of the completeness
 /// interval, so an uncertain completeness gives a weaker limit. 1 means nothing was ruled out.
-pub fn largest_share(n: u64, completeness: Rate) -> f64
+pub fn largest_share(n: u64, left: u64, completeness: Rate) -> f64
     requires completeness.lo >= 0.0 && completeness.lo <= completeness.hi && completeness.hi <= 1.0
 {
     if n == 0 || completeness.lo <= 0.0 { return 1.0 }
-    std.f64.min(1.0, std.f64.ln(20.0) / (n.to_f64() * completeness.lo))
+    std.f64.min(1.0, most_expected(left) / (n.to_f64() * completeness.lo))
+}
+
+/// The average number at which `seen` or fewer come up in only 5% of cases, by Poisson's distribution: ln(20) for none.
+priv fn most_expected(seen: u64) -> f64 {
+    let k = seen.to_f64()
+    let ln_factorial: f64 = 0.0
+    for i in 1..seen + 1 { ln_factorial += std.f64.ln(i.to_f64()) }
+    let (lo, hi) = (k, k + 5.0 * std.f64.sqrt(k + 1.0))
+    for _ in 0..60 {
+        let mean = 0.5 * (lo + hi)
+        // The chance of `seen` itself, times the sum of what 0 to `seen` come up as often as that.
+        let part: f64 = 1.0
+        let sum: f64 = 1.0
+        for i in 0..seen { part *= (seen - i).to_f64() / mean; sum += part }
+        if k * std.f64.ln(mean) - mean - ln_factorial + std.f64.ln(sum) > std.f64.ln(0.05) { lo = mean } else { hi = mean }
+    }
+    0.5 * (lo + hi)
 }
 
 /// ln of the chance that pure receiver noise gives an averaged power this high.
