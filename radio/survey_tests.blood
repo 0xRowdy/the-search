@@ -450,10 +450,7 @@ test "a tone is followed through scans of different lengths, with its true place
             let after = 1000.0 * i.to_f64()
             files.push(if i % 2 == 0 { lasting(50, after, tones, 50 + i) } else { lasting(9, after, [(40_000.0 - off * after, 0.05 + off, 300.0)], 50 + i) })
         }
-        // The second scan lost its fifth spectrum.
-        let holed = files[1].view_of().to_vec()
-        for i in holed.len() - 5 * 4 * SMALL..holed.len() - 4 * 4 * SMALL { holed[i] = 0 }
-        files[1] = std.bytes.Bytes.from_vec(move holed)
+        files[1] = cut_short(files[1].clone(), 1)?
         let r = surveyed_to(files, .Real, Limits { max_steps: 100, ..EASY })?
         // 100 steps of 3.814697 Hz in the 63 * 16.8 s that 50 spectra are padded to. One spectrum of 3 * 50 + 3 * 9 is lost.
         assert r.searched.starts_with("Narrow tones drifting up to 0.4 Hz/s")
@@ -553,4 +550,17 @@ test "long scans are searched in narrower windows, so they need no more memory" 
     let w = window_for(WINDOW, rows)
     assert w % BLOCK_CHANNELS == 0 && w * 893 <= WINDOW * SPECTRA && (w + BLOCK_CHANNELS) * 893 > WINDOW * SPECTRA
     assert window_for(WINDOW, [1_000_000]) == BLOCK_CHANNELS
+}
+
+test "completeness is measured all over the bands, not only in the first of them" {
+    provide { std.tasks.PoolTasks } {
+        // 16 bands side by side, each searched at once, of which 8 are to be measured. The first 8 hold no data.
+        let full = recording(1420.0, 0.0, [], 1)
+        let empty = holed(full, 16, 0, SMALL)?
+        let files = [changed(if i < 8 { empty } else { full }, "fch1", float_bytes(1420.0 + (i * SMALL).to_f64() * 2.7939677e-6)) for i in 0..16]
+        let views: Vec<[u8]> = [f.view_of() for f in files]
+        let r = survey(views, [true], [source() for _ in 0..16], .Real, EASY)?
+        // S/N 70, against a threshold of 10.
+        assert r.recovered[12].rate.hits > 0
+    }
 }
