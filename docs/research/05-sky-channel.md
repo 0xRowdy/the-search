@@ -291,19 +291,37 @@ Rubin plans to use a reference image "exclusively until it can be updated in the
 star and the difference image shows nothing. The check "no change on the difference image" then rejected the fade
 ([issue 29](https://github.com/0xRowdy/the-search/issues/29)).
 
-Now it is not run if the reference image may have been another one: on three nights of the change, or on half of them, the
-star was fainter or brighter there than at other times, by at least half of what it lost and by more than the distance
-between the two places can cost. Two things follow from that rule:
+Now it is not run if the reference image may have been another one. It asks two things:
 
+1. **Does the reference image show the same light before and after the change?** Then it is the same image, because a new one
+   stays. This needs three nights on either side.
+2. **If not, on how many nights of the change does it show another light than at other times?** Three, or half of them, are
+   too many. Half can move the middle night, which the check goes by. So can three, because the dates of a change often take in
+   nights on which the star was not faint: with half alone, and the image replaced halfway, 13 of 933 made-up fades were
+   called explained again.
+
+"Another light" is a difference of at least half of what the star lost plus what the distance between the two places can
+cost.
+
+What is still lost by this:
+
+- **Some faults that dim both images at the star's own place** are no longer explained. Without three nights on either side,
+  and for a fade, such a fault looks like a new image. We let the star and the reference image lose 5, 10 or 40% for 20 or 60
+  days. 437 such faults passed the cuts, and 132 of them were not rejected. Before this rule it was 4. In the real data it lets
+  nothing off: with the data cut off on 100 earlier days, all 364 changes that pass the cuts are still rejected.
 - **Far beside the star it cannot tell.** There the distance can cost almost all of the light, so the check blames the place,
   as before. That is so for the 18 changes of the first night, all measured 0.25 to 1.4 arcsec off. They stay `Rejected`.
-- **One or two nights with the new image go unnoticed** if more nights of the change have the old one. In the table that
-  costs at most 8 of 948 signals, dips of 10 days.
+- **One or two nights with the new image go unnoticed** if more nights of the change have the old one. With the image replaced
+  after 10, 50 or 90% of the signal, that costs at most 8 of 948 signals.
+- **A few fades are still called explained if the image is replaced near their end:** after 90% of the fade 12 of 1061, all of
+  two stars. The search dates these from nights on which one band was not faint yet or was measured beside the star.
+  With the few nights of the new image that is just over half.
 
-We saw no replacement in the first night's data. In 738 bands of its stars, measured at the star's place both before and after
-MJD 61300, the light in the reference image changed by 0.2% in the middle, and by less than 3.4% in 95 of 100.
+We saw no replacement in the first night's data. We compared the light of the reference image before and after MJD 61300, in
+all six bands, where a star has three nights on either side within 0.2 arcsec of its present place and a difference image. In
+these 856 bands it changed by 1.1% in the middle, by less than 4.2% in 95 of 100, and by 18% at most.
 
-This is what it costs. We hid 948 signals of each kind, four in each of the 237 quiet light curves, and replaced the image
+This is what the rule brings. We hid 948 signals of each kind, four in each of the 237 quiet light curves, and replaced the image
 halfway through the signal by one that shows the star as it is on that day. The report hides only 100 of each, so its
 numbers differ a little.
 

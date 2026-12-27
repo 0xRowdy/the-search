@@ -212,31 +212,36 @@ priv fn unchanged(s: Star, b: Side, e: Event) -> (evidence.Outcome, str) {
 }
 
 /// Whether the reference image may have been another one during the change. A new one can show the star as faint
-/// as it is by then, and the difference image shows nothing. So this looks for three nights, or half of them,
-/// on which its light was not what it is at other times, by at least half of what the star lost and by more than
-/// the distance between the two places can cost.
+/// as it is by then, and the difference image shows nothing. It stays until the next data release, so if the image
+/// shows the same light before and after the change, it is the same one. Else three nights or half of them with
+/// another light are too many. Half can move the middle night. So can three, because the dates of a change often
+/// take in nights on which the star was not faint (docs/research/05).
 priv fn replaced(s: Star, b: Side, e: Event, own: f64) -> bool {
-    let others = b.before.clone()
-    others.append_copy(b.after)
+    let (before, during, after) = (lit(b.before), lit(b.during), lit(b.after))
+    if before.len() >= MIN_NIGHTS && after.len() >= MIN_NIGHTS && !differs(typical(before), typical(after), own) { return false }
+    before.append_copy(after)
     // A fade may last as long as the data, and is a change since the reference image.
-    let (usual, at) = if e.kind is .Fade { (s.reference(b.band) ?? return true, (s.ra, s.dec)) } else { (median(lights(others)), middle(places_of(others))) }
-    let (nights, changed): (u64, u64) = (0, 0)
-    for n in b.during {
-        let light = (n.reference ?? continue) / usual
-        if light <= 0.0 { continue }
-        nights += 1
-        // An unknown distance costs nothing.
-        let off = if n.place is .Some(p) && at.0.is_finite() { arcsec_between(p.0, p.1, at.0, at.1) } else { 0.0 }
-        if 1.0 - std.f64.min(light, 1.0 / light) >= missed(off) + 0.5 * own { changed += 1 }
-    }
-    changed >= MIN_NIGHTS || 2 * changed >= nights
+    let usual = if e.kind is .Fade { (s.reference(b.band) ?? return true, (s.ra, s.dec)) } else { typical(before) }
+    let other = during.count { n => differs(n, usual, own) }
+    other >= MIN_NIGHTS || 2 * other >= during.len()
 }
 
-priv fn lights(nights: Vec<Night>) -> Vec<f64> {
-    let out: Vec<f64> = []
-    for n in nights { if n.reference is .Some(r) { out.push(r) } }
+/// Whether two measurements of the reference image differ by at least half of what the star lost plus what the
+/// distance between their places can cost.
+priv fn differs(a: (f64, (f64, f64)), b: (f64, (f64, f64)), own: f64) -> bool {
+    let light = a.0 / b.0
+    // Written so that nothing to compare with counts as different.
+    !(1.0 - std.f64.min(light, 1.0 / light) < missed(arcsec_between(a.1.0, a.1.1, b.1.0, b.1.1)) + 0.5 * own)
+}
+
+/// The light of the reference image and the place, for each night that has both.
+priv fn lit(nights: Vec<Night>) -> Vec<(f64, (f64, f64))> {
+    let out: Vec<(f64, (f64, f64))> = []
+    for n in nights { if n.reference is .Some(r) && r > 0.0 && n.place is .Some(p) { out.push((r, p)) } }
     out
 }
+
+priv fn typical(nights: Vec<(f64, (f64, f64))>) -> (f64, (f64, f64)) { (median([n.0 for n in nights]), middle([n.1 for n in nights])) }
 
 /// Each night's brightness as a share of the reference image at the same place, and its error.
 priv fn shares(nights: Vec<Night>) -> Vec<(f64, f64)> {
