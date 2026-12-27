@@ -5,11 +5,13 @@ and left 16 tones that it could not explain. 14 of them lie between 1618 and 162
 send. This note says whether old orbits can settle that (issue #18), how the check works, and what it said.
 
 **In short.** Orbits from the right weeks can be had without an account, and they are good enough: at 1622 MHz they
-give the Doppler shift of most Iridium satellites to a few hundred hertz, and the channels are 41.667 kHz apart. The
-14 do not look like tones that a satellite sends. They look like thin slices of bursts that are 35 kHz wide, one burst
-here and another there, which a straight line happens to cross. The check explains **5 of the 14**. The other 9 stay
-open, because in one scan something is left that no satellite in our lists accounts for. For the two tones outside
-Iridium's band it cannot run. One of those is also there when the telescope points elsewhere.
+give the Doppler shift of most Iridium satellites to a few hundred hertz, and the channels are 41.667 kHz apart.
+The 14 do not look like tones that a satellite sends. They look like thin slices of bursts that are 35 kHz wide,
+one burst here and another there, which a straight line happens to cross. The check explains **5 of the 14 tones,
+or 4 of the 8 separate signals** they come from. The other 9 tones stay open, because in one scan something is left
+that no satellite in our lists accounts for. How many are explained depends on the limits we chose, and [a table
+below](#how-much-the-limits-matter) says how much. For the two tones outside Iridium's band it cannot run. One of
+those is also there when the telescope points elsewhere.
 
 ## Where the orbits come from
 
@@ -23,8 +25,8 @@ Space-Track itself has the full history, but it needs an account, so it is not u
 
 ## How wrong an old orbit is
 
-`tools/check/orbit_error.py` carries two lists to the time of the scans, one forward and one back, and compares them over 39 minutes. It
-uses Vallado's own SGP4 and skyfield, not our code.
+`tools/check/orbit_error.py` carries two lists to the time of the scans, one forward and one back, and compares
+them over 39 minutes. It uses Vallado's own SGP4 and skyfield, not our code.
 
 | Satellites | Lists | Seconds along the track: median, nine in ten below, worst | Degrees on the sky | Hertz |
 |---|---|---|---|---|
@@ -54,8 +56,9 @@ SHA-256 `365ae1a988f8473a04949315fd2d27e3423b63dc342eb2558fbc3388816557b3`, sect
   for a tenth to a good third of the time, and only while somebody uses it.
 - 25,000 symbols a second, smoothed so that a burst is flat to 7.5 kHz from its centre and gone at 17.5 kHz.
 
-[ECC Report 171](https://docdb.cept.org/download/656), section 4.2, gives the band as it was used in Europe, from
-1617.775 MHz.
+[ECC Report 171](https://docdb.cept.org/download/656), section 4.2, says that the system began at 1621.35 MHz
+and "has additionally been authorised in the USA and a number of other countries worldwide to operate down to
+1617.775 MHz". The check begins there.
 
 **GOES**, the weather satellites, relay reports from buoys and river gauges at 1694.5 and 1694.8 MHz, each 0.4 MHz
 wide, day and night (NTIA, [Federal Spectrum Use Summary 1675-1695
@@ -99,20 +102,50 @@ Iridium it goes on:
 2. The spectrum is a satellite's if that centre is within 1000 Hz of where the satellite's motion puts one of its
    channels at any moment of the 18 seconds. A satellite high in the sky moves its channels by up to 6 kHz in that
    time.
-3. The tone is `Explained` if this holds in **every** scan of the target: without those spectra the tone would not
-   have been found (below the search's own S/N); no narrow line is left in them (S/N below 3 above the channels right
-   beside it); and there are enough of them that a steady tone as strong as the one found would have shown.
-4. The same is asked with the satellites at 40 wrong times. If more than 2 of them do as well, the fit says nothing.
+3. The tone is `Explained` if this holds in **every** scan of the target when those spectra are left out: the power
+   on its line has an S/N below the search's limit, which is 8; no narrow line is left (S/N below 3 above the
+   channels right beside it); and enough spectra are left that a steady tone as strong as the one found would have
+   shown. The first is stricter than the search. It counts all power above the quietest tenth of the band around
+   the tone, and the search takes broad power out first. So its numbers are not the S/N that the search gives the
+   tone.
+4. The same is asked with the satellites at 40 wrong times. If more than 2 of them do as well, the fit says
+   nothing.
 
 In every other case the answer is `NotRun`, with the reason. It is never `Survived`: our list may lack a satellite,
 and that must not make a tone look better. If the lists cannot be fetched or are too old, or the telescope is not
-Green Bank or Parkes, it is `NotRun` too.
+Green Bank or Parkes, it is `NotRun` too. The report names each list that could not be fetched, because even one
+changes the result (see the table below). It also says that completeness does not include this check: a tone counts
+as found whatever its checks say.
 
 **Choices that are ours, made with these tones in view.** 1000 Hz comes from the table above. The contrast from which
 a bump counts as a burst (0.1), the S/N of 3 for a line that is left, and 2 of 40 wrong times are round numbers. A
 first version compared a burst only with where the channel was in the middle of the spectrum. On a cut of the band
 with 9 of the 14 tones it explained 2, and the present one explains 3. We added the motion because it is a known
 effect, after seeing that it was the reason for some misses.
+
+### How much the limits matter
+
+The program again, with one number changed at a time. In brackets: how many separate signals that is (see below).
+The control is the same six scans with the roles swapped.
+
+| Changed | Explained of 14 tones (8 signals) | In the control, of 24 (16) |
+|---|---|---|
+| nothing | **5 (4)** | **9 (7)** |
+| any number of wrong times allowed | 5 (4) | 9 (7) |
+| a burst is flat to 5 / 10 kHz | 5 (4) / 6 (5) | 11 (8) / 10 (7) |
+| a burst is gone at 15 / 20 kHz | 5 (4) / 5 (4) | 8 (6) / 9 (7) |
+| tolerance 500 / 700 / 850 / 1200 / 3000 Hz | 1 (1) / 2 (2) / 5 (4) / 6 (5) / 6 (5) | 8 (6) / 9 (7) / 9 (7) / 11 (8) / 10 (8) |
+| S/N left below 5 / 7 / 7.5 / 8.5 / 12 | 1 (1) / 3 (2) / 5 (4) / 9 (5) / 9 (5) | 7 (5) / 9 (7) / 9 (7) / 9 (7) / 9 (7) |
+| S/N of the narrow line below 2 / 2.5 / 3.5 / 4 | 4 (3) / 5 (4) / 4 (3) / 4 (3) | 7 (5) / 8 (6) / 8 (6) / 7 (5) |
+| contrast 0.05 / 0.075 / 0.125 / 0.2 | 11 (6) / 5 (4) / 4 (3) / 3 (2) | 9 (7) / 9 (7) / 8 (6) / 7 (5) |
+| all orbits early by 30 / 10 / 5 / 2 s | 0 (0) / 4 (3) / 5 (4) / 6 (5) | 0 (0) / 7 (6) / 11 (8) / 10 (8) |
+| all orbits late by 2 / 5 / 10 / 30 s | 5 (4) / 4 (3) / 2 (2) / 0 (0) | 9 (7) / 10 (7) / 4 (3) / 0 (0) |
+| only the list of May 7 / of June 8 | 5 (4) / 1 (1) | 9 (7) / 2 (2) |
+
+So "5 of 14" is what these limits give, not a property of the tones: other limits that one could defend give 1 to
+11. The wrong times are no help in choosing. Only one tone, in the control at 3000 Hz, fits at more than two of
+them. What does not change is that it takes the right orbits: with the satellites 30 seconds off, nothing is
+explained.
 
 ## What it said about the 16 tones
 
@@ -133,18 +166,21 @@ measures noise in windows of one coarse channel and also reads a little on eithe
 | 1694.587128 | -0.1 | cannot run | the same for GOES. GOES 13 was up, 45 degrees high and 9 degrees from where the telescope pointed |
 
 - The first four that are left miss the limit by 0.3. We saw that and did not move the limit.
-- "Not run" says nothing in favour of a tone. In each of the 14, in at least two of the three scans, most of the power
-  is in bursts on Iridium's channels.
-- **1694.587128 MHz is also there when the telescope points elsewhere.** By hand, not by the program: a smooth curve
-  through the tone in the three scans of the target alone runs through the same line in all three others, at 35, 5 and
-  16 times the scatter of the 760 paths beside it, counting only spectra without bursts. So it does not come from the
-  star. In the full search the program's own check of this did not run, because bursts cross the track. On a cut of this
-  one coarse channel it does run, and explains the tone.
+- **The 14 tones are 8 signals.** Those that share a line in at least one scan are one signal here: four at
+  1618.874, two each at 1619.851, 1623.849 and 1625.300, and 1619.361, 1622.456, 1622.554 and 1623.798 alone.
+  Satellites explain 4 of the 8.
+- "Not run" says nothing in favour of a tone. In each of the 14, in at least two of the three scans, most of the
+  power is in bursts on Iridium's channels.
+- **1694.587128 MHz is also there when the telescope points elsewhere.** By hand, not by the program: a smooth
+  curve through the tone in the three scans of the target alone runs through the same line in all three others, at
+  35, 5 and 16 times the scatter of the 760 paths beside it, counting only spectra without bursts. So it does not
+  come from the star. In the full search the program's own check of this did not run, because bursts cross the
+  track. On a cut of this one coarse channel it does run, and explains the tone.
 
 **The control says the same.** With the roles swapped, the search looks for tones that are heard only when the
-telescope points elsewhere. It counts 26 in the whole band and 25 in this cut. Nothing else explains 24 of them, and
-satellites explain 9 of those, 38%. Of the 14 tones of the target they explain 36%. That is what one expects if
-neither has to do with the star.
+telescope points elsewhere. It counts 26 in the whole band and 25 in this cut. Nothing else explains 24 of them,
+and satellites explain 9 of those: 9 of 24 tones, or 7 of 16 separate signals. For the target it is 5 of 14 tones
+and 4 of 8 signals. That is what one expects if neither has to do with the star.
 
 8 of the 15 control tones that are left lie between 1621.68 and 1621.74 MHz. In the scan at 00:59 UTC there is a row
 of bursts there, 41.67 kHz apart, that drifts by -114 Hz/s and fits no Iridium satellite of either list, dead ones
@@ -152,10 +188,19 @@ included. It could be one that both lists put in the wrong place. We do not know
 
 ## What the check gets wrong
 
-**Tones wrongly explained: 0 of 270.** We added 720 SIMULATED steady tones of S/N 15, 20 and 30 to the scans of the
-target, between 1617.1 and 1625.9 MHz, among the real bursts. The search found 280, other checks explained 10 of them,
-and satellites none. So the rate is below 1.4% (95%). Two thirds drifted by less than 0.16 Hz/s. Of the faster ones
-only 21 were left to ask about.
+**Steady tones wrongly explained: none so far.** `tools/check/add_tones.py` adds SIMULATED steady tones to the scans
+of the target, between 1617.8 and 1626.4 MHz, among the real bursts. We put in 1440 with S/N 15 to 200. The search
+found 783, and other checks explained 114 of them. The rest is what this check can get wrong. The reviewer of the
+pull request ([#36](https://github.com/0xRowdy/the-search/pull/36)) did the same with
+tones and code of their own, S/N 10 to 1000:
+
+| Drift, Hz/s | Ours | 95% limit | The review's | 95% limit |
+|---|---|---|---|---|
+| up to 0.16 | 0 of 468 | 0.8% | 0 of 1605 | 0.23% |
+| 0.16 to 4 (the 14 tones: 2 to 4.1) | 0 of 201 | 1.8% | 0 of 882 | 0.42% |
+
+Weak fast tones are the thin part, because the search itself rarely finds them here: of our 360 fast ones up to
+S/N 30 it found 35. And all of these tones are there all the time. We did not test tones that come and go.
 
 **Tones it should explain and does not:** at least the nine above, if they are what they look like. It misses a tone
 if
@@ -185,14 +230,16 @@ price of any check like this.
 |---|---|
 | SGP4 and Iridium 39 | `the-search verify satellites` |
 | How wrong an old orbit is, and the drifts | `tools/check/orbit_error.py OLD NEW MHZ`, with lists from the Archive (its first lines say how) |
-| The tones | `the-search radio` on the six files below, in this order. It fetches the lists itself |
+| The tones | `tools/check/gj447_cut.py` makes the cuts, and `the-search radio` on the six of them, in order, prints the tones. It fetches the lists itself |
+| The control | the same with `i % 2 == 1` for `i % 2 == 0` in `cadence` (`cli/main.blood`) |
+| How much the limits matter | the same with one number changed in `radio/overhead.blood`: a constant at the top, `min_snr` in `Share.fits`, or the `0.0` given to `passes` |
+| Tones wrongly explained | `tools/check/add_tones.py` |
 
 The files are at `https://bldata.berkeley.edu/pipeline/AGBT16A_999_200/holding/`, each name after
-`spliced_blc0001020304050607_guppi_57532_` and before `.gpuspec.0000.h5`: `03272_GJ447_0009`, `03613_HIP56677_0010`,
-`03953_GJ447_0011`, `04295_HIP56682_0012`, `04637_GJ447_0013` and `04976_HIP56691_0014`. We have not run this version on
-the whole files, only on the cut.
+`spliced_blc0001020304050607_guppi_57532_` and before `.gpuspec.0000.h5`: `03272_GJ447_0009`,
+`03613_HIP56677_0010`, `03953_GJ447_0011`, `04295_HIP56682_0012`, `04637_GJ447_0013` and `04976_HIP56691_0014`. We
+have not run this version on the whole files, only on the cut.
 
-The cuts, the 2824 bursts, the first version of the check and the simulated tones came from scripts that are not kept
-here.
+The 2824 bursts, the line at 1694.587 MHz and the first version of the check came from scripts that are not kept here.
 
 To check scans of another date, add the nearest lists to `kept_lists` in `cli/orbits.blood`, with their SHA-256.
