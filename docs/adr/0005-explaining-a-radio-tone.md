@@ -44,7 +44,9 @@ the tone moves too little to tell, the check is `NotRun`.
 The search has to find a copy by itself in three scans, and in a short scan only a strong one is found. A copy may also be off
 during one turn away, as the tone may. So copies are ruled out only if three scans remain, one of them elsewhere, that each give a
 tone 0.9 of the S/N it has in the longest scan of the target, whichever turn away is left out. That is 0.81 of the spectra, if the noise is
-the same. If not, the check is `NotRun` and says how strong a copy would have to be.
+the same. And in one of the three the track has to be more than five channels, for a thin tone, from its place in the scan elsewhere:
+until then a copy looks like something that stands still. If there are no such scans, the check is `NotRun` and says how strong a copy
+would have to be, if any strength would do.
 
 **Bands clear almost nothing.** Only where all transmission is prohibited, as around the hydrogen line, does a
 frequency count in a tone's favour. In a band used by satellites, aircraft or the ground the check is
@@ -77,9 +79,14 @@ Consequences:
 - `FollowUp` is hard to reach on purpose: three or more scans of the target, two turns away between them, at least
   100 MHz of band with data in every scan, a protected frequency, and nothing else on the track in any scan.
 - **Where the scans of other places are much shorter than the longest of the target, in all turns away or all but one, `FollowUp`
-  cannot be reached at all.** Nor where only one scan of the target is long, unless there are three long turns away. That is so in
-  the cadence of Proxima Centauri with blc1. A tone there is `Unvetted` at best, because a weaker copy could have been missed.
+  cannot be reached at all.** Nor where only one scan of the target is long, unless enough scans elsewhere are: one in each of three
+  turns, say, or two in each of two. blc1 cannot reach it, because the scans elsewhere in its cadence are short. Such a tone is
+  `Unvetted` at best, because a weaker copy could have been missed.
   Adding up all the short scans along the track of a copy, as is done for the tone itself, would change that. It is not built.
+- `lookalikes` can still say `Survived` though there is a copy, if the copy is weaker elsewhere than we reckon. We go by the noise and
+  the lost data at the tone's own frequency. An independent reviewer simulated six scans of 107 spectra and a copy as strong as its
+  tone, S/N 20. With twice the noise elsewhere in the copy's band, 29 of 40 tones got `FollowUp`; with a copy half as strong
+  elsewhere, 24 of 40.
 - The drift of a tone may change only as fast as the turning Earth changes it. A transmitter on a fast orbit
   of its own would be missed, and the report says so.
 - Injected tones leak into neighbouring channels and beat against the noise, as real ones do. In
