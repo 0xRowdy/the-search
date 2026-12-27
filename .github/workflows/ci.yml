@@ -1,0 +1,73 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Blood compiler
+        run: tools/install-blood.sh "$HOME/blood" >> "$GITHUB_PATH"
+      - name: Gate
+        run: tools/gate.sh
+      - name: The gate must leave the checkout unchanged
+        run: git diff --exit-code && test -z "$(git status --porcelain)"
+
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Shell scripts
+        run: shellcheck tools/*.sh
+      - name: Workflow syntax
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo "rhysd/actionlint@sha256:$ACTIONLINT" -color
+        env:
+          ACTIONLINT: b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+      - name: Workflow security
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo "ghcr.io/zizmorcore/zizmor@sha256:$ZIZMOR" --offline .github/workflows
+        env:
+          ZIZMOR: ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
+      - name: Secrets in history
+        run: docker run --rm -v "$PWD:/repo:ro" "ghcr.io/gitleaks/gitleaks@sha256:$GITLEAKS" git /repo --redact --no-banner
+        env:
+          GITLEAKS: c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+
+  # The only required check, so adding a job never means editing branch protection.
+  ci-ok:
+    if: always()
+    needs: [gate, policy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

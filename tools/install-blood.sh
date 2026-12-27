@@ -1,0 +1,39 @@
+#!/bin/sh
+# Installs the pinned Blood compiler into DIR (default ~/.local/blood-<version>) and prints DIR.
+# The digests live here, not beside the download, so a changed release asset cannot pass.
+set -eu
+
+version=0.0.24
+case "$(uname -sm)" in
+  "Darwin arm64")
+    host=macos-arm64
+    want=092cfc0b1a1b47b59e237d0ccf419a0c39ccc57e2f88b348fea947490574fac7 ;;
+  "Linux x86_64")
+    host=linux-x86_64
+    want=e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94 ;;
+  "Linux aarch64")
+    host=linux-arm64
+    want=668b100fa33ad18a6ecd06977bf758c0c24eccdcdf2ea8f813d37d83c7f483d9 ;;
+  *) echo "no pinned Blood toolchain for $(uname -sm)" >&2; exit 1 ;;
+esac
+
+dir=${1:-"$HOME/.local/blood-$version"}
+if [ -x "$dir/blood" ]; then echo "$dir"; exit 0; fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+archive="$tmp/blood.tar.gz"
+curl -fsSL --proto '=https' --retry 5 --retry-all-errors -o "$archive" \
+  "https://github.com/anomalyco/blood/releases/download/v$version/blood-$version-$host.tar.gz"
+
+if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$archive")
+else got=$(shasum -a 256 "$archive"); fi
+if [ "${got%% *}" != "$want" ]; then
+  echo "Blood $version for $host has digest ${got%% *}, expected $want" >&2
+  exit 1
+fi
+
+mkdir -p "$(dirname "$dir")" "$tmp/x"
+tar -xzf "$archive" -C "$tmp/x"
+mv "$tmp/x" "$dir"
+echo "$dir"

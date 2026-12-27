@@ -1,0 +1,55 @@
+namespace evidence
+
+/// ln of the upper-tail probability of a unit normal, accurate far past where the
+/// probability itself underflows (z of about 38).
+pub fn ln_normal_sf(z: f64) -> f64 {
+    if z.is_nan() { return z }
+    if z < 25.0 {
+        return std.f64.ln(0.5 * std.f64.erfc(z / std.f64.sqrt(2.0)))
+    }
+    // Asymptotic series, relative error below 1e-7 for z >= 25.
+    let z2 = z * z
+    let series = 1.0 - 1.0 / z2 + 3.0 / (z2 * z2) - 15.0 / (z2 * z2 * z2)
+    -0.5 * z2 - std.f64.ln(z) - 0.5 * std.f64.ln(std.f64.TAU) + std.f64.ln(series)
+}
+
+/// ln of the chance that at least one of `trials` independent looks does this well:
+/// `1 - (1 - p)^trials`, without losing tiny probabilities.
+pub fn ln_p_global(ln_p: f64, trials: f64) -> f64 {
+    if ln_p >= 0.0 { return 0.0 }
+    let ln_expected = ln_p + std.f64.ln(std.f64.max(trials, 1.0))
+    // Below this p, 1 - (1 - p)^n equals n * p to double precision when n * p is also tiny.
+    if ln_expected < -36.0 { return ln_expected }
+    let p = std.f64.exp(ln_p)
+    std.f64.ln(-std.f64.expm1(std.f64.max(trials, 1.0) * std.f64.log1p(-p)))
+}
+
+/// A measured rate `hits / n` with its 95% Wilson score interval.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Rate {
+    pub hits: u64
+    pub n: u64
+    pub lo: f64
+    pub hi: f64
+}
+
+/// How often injected signals were recovered. `n == 0` gives the whole range: nothing was learned.
+pub fn Rate.of(hits: u64, n: u64) -> Rate requires hits <= n {
+    if n == 0 { return Rate { hits, n, lo: 0.0, hi: 1.0 } }
+    let z = 1.959963984540054
+    let nf = n.to_f64()
+    let p = hits.to_f64() / nf
+    let denom = 1.0 + z * z / nf
+    let mid = (p + z * z / (2.0 * nf)) / denom
+    let half = z * std.f64.sqrt(p * (1.0 - p) / nf + z * z / (4.0 * nf * nf)) / denom
+    Rate {
+        hits,
+        n,
+        lo: if hits == 0 { 0.0 } else { std.f64.max(mid - half, 0.0) },
+        hi: if hits == n { 1.0 } else { std.f64.min(mid + half, 1.0) },
+    }
+}
+
+pub fn Rate.value(r: Rate) -> f64 {
+    if r.n == 0 { 0.0 } else { r.hits.to_f64() / r.n.to_f64() }
+}

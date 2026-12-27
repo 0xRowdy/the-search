@@ -1,0 +1,85 @@
+namespace evidence
+
+/// One independent way of looking. Channels never share a detection statistic, so their
+/// results are listed side by side and never multiplied together (docs/adr/0003).
+@derive(Copy, Eq, Show, std.Json)
+pub enum Channel {
+    Radio
+    Heat
+    Sky
+    Air
+}
+
+/// Where a number came from. `sha256` is of the exact bytes analysed.
+@derive(Eq, Show, std.Json)
+pub struct Source {
+    pub url: str
+    pub sha256: str
+    pub bytes: u64
+}
+
+/// The result of one attempt to explain a detection away.
+@derive(Eq, Show, std.Json)
+pub enum Outcome {
+    /// The mundane explanation was tested and does not fit.
+    Survived
+    /// The mundane explanation fits. One of these rejects the detection.
+    Explained
+    /// The check could not run, for the stated reason. It is never treated as survival.
+    NotRun { why: str }
+}
+
+/// A named attempt to explain a detection by something other than life.
+@derive(Eq, Show, std.Json)
+pub struct Check {
+    pub name: str
+    pub outcome: Outcome
+    pub detail: str
+}
+
+/// Something above a channel's threshold, with everything needed to argue about it.
+@derive(Eq, Show, std.Json)
+pub struct Detection {
+    pub id: str
+    pub channel: Channel
+    pub target: str
+    pub summary: str
+    /// Natural log of the single-trial false-alarm probability. A log, because a strong radio
+    /// hit is far below the smallest `f64`.
+    pub ln_p_local: f64
+    /// How many independent places the search looked.
+    pub trials: f64
+    pub checks: Vec<Check>
+    pub sources: Vec<Source>
+}
+
+/// What the evidence supports. The ladder stops at "a person should look": no output of this
+/// program is a claim that life was found.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Status {
+    /// A mundane explanation fits.
+    Rejected
+    /// Expected by chance somewhere in a search this size.
+    Noise
+    /// Not explained yet, but at least one check did not run.
+    Unvetted
+    /// Survived every check. Worth a person's time and an independent re-observation.
+    FollowUp
+}
+
+/// Search-wide false-alarm probability above which a detection counts as noise.
+pub const NOISE_P: f64 = 0.01
+
+/// Status is computed from the checks each time and never stored, so it cannot disagree with them.
+/// A detection with no checks is `Unvetted`: absence of scrutiny is not survival.
+pub fn Detection.status(d: Detection) -> Status {
+    for c in d.checks {
+        if c.outcome is .Explained { return .Rejected }
+    }
+    if ln_p_global(d.ln_p_local, d.trials) > std.f64.ln(NOISE_P) { return .Noise }
+    if d.checks.is_empty() { return .Unvetted }
+    for c in d.checks {
+        if c.outcome is .NotRun(_) { return .Unvetted }
+    }
+    .FollowUp
+}

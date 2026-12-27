@@ -1,0 +1,72 @@
+namespace evidence
+
+priv fn sample(checks: Vec<Check>, ln_p: f64) -> Detection {
+    Detection {
+        id: "t-1",
+        channel: .Radio,
+        target: "test",
+        summary: "",
+        ln_p_local: ln_p,
+        trials: 1.0e6,
+        checks: checks.clone(),
+        sources: [],
+    }
+}
+
+priv fn check_of(move outcome: Outcome) -> Check { Check { name: "c", outcome: move outcome, detail: "" } }
+
+test "status: one mundane explanation rejects, whatever else survived" {
+    assert sample([check_of(.Survived), check_of(.Explained)], -500.0).status() == .Rejected
+}
+
+test "status: a check that did not run is never survival" {
+    assert sample([check_of(.Survived), check_of(.NotRun("no OFF scan"))], -500.0).status() == .Unvetted
+    assert sample([], -500.0).status() == .Unvetted
+}
+
+test "status: a detection expected by chance is noise" {
+    // p = e^-10 is about 4.5e-5; a million looks make about 45 of them.
+    assert sample([check_of(.Survived)], -10.0).status() == .Noise
+}
+
+test "status: follow-up needs every check survived" {
+    assert sample([check_of(.Survived)], -500.0).status() == .FollowUp
+}
+
+test "ln_normal_sf matches published normal tail values" {
+    // One-sided tails: z = 0, 3, 5 (Particle Data Group statistics review).
+    assert_close(std.f64.exp(ln_normal_sf(0.0)), 0.5, 1.0e-12)
+    assert_close(std.f64.exp(ln_normal_sf(3.0)), 1.349898031630095e-3, 1.0e-9)
+    assert_close(std.f64.exp(ln_normal_sf(5.0)), 2.866515718791939e-7, 1.0e-9)
+}
+
+test "ln_normal_sf joins its two branches and keeps falling where p underflows" {
+    assert_close(ln_normal_sf(24.999999), ln_normal_sf(25.000001), 1.0e-6)
+    assert ln_normal_sf(300.0) < ln_normal_sf(299.0)
+    assert ln_normal_sf(300.0).is_finite()
+}
+
+test "ln_p_global: many looks make a rare thing likely" {
+    assert_close(std.f64.exp(ln_p_global(std.f64.ln(0.01), 1.0)), 0.01, 1.0e-12)
+    assert_close(std.f64.exp(ln_p_global(std.f64.ln(0.01), 100.0)), 0.6339676587267709, 1.0e-12)
+    assert_close(ln_p_global(-1000.0, 1.0e6), -1000.0 + std.f64.ln(1.0e6), 1.0e-12)
+}
+
+test "Rate.of matches the published Wilson interval and stays inside [0, 1]" {
+    // 8 of 10: Wilson 95% interval 0.4902 to 0.9433.
+    let r = Rate.of(8, 10)
+    assert_close(r.lo, 0.49016, 1.0e-4)
+    assert_close(r.hi, 0.94331, 1.0e-4)
+    assert Rate.of(0, 10).lo == 0.0 && Rate.of(10, 10).hi == 1.0
+    assert Rate.of(0, 0).lo == 0.0 && Rate.of(0, 0).hi == 1.0
+}
+
+test "a detection survives a JSON round trip" {
+    let d = sample([check_of(.NotRun("no OFF scan"))], -12.5)
+    assert std.json.decode<Detection>(std.json.encode(d))? == d
+}
+
+priv fn assert_close(got: f64, want: f64, rel: f64) needs { std.test.Asserts } {
+    let scale = std.f64.max(want.abs(), 1.0e-300)
+    assert (got - want).abs() <= rel * scale
+}

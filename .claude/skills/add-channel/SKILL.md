@@ -1,0 +1,17 @@
+---
+name: add-channel
+description: Add a new search channel to The Search, such as a new telescope, wavelength or kind of signal. Use when asked to search a new kind of data.
+---
+
+# Add a channel
+
+1. Read `evidence/evidence.blood`, one existing channel, and the matching file in `docs/research/`.
+2. Find the known answer first: a published detection in public data, with numbers. If there is none,
+   stop and say so. A channel that cannot be checked is not added.
+3. Create `<name>/package.blood` with `caps: []` and add it to `workspace.blood`. The channel takes
+   bytes or values and returns `Vec<evidence.Detection>`.
+4. Write the known-answer test, watch it fail, then write the search.
+5. List every mundane explanation you can think of. Implement each as a `Check`, or have it return
+   `NotRun` with the reason it cannot be tested.
+6. Add injection and recovery. Report `evidence.Rate` against signal strength.
+7. Wire it into `cli`, `the-search verify` and the README table. Run `tools/gate.sh`.
