@@ -315,8 +315,8 @@ priv fn push_varint(mut b: std.bytes.Bytes, n: i64) {
 
 /// The end of a file whose schema is `nodes`: names with how many children each has, where 0 makes it
 /// a column of 32-bit integers. Each of `rows` is a group with one column chunk of no bytes at byte 4,
-/// whose statistics go from 10 to 20.
-priv fn footer(total: i64, rows: Vec<i64>, nodes: Vec<(str, i64)>, ordered: bool) -> Vec<u8> {
+/// with statistics, which are not read.
+priv fn footer(total: i64, rows: Vec<i64>, nodes: Vec<(str, i64)>) -> Vec<u8> {
     let b = std.bytes.Bytes.new()
     b.push_bytes(b"\x29\xfc")
     b.push_byte(nodes.len().to_u8())
@@ -341,7 +341,8 @@ priv fn footer(total: i64, rows: Vec<i64>, nodes: Vec<(str, i64)>, ordered: bool
         push_varint(mut b, n)
         b.push_byte(0)
     }
-    if ordered { b.push_bytes(b"\x39\x1c\x1c\0\0") }
+    // How the statistics are ordered.
+    b.push_bytes(b"\x39\x1c\x1c\0\0")
     b.push_byte(0)
     let len = b.len()
     b.push_u32_le(len.to_u32())
@@ -360,13 +361,13 @@ priv fn footer_trouble(good: Vec<u8>, old: [u8], new: [u8]) -> str {
 
 test "row counts have to add up, even when the sum would overflow" {
     let one: Vec<(str, i64)> = [("r", 1), ("a", 0)]
-    let good = footer(7, [3, 4], one, true)
+    let good = footer(7, [3, 4], one)
     let f = File.open(good, 1000)?
     assert f.rows == 7 && f.groups.len() == 2 && f.leaves[0].path == "a" && f.span(1, 0) == (4, 0)
-    let less = footer(8, [3, 4], one, true)
+    let less = footer(8, [3, 4], one)
     assert why(try File.open(less, 1000)) == "corrupt: groups hold 7 of the file's 8 rows"
     let most = std.i64.MAX
-    let more = footer(most, [most, most, most], one, true)
+    let more = footer(most, [most, most, most], one)
     assert why(try File.open(more, 1000)).starts_with("corrupt: groups hold more than")
 }
 
@@ -376,7 +377,7 @@ priv fn element_of(physical: Option<i64>) -> Element {
 }
 
 test "a footer that contradicts itself is refused" {
-    let good = footer(3, [3], [("r", 1), ("a", 0)], true)
+    let good = footer(3, [3], [("r", 1), ("a", 0)])
     assert footer_trouble(good, "PAR1", "PAR1") == ""
     // The root's children: 1 becomes 2, then 0.
     assert footer_trouble(good, b"r\x16\x02", b"r\x16\x04") == "corrupt: the schema has fewer columns than it says"
@@ -385,7 +386,7 @@ test "a footer that contradicts itself is refused" {
     assert footer_trouble(good, b"\x3c\x16\x02", b"\x3c\x16\x04") == "corrupt: column a changes type"
     assert footer_trouble(good, b"\x16\x06\x26\x00\x26\x08", b"\x16\x08\x26\x00\x26\x08") == "corrupt: column a has 4 values in 3 rows"
     assert footer_trouble(good, b"\x26\x00\x26\x08", b"\x26\x00\x26\x06") == "corrupt: column a lies outside the file"
-    let two = footer(3, [3], [("r", 2), ("a", 0), ("b", 0)], true)
+    let two = footer(3, [3], [("r", 2), ("a", 0), ("b", 0)])
     assert why(try File.open(two, 1000)) == "corrupt: a group with 1 of 2 columns"
     // The schema as a list of texts, and the order of the statistics as the way the file is encrypted.
     assert footer_trouble(good, b"\x29\xfc", b"\x29\xf8") == "corrupt: Thrift field 2 has type 8, not 12"
@@ -398,9 +399,9 @@ test "a footer that contradicts itself is refused" {
     long_chunk[at + 1] = 6
     assert why(try File.open(long_chunk, least)) == "corrupt: column a lies outside the file"
     for size in [least - 1, good.len(), good.len() - 1, 0u64] { assert why(try File.open(good, size)) == "truncated" }
-    let long = footer(3, [3], [("r", 1), ("a".repeat(1001), 0)], true)
+    let long = footer(3, [3], [("r", 1), ("a".repeat(1001), 0)])
     assert why(try File.open(long, 10_000)) == "too big: a column name of 1001 bytes"
-    let enough = footer(3, [3], [("r", 1), ("a".repeat(1000), 0)], true)
+    let enough = footer(3, [3], [("r", 1), ("a".repeat(1000), 0)])
     assert File.open(enough, 10_000)?.leaves[0].path.len() == 1000
     // Required, optional and repeated are 0, 1 and 2.
     let root = element_of(.None)
@@ -430,26 +431,12 @@ test "a structure is not made out of anything else" {
     let no = Field { id: 1, kind: I64 }
     let fresh = Thrift { d: b"\0", at: 0 }
     let t = fresh
-    let c = RawChunk {}
     let refusals = [
         why(try element(mut t, no)), why(try raw_group(mut t, no)), why(try raw_chunk(mut t, no)), why(try column_meta(mut t, no)),
-        why(try statistics(mut t, no, mut c)), why(try is_type_ordered(mut t, no)), why(try note(mut t, no)),
+        why(try note(mut t, no)),
     ]
     for got in refusals { assert got == "corrupt: Thrift field 1 has type 6, not 12" }
     assert t.at == 0
-}
-
-test "statistics count only if the file says how it orders values" {
-    let one: Vec<(str, i64)> = [("r", 1), ("a", 0)]
-    let known = footer(3, [3], one, true)
-    let f = File.open(known, 1000)?
-    assert f.may_hold_int(0, 0, 20, 30) && f.may_hold_int(0, 0, 0, 10) && !f.may_hold_int(0, 0, 21, 30)
-    let unknown = footer(3, [3], one, false)
-    assert File.open(unknown, 1000)?.may_hold_int(0, 0, 21, 30)
-    // An order that is not the usual one: field 2 of ColumnOrder instead of 1.
-    let at = known.view_of().find(0, known.len(), b"\x39\x1c\x1c")
-    known[at + 2] = 0x2c
-    assert File.open(known, 1000)?.may_hold_int(0, 0, 21, 30)
 }
 
 /// A page: its kind, its size unpacked, the field of its header that has the details, those, and its bytes.
@@ -469,7 +456,7 @@ priv fn read_chunk(leaf: Leaf, codec: i64, rows: u64, pages: Vec<Vec<u8>>, max_b
     for p in pages { d.push_bytes(p) }
     let f = File {
         rows, notes: [], leaves: [leaf.clone()],
-        groups: [Group { rows, chunks: [Chunk { codec, values: rows, at: 4, len: d.len(), range: .Unknown }] }],
+        groups: [Group { rows, chunks: [Chunk { codec, values: rows, at: 4, len: d.len() }] }],
     }
     f.read(0, 0, d, max_bytes)?
 }
@@ -680,44 +667,6 @@ test "a writer's notes are found by name" {
         // A group without rows has no place of its own.
         let e = load("empty_group")?
         assert File.open(e, e.len())?.span(1, 0) == (4, 0)
-    }
-}
-
-/// Which groups may hold a value from `low` to `high`.
-priv fn hold(f: File, leaf: u64, low: i64, high: i64) -> Vec<bool> { [f.may_hold_int(g, leaf, low, high) for g in 0..3] }
-
-test "statistics rule out groups, and only when they can" {
-    provide { std.sys.Host } {
-        let d = load("plain")?
-        let f = File.open(d, d.len())?
-        let id = f.find("id", .I64)?
-        let ra = f.find("ra", .F64)?
-        let base: i64 = 4_611_686_018_427_387_904
-        // Rows 0 to 99, 100 to 199, 200 to 299; bounds one apart, which a float could not tell.
-        assert hold(f, id, base, base) == [true, false, false]
-        assert hold(f, id, base + 7 * 99 * 99, base + 7 * 99 * 99) == [true, false, false]
-        assert hold(f, id, base + 7 * 99 * 99 + 1, base + 7 * 100 * 100 - 1) == [false, false, false]
-        assert hold(f, id, base + 7 * 150 * 150, base + 7 * 250 * 250) == [false, true, true]
-        // Row 12 is infinite, so the first group can hold anything from -20 up.
-        assert f.may_hold_float(0, ra, 1.0e300, 1.0e301) && !f.may_hold_float(0, ra, -30.0, -20.1)
-        assert !f.may_hold_float(1, ra, 5.0, 6.0) && f.may_hold_float(2, ra, 5.0, 6.0)
-        // 32-bit floats from -7.375 to 4.875, then from 5 to 17.375, and integers from -94 to -195.
-        let flux = f.find("flux", .F32)?
-        assert f.may_hold_float(1, flux, 4.875, 4.9) && !f.may_hold_float(1, flux, 4.9, 4.95)
-        assert f.may_hold_float(1, flux, -8.0, -7.375) && !f.may_hold_float(1, flux, -8.0, -7.4)
-        assert !f.may_hold_float(2, flux, 4.9, 4.95) && f.may_hold_float(2, flux, 17.0, 99.0)
-        let small = f.find("small", .I32)?
-        assert hold(f, small, -194, -194) == [false, true, false] && hold(f, small, -95, -95) == [false, true, false]
-        assert hold(f, small, -300, -195) == [false, false, true]
-        // A bound of NaN, which pyarrow never writes, rules out nothing.
-        let nan = b"\0\0\0\0\0\0\xf8\x7f"
-        f.groups[0].chunks[ra].range = range(.F64, nan, nan)
-        assert f.may_hold_float(0, ra, 5.0, 6.0)
-        assert range(.F64, nan, b"\0\0\0\0\0\0\0\0") is .Unknown && range(.F64, b"\0\0\0\0\0\0\0\0", nan) is .Unknown
-        // Nor does one of the wrong size.
-        assert range(.I32, b"\x01\0\0\0", b"\x02") is .Unknown && range(.I32, b"\x01", b"\x02\0\0\0") is .Unknown
-        // Nothing is known about text, so it is never ruled out.
-        assert f.may_hold_int(0, f.find("band", .Text)?, 0, 0)
     }
 }
 

@@ -49,7 +49,7 @@ const AIRS: u64 = 4
 
 /// Mixes gas into each planet's air, adds the planet's own noise, and counts how often the gas is found. With
 /// nothing added this counts false alarms. `heights`, `noises` and `more` are the constants above; tests take fewer.
-priv fn found_again(looks: Vec<Look>, lib: Library, line: f64, heights: Vec<f64>, noises: u64, more: u64) -> Vec<evidence.Recovery> needs { std.tasks.Tasks } {
+priv fn found_again(looks: Vec<Look>, lib: Library, line: f64, heights: Vec<f64>, noises: u64, more: u64) -> Vec<evidence.Recovery> needs { std.tasks.Tasks, Progress } {
     // For each planet the air that fits best, then others that fit.
     let planets = std.tasks.par_map_dynamic(main_looks(looks), 1) { l => airs_of(l, lib, line, more) }
     let jobs: Vec<(u64, u64, u64, f64)> = []
@@ -60,7 +60,12 @@ priv fn found_again(looks: Vec<Look>, lib: Library, line: f64, heights: Vec<f64>
             for height in heights { for a in 0..planets[p].len() { jobs.push((p, a, g, height)) } }
         }
     }
-    let got = std.tasks.par_map_dynamic(jobs, 1) { j => trial_run(planets[j.0][j.1], j.2, j.3, lib, line, noises) }
+    let each = std.num.max(jobs.len() / 10, 1)
+    let got = std.tasks.par_map_dynamic(Vec.from_fn(jobs.len()) { i => i }, 1) { i =>
+        if i % each == 0 { Progress.say("adding gases to see which are missed: ${100 * i / jobs.len()}%") }
+        let (p, a, g, height) = jobs[i]
+        trial_run(planets[p][a], g, height, lib, line, noises)
+    }
     let out: Vec<evidence.Recovery> = []
     for p in 0..planets.len() {
         let name = planets[p][0].subject.planet.target.name
