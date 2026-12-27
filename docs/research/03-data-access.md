@@ -237,14 +237,22 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
 
 - 1018 has 865 exposures in two runs, of 7 and 21 hours, with 12 days between them. Each lists about 100,000
   sources. Light curves need 4 of each file's 44 MB.
-- 69 of the 865 are not on the [visit list](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/high-cadence-time-series-datasets)
-  of dataset M. They look the same (same number of sources, no quality remark), and STScI does not say why
-  they are missing. The known answer in `the-search verify` uses listed visits only.
-- 1055 has 1,468 exposures of two different fields, half of them each.
+- 70 of the 865 are on none of STScI's [visit lists](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets).
+  STScI [says](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/commissioning-data-considerations)
+  that such data "are not recommended for use, as the observatory configuration or data characteristics may
+  be highly non-standard". One of them, visit `0101801004001001001`, points at Beta Carinae, 20 degrees away;
+  the other 69 show the same field as the rest. The command reads only what is on a list.
+- 1055 has 1,468 exposures of two different fields, half of them each. All are on a list.
 - Positions of stars of AB magnitude 18 to 20 repeat to 1.0 mas per axis in 1018 and 1.3 mas in 1055.
-- Brightness repeats to 0.65% to 0.75% at AB 17 to 19 in 1018, 1.0% at 20 and 1.9% at 22. That is 2 to 2.5
-  times the errors in the catalogues at AB 19 to 20 and 1.4 times at 22, so those errors alone cannot tell
-  whether a star varies.
+- Brightness repeats to 0.67% to 0.78% at AB 17 to 19 in 1018, 1.0% at 20 and 1.9% at 22. The errors in the
+  catalogues are smaller: 3.3 to 3.6 times at AB 17 to 18, 2 to 2.5 times at 19 to 20 and 1.4 times at 22. So
+  those errors alone cannot tell whether a star varies.
+- **Changes near 1% between the two runs of 1018 cannot be trusted.** From the first run to the second, stars in
+  one place on the detector lose up to 0.6% against the average and stars in another gain as much. STScI says
+  that ice on the detectors dims some places more than others, and that the telescope was dried from November
+  20, between the runs. We correct each exposure only as a whole.
+- An image flag only says that one of the source's pixels has a remark. Nearly every star brighter than AB 18
+  has one, so flagged points are counted and shown, not left out. A flag on the fit is on 1 star in 10.
 - **STScI publishes no such numbers for catalogues.** The nearest is how still the telescope holds: about
   [3 mas per axis](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/commissioning-data-considerations)
   by December, against a requirement of 8.
