@@ -1,0 +1,349 @@
+namespace parquet
+
+/// The values of one column in one group, in slots. A row of a plain column has one slot; a row of
+/// a list column has one for each item. A slot can be null, and a reader has to ask: every way to
+/// get a value returns an `Option`.
+pub struct Column {
+    pub rows: u64
+    priv values: Values
+    /// Whether each slot holds a value. Empty when all do.
+    priv present: Vec<bool>
+    /// For lists only: row `r` has slots `starts[r]..starts[r + 1]`.
+    priv starts: Vec<u64>
+    /// For lists only: rows that have no list at all, rather than an empty one.
+    priv listless: Vec<bool>
+}
+
+priv enum Values {
+    Bool { v: Vec<bool> }
+    I32 { v: Vec<i32> }
+    I64 { v: Vec<i64> }
+    F32 { v: Vec<f32> }
+    F64 { v: Vec<f64> }
+    Text { v: Vec<str> }
+}
+
+/// How many slots there are.
+pub fn Column.len(c: Column) -> u64 {
+    match c.values {
+        .Bool(v) => v.len()
+        .I32(v) => v.len()
+        .I64(v) => v.len()
+        .F32(v) => v.len()
+        .F64(v) => v.len()
+        .Text(v) => v.len()
+    }
+}
+
+/// The slots of a row, from the first to just past the last, or `.None` where the list is null.
+pub fn Column.row(c: Column, row: u64) -> Option<(u64, u64)> requires row < c.rows {
+    if c.starts.is_empty() { return .Some((row, row + 1)) }
+    if c.listless[row] { return .None }
+    .Some((c.starts[row], c.starts[row + 1]))
+}
+
+@inline
+pub fn Column.is_null(c: Column, slot: u64) -> bool { !c.present.is_empty() && !c.present[slot] }
+
+/// The number in a slot of an `F32` or `F64` column. NaN is a value, and not the same as null.
+@inline
+pub fn Column.float(c: Column, slot: u64) -> Option<f64> {
+    if c.is_null(slot) { return .None }
+    match c.values {
+        .F32(v) => .Some(v[slot].to_f64())
+        .F64(v) => .Some(v[slot])
+        _ => { assert false; .None }
+    }
+}
+
+/// The number in a slot of an `I32` or `I64` column, exactly.
+@inline
+pub fn Column.int(c: Column, slot: u64) -> Option<i64> {
+    if c.is_null(slot) { return .None }
+    match c.values {
+        .I32(v) => .Some(v[slot].to_i64())
+        .I64(v) => .Some(v[slot])
+        _ => { assert false; .None }
+    }
+}
+
+/// The answer in a slot of a `Bool` column.
+@inline
+pub fn Column.bool(c: Column, slot: u64) -> Option<bool> {
+    if c.is_null(slot) { return .None }
+    let .Bool(v) = c.values else { assert false; return .None }
+    .Some(v[slot])
+}
+
+/// The text in a slot of a `Text` column.
+pub fn Column.text(c: Column, slot: u64) -> Option<str> {
+    if c.is_null(slot) { return .None }
+    let .Text(v) = c.values else { assert false; return .None }
+    .Some(v[slot].clone())
+}
+
+// Encoding numbers.
+const PLAIN: i64 = 0
+const PLAIN_DICTIONARY: i64 = 2
+const RLE: i64 = 3
+const BIT_PACKED: i64 = 4
+const DELTA_BINARY_PACKED: i64 = 5
+const RLE_DICTIONARY: i64 = 8
+const BYTE_STREAM_SPLIT: i64 = 9
+
+// Page kinds.
+const DATA_PAGE: i64 = 0
+const DICTIONARY_PAGE: i64 = 2
+const DATA_PAGE_V2: i64 = 3
+
+/// Everything the three kinds of page header say, less what we do not need.
+priv struct Page {
+    kind: i64 = -1
+    unpacked: Option<u64> = .None
+    packed: Option<u64> = .None
+    crc: Option<u32> = .None
+    values: Option<u64> = .None
+    encoding: i64 = -1
+    full_encoding: i64 = RLE
+    repeat_encoding: i64 = RLE
+    /// Version 2 only: levels are stored first, never compressed, with their sizes here.
+    nulls: u64 = 0
+    full_bytes: u64 = 0
+    repeat_bytes: u64 = 0
+    compressed: bool = true
+}
+
+priv fn page_header(mut t: Thrift) -> Page fails { Bad } {
+    let p = Page {}
+    let last: i64 = 0
+    loop {
+        let f = field(mut t, mut last)?
+        if f.kind == STOP { return p }
+        match f.id {
+            1 => { p.kind = integer(mut t, f)? }
+            2 => { p.unpacked = .Some(count(mut t, f)?) }
+            3 => { p.packed = .Some(count(mut t, f)?) }
+            4 => { p.crc = .Some(integer(mut t, f)?.to_u32()) }
+            5 | 7 | 8 => page_details(mut t, f, mut p)?
+            _ => skip(mut t, f, 0)?
+        }
+    }
+}
+
+/// The header of a data page (5), a dictionary page (7) or a version 2 data page (8).
+priv fn page_details(mut t: Thrift, of: Field, mut p: Page) fails { Bad } {
+    expect(of, STRUCT)?
+    let last: i64 = 0
+    loop {
+        let f = field(mut t, mut last)?
+        if f.kind == STOP { return () }
+        match (of.id, f.id) {
+            (_, 1) => { p.values = .Some(count(mut t, f)?) }
+            (5, 2) | (7, 2) | (8, 4) => { p.encoding = integer(mut t, f)? }
+            (5, 3) => { p.full_encoding = integer(mut t, f)? }
+            (5, 4) => { p.repeat_encoding = integer(mut t, f)? }
+            (8, 2) => { p.nulls = count(mut t, f)? }
+            (8, 5) => { p.full_bytes = count(mut t, f)? }
+            (8, 6) => { p.repeat_bytes = count(mut t, f)? }
+            (8, 7) => { p.compressed = boolean(f)? }
+            _ => skip(mut t, f, 0)?
+        }
+    }
+}
+
+/// Decodes column `leaf` of `group` from the bytes at its `span`. Fails with `TooBig` rather than
+/// unpack, or keep, more than `max_bytes`; while it works it can hold about four times that.
+pub fn File.read(f: File, group: u64, leaf: u64, bytes: [u8], max_bytes: u64) -> Column fails { Bad } {
+    let l = f.leaves[leaf]
+    let c = f.groups[group].chunks[leaf]
+    if l.lists > 1 { fail Bad.Unsupported("${l.path} holds lists of lists") }
+    let col = Column { rows: f.groups[group].rows, values: .Bool([]), present: [], starts: [], listless: [] }
+    col.values = match l.kind {
+        .Bool => .Bool(pages(bytes, l, c, max_bytes, mut col)?)
+        .I32 => .I32(pages(bytes, l, c, max_bytes, mut col)?)
+        .I64 => .I64(pages(bytes, l, c, max_bytes, mut col)?)
+        .F32 => .F32(pages(bytes, l, c, max_bytes, mut col)?)
+        .F64 => .F64(pages(bytes, l, c, max_bytes, mut col)?)
+        .Text => .Text(pages(bytes, l, c, max_bytes, mut col)?)
+        .Other(what) => fail Bad.Unsupported("${l.path}: $what")
+    }
+    col
+}
+
+/// Decodes the pages of a chunk. Returns the slots and fills in everything else in `col`.
+priv fn pages<T: Item + std.Clone>(bytes: [u8], l: Leaf, c: Chunk, max_bytes: u64, mut col: Column) -> Vec<T> fails { Bad } {
+    let t = Thrift { d: bytes, at: 0 }
+    let out: Vec<T> = []
+    let dictionary: Option<Vec<T>> = .None
+    let unpack_left = max_bytes
+    let keep_left = max_bytes
+    let seen: u64 = 0
+    // Reused from page to page.
+    let buffer: Vec<u8> = []
+    let zstd = std.compress.zstd.DecompressScratch.new()
+    let full: Vec<u32> = []
+    let repeat: Vec<u32> = []
+    let codes: Vec<u32> = []
+    while seen < c.values {
+        let p = page_header(mut t)?
+        let (.Some(packed), .Some(unpacked)) = (p.packed, p.unpacked) else { fail Bad.Corrupt("a page without a size") }
+        let raw = take(mut t, packed)?
+        if p.crc is .Some(want) && std.hash.crc32(raw) != want { fail Bad.Corrupt("a page of ${l.path} fails its checksum") }
+        if p.kind != DATA_PAGE && p.kind != DATA_PAGE_V2 && p.kind != DICTIONARY_PAGE { continue }
+        let .Some(n) = p.values else { fail Bad.Corrupt("a page without a value count") }
+
+        // The levels that version 2 pages store before the compressed part.
+        let v2 = p.kind == DATA_PAGE_V2
+        let bare = if v2 { p.repeat_bytes + p.full_bytes } else { 0 }
+        if bare > packed || bare > unpacked { fail Bad.Corrupt("a page smaller than its levels") }
+        let codec = if p.compressed { c.codec } else { UNCOMPRESSED }
+        let body = raw[bare..]
+        if codec != UNCOMPRESSED {
+            if unpacked > unpack_left { fail Bad.TooBig("${l.path} unpacks to more than $max_bytes bytes") }
+            unpack_left -= unpacked
+            buffer.clear()
+            inflate(codec, body, unpacked - bare, mut zstd, mut buffer)?
+            body = buffer.view_of()
+        } else if packed != unpacked {
+            fail Bad.Corrupt("an uncompressed page whose sizes differ")
+        }
+
+        if p.kind == DICTIONARY_PAGE {
+            if dictionary.is_some() || seen > 0 { fail Bad.Corrupt("a dictionary out of place") }
+            if p.encoding != PLAIN && p.encoding != PLAIN_DICTIONARY { fail Bad.Unsupported("a dictionary in encoding ${p.encoding}") }
+            charge(n, Item.width<T>(), mut keep_left)?
+            let d: Vec<T> = []
+            Item.decode<T>(PLAIN, body, n, mut d)?
+            dictionary = .Some(move d)
+            continue
+        }
+
+        if n > c.values - seen { fail Bad.Corrupt("pages of ${l.path} hold more than ${c.values} values") }
+        // A slot, whether it is null, and for lists where its row starts.
+        charge(n, Item.width<T>() + 1 + (if l.lists > 0 { 9 } else { 0 }), mut keep_left)?
+        seen += n
+        full.clear()
+        repeat.clear()
+        if v2 {
+            if l.lists > 0 { hybrid(raw[..p.repeat_bytes], 1, n, mut repeat)? }
+            if l.full > 0 { hybrid(raw[p.repeat_bytes..bare], level_width(l.full), n, mut full)? }
+        } else {
+            if l.lists > 0 { body = levels(body, p.repeat_encoding, 1, n, mut repeat)? }
+            if l.full > 0 { body = levels(body, p.full_encoding, level_width(l.full), n, mut full)? }
+        }
+        let at = out.len()
+        let slots = if l.lists > 0 { rows(repeat, full, l, at, mut col)? } else { n }
+        let have = if l.full == 0 { n } else { mark(full, l, at, slots, mut col)? }
+        if v2 && p.nulls != n - have { fail Bad.Corrupt("a page of ${l.path} miscounts its nulls") }
+
+        if have > 0 && (p.encoding == PLAIN_DICTIONARY || p.encoding == RLE_DICTIONARY) {
+            let .Some(d) = dictionary else { fail Bad.Corrupt("no dictionary for ${l.path}") }
+            if body.is_empty() { fail Bad.Truncated }
+            codes.clear()
+            hybrid(body[1..], body[0].to_u64(), have, mut codes)?
+            out.reserve(slots)
+            for code in codes {
+                if code.to_u64() >= d.len() { fail Bad.Corrupt("dictionary entry $code of ${d.len()}") }
+                charge(1, Item.extra<T>(d[code.to_u64()]), mut keep_left)?
+                out.push(d[code.to_u64()].clone())
+            }
+        } else if have > 0 {
+            Item.decode<T>(p.encoding, body, have, mut out)?
+        }
+        if have < slots { spread(col.present, at, have, slots, mut out) }
+    }
+    if l.lists > 0 {
+        if col.starts.len() != col.rows { fail Bad.Corrupt("${l.path} has ${col.starts.len()} lists in ${col.rows} rows") }
+        col.starts.push(out.len())
+    }
+    out
+}
+
+priv fn charge(n: u64, size: u64, mut left: u64) fails { Bad } {
+    if size > 0 && n > left / size { fail Bad.TooBig("a column of more bytes than allowed") }
+    left -= n * size
+}
+
+// Codec numbers.
+const UNCOMPRESSED: i64 = 0
+const SNAPPY: i64 = 1
+const ZSTD: i64 = 6
+
+priv fn inflate(
+    codec: i64, d: [u8], size: u64, mut zstd: std.compress.zstd.DecompressScratch, mut out: Vec<u8>,
+) fails { Bad } {
+    if codec != SNAPPY && codec != ZSTD { fail Bad.Unsupported("compression codec $codec") }
+    // Writers can leave out the compressed form of nothing.
+    if size == 0 && d.is_empty() { return () }
+    let got = if codec == ZSTD {
+        std.compress.zstd.decompress_with_scratch_into(d, size, mut zstd, mut out)
+            ?? fail Bad.Corrupt("a page that is not valid Zstandard")
+    } else {
+        snappy.decompress_into(d, size, mut out) ?? fail Bad.Corrupt("a page that is not valid Snappy")
+    }
+    if got != size { fail Bad.Corrupt("a page of $got bytes, not $size") }
+}
+
+/// Bits needed for a level of at most `most`.
+priv fn level_width(most: u64) -> u64 {
+    let w: u64 = 0
+    while most >> w.to_u32() > 0 { w += 1 }
+    w
+}
+
+/// Reads the levels at the start of a version 1 page and returns what follows them.
+priv fn levels(d: [u8], encoding: i64, width: u64, n: u64, mut out: Vec<u32>) -> [u8] from { d } fails { Bad } {
+    if encoding == BIT_PACKED {
+        old_levels(d, width, n, mut out)?
+        return d[(n * width + 7) / 8..]
+    }
+    if encoding != RLE { fail Bad.Unsupported("levels in encoding $encoding") }
+    let t = Thrift { d, at: 0 }
+    let len = std.bytes.load_u32_le(take(mut t, 4)?, 0).to_u64()
+    hybrid(take(mut t, len)?, width, n, mut out)?
+    d[t.at..]
+}
+
+/// Records where rows start. `at` slots came before this page; returns how many are in it.
+priv fn rows(repeat: Vec<u32>, full: Vec<u32>, l: Leaf, at: u64, mut col: Column) -> u64 fails { Bad } {
+    let slots: u64 = 0
+    for i in 0..repeat.len() {
+        let has_item = full[i].to_u64() >= l.item
+        if repeat[i] == 0 {
+            col.starts.push(at + slots)
+            col.listless.push(full[i].to_u64() + 1 < l.item)
+        } else if !has_item || col.starts.is_empty() || col.starts[col.starts.len() - 1] == at + slots {
+            fail Bad.Corrupt("${l.path} continues a list that has not begun")
+        }
+        if has_item { slots += 1 }
+    }
+    slots
+}
+
+/// Records which of the page's slots hold a value, and returns how many do.
+priv fn mark(full: Vec<u32>, l: Leaf, at: u64, slots: u64, mut col: Column) -> u64 fails { Bad } {
+    let have: u64 = 0
+    for f in full {
+        if f.to_u64() > l.full { fail Bad.Corrupt("a level of $f in ${l.path}") }
+        if f.to_u64() == l.full { have += 1 }
+    }
+    if have == slots && col.present.is_empty() { return have }
+    if col.present.is_empty() { col.present = Vec.filled(at, true) }
+    for f in full { if f.to_u64() >= l.item { col.present.push(f.to_u64() == l.full) } }
+    have
+}
+
+/// Moves the last `have` values of `out` to the slots that hold one, starting from the end.
+priv fn spread<T: Item>(present: Vec<bool>, at: u64, have: u64, slots: u64, mut out: Vec<T>) {
+    out.reserve(slots - have)
+    for _ in have..slots { out.push(T.nothing()) }
+    let from = have
+    let to = slots
+    while to > from {
+        to -= 1
+        if present[at + to] {
+            from -= 1
+            out.swap(at + from, at + to)
+        }
+    }
+}

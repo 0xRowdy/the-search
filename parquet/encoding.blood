@@ -1,0 +1,218 @@
+namespace parquet
+
+// Encodings.md of the Parquet format, version 2.12.0, names and defines these encodings.
+
+/// The low `width` bits of the bit string `d` from bit `at`, least significant bit first.
+priv fn bits(d: [u8], at: u64, width: u64) -> u64 fails { Bad } {
+    let from = at / 8
+    let skip = at % 8
+    let end = (at + width + 7) / 8
+    if end > d.len() { fail Bad.Truncated }
+    let v: u64 = 0
+    // At most 9 bytes, of which the last can only matter when `skip` is not 0.
+    for i in from..end {
+        let b = d[i].to_u64()
+        let shift = (i - from) * 8
+        if shift >= skip { if shift - skip < 64 { v |= b << (shift - skip).to_u32() } } else { v = b >> skip.to_u32() }
+    }
+    if width == 64 { v } else { v & ((1u64 << width.to_u32()) - 1) }
+}
+
+/// Appends `n` numbers of `width` bits, packed least significant bit first.
+priv fn unpack(d: [u8], width: u64, n: u64, mut out: Vec<u32>) fails { Bad } requires width <= 32 {
+    if (n * width + 7) / 8 > d.len() { fail Bad.Truncated }
+    out.reserve(n)
+    let mask = (1u64 << width.to_u32()) - 1
+    // While 8 bytes can be loaded at once; 7 skipped bits and 32 more always fit.
+    let fast = if d.len() < 8 || width == 0 { 0 } else { std.num.min(n, (d.len() - 8) * 8 / width) }
+    for i in 0..fast {
+        let at = i * width
+        out.push(((std.bytes.load_u64_le(d, at / 8) >> (at % 8).to_u32()) & mask).to_u32())
+    }
+    for i in fast..n { out.push(bits(d, i * width, width)?.to_u32()) }
+}
+
+/// Appends `n` numbers stored as a mix of runs and bit-packed groups ("RLE", encoding 3).
+priv fn hybrid(d: [u8], width: u64, n: u64, mut out: Vec<u32>) fails { Bad } {
+    if width > 32 { fail Bad.Corrupt("numbers of $width bits") }
+    let t = Thrift { d, at: 0 }
+    let left = n
+    while left > 0 {
+        let head = varint(mut t)?
+        if head & 1 == 1 {
+            // Groups of 8. Padding after the last value may be missing.
+            let run = if head >> 1 > left / 8 { left } else { (head >> 1) * 8 }
+            unpack(d[t.at..], width, run, mut out)?
+            left -= run
+            t.at += std.num.min((run + 7) / 8 * width, d.len() - t.at)
+        } else {
+            let run = std.num.min(head >> 1, left)
+            let v: u64 = 0
+            let size = (width + 7) / 8
+            let raw = take(mut t, size)?
+            for i in 0..size { v |= raw[i].to_u64() << (i * 8).to_u32() }
+            if width < 32 && v >> width.to_u32() != 0 { fail Bad.Corrupt("$v does not fit in $width bits") }
+            for _ in 0..run { out.push(v.to_u32()) }
+            left -= run
+        }
+    }
+}
+
+/// Appends `n` levels in the old BIT_PACKED encoding, which packs most significant bit first.
+priv fn old_levels(d: [u8], width: u64, n: u64, mut out: Vec<u32>) fails { Bad } {
+    if (n * width + 7) / 8 > d.len() { fail Bad.Truncated }
+    for i in 0..n {
+        let v: u32 = 0
+        for b in i * width..(i + 1) * width { v = v << 1 | (d[b / 8].to_u32() >> (7 - b % 8).to_u32() & 1) }
+        out.push(v)
+    }
+}
+
+/// A type of value that columns hold.
+priv trait Item {
+    /// Appends `n` values stored in `encoding`, which is not one that needs a dictionary.
+    fn decode(encoding: i64, d: [u8], n: u64, mut out: Vec<Self>) fails { Bad }
+    /// Bytes a value takes in a `Vec`, and those it keeps elsewhere.
+    fn width() -> u64
+    fn extra(x: Self) -> u64
+    /// What a null slot holds. Nobody can read it.
+    fn nothing() -> Self
+}
+
+/// A value of fixed size, made from its bits.
+priv trait Fixed { fn of_bits(bits: u64) -> Self }
+
+impl Item for i32 {
+    fn decode(encoding: i64, d: [u8], n: u64, mut out: Vec<i32>) fails { Bad } {
+        if encoding == DELTA_BINARY_PACKED { delta(d, n, mut out)? } else { fixed(encoding, d, n, mut out)? }
+    }
+    fn width() -> u64 { 4 }
+    fn extra(_x: i32) -> u64 { 0 }
+    fn nothing() -> i32 { 0 }
+}
+impl Fixed for i32 { fn of_bits(bits: u64) -> i32 { bits.to_i32() } }
+
+impl Item for i64 {
+    fn decode(encoding: i64, d: [u8], n: u64, mut out: Vec<i64>) fails { Bad } {
+        if encoding == DELTA_BINARY_PACKED { delta(d, n, mut out)? } else { fixed(encoding, d, n, mut out)? }
+    }
+    fn width() -> u64 { 8 }
+    fn extra(_x: i64) -> u64 { 0 }
+    fn nothing() -> i64 { 0 }
+}
+impl Fixed for i64 { fn of_bits(bits: u64) -> i64 { bits.to_i64() } }
+
+impl Item for f32 {
+    fn decode(encoding: i64, d: [u8], n: u64, mut out: Vec<f32>) fails { Bad } { fixed(encoding, d, n, mut out)? }
+    fn width() -> u64 { 4 }
+    fn extra(_x: f32) -> u64 { 0 }
+    fn nothing() -> f32 { std.f32.from_bits(0x7fc0_0000) }
+}
+impl Fixed for f32 { fn of_bits(bits: u64) -> f32 { std.f32.from_bits(bits.to_u32()) } }
+
+impl Item for f64 {
+    fn decode(encoding: i64, d: [u8], n: u64, mut out: Vec<f64>) fails { Bad } { fixed(encoding, d, n, mut out)? }
+    fn width() -> u64 { 8 }
+    fn extra(_x: f64) -> u64 { 0 }
+    fn nothing() -> f64 { std.f64.NAN }
+}
+impl Fixed for f64 { fn of_bits(bits: u64) -> f64 { std.f64.from_bits(bits) } }
+
+impl Item for bool {
+    fn decode(encoding: i64, d: [u8], n: u64, mut out: Vec<bool>) fails { Bad } {
+        let raw: Vec<u32> = []
+        if encoding == RLE {
+            let t = Thrift { d, at: 0 }
+            let len = std.bytes.load_u32_le(take(mut t, 4)?, 0).to_u64()
+            hybrid(take(mut t, len)?, 1, n, mut raw)?
+        } else if encoding == PLAIN {
+            unpack(d, 1, n, mut raw)?
+        } else {
+            fail Bad.Unsupported("booleans in encoding $encoding")
+        }
+        for b in raw { out.push(b == 1) }
+    }
+    fn width() -> u64 { 1 }
+    fn extra(_x: bool) -> u64 { 0 }
+    fn nothing() -> bool { false }
+}
+
+impl Item for str {
+    fn decode(encoding: i64, d: [u8], n: u64, mut out: Vec<str>) fails { Bad } {
+        if encoding != PLAIN { fail Bad.Unsupported("text in encoding $encoding") }
+        let t = Thrift { d, at: 0 }
+        for _ in 0..n {
+            let len = std.bytes.load_u32_le(take(mut t, 4)?, 0).to_u64()
+            out.push(text(take(mut t, len)?)?)
+        }
+    }
+    fn width() -> u64 { 24 }
+    fn extra(x: str) -> u64 { x.len() }
+    fn nothing() -> str { "" }
+}
+
+priv fn fixed<T: Fixed + Item>(encoding: i64, d: [u8], n: u64, mut out: Vec<T>) fails { Bad } {
+    if encoding == PLAIN { return plain(d, n, mut out)? }
+    if encoding == BYTE_STREAM_SPLIT { return split(d, n, mut out)? }
+    fail Bad.Unsupported("numbers in encoding $encoding")
+}
+
+/// Appends `n` little-endian values.
+priv fn plain<T: Fixed + Item>(d: [u8], n: u64, mut out: Vec<T>) fails { Bad } {
+    let size = Item.width<T>()
+    if n > d.len() / size { fail Bad.Truncated }
+    out.reserve(n)
+    if size == 4 {
+        for i in 0..n { out.push(Fixed.of_bits<T>(std.bytes.load_u32_le(d, i * 4).to_u64())) }
+    } else {
+        for i in 0..n { out.push(Fixed.of_bits<T>(std.bytes.load_u64_le(d, i * 8))) }
+    }
+}
+
+/// Appends `n` values whose first bytes are stored together, then their second bytes, and so on.
+priv fn split<T: Fixed + Item>(d: [u8], n: u64, mut out: Vec<T>) fails { Bad } {
+    let size = Item.width<T>()
+    if d.len() % size != 0 || d.len() / size != n { fail Bad.Corrupt("${d.len()} bytes for $n split values") }
+    out.reserve(n)
+    for i in 0..n {
+        let v: u64 = 0
+        for k in 0..size { v |= d[k * n + i].to_u64() << (k * 8).to_u32() }
+        out.push(Fixed.of_bits<T>(v))
+    }
+}
+
+/// Appends `n` integers stored as differences, in blocks of miniblocks that each have their own width.
+@overflow(wrap)
+priv fn delta<T: Fixed>(d: [u8], n: u64, mut out: Vec<T>) fails { Bad } {
+    let t = Thrift { d, at: 0 }
+    let block = varint(mut t)?
+    let minis = varint(mut t)?
+    let total = varint(mut t)?
+    let v = zigzag(varint(mut t)?).to_u64()
+    if block == 0 || block % 128 != 0 || block > 1_048_576 || minis == 0 || block % minis != 0 || block / minis % 32 != 0 {
+        fail Bad.Corrupt("delta blocks of $block values in $minis parts")
+    }
+    if total != n { fail Bad.Corrupt("$total delta values where the page has $n") }
+    if n == 0 { return () }
+    let per = block / minis
+    out.push(Fixed.of_bits<T>(v))
+    let left = n - 1
+    while left > 0 {
+        let least = zigzag(varint(mut t)?).to_u64()
+        let widths = take(mut t, minis)?
+        for w in widths {
+            // Widths of parts with no values can be anything, and their bytes are left out.
+            if left == 0 { break }
+            let width = w.to_u64()
+            if width > 64 { fail Bad.Corrupt("numbers of $width bits") }
+            let run = std.num.min(per, left)
+            for i in 0..run {
+                // Sums wrap around, in the size of the type.
+                v = v + least + bits(d, t.at * 8 + i * width, width)?
+                out.push(Fixed.of_bits<T>(v))
+            }
+            left -= run
+            t.at += std.num.min(per / 8 * width, d.len() - t.at)
+        }
+    }
+}
