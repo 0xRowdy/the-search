@@ -87,14 +87,14 @@ more than 10%, by how wide its image is:
 **That is close to what Rubin itself expects.** The formula in Rubin's own
 [rubin_sim](https://github.com/lsst/rubin_sim/blob/173a90b0d8917076b1dcc4f16d39aaa4fa8b66ef/rubin_sim/maf/stackers/general_stackers.py)
 (`SaturationStacker`), with the numbers of [SMTN-002](https://smtn-002.lsst.io) and exposures of
-[29 seconds](https://survey-strategy.lsst.io/baseline/changes.html), says from which magnitude a pixel is full. It depends on how many
+[30 seconds](https://survey-strategy.lsst.io/baseline/changes.html), says from which magnitude a pixel is full. It depends on how many
 electrons fill one. For images of 0.7″:
 
 | Electrons in a full pixel | r | i | z |
 |---|---:|---:|---:|
-| 102,000, measured on the sky for one kind of chip (e2v, [arXiv:2606.31806](https://arxiv.org/abs/2606.31806), Table 2) | 16.6 | 16.5 | 16.1 |
+| 102,000, measured on the sky for one kind of chip (e2v, [arXiv:2606.31806](https://arxiv.org/abs/2606.31806), Table 2) | 16.7 | 16.5 | 16.1 |
 | 120,000, about the middle of the 117,000 to 129,000 for the other kind (ITL) | 16.5 | 16.3 | 15.9 |
-| 150,000, what the formula itself assumes | 16.2 | 16.0 | 15.7 |
+| 150,000, what the formula itself assumes | 16.3 | 16.1 | 15.7 |
 
 For images of 1.0″ all are 0.8 brighter. The LSST Science Book had 15.8, 15.8 and 15.3 for 15 seconds, and 30 seconds add 0.7 to 0.8
 ([arXiv:2111.10172](https://arxiv.org/abs/2111.10172), section 5). **Being brighter than that explains nothing by itself:** of the stars
@@ -103,7 +103,8 @@ in the first rows with five or more exposures sharper than 0.8″, 11 of 50 in i
 **The check "saturation" cannot see it.** It reads a flag that only an alert carries. These exposures sent no alert: of
 the faint exposures that make up 2, 3 and 5, none did. And of 3,391 alerts from stars this bright (r and i 15.5 to 16.5,
 z 15 to 16) only 9 have the flag. The check of the camera compares with the nearest stars, and nearly all of those are
-fainter and lose nothing.
+fainter and lose nothing. A newer version of the program also asks how bright the star is and how sharp the images were
+([note 10](10-sky-channel.md#stars-too-bright-for-the-camera)). Of the dips on this page that explains number 2.
 
 What does show it is a comparison with stars about as bright in the same exposure:
 
