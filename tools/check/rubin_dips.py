@@ -327,14 +327,15 @@ def kept(folder):
     return stars, {v: median(x) for v, x in blur.items()}, alerts
 
 
-def limit(band, width):
+def limit(band, width, full=102000):
     """The magnitude that fills the middle pixel, for a star overhead under a dark sky: `SaturationStacker` in Rubin's own rubin_sim
-    (rubin_sim/maf/stackers/general_stackers.py at 173a90b), with zero points and sky from https://smtn-002.lsst.io, 102,000 electrons
-    to a pixel (arXiv:2606.31806, Table 2) and the exposure times of https://survey-strategy.lsst.io/baseline/changes.html."""
+    (rubin_sim/maf/stackers/general_stackers.py at 173a90b), with zero points and sky from https://smtn-002.lsst.io and the
+    exposure times of https://survey-strategy.lsst.io/baseline/changes.html. A pixel is full at 102,000 electrons
+    in one kind of chip and at 117,000 to 129,000 in the other (arXiv:2606.31806, Table 2). The stacker itself assumes 150,000."""
     zero = dict(u=26.52, g=28.51, r=28.36, i=28.17, z=27.78, y=26.82)[band]
     sky = dict(u=23.05, g=22.25, r=21.2, i=20.46, z=19.61, y=18.6)[band]
     seconds = 38 if band == "u" else 29
-    left = 102000 / seconds - 10 ** (0.4 * (zero - sky)) * 0.2**2
+    left = full / seconds - 10 ** (0.4 * (zero - sky)) * 0.2**2
     return zero - 2.5 * math.log10(left * 2 * math.pi * (width / 2.354 / 0.2) ** 2)
 
 
@@ -363,7 +364,9 @@ def moved(rows, blur):
 
 def bright(folder):
     stars, blur, alerts = kept(folder)
-    print("A pixel is full from, in images 0.7 and 1.0 arcsec wide:", ", ".join(f"{b} {limit(b, 0.7):.2f} {limit(b, 1.0):.2f}" for b in BANDS))
+    print("A pixel is full from, in images 0.7 and 1.0 arcsec wide")
+    for full in 102000, 120000, 150000:
+        print(f"   {full} electrons:", ", ".join(f"{b} {limit(b, 0.7, full):.2f} {limit(b, 1.0, full):.2f}" for b in BANDS))
     by_light, by_blur, exposure, curves, sharp = defaultdict(list), defaultdict(list), defaultdict(list), {}, defaultdict(list)
     moved(stars[313875416100110385], blur)
     for i in list(stars):
@@ -427,34 +430,41 @@ def bright(folder):
 # ---- where on a chip
 
 
+def flat(ra, dec, ra0, dec0):
+    """A place in the sky on the plane that touches it at (ra0, dec0), in arcseconds."""
+    a, d, d0 = math.radians(ra - ra0), math.radians(dec), math.radians(dec0)
+    deep = math.sin(d0) * math.sin(d) + math.cos(d0) * math.cos(d) * math.cos(a)
+    return complex(math.cos(d) * math.sin(a), math.cos(d0) * math.sin(d) - math.sin(d0) * math.cos(d) * math.cos(a)) / deep * 206264.806
+
+
+def determinant(m):
+    return sum(m[0][k] * (m[1][k - 2] * m[2][k - 1] - m[1][k - 1] * m[2][k - 2]) for k in range(3))
+
+
 def places(rows):
-    """For each exposure and chip, how a place in the sky becomes one on the chip: turned, enlarged and moved, from at least two alerts."""
+    """For each exposure and chip, the straight map from the sky to the chip that fits the alerts there, at least three: z = a + b w + c w*."""
     chips = defaultdict(list)
     for visit, chip, ra, dec, x, y in rows:
         chips[visit, chip].append((ra, dec, complex(x, y)))
     out = defaultdict(dict)
     for (visit, chip), alerts in chips.items():
-        ra, dec, _ = alerts[0]
-        narrow = math.cos(math.radians(dec))
-        points = [(complex((a - ra) * narrow, dec - d) * 3600, z) for a, d, z in alerts]
-        while len(points) > 1:
-            w0, z0 = (sum(p[k] for p in points) / len(points) for k in (0, 1))
-            wide = sum(abs(w - w0) ** 2 for w, _ in points)
-            if wide < 3600:
-                break
-            turn = sum((z - z0) * (w - w0).conjugate() for w, z in points) / wide
-            off = [abs(z - z0 - turn * (w - w0)) for w, z in points]
-            if max(off) < 3:
-                if abs(abs(turn) - 5) < 0.03:  # pixels per arcsecond
-                    out[visit][chip] = (turn, z0 - turn * w0, ra, dec, narrow, len(points))
-                break
-            points.pop(off.index(max(off)))
+        ra0, dec0, _ = alerts[0]
+        points = [((1, w, w.conjugate()), z) for ra, dec, z in alerts for w in [flat(ra, dec, ra0, dec0) / 100]]
+        normal = [[sum(f[i].conjugate() * f[j] for f, _ in points) for j in range(3)] for i in range(3)]
+        right = [sum(f[i].conjugate() * z for f, z in points) for i in range(3)]
+        whole = determinant(normal)
+        if len(points) < 3 or abs(whole) <= 1e-3 * normal[0][0].real * normal[1][1].real ** 2:
+            continue  # too few, or nearly on one line
+        fit = [determinant([[right[i] if j == k else normal[i][j] for j in range(3)] for i in range(3)]) / whole for k in range(3)]
+        if max(abs(sum(a * b for a, b in zip(fit, f)) - z) for f, z in points) < 1:
+            out[visit][chip] = (fit, ra0, dec0, len(points))
     return out
 
 
 def on_chip(place, ra, dec):
-    turn, move, ra0, dec0, narrow, _ = place
-    return turn * complex((ra - ra0) * narrow, dec0 - dec) * 3600 + move
+    (a, b, c), ra0, dec0, _ = place
+    w = flat(ra, dec, ra0, dec0) / 100
+    return a + b * w + c * w.conjugate()
 
 
 def edge(chip, z):
@@ -465,17 +475,19 @@ def edge(chip, z):
 
 
 def by_neighbours(fits, visit, chip, ra, dec):
-    """The place on a chip without alerts, from the other chips of that exposure and how they lie to it in other exposures."""
+    """The place on a chip with too few alerts, from the other chips of that exposure and how they lie to it in other exposures."""
     found = []
     for other, place in fits[visit].items():
         z = on_chip(place, ra, dec)
-        if place[5] < 3 or abs(z - 2000 * (1 + 1j)) > 9000:
+        if abs(z - 2000 * (1 + 1j)) > 13000:
             continue
-        for around in fits.values():
-            if min(around.get(k, [0])[-1] for k in (chip, other)) > 4:
-                turn, move, ra0, dec0, narrow, _ = around[other]
-                w = (z - move) / turn / 3600
-                found.append(on_chip(around[chip], ra0 + w.real / narrow, dec0 - w.imag))
+        for v, around in fits.items():
+            if v != visit and chip in around and other in around:
+                (a, b, c), ra0, dec0, _ = around[other]
+                w = (b.conjugate() * (z - a) - c * (z - a).conjugate()) / (abs(b) ** 2 - abs(c) ** 2)
+                (a, b, c), ra1, dec1, _ = around[chip]
+                w += flat(ra0, dec0, ra1, dec1) / 100
+                found.append(a + b * w + c * w.conjugate())
     return complex(median(z.real for z in found), median(z.imag for z in found))
 
 
@@ -507,13 +519,14 @@ def chips(folder, answers):
             on = {d: on_chip(p, ra, dec) for d, p in fits[v].items()}
             chip = DETECTOR.get(v) or max(on, key=lambda d: edge(d, on[d]))
             z = on[chip] if chip in on else by_neighbours(fits, v, chip, ra, dec)
-            print(f"   LSST {i} {t:.4f} {b} {100 * c:+.0f}%: chip {chip}, x {z.real:.0f}, y {z.imag:.0f}, {max(0, edge(chip, z)):.0f} pixels from the edge{', on a dead amplifier' if dead(chip, z) else ''}")
+            how = f"from {fits[v][chip][3]} alerts" if chip in on else "from the chips around it"
+            print(f"   LSST {i} {t:.4f} {b} {100 * c:+.0f}%: chip {chip}, x {z.real:.0f}, y {z.imag:.0f}, {edge(chip, z):.1f} pixels from the edge{', on a dead amplifier' if dead(chip, z) else ''}, {how}")
     by_edge, on_dead, elsewhere, whole = defaultdict(list), [], [], []
     for (i, v), (c, b, t) in lost.items():
         if v not in some:
             continue
         ra, dec = stars[i][v][2:4]
-        on = [(edge(d, z), d, z) for d, p in fits.get(v, {}).items() if abs(dec - p[3]) < 0.4 for z in [on_chip(p, ra, dec)]]
+        on = [(edge(d, z), d, z) for d, p in fits.get(v, {}).items() if abs(dec - p[2]) < 0.4 for z in [on_chip(p, ra, dec)]]
         far, chip, z = max(on, key=lambda x: x[0], default=(-99, 0, 0))
         if far < -12:
             continue

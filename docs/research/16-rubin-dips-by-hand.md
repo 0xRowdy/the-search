@@ -25,7 +25,7 @@ ZTF the star has been 0.1 to 0.2 magnitudes fainter since 2024 ([issue 130](http
 | 7 | `313875416100110385` | 9 | 8%, 13 days, g and r | not known. The place at which it is measured moved, which explains less than half; the rest may be a slow change of the star, such as spots | open | A |
 | 8 | `313893021760356431` | 11 | 23%, 18 days, i and g | eclipsing pair, 0.9698 days | sure | C |
 | 9 | `170028488501755932` | 12 | 99%, 12 days, g and r | the edge of a chip, a dead amplifier, and one image too sharp for it | sure | |
-| 10 | `313893022817321009` | 13 | 17%, 124 days, i and r | eclipsing pair, about 0.25 or 0.50 days | likely | C |
+| 10 | `313893022817321009` | 13 | 17%, 124 days, i and r | eclipsing pair, period not shown | likely | C |
 | 11 | `313831458469838911` | 14 | 35%, 5 days, g and i | eclipsing pair, 0.404, 0.673 or 2.019 days | pair sure, period open | C |
 
 - **A**: the brightness in Rubin's next data release, measured again with the star's own motion.
@@ -64,7 +64,7 @@ The reports count how many dips come up if the nights are put in random order. A
 | Dips | 18 | 11.9 |
 | Dips that no check explains | 11 | 7.2 |
 
-For 11 open dips or more the chance is 1 in 9, and for all 18 it is 1 in 16. That is weak. **About two thirds of such a list is
+For 11 open dips or more the chance is 1 in 9, and for all 18 it is 1 in 16. That is weak. **Up to two thirds of such a list is
 what scatter and bad nights give by themselves**, and no single dip means anything until somebody has looked at it.
 
 The shuffled nights are no pure chance either. Eclipses are real and come at any time, so they also pass with
@@ -84,14 +84,21 @@ more than 10%, by how wide its image is:
 | z, brighter than 16.0 | 45% | 27% | 12% | 4% | 3% | 2% |
 | the same bands, more than 1.5 magnitudes fainter | 1% | 1% | 1% | 1% | 1% | 1% |
 
-**The limit fits what Rubin itself expects.** The formula in Rubin's own
+**That is close to what Rubin itself expects.** The formula in Rubin's own
 [rubin_sim](https://github.com/lsst/rubin_sim/blob/173a90b0d8917076b1dcc4f16d39aaa4fa8b66ef/rubin_sim/maf/stackers/general_stackers.py)
-(`SaturationStacker`), with the numbers of [SMTN-002](https://smtn-002.lsst.io), exposures of
-[29 seconds](https://survey-strategy.lsst.io/baseline/changes.html) and the 102,000 electrons at which a pixel is full
-([arXiv:2606.31806](https://arxiv.org/abs/2606.31806), Table 2), gives 16.6 in r, 16.5 in i and 16.1 in z for images of 0.7″, and
-0.8 brighter for 1.0″. The LSST Science Book had 15.8, 15.8 and 15.3 for 15 seconds, and 30 seconds add 0.7 to 0.8
-([arXiv:2111.10172](https://arxiv.org/abs/2111.10172), section 5). **Being brighter than that explains nothing by itself:** of the
-stars in the first rows with five or more exposures sharper than 0.8″, 11 of 50 in i and 4 of 39 in z never lost 10%.
+(`SaturationStacker`), with the numbers of [SMTN-002](https://smtn-002.lsst.io) and exposures of
+[29 seconds](https://survey-strategy.lsst.io/baseline/changes.html), says from which magnitude a pixel is full. It depends on how many
+electrons fill one. For images of 0.7″:
+
+| Electrons in a full pixel | r | i | z |
+|---|---:|---:|---:|
+| 102,000, measured on the sky for one kind of chip (e2v, [arXiv:2606.31806](https://arxiv.org/abs/2606.31806), Table 2) | 16.6 | 16.5 | 16.1 |
+| 120,000, about the middle of the 117,000 to 129,000 for the other kind (ITL) | 16.5 | 16.3 | 15.9 |
+| 150,000, what the formula itself assumes | 16.2 | 16.0 | 15.7 |
+
+For images of 1.0″ all are 0.8 brighter. The LSST Science Book had 15.8, 15.8 and 15.3 for 15 seconds, and 30 seconds add 0.7 to 0.8
+([arXiv:2111.10172](https://arxiv.org/abs/2111.10172), section 5). **Being brighter than that explains nothing by itself:** of the stars
+in the first rows with five or more exposures sharper than 0.8″, 11 of 50 in i and 4 of 39 in z never lost 10%.
 
 **The check "saturation" cannot see it.** It reads a flag that only an alert carries. These exposures sent no alert: of
 the faint exposures that make up 2, 3 and 5, none did. And of 3,391 alerts from stars this bright (r and i 15.5 to 16.5,
@@ -113,22 +120,22 @@ What does show it is a comparison with stars about as bright in the same exposur
 
 ## The edges of the chips, and four dead amplifiers
 
-In 0.5% of all measurements a star loses over half of its light. We drew 150 exposures by lot and worked out where on the chip each
+In 0.5% of all measurements a star loses over half of its light. We drew 148 exposures by lot and worked out where on the chip each
 star was, from alerts of the same exposure, which carry their place on the chip:
 
 | Place on the chip | Measurements | Lost over half |
 |---|---:|---:|
-| less than 4 pixels from an edge | 140 | 96% |
-| 4 to 6 pixels | 77 | 70% |
-| 6 to 8 pixels | 87 | 25% |
-| 8 to 10 pixels | 108 | 7% |
-| on one of four dead amplifiers | 49 | 96% |
-| elsewhere | 65,782 | 0.09% |
+| less than 4 pixels from an edge | 123 | 100% |
+| 4 to 6 pixels | 79 | 92% |
+| 6 to 8 pixels | 88 | 14% |
+| 8 to 10 pixels | 94 | none |
+| on one of four dead amplifiers | 46 | 96% |
+| elsewhere | 61,978 | 0.08% |
 
-**The edges and those four amplifiers make 82% of all such losses** (265 of 322). The review found 83% in 391 exposures of its own choice. The
-dead amplifiers are on chip 22 (x below 512, lower half), 117 (x below 512, upper half), 178 (x from 3563, lower half) and 186 (x from
-2036 to 2548, upper half). In all 3,857 exposures 1,105 of 1,172 measurements there lost over half. The one on chip 186 gives light
-again since MJD 61392 (2026-12-18).
+**The edges and those four amplifiers make 84% of all such losses** (252 of 301). The review found 83% in 391 exposures of its own
+choice. The dead amplifiers are on chip 22 (x below 512, lower half), 117 (x below 512, upper half), 178 (x from 3563, lower half) and
+186 (x from 2036 to 2548, upper half). In 3,216 exposures 1,028 of 1,103 measurements there lost over half. The one on chip 186 gives
+light again since MJD 61392 (2026-12-18). The places are good to less than a pixel where the chip itself has alerts.
 
 No alert is closer than 10 pixels to an edge. So Rubin leaves that border out when it looks for alerts, but its forced photometry
 measures there as anywhere else. The brokers pass on the number of the chip for every measurement (`r:detector` at Fink), but the
@@ -150,10 +157,11 @@ brighter 3 minutes after those of 61180. In images sharper than 0.9″ it lost o
 *The star itself has been fainter since 2024.* ZTF's release 24 shows it 0.16 magnitudes fainter in r and 0.21 in g after MJD
 60560 than before 60400. Three stars within an arcminute, on the same part of the same chip, stay within 0.004. In April and May
 2024 it went back and forth, and since September 2024 it has stayed faint. ZTF's alerts, all compared with the same reference
-image, had it still 0.1 fainter in December 2026 than in 2020. Rubin sees nothing of this, for it began in February 2026. Apart
-from the exposures of the dip the star has been steady within 2% in g, r and y since then. Pan-STARRS had it about as faint from
-2010 to 2014 as it is now, so it may be the years from 2018 to 2024 that were unusual. A star with spots that come and go over
-years does this, and so does dust. More in [issue 130](https://github.com/0xRowdy/the-search/issues/130).
+image, had it still 0.1 fainter in December 2026 than in 2020, though a little brighter again than in early 2025. Rubin sees nothing of
+this, for it began in February 2026. Since then the star has been steady within 2% in g, r and y, apart from images in which it is too
+bright and three failed exposures with a normal one within a minute. Pan-STARRS had it about as faint from 2010 to 2014 as it is now,
+as far as one neighbour of similar colour tells. So it may be the years from 2018 to 2024 that were unusual. A star with spots that
+come and go over years does this, and so does dust. More in [issue 130](https://github.com/0xRowdy/the-search/issues/130).
 
 We first took it for a second eclipse, with a period of 0.9985 days. That was wrong: the period is the rhythm of ZTF's own nights,
 and all 90 exposures over 0.12 fainter came after MJD 60391, none of 1,068 before.
@@ -163,7 +171,7 @@ sharper than 0.9″: in 7 of 37 of those, and in none of 160 others. In u and g 
 after the exposures of 61151. In ZTF it is steady over seven years: 940 exposures in r scatter by 0.017 magnitudes, as
 much as their errors. What keeps this at "likely": in the two exposures of 61151 only 1 of 51 stars like it lost as
 much. Two exposures in u lost 76 and 98%, with the next one normal within a minute. There the star
-lay 7 and 3 pixels from the edge of a chip.
+lay 6 and 2 pixels from the edge of a chip.
 
 **4.** `313875416844075106`, a red dwarf (Gaia's G 18.4, absolute 9.2). It loses about half of its light in r, i, z and
 y alike, in all exposures of a row, along one smooth curve. Folded with 0.51924 days 11% of the scatter is left, with a usual period
@@ -189,9 +197,11 @@ by side, as for a star that has moved, and how much of each is counted depends o
 127](https://github.com/0xRowdy/the-search/issues/127)). But that is too little. Since 61350 the middle change is −3.3% in g and
 −2.0% in r at the old place, and −7.5 and −5.8% at the new one. With the star's motion in Gaia, images of their real width and a
 reference image of about MJD 61024, the move predicts a step of −1.6% in both, not −4.2 and −3.8%. (We do not know the date of that
-image. 50 days more or less change the step by less than half a percent.) In 15 images in r blurred to over 1.8″ the place hardly matters (−0.7%
-predicted), and there the star is still 4.9% fainter, while the middle of the stars around it stays within 0.2%. The loss came
-slowly, from February to December. Spots on the star would do that. We do not know, so it is open.
+image. 50 days more or less change the step by less than half a percent.) In 15 images in r blurred to over 1.8″ the place hardly
+matters (−0.7% predicted), and there the star is still 4.9% fainter, while the middle of the stars around it stays within 0.2%.
+About half of the loss that the move does not explain came slowly: in r the star was 2.1% faint by MJD 61381. The other half, again
+about 2%, came within a week of the move. Spots on the star would do the first. The timing of the second leaves room for a fault of the
+measurement that we do not understand. So it is open.
 
 **8.** `313893021760356431`, 19.5 in r. [Note 10](10-sky-channel.md) has it already, with 0.96977 days from ZTF. Our own
 search in Rubin's measurements alone gives 0.96978. Half and twice that fit nearly as well.
@@ -200,7 +210,7 @@ search in Rubin's measurements alone gives 0.96978. Half and twice that fit near
 
 | MJD | | | |
 |---|---|---|---|
-| 61343.1411, 61343.1413 | g | −82%, −92% | 0 and 2 pixels from the edge of chip 94 |
+| 61343.1411, 61343.1413 | g | −82%, −92% | 5 and 4 pixels from the edge of chip 94 |
 | 61343.1433, 61343.1436 | i | +39%, +41% | 3 minutes later |
 | 61344.1851 | r | −1.5% | |
 | 61349.2261, 61349.2285 | g, i | −0.7%, +34% | |
@@ -267,8 +277,8 @@ way into and out of eclipse on several nights.
 - **The edges of the chips and four amplifiers make most of the failed exposures.** The program knows nothing of them ([issue
   128](https://github.com/0xRowdy/the-search/issues/128)).
 - **For each of the 11, 10 to 12 of the 16 checks could not run.** Six of the 16 need three nights that are faint as a whole (the
-  camera, satellites, too few points, seeing, dust and the reference image), and most of these dips have fewer. Others need
-  alerts from those nights, or many more nights. That is why the dips are open, and not that they stand out.
+  camera, satellites, too few points, seeing, an off-centre measurement and the reference image), and most of these dips have fewer.
+  Others need alerts from those nights, or many more nights. That is why the dips are open, and not that they stand out.
 - **"Known variable" can hide another cause.** For two of the seven it was right about the star and not about the dip.
 - **A slow change that began before Rubin did is out of reach.** The program asks no older survey about the stars that it searches,
   so it could not see that star 2 has faded.
