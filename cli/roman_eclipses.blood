@@ -93,7 +93,7 @@ const OGLE_ECLIPSING: Vec<(u64, f64, f64, f64, f64, f64)> = [
 ]
 
 /// Detector 1, F146: twelve visits of the second run, halfway between those of `lmc_visits`. All are on STScI's list
-/// for its dataset M. About 70 MB.
+/// for its dataset M. About 40 MB.
 priv fn more_lmc_visits() -> Vec<str> {
     let out: Vec<str> = []
     for run in ["0101802001001001", "0101802001001002", "0101802001001003"] { for of in ["047", "095", "143", "191"] { out.push("$run$of") } }
@@ -101,26 +101,47 @@ priv fn more_lmc_visits() -> Vec<str> {
 }
 
 /// SHA-256 over the digests of the parts read of these twelve, one per line, on 2026-12-28.
-const MORE_LMC_SHA: str = "a96858911eaf023fd1d18d8fd4ea6cdb0533d5fc15e720f9d71f10a4396b4531"
+const MORE_LMC_SHA: str = "792dd6642e39b09f5afbd732c7bf0104a645491c05a22dc260e35c8676e00887"
 
 /// An eclipse this far from the predicted middle, as a share of the period, still counts. The periods and times are
 /// two to four years old.
 const ECLIPSE_SHARE: f64 = 0.02
 
-/// Whether a pair of stars has the middle of an eclipse in a stretch of time, going by OGLE's times moved by a share of
-/// the period. The second eclipse comes half a period after the first if the orbit is a circle.
-priv fn eclipsed(from: f64, to: f64, days: f64, epoch: f64, moved: f64) -> bool {
+/// A dip at the place of a pair of stars that OGLE knows: when the first and the last faint exposure were taken (MJD),
+/// and the pair's period (days) and the time of one main eclipse (HJD).
+@derive(Copy)
+struct AtPair { from: f64, to: f64, days: f64, epoch: f64 }
+
+/// Whether the pair has the middle of an eclipse during its dip, going by OGLE's times moved by a share of the period.
+/// The second eclipse comes half a period after the first if the orbit is a circle.
+fn AtPair.eclipsed(p: AtPair, moved: f64) -> bool {
     // Modified Julian dates begin at JD 2400000.5. The Sun's place changes these times by less than a minute here,
     // because the Large Magellanic Cloud stands near the pole of the Earth's orbit.
-    let first = (from + 2_400_000.5 - epoch) / days - moved
-    let last = (to + 2_400_000.5 - epoch) / days - moved
+    let first = (p.from + 2_400_000.5 - p.epoch) / p.days - moved
+    let last = (p.to + 2_400_000.5 - p.epoch) / p.days - moved
     std.f64.floor(2.0 * (last + ECLIPSE_SHARE)) > std.f64.floor(2.0 * (first - ECLIPSE_SHARE))
+}
+
+const ECLIPSE_DRAWS: u64 = 1000
+
+/// How many dips would hold an eclipse if OGLE's times told nothing about them: on average, and at most, when the times of
+/// every pair are moved by a random share of its period, 1000 times.
+priv fn eclipsed_by_chance(dips: Vec<AtPair>) -> (f64, u64) {
+    let random = std.rand.seeded(sky.SEED)
+    let (all, most): (u64, u64) = (0, 0)
+    for _ in 0..ECLIPSE_DRAWS {
+        let hits: u64 = 0
+        for p in dips { if p.eclipsed(random.unit()) { hits += 1 } }
+        all += hits
+        most = std.num.max(most, hits)
+    }
+    (all.to_f64() / ECLIPSE_DRAWS.to_f64(), most)
 }
 
 /// Searches Roman's light curves at the places of OGLE's pairs of stars, and holds each dip found against the time at
 /// which OGLE predicts an eclipse. `run` holds the exposures of `lmc_visits`. With those alone too few pairs can pass.
-/// On these 48 exposures 25 stars dim, 22 of them when an eclipse is due, and none when the times are moved. Two fewer
-/// than 22 are allowed.
+/// On these 48 exposures 25 stars dim, 22 of them when an eclipse is due, against 5.3 by chance and 12 at most in 1000 draws.
+/// Two fewer than 22 are allowed, if that is still more than chance gives in any draw.
 priv fn eclipse_answer(mut run: RomanRun) -> Known
     needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, RomanFailure }
@@ -138,21 +159,21 @@ priv fn eclipse_answer(mut run: RomanRun) -> Known
         let .Some(c) = f.nearest(ra, dec, 400.0, min_points, bright, bright + 2.0) else { continue }
         for s in ranked { if s.curve == c { stars.push(s); pairs.push((days, epoch)) } }
     }
-    let dips = f.dips(levels, stars)
-    let (good, moved): (u64, u64) = (0, 0)
-    for e in dips {
-        let (from, to) = (f.frames[e.run[e.dip.from]].at, f.frames[e.run[e.dip.to]].at)
+    let found = f.dips(levels, stars)
+    let dips: Vec<AtPair> = []
+    for e in found {
         for i in 0..stars.len() {
             if stars[i].curve != e.star.curve { continue }
             let (days, epoch) = pairs[i]
-            if eclipsed(from, to, days, epoch, 0.0) { good += 1 }
-            if eclipsed(from, to, days, epoch, 0.25) { moved += 1 }
+            dips.push(AtPair { from: f.frames[e.run[e.dip.from]].at, to: f.frames[e.run[e.dip.to]].at, days, epoch })
         }
     }
-    let detail = "\n    ${dips.len()} of ${stars.len()} known pairs of stars dim for hours, $good of them when an eclipse was predicted. $moved would if each prediction were a quarter of a period off"
+    let good = dips.count { p => p.eclipsed(0.0) }
+    let (chance, most) = eclipsed_by_chance(dips)
+    let detail = "\n    ${found.len()} of ${stars.len()} known pairs of stars dim for hours, $good of them when an eclipse was predicted. With random times it would be ${std.text.fmt_f64_fixed(chance, 1)} on average, and $most at most in $ECLIPSE_DRAWS draws"
     let sha = digest_of(run.sources.slice(had, run.sources.len()))
     if sha != MORE_LMC_SHA { detail.push("\n    the archive has changed these files since 2026-12-28; their digest is now $sha") }
-    Known { name: "Predicted eclipses in the Large Magellanic Cloud (Roman, 2026)", ok: good >= 20 && 5 * moved <= good, detail }
+    Known { name: "Predicted eclipses in the Large Magellanic Cloud (Roman, 2026)", ok: good >= 20 && good > most, detail }
 }
 
 /// One digest for many files: SHA-256 over their own, one per line.

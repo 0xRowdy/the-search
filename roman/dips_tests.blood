@@ -28,10 +28,13 @@ test "a dip is the longest row of faint points" {
     // Three times 5% is 15, and only the deep point is below 85. Three times 1.4826 is 4.4, whatever smaller noise is typical.
     assert found(light, 0.05).points == 1 && found(light, 0.0).points == 3 && dip(light, 0.3) is .None
     assert dip([200.0 - x for x in light], 0.01) is .None
-    // Ten measurements are enough, nine are not.
-    assert dip(light.slice(0, 11), 0.01) is .Some(_) && dip(light.slice(0, 10), 0.01) is .None
     // Without any scatter nothing says what is faint.
     assert dip([if i == 5 { 50.0 } else { 100.0 } for i in 0..12], 0.0) is .None
+}
+
+test "how many measurements a run needs" {
+    // Python's math.comb and fractions, over every row and every share of faint points below one half.
+    for (trials, need) in [(1.0f64, 13u64), (60.0, 19), (290.0, 21), (580.0, 23), (199_255.0, 32)] { assert fewest(trials) == need }
 }
 
 test "exposures that follow each other are one run" {
@@ -61,31 +64,42 @@ priv struct Change {
     image_flags: i32 = 0
     psf_flags: i32 = 0
     listed: bool = true
+    /// Its noise, against that of the others.
+    noise: f64 = 1.0
 }
 
-/// The middle one of the stars of `night`.
+/// The middle one of the stars of `nights`.
 const STAR: u64 = 144
 const NOISE: f64 = 0.02
 
-/// SYNTHETIC: 17 rows of 17 stars, 10 arcseconds apart, from AB 18.9 to 20.7, in 80 exposures 14.4 minutes apart. No
-/// measurement is off by more than 1%, so none is faint by chance. `change` gets the number of a star and of an exposure.
-/// A neighbour stands 1 arcsecond north of the middle star.
-priv fn night(change: (u64, u64) -> Change) -> Field fails { Bad } {
+/// SYNTHETIC: 17 rows of 17 stars, 10 arcseconds apart, from AB 18.9 to 20.7, in runs of so many exposures, 14.4 minutes
+/// apart, and a day between the runs. No measurement is off by more than 1%, so none is faint by chance. `change` gets the
+/// number of a star and of an exposure. Star 289 is a neighbour, 1 arcsecond north of the middle star.
+priv fn nights(runs: Vec<u64>, change: (u64, u64) -> Change) -> Field fails { Bad } {
     let f = Field.new("F146", 50.0)
     let random = std.rand.seeded(5)
-    for e in 0..80 {
-        let seen: Vec<Seen> = []
-        for i in 0..290 {
-            let c = change(i, e)
-            let flux = (20_000.0 + 280.0 * (i * 37 % 290).to_f64()) * c.left * (1.0 + NOISE * (random.unit() - 0.5))
-            if !c.listed { continue }
-            let (ra, dec) = if i == 289 { place(STAR) } else { place(i) }
-            seen.push(Seen { ra, dec: dec + (if i == 289 { 1000.0 } else { c.north_mas }) / MAS, flux: flux.to_f32(), err: (flux / 1000.0).to_f32(), image_flags: c.image_flags, psf_flags: c.psf_flags, warning_flags: 0 })
+    let (e, at): (u64, f64) = (0, 61_300.0)
+    for run in runs {
+        for _ in 0..run {
+            let seen: Vec<Seen> = []
+            for i in 0..290 {
+                let c = change(i, e)
+                let flux = (20_000.0 + 280.0 * (i * 37 % 290).to_f64()) * c.left * (1.0 + c.noise * NOISE * (random.unit() - 0.5))
+                if !c.listed { continue }
+                let (ra, dec) = if i == 289 { place(STAR) } else { place(i) }
+                seen.push(Seen { ra, dec: dec + (if i == 289 { 1000.0 } else { 0.0 } + c.north_mas) / MAS, flux: flux.to_f32(), err: (flux / 1000.0).to_f32(), image_flags: c.image_flags, psf_flags: c.psf_flags, warning_flags: 0 })
+            }
+            f.add(Exposure { seen, ..exposure(at, []) })?
+            e += 1
+            at += 0.01
         }
-        f.add(Exposure { seen, ..exposure(61_300.0 + 0.01 * e.to_f64(), []) })?
+        at += 1.0
     }
     f
 }
+
+/// One run of 80 exposures.
+priv fn night(change: (u64, u64) -> Change) -> Field fails { Bad } { nights([80], change)? }
 
 priv fn place(star: u64) -> (f64, f64) { (10.0 + (star % 17).to_f64() / 360.0, (star / 17).to_f64() / 360.0) }
 
@@ -94,7 +108,7 @@ priv fn searched(f: Field, variables: Option<Vec<Variable>>) -> evidence.Report 
     f.search_of(f.steadiness(f.levels(20), 20, 100.0), variables)
 }
 
-/// The search of the middle star only, which leaves no star to hide made-up dips in.
+/// The search of the middle star only. If it dims, that leaves no star to hide made-up dips in.
 priv fn alone(f: Field, variables: Option<Vec<Variable>>) -> evidence.Report needs { std.tasks.Tasks } {
     let c = f.nearest(place(STAR).0, place(STAR).1, 40.0, 20, 10.0, 30.0) ?? 999
     f.search_of([s for s in f.steadiness(f.levels(20), 20, 100.0) if s.curve == c], variables)
@@ -128,7 +142,7 @@ test "a star that dims is found, told and never more than not fully checked" {
         // The middle star is in the ninth row and column: 8 times 10 arcseconds from the corner.
         assert d.id == "Roman 10.02222 0.02222 dip" && ((d.target.ra ?? 0.0) - 10.0 - 8.0 / 360.0).abs() < 1.0e-9
         // Nine steps of 0.01 days, half way between exposures 30 and 39.
-        assert d.summary.contains("faint in 10 exposures in a row, for 2.2 hours around MJD 61300.345; 30% of its light gone in the middle case and 30% at most")
+        assert d.summary.contains("faint in 10 exposures in a row, for 2.2 hours around MJD 61300.345; 30% of its light gone in the middle case and 30% at most") && !d.summary.contains("The run")
         // One run, and 290 stars. Python: 71 of the comb(80, 10) orders.
         assert d.trials == 290.0 && ((d.ln_p_local ?? 0.0) + 23.866988269799922).abs() < 1.0e-9
         assert [s.url.clone() for s in d.sources] == ["exposure $i" for i in 30..40]
@@ -138,16 +152,91 @@ test "a star that dims is found, told and never more than not fully checked" {
         }
         assert d.checks.len() == 8
         assert r.controls.len() == 2 && r.controls.all { c => c.passed == 0 }
-        assert r.searched.starts_with("Made-up stars. Each run") && r.searched.contains("19 hours")
-        // A dip of 5% for an hour is 4 exposures long and as deep as five times the noise.
-        assert r.recovered.len() == 20 && r.recovered.all { c => c.rate.n == 100 }
+        assert r.searched.starts_with("Made-up stars. Each run") && r.searched.contains("Searched: the 19-hour run from MJD 61300.00 (80 exposures, 290 stars). A star is")
+        // Twenty kinds of dips, and one of them again for the stars of AB 17 to 19, 19 to 20 and 20 to 21.
+        assert r.recovered.len() == 23 && r.recovered.all { c => c.rate.n == 100 }
+    }
+}
+
+test "a run too short to show a dip is not searched, and that is said" {
+    provide { std.tasks.PoolTasks } {
+        // 290 stars take 21 measurements each: see "how many measurements a run needs".
+        let short = searched(nights([20]) { i, e => Change { left: if i == STAR && e >= 5 && e < 14 { 0.7 } else { 1.0 } } }?, .None)
+        assert short.targets == 0 && short.detections.is_empty() && short.recovered.is_empty() && short.controls.is_empty()
+        assert short.searched.contains("NOTHING WAS SEARCHED. The longest run of exposures without a longer wait between them has 20. A star needs 21 measurements in a run") && !short.searched.contains("Made-up dips")
+        // Ten of 21 in a row: 12 of the comb(21, 10) = 352,716 orders, 290 times over, is 0.0099.
+        let enough = searched(nights([21]) { i, e => Change { left: if i == STAR && e >= 5 && e < 15 { 0.7 } else { 1.0 } } }?, .None)
+        assert enough.targets == 290 && enough.detections.len() == 1 && enough.detections[0].trials == 290.0
+
+        // The short run beside a long one adds nothing to search, and a star that is seldom listed in the long one is left out too.
+        let r = searched(nights([20, 80]) { i, e => Change { left: if i == STAR && e >= 50 && e < 60 { 0.7 } else { 1.0 }, listed: i != 3 || e < 20 || e >= 80 } }?, .None)
+        assert r.targets == 289 && r.detections.len() == 1 && r.detections[0].trials == 289.0 && r.recovered.len() == 23
+        assert r.searched.contains("Searched: the 19-hour run from MJD 61301.20 (80 exposures, 289 stars). NOT searched: 1 run of at most 20 exposures. A star needs 21 measurements in a run")
+        assert r.recovered.all { c => c.signal.starts_with("dip in the 19-hour run from MJD 61301.20, ") }
+    }
+}
+
+test "of two runs the least likely dip counts" {
+    provide { std.tasks.PoolTasks } {
+        // Ten in a row of 80 are less likely than ten of 40, whichever comes first. Python: 71 of the comb(80, 10) orders.
+        for (one, two, first, second, at) in [(40u64, 80u64, 15u64, 70u64, "MJD 61301.745"), (80, 40, 30, 95, "MJD 61300.345")] {
+            let r = alone(nights([one, two]) { i, e => Change { left: if i == STAR && (e >= first && e < first + 10 || e >= second && e < second + 10) { 0.7 } else { 1.0 } } }?, .None)
+            assert r.targets == 1 && r.detections.len() == 1
+            let d = r.detections[0]
+            // The star is searched twice.
+            assert d.trials == 2.0 && d.summary.contains(at) && ((d.ln_p_local ?? 0.0) + 23.866988269799922).abs() < 1.0e-9
+        }
+    }
+}
+
+test "what is missed is measured for each run by itself" {
+    provide { std.tasks.PoolTasks } {
+        let r = searched(nights([40, 80]) { _i, _e => Change {} }?, .None)
+        assert r.targets == 290 && r.recovered.len() == 46
+        // Four hours are 17 exposures, too many for a star's usual brightness to be told in the short run. An independent simulation with
+        // numpy 2.4 finds 92% in the long run and 27% in the short one.
+        assert rate(r, "dip in the 9-hour run from MJD 61300.00, 4 hours wide at half its depth, 20% deep") <= 45
+        assert rate(r, "dip in the 19-hour run from MJD 61301.40, 4 hours wide at half its depth, 20% deep") >= 80
+    }
+}
+
+test "what the noise of a star is" {
+    provide { std.tasks.PoolTasks } {
+        // The others scatter by 1.4826 * 0.5%, and three times that is 2.2%. The middle star scatters by half as much, but
+        // that may be luck, so 1.7% less light is not enough and 3.5% is.
+        for (left, found) in [(0.983f64, 0u64), (0.965, 1)] {
+            let f = nights([40]) { i, e => Change { left: if i == STAR && during(e) { left } else { 1.0 }, noise: if i == STAR { 0.5 } else { 1.0 } } }?
+            assert alone(f, .None).detections.len() == found
+        }
+    }
+}
+
+test "a dip that begins or ends the run says so" {
+    provide { std.tasks.PoolTasks } {
+        for (first, says) in [(0u64, "The run began during it"), (70, "The run ended during it")] {
+            let r = alone(night({ i, e => Change { left: if i == STAR && e >= first && e < first + 10 { 0.7 } else { 1.0 } } })?, .None)
+            assert r.detections.len() == 1 && r.detections[0].summary.ends_with(says)
+        }
     }
 }
 
 test "a flare counts in the control only" {
     provide { std.tasks.PoolTasks } {
-        let r = searched(night({ i, e => Change { left: if i == STAR && during(e) { 1.3 } else { 1.0 } } })?, .None)
+        let r = alone(nights([40]) { i, e => Change { left: if i == STAR && during(e) { 1.3 } else { 1.0 } } }?, .None)
         assert r.detections.is_empty() && r.controls[0].passed == 1 && r.controls[1].passed == 0
+    }
+}
+
+/// The one run of `night`.
+const RUN: str = "dip in the 19-hour run from MJD 61300.00"
+
+test "a made-up dip does not take the noise away" {
+    provide { std.tasks.PoolTasks } {
+        // Scatter of 15% at most, and every tenth star ten times fainter, so that a dip does not take the rest out of the catalogue. By an
+        // independent simulation with numpy 2.4, 63% of these dips come back, and 85% if the noise dims with the star.
+        let r = searched(night({ i, _e => Change { left: if i % 10 == 0 { 0.1 } else { 1.0 }, noise: 15.0 } })?, .None)
+        let hits = rate(r, "$RUN, 4 hours wide at half its depth, 80% deep")
+        assert hits >= 50 && hits <= 74
     }
 }
 
@@ -157,14 +246,17 @@ test "made-up dips count if the search finds them and nothing explains them" {
     provide { std.tasks.PoolTasks } {
         let quiet = night({ _i, _e => Change {} })?
         let r = searched(quiet, .Some([]))
-        assert r.detections.is_empty() && r.recovered.len() == 20 && r.recovered.all { c => c.rate.n == 100 }
+        assert r.detections.is_empty()
         // Eight exposures long and ten times the noise. The faintest stars leave the catalogue with it.
-        assert rate(r, "dip 2 hours wide at half its depth, 20% deep") >= 80
+        assert rate(r, "$RUN, 2 hours wide at half its depth, 20% deep") >= 80
         // Three times the noise is never reached for long, and a star that is faint for most of the 19 hours has no usual brightness.
-        assert rate(r, "dip 1 hours wide at half its depth, 5% deep") <= 60 && rate(r, "dip 8 hours wide at half its depth, 80% deep") <= 30
+        assert rate(r, "$RUN, 1 hours wide at half its depth, 5% deep") <= 60 && rate(r, "$RUN, 8 hours wide at half its depth, 80% deep") <= 30
+        // 10% less of the faintest stars, AB 20 to 20.7, takes the last of them below what a catalogue lists. Of those of AB 19 to 20 none.
+        assert rate(r, "$RUN, 2 hours wide and 10% deep, star of AB 19 to 20") > rate(r, "$RUN, 2 hours wide and 10% deep, star of AB 20 to 21")
         let all: Vec<Variable> = Vec.from_fn(290) { i => Variable { name: "V", ra: place(i % 289).0, dec: place(i % 289).1 } }
         all[289] = Variable { name: "V", ra: place(STAR).0, dec: place(STAR).1 + 1000.0 / MAS }
-        assert searched(quiet, .Some(all)).recovered.all { c => c.rate.hits == 0 }
+        let known = searched(nights([40]) { _i, _e => Change {} }?, .Some(all))
+        assert known.recovered.len() == 23 && known.recovered.all { c => c.rate.hits == 0 }
     }
 }
 
@@ -182,27 +274,63 @@ test "a star that a catalogue lists as variable is explained" {
 test "a dip that the stars around share is explained by the detector" {
     provide { std.tasks.PoolTasks } {
         // The nearest 30 stars are asked. Those up to 2 rows and columns away are 25 with the neighbour, and those up to 1 are 9.
-        for (reach, shared) in [(2u64, true), (1, false)] {
-            let f = night({ i, e =>
-                let near = i < 289 && i % 17 + reach >= 8 && i % 17 <= 8 + reach && i / 17 + reach >= 8 && i / 17 <= 8 + reach
+        // Every other one of the first is 12.
+        for (reach, every, shared, says) in [(2u64, 1u64, true, "24 of"), (2, 2, true, "12 of"), (1, 1, false, "8 of")] {
+            let f = nights([40]) { i, e =>
+                let near = i < 289 && i % every == 0 && i % 17 + reach >= 8 && i % 17 <= 8 + reach && i / 17 + reach >= 8 && i / 17 <= 8 + reach
                 Change { left: if !during(e) { 1.0 } else if i == STAR { 0.7 } else if near { 0.8 } else { 1.0 } }
-            })?
+            }?
             let c = outcome(searched(f, .None), "detector, ice or telescope")
-            assert c.outcome is .Explained == shared && c.detail.starts_with("${if shared { 24u64 } else { 8 }} of the 30 nearest stars")
+            assert c.outcome is .Explained == shared && c.detail.starts_with("$says the 30 nearest stars")
         }
         // Fewer than five stars tell nothing.
         assert outcome(alone(night({ i, e => dimmed(i, e) })?, .None), "detector, ice or telescope").outcome is .NotRun(_)
     }
 }
 
+/// What the check of a neighbour's light says if the neighbour does `beside` in each exposure of the dip or outside it.
+priv fn beside(loses: f64, beside: (bool) -> Change) -> evidence.Check needs { std.tasks.Tasks } fails { Bad } {
+    let f = night({ i, e => if i == 289 { beside(during(e)) } else { Change { left: if i == STAR && during(e) { 1.0 - loses } else { 1.0 } } } })?
+    outcome(alone(f, .None), "light of a neighbour")
+}
+
 test "a dip that belongs to the star beside is explained" {
     provide { std.tasks.PoolTasks } {
-        // The neighbour gives 90,840 nJy and loses half, and the middle star loses a tenth of 50,240. That is 9.0 times as much, give or take 1% of either.
-        for (left, says) in [(0.5f64, "a star 1.0 arcsec away lost 8.9 times as much"), (1.3, "a star 1.0 arcsec away gained 5."), (0.98, "none of the 1 stars")] {
-            let f = night({ i, e => Change { left: if !during(e) { 1.0 } else if i == STAR { 0.9 } else if i == 289 { left } else { 1.0 } } })?
-            let c = outcome(alone(f, .None), "light of a neighbour")
-            assert c.outcome is .Explained == (left != 0.98) && c.detail.starts_with(says)
+        // The neighbour gives 90,840 nJy, and the middle star loses 30% of 50,240, which is 15,072. The neighbour's two medians are
+        // uncertain by 285, so three times that is 6% of the loss.
+        for (share, says) in [(-1.3f64, "lost 1.3 times"), (-0.7, ""), (0.3, ""), (0.7, "gained 0.7 times")] {
+            let c = beside(0.3) { dip => Change { left: if dip { 1.0 + share * 15_072.0 / 90_840.0 } else { 1.0 } } }?
+            assert c.outcome is .Explained == !says.is_empty() && c.outcome is .Survived == says.is_empty()
+            assert c.detail.starts_with(if says.is_empty() { "none of the 1 stars" } else { "a star 1.0 arcsec away $says as much" })
         }
+        // It counts up to 4 arcseconds away.
+        for (north, says) in [(2800.0f64, "a star 3.8 arcsec away gained"), (3200.0, "none of the 0 stars")] {
+            assert (beside(0.3) { dip => Change { left: if dip { 1.2 } else { 1.0 }, north_mas: north } }?).detail.starts_with(says)
+        }
+    }
+}
+
+test "a neighbour that could hide the light is not ruled out" {
+    provide { std.tasks.PoolTasks } {
+        // Ten times as bright as the middle star, and it gains just what that loses. One of its measurements scatters by 1.4826 * 0.5%, 3,720
+        // nJy, and its medians by 1,580. 30% of the star's light, 15,072, shows in it. 10%, 5,024, is three times the second and may be
+        // chance, and 6%, 3,014, is lost in both.
+        let bright = 502_400.0 / 90_840.0
+        for (loses, shows) in [(0.3f64, true), (0.1, false), (0.06, false)] {
+            let c = beside(loses) { dip => Change { left: bright * (if dip { 1.0 + loses / 10.0 } else { 1.0 }) } }?
+            assert if shows { c.outcome is .Explained && c.detail.starts_with("a star 1.0 arcsec away gained 1.") } else { c.outcome is .NotRun(why) && why.starts_with("1 of the 1 stars measured beside it within 4 arcsec could") }
+        }
+        // Not listed during the dip, it may have lost all its light. That is enough if it has more than the star lost.
+        for (light, enough) in [(1.0f64, true), (0.1, false)] {
+            let c = beside(0.3) { dip => Change { left: light, listed: !dip } }?
+            assert if enough { c.outcome is .NotRun(_) } else { c.outcome is .Survived }
+        }
+        // Listed during the dip only, it may have gained it all.
+        assert (beside(0.3) { dip => Change { listed: dip } }?).outcome is .NotRun(_)
+        // A source that is listed only where the star is not may be the star itself.
+        let f = night({ i, e => Change { listed: i != STAR && i != 289 || (i == 289) == (e >= 60), ..dimmed(i, e) } })?
+        let c = outcome(alone(f, .None), "light of a neighbour")
+        assert c.outcome is .Survived && c.detail.starts_with("none of the 0 stars")
     }
 }
 
@@ -219,22 +347,27 @@ test "a dip that moves the star's place is explained" {
 
 test "a dip at the edge of the detector is explained" {
     provide { std.tasks.PoolTasks } {
-        for (out, explained) in [(5u64, true), (4, false)] {
+        // How many of the ten exposures have the edge 0.4 arcseconds from the star, and how many do not say where it is.
+        for (out, silent, explained, told) in [(5u64, 0u64, true, true), (4, 0, false, true), (0, 4, false, true), (2, 3, false, false), (0, 10, false, false)] {
             let f = night({ i, e => dimmed(i, e) })?
-            // The middle star is 0.4 arcseconds inside.
             let north = place(STAR).1 + 400.0 / MAS
             for e in 30..30 + out { f.frames[e].outline = [(9.75, -0.25), (10.25, -0.25), (10.25, north), (9.75, north)] }
+            for e in 40 - silent..40 { f.frames[e].outline = [] }
             let c = outcome(alone(f, .None), "edge of the detector")
-            assert c.outcome is .Explained == explained && c.detail == "within 0.5 arcsec of it in $out of 10 exposures"
+            assert c.detail == "within 0.5 arcsec of it in $out of 10 exposures" && c.outcome is .Explained == explained
+            assert c.outcome is .NotRun(_) == !told
         }
     }
 }
 
 test "a dip that comes with a flag is explained" {
     provide { std.tasks.PoolTasks } {
-        // The second bit says saturated, and the third something else (roman_datamodels, dqflags.py).
-        for (image, fit, always, explained) in [(0i32, 1i32, false, true), (2, 0, false, true), (4, 0, false, false), (2, 1, true, false)] {
-            let f = night({ i, e => Change { image_flags: if i == STAR && (always || during(e)) { image } else { 0 }, psf_flags: if i == STAR && (always || during(e)) { fit } else { 0 }, ..dimmed(i, e) } })?
+        // The second bit says saturated, and the third something else (roman_datamodels, dqflags.py). Half of the ten exposures are enough.
+        for (image, fit, always, last, explained) in [(0i32, 1i32, false, 40u64, true), (2, 0, false, 40, true), (4, 0, false, 40, false), (2, 1, true, 40, false), (0, 1, false, 36, true), (0, 1, false, 34, false)] {
+            let f = night({ i, e =>
+                let flagged = i == STAR && (always || during(e) && e < last)
+                Change { image_flags: if flagged { image } else { 0 }, psf_flags: if flagged { fit } else { 0 }, ..dimmed(i, e) }
+            })?
             assert outcome(alone(f, .None), "saturation or a bad fit").outcome is .Explained == explained
         }
     }

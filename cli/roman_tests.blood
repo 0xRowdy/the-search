@@ -372,7 +372,7 @@ test "roman: the command, from the lists on the web to what it prints" {
         // The search is told as other channels tell it, so the page can show the same file.
         let .Some(r) = s.report else { fail RomanFailure { what: "no report" } }
         assert r.channel == .Sky && r.targets == 0 && s.statuses.is_empty() && r.searched.starts_with("Light curves of stars from 3 exposures of programme 1018 of the Roman Space Telescope, detector 1, filter F146")
-        assert r.sources.len() == 14 && r.terms.len() == 1 && r.searched.contains("there is none with 10 exposures")
+        assert r.sources.len() == 14 && r.terms.len() == 1 && r.searched.contains("NOTHING WAS SEARCHED") && r.recovered.is_empty()
         std.sys.write_text("roman.json", std.sys.Fs.read_text("out")?)?
         provide { Printed, std.sys.Clock.Fixed } { assert run(["page", "roman.json"])? == 0 }
         assert std.sys.Fs.read_text("out")?.contains("of the Roman Space Telescope, detector 1")
@@ -435,7 +435,19 @@ test "roman: a dip counts as an eclipse if one was predicted in it" {
         // 2% of the period is 0.04 days.
         (60010.03, 60010.1, 0.0, true), (60010.05, 60010.1, 0.0, false), (60009.9, 60009.97, 0.0, true), (60009.9, 60009.95, 0.0, false),
         (60010.4, 60010.6, 0.25, true), (60009.9, 60010.1, 0.25, false),
-    ] { assert eclipsed(from, to, 2.0, 2_460_000.5, moved) == due }
+    ] { assert AtPair { from, to, days: 2.0, epoch: 2_460_000.5 }.eclipsed(moved) == due }
+}
+
+test "roman: chance alone puts some dips on an eclipse" {
+    // By hand: a dip of 0.12 days is 6% of a period of 2. With 2% on either side and two eclipses, a random time falls on one in
+    // 2 * (0.06 + 0.04) = 20% of all draws: 5 of 25 on average, give or take sqrt(25 * 0.2 * 0.8 / 1000) = 0.06.
+    let dips = Vec.from_fn(25) { _ => AtPair { from: 60009.94, to: 60010.06, days: 2.0, epoch: 2_460_000.5 } }
+    let (mean, most) = eclipsed_by_chance(dips)
+    assert (mean - 5.0).abs() < 0.25
+    // From the binomial distribution (scipy 1.18, binom.sf): 10 or more come in 1.7% of all draws, and 17 or more in one of 3.7 million.
+    assert most >= 10 && most < 17
+    // A dip that lasts half a period holds an eclipse whenever it comes.
+    assert eclipsed_by_chance([AtPair { from: 60009.5, to: 60010.5, days: 2.0, epoch: 2_460_000.5 }]) == (1.0, 1)
 }
 
 test "roman: all of OGLE's lists are read, or none counts" {

@@ -17,8 +17,12 @@ priv struct Search {
     levels: Vec<Option<f64>>
     ranked: Vec<Steadiness>
     runs: Vec<Vec<u64>>
-    /// How often a star was searched in a run.
-    trials: f64
+    /// How often each star of `ranked` was measured in each run.
+    measured: Vec<Vec<u64>>
+    /// Fewest measurements in a run with which a dip can be found.
+    need: u64
+    /// How many times a star was measured that often in a run. Only those are searched.
+    trials: u64
 }
 
 /// The search by itself: the dip of each star in `ranked` that has one.
@@ -26,19 +30,30 @@ pub fn Field.dips(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>) -
     needs { std.tasks.Tasks }
     requires levels.len() == f.frames.len()
 {
-    some(f.look_at_all(f.search(levels, ranked).0))
+    some(f.find_all(f.search(levels, ranked)))
 }
 
-/// What to search, and in how many runs each star was measured often enough.
-priv fn Field.search(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>) -> (Search, Vec<u64>) needs { std.tasks.Tasks } {
-    let runs = [r.clone() for r in f.runs(levels) if r.len() >= MIN_RUN]
-    let measured = std.tasks.par_map_dynamic(ranked, 1000) { star => runs.count { run => (f.light(star.curve, levels, run).count { x => !x.is_nan() }) >= MIN_RUN } }
-    let trials = std.num.max(measured.fold(0u64) { n, m => n + m }, 1).to_f64()
-    (Search { levels: levels.clone(), ranked: ranked.clone(), runs, trials }, measured)
+priv fn Field.search(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>) -> Search needs { std.tasks.Tasks } {
+    let runs = f.runs(levels)
+    let measured = std.tasks.par_map_dynamic(ranked, 1000) { star => [f.light(star.curve, levels, run).count { x => !x.is_nan() } for run in runs] }
+    let (need, trials) = places(measured)
+    Search { levels: levels.clone(), ranked: ranked.clone(), runs, measured, need, trials }
 }
 
-priv fn Field.look_at_all(f: Field, s: Search) -> Vec<Option<Event>> needs { std.tasks.Tasks } {
-    std.tasks.par_map_dynamic(s.ranked, 1000) { star => f.dip_of(s, star, .AsMeasured) }
+/// How many measurements a star needs in a run, and how many stars have them in how many runs. The more places are
+/// searched, the more measurements it takes, and the more it takes, the fewer places there are to search.
+priv fn places(measured: Vec<Vec<u64>>) -> (u64, u64) {
+    let most: u64 = 0
+    for m in measured { for n in m { most = std.num.max(most, n) } }
+    for need in 1..most + 1 {
+        let trials = measured.fold(0u64) { all, m => all + m.count { n => n >= need } }
+        if fewest(trials.to_f64()) <= need { return (need, trials) }
+    }
+    (fewest(std.num.max(measured.len(), 1).to_f64()), 0)
+}
+
+priv fn Field.find_all(f: Field, s: Search) -> Vec<Option<Event>> needs { std.tasks.Tasks } {
+    std.tasks.par_map_dynamic(Vec.from_fn(s.ranked.len()) { i => i }, 1000) { i => f.find(s, i, .AsMeasured) }
 }
 
 priv fn some(found: Vec<Option<Event>>) -> Vec<Event> {
@@ -53,51 +68,74 @@ pub fn Field.dimming(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>
     needs { std.tasks.Tasks }
     requires with.parts.len() == f.frames.len() && levels.len() == f.frames.len()
 {
-    let (s, measured) = f.search(levels, ranked)
-    let targets = measured.count { n => n > 0 }
-    let found = f.look_at_all(s)
-    let events = some(found)
-    let detections = std.tasks.par_map_dynamic(events, 1) { e => f.detection(s, e, with) }
-    let quiet = [s.ranked[i] for i in 0..found.len() if found[i] is .None && measured[i] > 0]
+    let s = f.search(levels, ranked)
+    let told = "${with.about.searched} ${f.told(s)}"
+    // A control and made-up dips would show nothing either.
+    if s.trials == 0 {
+        return evidence.Report { channel: .Sky, origin: .Real, searched: told, targets: 0, detections: [], controls: [], recovered: [], terms: with.about.terms.clone(), sources: with.about.sources.clone() }
+    }
+    let targets = s.measured.count { m => m.any { n => n >= s.need } }
+    let found = f.find_all(s)
+    let detections = std.tasks.par_map_dynamic(some(found), 1) { e => f.detection(s, e, with) }
     let controls: Vec<evidence.Control> = []
     for (how, what) in [
-        (Order.UpsideDown, "The same light curves mirrored, so that only a star that brightens for hours can pass, such as one that flares or pulsates"),
-        (.Shuffled, "The same light curves with the exposures of each run in random order. What passes shows how often chance alone does"),
+        (Order.UpsideDown, "The same light curves mirrored, so that only a star that brightens for hours can pass, such as one that flares or pulsates. A fault that only takes light away cannot show here"),
+        (.Shuffled, "The same light curves with the exposures of each run in random order. This shows whether the chance is worked out right. It does not show whether one exposure tells something about the next"),
     ] {
-        controls.push(evidence.Control { what: what.clone(), passed: std.tasks.par_map_dynamic(s.ranked, 1000) { star => f.dip_of(s, star, how).is_some() }.count { b => b } })
+        controls.push(evidence.Control { what: what.clone(), passed: std.tasks.par_map_dynamic(Vec.from_fn(s.ranked.len()) { i => i }, 1000) { i => f.find(s, i, how).is_some() }.count { b => b } })
     }
-    let hours = std.text.join([say(24.0 * (f.frames[r[r.len() - 1]].at - f.frames[r[0]].at), 0) for r in s.runs], " and ")
     evidence.Report {
         channel: .Sky, origin: .Real
-        searched: "${with.about.searched} Each run of exposures without a longer wait is searched by itself, and stars are never compared from one run to the next: ${if s.runs.is_empty() { "there is none with $MIN_RUN exposures" } else { "$hours hours" }}. A star is reported if it was faint so many times in a row that chance does this less than once in ${say(1.0 / evidence.NOISE_P, 0)} searches like this one. That chance holds if one exposure tells nothing about the next. A star that is faint for most of a run, or so faint that the catalogues leave it out, is missed. One filter cannot show a companion star, so on these data no dip gets further than not fully checked. Made-up dips were hidden in light curves where nothing was found, ${sky.PER_SIGNAL} of each kind, at any time in a run. One counts as found if it passes the search and no check explains it away."
-        targets, detections, controls, recovered: f.completeness(s, quiet, with)
+        searched: "$told A star is reported if it was faint so many times in a row that chance does this less than once in ${say(1.0 / evidence.NOISE_P, 0)} searches like this one. That chance holds if one exposure tells nothing about the next. A star that is faint for most of a run, or so faint that the catalogues leave it out, is missed. One filter cannot show a companion star, so on these data no dip gets further than not fully checked. Made-up dips were hidden in light curves where nothing was found, ${sky.PER_SIGNAL} of each kind in each run that was searched, at any time in it, and only in stars that were measured often enough there. One counts as found if it passes the search and no check explains it away. They were hidden after the exposures were joined and levelled and the steady stars picked, so what is lost there is not counted."
+        targets, detections, controls, recovered: f.completeness(s, found, with)
         terms: with.about.terms.clone(), sources: with.about.sources.clone()
     }
+}
+
+/// Which runs were searched, and which could not be.
+priv fn Field.told(f: Field, s: Search) -> str {
+    let (yes, no): (Vec<str>, Vec<u64>) = ([], [])
+    for k in 0..s.runs.len() {
+        let stars = s.measured.count { m => m[k] >= s.need }
+        if stars > 0 { yes.push("${f.name(s.runs[k])} (${s.runs[k].len()} exposures, $stars stars)") } else { no.push(s.runs[k].len()) }
+    }
+    let longest = no.fold(0u64) { most, n => std.num.max(most, n) }
+    let why = "A star needs ${s.need} measurements in a run. With fewer even the longest row can be chance."
+    if yes.is_empty() { return "NOTHING WAS SEARCHED. The longest run of exposures without a longer wait between them has $longest. $why" }
+    let left = if no.is_empty() { "" } else { " NOT searched: ${no.len()} ${if no.len() == 1 { "run" } else { "runs" }} of at most $longest exposures. $why" }
+    "Each run of exposures without a longer wait is searched by itself, and stars are never compared from one run to the next. Searched: ${std.text.join(yes, ", ")}.$left"
+}
+
+priv fn Field.name(f: Field, run: Vec<u64>) -> str {
+    let (first, last) = (f.frames[run[0]].at, f.frames[run[run.len() - 1]].at)
+    "the ${say(24.0 * (last - first), 0)}-hour run from MJD ${say(first, 2)}"
 }
 
 /// What is done to a light curve before it is searched.
 @derive(Copy)
 priv enum Order { AsMeasured, UpsideDown, Shuffled }
 
-/// The star's most unlikely stretch of faint points, if chance gives none like it in the whole search.
-priv fn Field.dip_of(f: Field, s: Search, star: Steadiness, how: Order) -> Option<Event> {
+/// The most unlikely row of faint points of a star of `ranked`, if chance gives none like it in the whole search.
+priv fn Field.find(f: Field, s: Search, i: u64, how: Order) -> Option<Event> {
+    let star = s.ranked[i]
     let best: Option<Event> = .None
     let random = std.rand.seeded(sky.SEED + star.curve)
-    for run in s.runs {
-        let light = f.light(star.curve, s.levels, run)
+    for k in 0..s.runs.len() {
+        if s.measured[i][k] < s.need { continue }
+        let light = f.light(star.curve, s.levels, s.runs[k])
         match how {
             .AsMeasured => {}
             .UpsideDown => light = [2.0 * star.flux - x for x in light]
             .Shuffled => {
-                let there = [i for i in 0..light.len() if !light[i].is_nan()]
-                let some = [light[i] for i in there]
+                let there = [j for j in 0..light.len() if !light[j].is_nan()]
+                let some = [light[j] for j in there]
                 random.shuffle(mut some)
-                for k in 0..there.len() { light[there[k]] = some[k] }
+                for j in 0..there.len() { light[there[j]] = some[j] }
             }
         }
         let .Some(d) = s.passes(star, light) else { continue }
         if best is .Some(b) && b.dip.ln_p <= d.ln_p { continue }
-        best = .Some(Event { star, run: run.clone(), light: move light, dip: d })
+        best = .Some(Event { star, run: s.runs[k].clone(), light: move light, dip: d })
     }
     best
 }
@@ -105,7 +143,7 @@ priv fn Field.dip_of(f: Field, s: Search, star: Steadiness, how: Order) -> Optio
 /// Other stars as bright scatter by `scatter / ratio`.
 priv fn Search.passes(s: Search, star: Steadiness, light: Vec<f64>) -> Option<Dip> {
     let .Some(d) = dip(light, star.scatter / star.ratio) else { return .None }
-    if evidence.ln_p_global(d.ln_p, s.trials) > std.f64.ln(evidence.NOISE_P) { .None } else { .Some(d) }
+    if evidence.ln_p_global(d.ln_p, s.trials.to_f64()) > std.f64.ln(evidence.NOISE_P) { .None } else { .Some(d) }
 }
 
 priv fn Field.detection(f: Field, s: Search, e: Event, with: Context) -> evidence.Detection {
@@ -119,7 +157,7 @@ priv fn Field.detection(f: Field, s: Search, e: Event, with: Context) -> evidenc
         id: "$name dip", channel: .Sky, origin: .Real
         target: evidence.Target { name, ra: .Some(c.ra), dec: .Some(c.dec) }
         summary: "AB ${say(ab_mag(e.star.flux), 1)}, faint in ${e.dip.points} exposures in a row, for ${say(24.0 * (to - from), 1)} hours around MJD ${say((from + to) / 2.0, 3)}; ${say(100.0 * e.dip.depth, 0)}% of its light gone in the middle case and ${say(100.0 * e.dip.deepest, 0)}% at most$cut"
-        ln_p_local: .Some(e.dip.ln_p), trials: s.trials
+        ln_p_local: .Some(e.dip.ln_p), trials: s.trials.to_f64()
         checks: checks(f, e, s.levels, s.ranked, listing(c, with.variables), with.advised)
         refute: "A spectrum with the lines of two stars, or dips that repeat in step with an orbit: then one star passes in front of another. Or another telescope that shows the star at its usual brightness at that time."
         sources
@@ -154,40 +192,51 @@ priv fn Field.faintest(f: Field, s: Search) -> f64 {
     all[(all.len().to_f64() * LISTED_SHARE).to_u64()]
 }
 
-/// How many made-up dips come back through the search and its checks.
-priv fn Field.completeness(f: Field, s: Search, quiet: Vec<Steadiness>, with: Context) -> Vec<evidence.Recovery> needs { std.tasks.Tasks } {
-    if quiet.is_empty() { return [] }
+/// How many made-up dips come back through the search and its checks, for each run that was searched: by width and depth,
+/// and then by the star's brightness for one kind of dip.
+priv fn Field.completeness(f: Field, s: Search, found: Vec<Option<Event>>, with: Context) -> Vec<evidence.Recovery> needs { std.tasks.Tasks } {
     let faintest = f.faintest(s)
     let out: Vec<evidence.Recovery> = []
-    for hours in [1.0f64, 2.0, 4.0, 8.0] {
-        for depth in [0.05f64, 0.1, 0.2, 0.4, 0.8] {
-            let signal = sky.Signal { kind: .Dip, depth, days: hours / 24.0 }
-            let back = std.tasks.par_map_dynamic(Vec.from_fn(sky.PER_SIGNAL) { k => k }, 1) { k =>
-                f.comes_back(s, quiet[k * quiet.len() / sky.PER_SIGNAL], signal, faintest, sky.SEED + k, with)
+    for k in 0..s.runs.len() {
+        let quiet = [s.ranked[i] for i in 0..found.len() if found[i] is .None && s.measured[i][k] >= s.need]
+        let kinds: Vec<(str, sky.Signal, Vec<Steadiness>)> = []
+        for hours in [1.0f64, 2.0, 4.0, 8.0] {
+            for depth in [0.05f64, 0.1, 0.2, 0.4, 0.8] {
+                kinds.push(("${say(hours, 0)} hours wide at half its depth, ${say(100.0 * depth, 0)}% deep", sky.Signal { kind: .Dip, depth, days: hours / 24.0 }, quiet.clone()))
             }
-            out.push(evidence.Recovery { signal: "dip ${say(hours, 0)} hours wide at half its depth, ${say(100.0 * depth, 0)}% deep", rate: sky.recovery_rate(back.count { b => b }, quiet.len()) })
+        }
+        for (from, to) in [(17.0f64, 19.0f64), (19.0, 20.0), (20.0, 21.0), (21.0, 22.0), (22.0, 23.0)] {
+            kinds.push(("2 hours wide and 10% deep, star of AB ${say(from, 0)} to ${say(to, 0)}", sky.Signal { kind: .Dip, depth: 0.1, days: 2.0 / 24.0 }, [x for x in quiet if ab_mag(x.flux) >= from && ab_mag(x.flux) < to]))
+        }
+        for (name, signal, stars) in kinds {
+            if stars.is_empty() { continue }
+            let back = std.tasks.par_map_dynamic(Vec.from_fn(sky.PER_SIGNAL) { n => n }, 1) { n =>
+                f.comes_back(s, stars[n * stars.len() / sky.PER_SIGNAL], s.runs[k], signal, faintest, sky.SEED + n, with)
+            }
+            out.push(evidence.Recovery { signal: "dip in ${f.name(s.runs[k])}, $name", rate: sky.recovery_rate(back.count { b => b }, stars.len()) })
         }
     }
     out
 }
 
-/// Puts one dip into a star's light curve, deepest at any exposure of any run, whether the star was measured in it or not.
-priv fn Field.comes_back(f: Field, s: Search, star: Steadiness, signal: sky.Signal, faintest: f64, seed: u64, with: Context) -> bool {
+/// Puts one dip into a star's light curve, deepest at any exposure of a run, whether the star was measured in it or not.
+priv fn Field.comes_back(f: Field, s: Search, star: Steadiness, run: Vec<u64>, signal: sky.Signal, faintest: f64, seed: u64, with: Context) -> bool {
     let random = std.rand.seeded(seed)
-    let at = random.below(s.runs.fold(0u64) { n, r => n + r.len() })
-    let run = s.runs[0].clone()
-    for r in s.runs { run = r.clone(); if at < r.len() { break }; at -= r.len() }
-    let mid = f.frames[run[at]].at
-    let light = f.light(star.curve, s.levels, run)
-    for i in 0..light.len() {
-        let left = 1.0 - signal.depth * sky.shape(signal, f.frames[run[i]].at, mid, 0.0)
-        // Most noise comes from the sky, which does not dim, so fresh noise makes up for what is scaled away.
-        light[i] = light[i] * left + random.normal() * star.scatter * star.flux * std.f64.sqrt(1.0 - left * left)
-        if left < 0.99 && light[i] < faintest { light[i] = std.f64.NAN }
-    }
+    let at = random.below(run.len())
+    let left = [1.0 - signal.depth * sky.shape(signal, f.frames[i].at, f.frames[run[at]].at, 0.0) for i in run]
+    let light = with_dip(f.light(star.curve, s.levels, run), left, star.scatter * star.flux, faintest, mut random)
     let .Some(d) = s.passes(star, light) else { return false }
     // Something else in the same light curve does not count.
     if d.from > at || d.to < at { return false }
-    let e = Event { star, run, light, dip: d }
+    let e = Event { star, run: run.clone(), light, dip: d }
     !(checks(f, e, s.levels, s.ranked, listing(f.curves[star.curve], with.variables), with.advised).any { c => c.outcome is .Explained })
+}
+
+/// A light curve of which only a share is left in each exposure. A point that becomes fainter than `faintest` is not listed.
+priv fn with_dip(light: Vec<f64>, left: Vec<f64>, noise: f64, faintest: f64, mut random: std.rand.Rng) -> Vec<f64> requires left.len() == light.len() {
+    [{
+        // Most noise comes from the sky, which does not dim, so fresh noise makes up for what is scaled away.
+        let x = light[i] * left[i] + random.normal() * noise * std.f64.sqrt(1.0 - left[i] * left[i])
+        if left[i] < 0.99 && x < faintest { std.f64.NAN } else { x }
+    } for i in 0..light.len()]
 }

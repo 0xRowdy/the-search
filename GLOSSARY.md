@@ -64,7 +64,8 @@ _Avoid_: smoke test, demo.
 that saw it.
 
 **Run**: exposures of one field that follow each other without a wait of more than six hours. The search of Roman's light
-curves compares a star with itself only within a run.
+curves compares a star with itself only within a run, and leaves out a run with too few measurements for a dip to stand out from
+chance.
 
 **Missing point**: an exposure in which a light curve has no measurement. The star was _seen, not measured_ (its row has
 no usable fit), or something was _measured off its place_, which is nearly always the star itself, or it was _not

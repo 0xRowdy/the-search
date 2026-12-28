@@ -32,8 +32,8 @@ explanation, and how many made-up tones it would have missed. Then:
 | `./the-search heat 100` | the stars within 100 parsecs (326 light-years) | about ten minutes |
 | `./the-search air` | gases in the published James Webb spectra of 10 planets | half an hour on six cores |
 | `./the-search radio on1.h5 off1.h5 on2.h5 off2.h5 on3.h5 off3.h5` | scans that you have downloaded, in the order in which they were made | depends on them |
-| `./the-search roman 1018` | joins Roman's first public catalogues into the brightness over time of about 100,000 stars, and looks for stars that dim for hours. Nearly all it finds look like pairs of stars that eclipse each other, and [none can be fully checked](docs/research/12-roman-dips.md) | some minutes, 600 MB |
-| `./the-search verify` | does the published results that it should reproduce, one after the other | some minutes, 570 MB |
+| `./the-search roman 1018` | joins Roman's first public catalogues into the brightness over time of about 100,000 stars, and looks for stars that dim for hours. Of those that a catalogue knows, nearly all are pairs of stars that eclipse each other. [None can be fully checked](docs/research/12-roman-dips.md) | some minutes, 1.2 GB |
+| `./the-search verify` | does the published results that it should reproduce, one after the other | some minutes, 550 MB |
 
 Add `--json` to save a report, and turn reports into one web page:
 
