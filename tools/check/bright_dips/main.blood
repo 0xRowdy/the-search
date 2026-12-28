@@ -1,0 +1,206 @@
+namespace bright_dips
+
+// Prints the tables of "Stars too bright for the camera" in docs/research/10-sky-channel.md. How many exposures lose light near
+// the brightness at which a star fills a pixel? And how often does the check "saturation" explain a dip that is real? For that
+// it hides made-up dips and eclipses in Rubin's stars that are bright enough, and in fainter ones whose light is multiplied.
+//
+//     blood run --release bright_dips.main -- data/rubin-61402
+//
+// It asks nobody. The folder holds the brokers' answers that `the-search sky --strip N` keeps, here those for N from 1 to 16.
+
+pub fn main() fails { std.sys.IoError, sky.Bad, std.Malformed } { provide { std.sys.Host } { count()? } }
+
+/// Tries of each kind of signal, in each group of stars.
+const TRIES: u64 = 1000
+
+priv fn count() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, sky.Bad, std.Malformed } {
+    let args = std.os.args()
+    let limits = sky.Limits.rubin()
+    let field = sky.with_seeing(kept(args[0])?)
+    let quiet = [s.clone() for s in field if limits.can_search(s) && sky.look(s, limits).is_empty() && !(s.catalogue.galaxy is .Listed(_))]
+    let searched = [full_nights(s, [b for b in sky.BANDS if s.nights(b).mjd.len() >= limits.min_nights]) for s in quiet]
+    let any = [full_nights(s, [b for b in sky.BANDS]) for s in quiet]
+    let two = [full_nights(s, [limits.pick(s).0, limits.pick(s).1]) for s in quiet]
+    std.sys.Stdio.write_out("${field.len()} stars, ${quiet.len()} searched and without a change\nCould fill a pixel on three nights or more: ${two.count { n => n >= 3 }} in one of the two bands with most nights, ${searched.count { n => n >= 3 }} in a band that is searched, ${any.count { n => n >= 3 }} in any band\n")?
+    losses(field, limits)?
+    let bright = [quiet[i].clone() for i in 0..quiet.len() if searched[i] >= 3]
+    std.sys.Stdio.write_out("\nSignals in | which are deeper in | found | explained by the check | the same without the flags of alerts | and by no other check | if brightness alone were enough\n")?
+    for (group, stars) in [("the ${bright.len()} bright stars", bright.clone()), ("${quiet.len()} stars made bright", [brighter(s, limits) for s in quiet])] {
+        for (name, tilt) in [("no band", 0.0f64), ("the blue", -1.0), ("the red", 1.0)] {
+            let sum = Counts {}
+            for (depth, days, eclipse) in [(0.2f64, 10.0f64, false), (0.4, 10.0, false), (0.8, 10.0, false), (0.2, 50.0, false), (0.4, 50.0, false), (0.8, 50.0, false), (0.4, 0.25, true), (0.4, 1.0, true), (0.6, 3.0, true)] {
+                for k in 0..TRIES { sum.add(tried(stars[k * stars.len() / TRIES], field, limits, depth, days, eclipse, tilt, k)) }
+            }
+            std.sys.Stdio.write_out("$group | $name | ${sum.found} | ${sum.explained} | ${sum.unflagged} | ${sum.alone} | ${sum.naive}\n")?
+        }
+    }
+}
+
+/// The edges of the columns, in magnitudes by which a star is fainter than what fills a pixel.
+const EDGES: [f64; 6] = [-0.4, -0.2, 0.0, 0.2, 0.4, 1.0]
+
+/// How many exposures of the stars without a change lose more than a tenth of the usual light, by how near the star is to the
+/// limit in that exposure. Only exposures with an error of at most 3%, and stars that are searched in the band. Where a star is
+/// always much the same, whatever the images are like, the loss is not the camera's: so the last column has the exposures at 0.8
+/// or more from the limit of those stars that also have one at 0 to 0.4.
+priv fn losses(field: Vec<sky.Star>, limits: sky.Limits) -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let steady = [s.clone() for s in field if sky.look(s, limits).is_empty()]
+    std.sys.Stdio.write_out("\nExposures that lose more than 10%, of all with an error of at most 3%, in ${steady.len()} stars without a change\nBand | -0.4 to -0.2 | -0.2 to 0 | 0 to 0.2 | 0.2 to 0.4 | 0.4 to 1 | 1 and more | 0.8 and more, stars that are also at 0 to 0.4 | how many such stars\n")?
+    for band in sky.BANDS {
+        let all: Vec<u64> = [0, 0, 0, 0, 0, 0, 0]
+        let lost: Vec<u64> = [0, 0, 0, 0, 0, 0, 0]
+        let near: u64 = 0
+        for s in steady {
+            if s.nights(band).mjd.len() < limits.min_nights { continue }
+            let points = [p for p in s.measured(band) if p.seeing is .Some(_)]
+            if points.is_empty() { continue }
+            let usual = sky.median([p.flux for p in s.measured(band)])
+            let far = [2.5 * std.f64.log10(sky.full_at(band, p.seeing ?? 1.0) / usual) for p in points]
+            let both = far.any({ d => d >= 0.0 && d < 0.4 })
+            if both { near += 1 }
+            for i in 0..points.len() {
+                if points[i].err > 0.03 * usual || far[i] < EDGES[0] { continue }
+                let gone = points[i].flux < 0.9 * usual
+                let column = [edge for edge in EDGES if far[i] >= edge].len() - 1
+                all[column] += 1
+                if gone { lost[column] += 1 }
+                if both && far[i] >= 0.8 {
+                    all[6] += 1
+                    if gone { lost[6] += 1 }
+                }
+            }
+        }
+        let cells = ["${std.text.fmt_f64_fixed(100.0 * lost[i].to_f64() / std.num.max(all[i], 1).to_f64(), 1)}% of ${all[i]}" for i in 0..7]
+        std.sys.Stdio.write_out("${band.name()} | ${std.text.join(cells, " | ")} | $near\n")?
+    }
+}
+
+struct Counts {
+    found: u64 = 0
+    explained: u64 = 0
+    unflagged: u64 = 0
+    alone: u64 = 0
+    naive: u64 = 0
+}
+
+priv fn Counts.add(mut c: Counts, other: Counts) {
+    c.found += other.found
+    c.explained += other.explained
+    c.unflagged += other.unflagged
+    c.alone += other.alone
+    c.naive += other.naive
+}
+
+/// Hides one signal in a star, and says what becomes of it. A signal of `tilt` 1 is as deep as `depth` in y and ten times
+/// shallower in u, and one of -1 the other way round.
+priv fn tried(s: sky.Star, field: [sky.Star], limits: sky.Limits, depth: f64, days: f64, eclipse: bool, tilt: f64, k: u64) -> Counts {
+    let r = std.rand.seeded(77000 + k)
+    let nights = s.nights(limits.pick(s).0).mjd
+    let mid = nights[r.below(nights.len())]
+    // No two eclipses in the same rhythm.
+    let every = days * (1.0 + 0.3 * r.unit())
+    let end = s.last()
+    let star = s.clone()
+    for i in 0..star.points.len() {
+        let p = star.points[i]
+        let from_blue = place(p.band) / 5.0
+        let share = std.f64.pow(10.0, -(if tilt > 0.0 { 1.0 - from_blue } else { from_blue }) * tilt.abs())
+        let left = 1.0 - depth * share * (if eclipse { eclipse_at(p.mjd, mid, every) } else { sky.shape(sky.Signal { kind: .Dip, depth, days }, p.mjd, mid, end) })
+        // As `sky.inject` does: the sky does not dim, so its noise is made up for.
+        let fresh = r.normal() * p.err * std.f64.sqrt(1.0 - left * left)
+        star.points[i].flux = p.flux * left + fresh
+        if p.visit is .Some(light) {
+            star.points[i].flux = p.flux - light * (1.0 - left) + fresh
+            star.points[i].visit = .Some(light * left + fresh)
+        }
+    }
+    // Without forced photometry a faint star gives no alert, so there is no measurement.
+    if !star.forced { star.points = [p for p in star.points if p.flux >= 5.0 * p.err] }
+    let out = Counts {}
+    for e in sky.look(star, limits) {
+        if !(e.kind is .Dip) || (!eclipse && (e.from > mid + days || e.to < mid - days)) { continue }
+        let said = sky.checks(star, e, field)
+        out.found = 1
+        if by_brightness(star, e.first, e) || by_brightness(star, e.second, e) { out.naive = 1 }
+        if !said.any({ c => c.name == "saturation" && c.outcome is .Explained }) { break }
+        out.explained = 1
+        if !said.any({ c => c.name != "saturation" && c.outcome is .Explained }) { out.alone = 1 }
+        let silent = star.clone()
+        for i in 0..silent.points.len() { silent.points[i].saturated = .None }
+        if sky.checks(silent, e, field).any({ c => c.name == "saturation" && c.outcome is .Explained }) { out.unflagged = 1 }
+        break
+    }
+    out
+}
+
+/// The band's place from u to y.
+priv fn place(b: sky.Band) -> f64 { match b { .U => 0.0, .G => 1.0, .R => 2.0, .I => 3.0, .Z => 4.0, .Y => 5.0 } }
+
+/// How much of an eclipse there is at `t`, from 0 to 1: one every `every` days, a tenth of that wide at half depth.
+priv fn eclipse_at(t: f64, mid: f64, every: f64) -> f64 {
+    let turns = (t - mid) / every
+    let u = (turns - std.f64.floor(turns + 0.5)) / (0.1 / 2.3548)
+    std.f64.exp(-0.5 * u * u)
+}
+
+/// Whether the star was bright enough to fill a pixel on every faint night in this band, three or more.
+priv fn by_brightness(s: sky.Star, band: sky.Band, e: sky.Event) -> bool {
+    let dates = if band == e.first { e.faint.0.clone() } else { e.faint.1.clone() }
+    let nights = s.table(band)
+    let outside = [n.flux for n in nights if n.to < e.from - 0.5 || n.from > e.to + 0.5]
+    if outside.len() < 3 { return false }
+    let usual = sky.median(outside)
+    let faint = [n for n in nights if dates.any({ d => d > n.from - 0.5 && d < n.to + 0.5 })]
+    faint.len() >= 3 && faint.all({ n => n.seeing is .Some(w) && usual > sky.full_at(band, w) })
+}
+
+/// The most nights on which the star could fill a pixel, in one of these bands.
+priv fn full_nights(s: sky.Star, bands: Vec<sky.Band>) -> u64 {
+    let most: u64 = 0
+    for band in bands {
+        let nights = s.table(band)
+        if nights.is_empty() { continue }
+        let usual = sky.median([n.flux for n in nights])
+        most = std.num.max(most, nights.count { n => n.seeing is .Some(w) && usual > sky.full_at(band, w) })
+    }
+    most
+}
+
+/// The same star, at least one magnitude above what fills a pixel in its first band in images 1 arcsec wide.
+priv fn brighter(s: sky.Star, limits: sky.Limits) -> sky.Star {
+    let band = limits.pick(s).0
+    let by = std.f64.max(1.0, 2.512 * sky.full_at(band, 1.0) / sky.median([p.flux for p in s.measured(band)]))
+    let out = s.clone()
+    for i in 0..out.points.len() {
+        let p = out.points[i]
+        out.points[i] = sky.Point { flux: by * p.flux, err: by * p.err, visit: times(p.visit, by), reference: times(p.reference, by), ..p }
+    }
+    out.references = [sky.Reference { band: r.band, flux: by * r.flux } for r in s.references]
+    out
+}
+
+priv fn times(x: Option<f64>, by: f64) -> Option<f64> { match x { .Some(v) => .Some(v * by), .None => .None } }
+
+/// The stars in the answers that Fink gave. Each question is kept as "SHA-256 of the answer, address" in a file `url-...`.
+priv fn kept(folder: str) -> Vec<sky.Star> needs { std.sys.Fs } fails { std.sys.IoError, sky.Bad, std.Malformed } {
+    let answers = Map.new<str, str>()
+    for f in std.sys.Fs.list(folder)? {
+        if !f.name.starts_with("url-") { continue }
+        let line = std.sys.Fs.read_text(std.path.join(folder, f.name))?
+        let words = line.trim().split(" ")
+        // The question for the alerts and that for the forced photometry name the same stars.
+        for kind in ["/sources?diaObjectId=", "/fp?diaObjectId="] {
+            let parts = words[1].split(kind)
+            if parts.len() == 2 { answers.insert("$kind${parts[1].split("&")[0]}", words[0].clone()) }
+        }
+    }
+    let out: Vec<sky.Star> = []
+    for (question, sha) in answers.entries() {
+        let ids = question.strip_prefix("/sources?diaObjectId=") ?? continue
+        let forced = answers.lookup("/fp?diaObjectId=$ids") ?? continue
+        out.append_move(sky.read_fink(std.sys.Fs.read(std.path.join(folder, sha))?, std.sys.Fs.read(std.path.join(folder, forced))?)?)
+    }
+    // The order of the questions is that of their hashes, and the counts should not hang on it.
+    out.sort_by { a, b => a.id.cmp(b.id) }
+    out
+}

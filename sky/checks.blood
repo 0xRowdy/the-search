@@ -322,8 +322,8 @@ const DARK_SKY: [f64; 6] = [23.05, 22.25, 21.2, 20.46, 19.61, 18.6]
 const FULL_PIXEL: f64 = 102000.0
 /// Its width in arcsec: Ivezic et al. 2019 (arXiv:0805.2366).
 const PIXEL: f64 = 0.2
-/// Seconds of one exposure: https://survey-strategy.lsst.io/baseline/changes.html
-const EXPOSED: [f64; 6] = [38.0, 29.0, 29.0, 29.0, 29.0, 29.0]
+/// Seconds of one exposure, since the survey's plan v5.0: https://survey-strategy.lsst.io/baseline/changes.html
+const EXPOSED: [f64; 6] = [38.0, 30.0, 30.0, 30.0, 30.0, 30.0]
 
 /// The light, in nJy, of a star that just fills the middle pixel of Rubin's camera in one exposure, in images `seeing` arcsec
 /// wide. This is `SaturationStacker` of Rubin's own rubin_sim (rubin_sim/maf/stackers/general_stackers.py at 173a90b), for a
@@ -336,24 +336,55 @@ pub fn full_at(band: Band, seeing: f64) -> f64 {
     electrons * std.f64.pow(10.0, 0.4 * (31.4 - ONE_ELECTRON[i]))
 }
 
+/// From this many magnitudes below the limit on we say that a star did not fill a pixel. Nearer to it more exposures lose light
+/// than far from it (docs/research/10). Ours.
+const MARGIN: f64 = 0.4
+
+/// What the brightness of a star and the width of its images say about the middle pixel.
+@derive(Copy, Eq, Show)
+priv enum Pixel { MaybeFull, Unsure, NotFull }
+
+/// `.None` if nobody says how wide the images were.
+priv fn pixel(band: Band, usual: f64, seeing: Option<f64>) -> Option<Pixel> {
+    let width = seeing ?? return .None
+    if !(width > 0.0) { return .None }
+    let limit = full_at(band, width)
+    .Some(if usual > limit { .MaybeFull } else if usual > limit * std.f64.pow(10.0, -0.4 * MARGIN) { .Unsure } else { .NotFull })
+}
+
+/// Whether this is as far below the usual brightness as the search asks of a faint night.
+priv fn Nights.clearly_faint(ns: Nights, flux: f64, err: f64) -> bool {
+    if flux <= 0.0 { return PEAK * err <= std.f64.pow(10.0, -0.4 * ns.centre) }
+    let error = MAG_PER_LN * err / flux
+    magnitude(flux) - ns.centre >= PEAK * std.f64.sqrt(error * error + ns.spread * ns.spread)
+}
+
 /// Two exposures this close, in days, are taken to show the star in the same state: 15 minutes. Ours.
 const TOGETHER: f64 = 15.0 / 1440.0
 
-/// Whether the light was really gone on this faint night, by exposures in other bands minutes away in which the star was too
-/// faint to fill a pixel. `others` holds those with the share of its light that the star kept, and the error of that.
-/// Half of the loss or more bears it out. Less than a quarter does not: dust between the stars takes at least 26% as much
-/// in any band as in any other (`REDDENING`). `.None` for what lies between, and if no exposure could show half of the loss.
-priv fn Night.borne_out_by(n: Night, own: Vec<Point>, usual: f64, others: Vec<(f64, f64, f64)>) -> Option<bool> {
+/// An exposure in another band in which the star did not fill a pixel.
+priv struct Other {
+    mjd: f64
+    /// The share of its usual light that it lost, and the error of that.
+    lost: f64
+    err: f64
+    faint: bool
+}
+
+/// Whether the light was really gone on this faint night, by exposures in other bands minutes away. Half of the loss or more
+/// bears it out. Less than a quarter does not, unless the star was clearly faint there. `.None` for what lies between, and if
+/// no exposure could show half of the loss.
+priv fn Night.borne_out_by(n: Night, own: Vec<Point>, usual: f64, others: Vec<Other>) -> Option<bool> {
     let agree: Option<bool> = .None
     for p in own {
         if p.mjd < n.from || p.mjd > n.to { continue }
         let half = 0.5 * (1.0 - p.flux / usual)
         // Not one of the exposures that made the night faint.
         if 2.0 * half < 0.5 * (1.0 - n.flux / usual) { continue }
-        for (mjd, kept, err) in others {
-            if (mjd - p.mjd).abs() > TOGETHER || DETECTED * err > half { continue }
-            if 1.0 - kept >= half { return .Some(true) }
-            if 1.0 - kept < 0.5 * half { agree = .Some(false) }
+        for o in others {
+            if (o.mjd - p.mjd).abs() > TOGETHER || DETECTED * o.err > half { continue }
+            if o.lost >= half { return .Some(true) }
+            if o.lost < 0.5 * half && !o.faint { agree = .Some(false) }
         }
     }
     agree
@@ -361,37 +392,52 @@ priv fn Night.borne_out_by(n: Night, own: Vec<Point>, usual: f64, others: Vec<(f
 
 /// A star that fills a pixel loses light in the measurement. The survey's flag says so for exposures with an alert, and
 /// is mostly clear even then (docs/research/16). So for Rubin this also asks whether the star was bright enough, which
-/// explains nothing by itself: bright stars have real dips too. It takes another band, minutes away, that shows no loss.
+/// explains nothing by itself: bright stars have real dips too. It takes another band, minutes away, that shows no loss,
+/// and no band that was faint at any time of the change without a full pixel.
 priv fn saturation(s: Star, b: Side, e: Event) -> (evidence.Outcome, str) {
     let (said, bright) = tally([n.saturated for n in b.during])
     let flags = "$bright of $said"
     if said >= MIN_NIGHTS && 10 * bright >= said { return (.Explained, flags) }
     if !s.forced { return (if said < MIN_NIGHTS { not_run("too few nights say whether they were too bright") } else { .Survived }, flags) }
-    let (Some(usual), true) = (b.usual, b.faint.len() >= MIN_NIGHTS) else { return (not_run(b.why_not_lost()), flags) }
-    let others: Vec<(f64, f64, f64)> = []
-    for band in [Band.U, .G, .R, .I, .Z, .Y] {
+    let (Some(usual), Some(lost)) = (b.usual, b.lost()) else { return (not_run(b.why_not_lost()), flags) }
+    let others: Vec<Other> = []
+    let real: Option<Band> = .None
+    for band in BANDS {
         if band == b.band { continue }
-        let normal = side(s, band, e).usual ?? continue
+        let c = side(s, band, e)
+        let normal = c.usual ?? continue
+        let nights = s.nights(band)
         for q in s.measured(band) {
-            if q.seeing is .Some(w) && normal <= full_at(band, w) { others.push((q.mjd, q.flux / normal, q.err / normal)) }
+            if pixel(band, normal, q.seeing) != .Some(.NotFull) { continue }
+            others.push(Other { mjd: q.mjd, lost: 1.0 - q.flux / normal, err: q.err / normal, faint: nights.clearly_faint(q.flux, q.err) })
+        }
+        for n in c.during {
+            if pixel(band, normal, n.seeing) == .Some(.NotFull) && 1.0 - n.flux / normal >= 0.25 * lost && nights.clearly_faint(n.flux, n.err) { real = .Some(band) }
         }
     }
     let own = s.measured(b.band)
-    let told: u64 = 0
-    let full: u64 = 0
-    let confirmed: u64 = 0
-    let refuted: u64 = 0
+    let (told, full, clear, confirmed, refuted) = (0u64, 0u64, 0u64, 0u64, 0u64)
     for n in b.faint {
-        let seeing = n.seeing ?? continue
+        let state = pixel(b.band, usual, n.seeing) ?? continue
         told += 1
-        if usual <= full_at(b.band, seeing) { continue }
+        if state == .NotFull { clear += 1 }
+        if state != .MaybeFull { continue }
         full += 1
         match n.borne_out_by(own, usual, others) { .Some(true) => { confirmed += 1 }, .Some(false) => { refuted += 1 }, .None => {} }
     }
-    let detail = "$flags; on $full of $told faint night(s) it could fill a pixel, and minutes away another band lost light too on $confirmed of those and did not on $refuted"
-    if told - full + confirmed >= MIN_NIGHTS { return (.Survived, detail) }
-    if told == full && confirmed == 0 && 2 * refuted >= b.faint.len() { return (.Explained, detail) }
-    (not_run(if told < MIN_NIGHTS { "too few of the faint nights say how sharp the images were" } else { "bright enough to fill a pixel, and too few exposures in other bands to tell" }), detail)
+    let nights = b.faint.len()
+    let tried = if b.band is .R || b.band is .I || b.band is .Z { "" } else { " (we have not shown that the limit holds in ${b.band.name()})" }
+    let detail = "$flags; it could fill a pixel on $full of $nights faint night(s) and could not on $clear$tried"
+    if full > 0 { detail.push("; minutes away another band lost at least half as much on $confirmed of those $full and showed no loss on $refuted") }
+    if clear + confirmed >= MIN_NIGHTS { return (.Survived, detail) }
+    // Without the nights that another band contradicts, too few are left for a dip.
+    let enough = refuted >= 2 && nights - refuted < MIN_NIGHTS
+    if full == nights && confirmed == 0 && enough && real.is_none() { return (.Explained, detail) }
+    let why = if told < MIN_NIGHTS { "too few of the faint nights say how sharp the images were" }
+        else if real is .Some(band) { "it was faint in ${band.name()} too, where it could not fill a pixel" }
+        else if full < nights { "not every faint night was surely sharp enough to fill a pixel" }
+        else { "bright enough to fill a pixel, and too few exposures in other bands to tell" }
+    (not_run(why), detail)
 }
 
 /// Magnitudes of dimming per magnitude of reddening for u g r i z y: Schlafly & Finkbeiner 2011
