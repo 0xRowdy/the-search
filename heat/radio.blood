@@ -1,0 +1,222 @@
+namespace heat
+
+/// A radio source near a star.
+@derive(Eq, Show)
+pub struct Radio {
+    /// Its survey: VizieR's name for the catalogue, or `LOTSS`.
+    pub catalogue: str
+    /// From the star's place in 2016.
+    pub arcsec: f64
+    /// Degrees.
+    pub ra: f64
+    pub dec: f64
+    /// Error of its place to the east and to the north, arcseconds: that of the fit, and what its survey adds to every place.
+    pub east_error: f64
+    pub north_error: f64
+}
+
+const NVSS: str = "VIII/65/nvss"
+const VLASS: str = "J/ApJS/255/30/comp"
+const RACS: str = "J/other/PASA/38.58/galcut"
+const RACS_PLANE: str = "J/other/PASA/38.58/galreg"
+pub const LOTSS: str = "LoTSS DR3"
+
+/// When a survey looked: the middle of its years, and the scatter around it of a year picked at random between the first and the last.
+/// NVSS 1993.7 to 1996.8 (Condon et al. 1998, AJ 115, 1693), VLASS 2017 to 2019 (Gordon et al. 2021, section 1), RACS 2019.3 to 2020.5
+/// (column MJD of Hale et al. 2021), LoTSS 2014.4 to 2024.6 (Shimwell et al. 2026, arXiv:2602.15949, section 2).
+priv fn looked(catalogue: str) -> (f64, f64) {
+    if catalogue == NVSS { return (1995.2, 0.9) }
+    if catalogue == VLASS { return (2018.5, 0.9) }
+    if catalogue == LOTSS { return (2019.5, 2.9) }
+    (2019.9, 0.3)
+}
+
+/// What a survey's catalogue leaves out of the errors of its places, arcseconds along each axis. NVSS leaves out nothing. LoTSS 0.24
+/// (section 4.2). RACS lies up to 0.8 from other surveys (Hale et al. 2021, section 5.2.4). VLASS is good to 0.5, and south of -20
+/// degrees to 1 (Gordon et al. 2021, section 3.3). VizieR does not show its errors of the fit: for its beam of 2.5 at S/N 5, the
+/// weakest it lists, that is 0.2 more.
+priv fn unlisted(catalogue: str, dec: f64) -> f64 {
+    if catalogue == NVSS { return 0.0 }
+    if catalogue == VLASS { return std.f64.hypot(0.2, if dec > -20.0 { 0.5 } else { 1.0 }) }
+    if catalogue == LOTSS { 0.24 } else { 0.8 }
+}
+
+/// Arcseconds east and north of a place, for one close by.
+priv fn from_place(ra: f64, dec: f64, ra0: f64, dec0: f64) -> (f64, f64) {
+    (std.f64.sin((ra - ra0) * DEGREE) / DEGREE * std.f64.cos(dec0 * DEGREE) * 3600.0, (dec - dec0) * 3600.0)
+}
+
+/// Reads a row of a radio catalogue, given VizieR's names and units of the columns. NVSS counts right ascension in hours, minutes and
+/// seconds, the others in degrees.
+priv fn read_radio(catalogue: str, names: [str], units: [str], cells: [str], arcsec: f64) -> Option<Radio> {
+    let (r, d) = (column_at(names, "RAJ2000")?, column_at(names, "DEJ2000")?)
+    if cells.len() != names.len() || units.len() != names.len() { return .None }
+    let sexagesimal = units[r].contains("h:m:s")
+    let ra = if sexagesimal { 15.0 * parts(cells[r])? } else { std.num.parse_f64(cells[r]) ?? std.f64.NAN }
+    let dec = if sexagesimal { parts(cells[d])? } else { std.num.parse_f64(cells[d]) ?? std.f64.NAN }
+    let more = unlisted(catalogue, dec)
+    let east: f64 = 0.0
+    let north: f64 = 0.0
+    if catalogue != VLASS {
+        let (e, n) = (column_at(names, "e_RAJ2000")?, column_at(names, "e_DEJ2000")?)
+        // A second of time is 15 arcseconds on the equator.
+        let wide = if units[e] == "s" { 15.0 * std.f64.cos(dec * DEGREE) } else { 1.0 }
+        east = wide * (std.num.parse_f64(cells[e]) ?? std.f64.NAN)
+        north = std.num.parse_f64(cells[n]) ?? std.f64.NAN
+    }
+    let out = Radio { catalogue: catalogue.clone(), arcsec, ra, dec, east_error: std.f64.hypot(east, more), north_error: std.f64.hypot(north, more) }
+    if !(out.east_error > 0.0 && out.north_error > 0.0 && ra.is_finite() && dec.is_finite()) { return .None }
+    .Some(out)
+}
+
+priv fn column_at(names: [str], name: str) -> Option<u64> { std.slice.find_index(names) { n => n == name } }
+
+/// "-00 04 25.0" as a number.
+priv fn parts(cell: str) -> Option<f64> {
+    let words = std.text.split_whitespace(cell)
+    if words.len() != 3 { return .None }
+    let out: f64 = 0.0
+    for i in 0..3 {
+        let x = std.num.parse_f64(words[i].replace("-", "").replace("+", "")) ?? return .None
+        out += x / std.f64.pow(60.0, i.to_f64())
+    }
+    .Some(if cell.trim().starts_with("-") { -out } else { out })
+}
+
+/// What LoTSS DR3 (Shimwell et al. 2026), the deepest radio survey of the northern sky, says about a star's place.
+@derive(Eq, Show)
+pub enum Lotss {
+    /// It lists nothing at all around there, so it did not look.
+    NotCovered
+    /// What it lists within `NEAR_ARCSEC` of the star that stands out from the noise, and its usual noise there, mJy a beam.
+    Seen { near: Vec<Radio>, noise: f64 }
+}
+
+/// LoTSS lists nothing south of this, degrees: its southernmost source is at -4.52.
+const LOTSS_SOUTH: f64 = -4.6
+
+/// How close to the star a LoTSS source must be, arcseconds, and how far above its error. Both are from issue 104, where they were chosen
+/// with the 16 open stars of results-2 in view: see docs/research/15-radio-beside-heat-stars.md.
+const LOTSS_ARCSEC: f64 = 5.0
+const LOTSS_SNR: f64 = 5.0
+
+/// LoTSS looked at a place if it lists something this close, arcseconds. Of 654 random stars with 1 to 30 sources within 10 arcminutes,
+/// 59 lie at the edge of the survey, and 27 of those have none within 5. Only 17 inside it have none.
+const LOTSS_FIELD: f64 = 300.0
+
+const LOTSS_COLUMNS: str = "ra,dec,e_ra,e_dec,peak_flux,e_peak_flux,isl_rms"
+
+/// More rows than this in one answer cannot be right.
+const LOTSS_ROWS: u64 = 1000
+
+/// The question to ASTRON's table service about a star, or `None` if LoTSS did not go that far south.
+pub fn query_lotss(s: Star) -> Option<str> {
+    if s.dec < LOTSS_SOUTH { return .None }
+    .Some("select top $LOTSS_ROWS $LOTSS_COLUMNS from lotss_dr3.main_sources where 1=contains(point('ICRS',ra,dec),circle('ICRS',${show(s.ra, 6)},${show(s.dec, 6)},${show(LOTSS_FIELD / 3600.0, 6)}))")
+}
+
+/// Reads ASTRON's answer to `query_lotss`. An answer without the header is an error page, and not an empty answer.
+pub fn read_lotss(csv: str, s: Star) -> Lotss fails { Bad } {
+    let rows = body(csv, LOTSS_COLUMNS)?
+    if rows.len() >= LOTSS_ROWS { fail Bad.Row { line: rows.len(), why: "too many rows" } }
+    if rows.is_empty() { return .NotCovered }
+    let near: Vec<Radio> = []
+    let noise: Vec<f64> = []
+    for r in rows {
+        let v = numbers(r, 7)?
+        if !(v[2] >= 0.0 && v[3] >= 0.0 && v[5] > 0.0 && v[6] > 0.0) { fail Bad.Row { line: 0, why: "an error that is not one: $r" } }
+        noise.push(v[6])
+        let (east, north) = from_place(v[0], v[1], s.ra, s.dec)
+        let arcsec = std.f64.hypot(east, north)
+        if arcsec > NEAR_ARCSEC || v[4] / v[5] < LOTSS_SNR { continue }
+        let more = unlisted(LOTSS, v[1])
+        near.push(Radio { catalogue: LOTSS, arcsec, ra: v[0], dec: v[1], east_error: std.f64.hypot(v[2], more), north_error: std.f64.hypot(v[3], more) })
+    }
+    std.slice.sort(mut noise)
+    .Seen { near: move near, noise: noise[noise.len() / 2] }
+}
+
+/// The closest source of NVSS, VLASS and RACS, if one of them lists any within `NEAR_ARCSEC`.
+pub fn radio_source(around: Surroundings) -> Option<Radio> {
+    let closest: Option<Radio> = .None
+    for n in around.near.radio { if closest is .None || (closest is .Some(c) && n.arcsec < c.arcsec) { closest = .Some(n.clone()) } }
+    closest
+}
+
+/// How many of its errors a source lies from a place, of which `also` is the error, arcseconds along each axis.
+priv fn errors_apart(r: Radio, ra: f64, dec: f64, also: (f64, f64)) -> f64 {
+    let (east, north) = from_place(r.ra, r.dec, ra, dec)
+    std.f64.hypot(east / std.f64.hypot(r.east_error, also.0), north / std.f64.hypot(r.north_error, also.1))
+}
+
+/// Every radio source near the star once. If two surveys list one, the sharper place counts.
+priv fn radio_sources_near(around: Surroundings) -> Vec<Radio> {
+    let all = around.near.radio.clone()
+    if around.lotss is .Some(.Seen { near, .. }) { for r in near { if r.arcsec <= LOTSS_ARCSEC { all.push(r.clone()) } } }
+    let out: Vec<Radio> = []
+    all.sort_by { a, b => std.f64.hypot(a.east_error, a.north_error).cmp(std.f64.hypot(b.east_error, b.north_error)) }
+    for r in all {
+        if !(std.slice.any(out) { o => errors_apart(r, o.ra, o.dec, (o.east_error, o.north_error)) <= SHIFTED }) { out.push(r.clone()) }
+    }
+    out
+}
+
+/// How badly the centre of the light at 12 micrometres fits a source at `r`: chi-square of 2 numbers. The star keeps the light it has by
+/// itself, and the rest comes from the source. `None` if nobody knows where that light is centred.
+priv fn misfit(r: Radio, s: Star, templates: [Star], around: Surroundings) -> Option<f64> {
+    let (east, north, error) = heat_centre(s, around)?
+    let (ra, dec) = place_in(s, s.epoch3)
+    let (to_east, to_north) = from_place(r.ra, r.dec, ra, dec)
+    let far = std.f64.hypot(to_east, to_north)
+    if far == 0.0 { return .Some((east * east + north * north) / (error * error)) }
+    let own = to_flux(bare(s, templates).0[W3])
+    let sigma = FWHM[2] / 2.3548
+    // AllWISE gives only the light that falls under the star's own shape.
+    let other = std.num.max(to_flux(s.mag[W3]) - own, 0.0) / under(far, sigma)
+    // The centre goes this share of the way to the source.
+    let share = settled(own, other, far, sigma) / far
+    let (miss_east, miss_north) = (east - share * to_east, north - share * to_north)
+    .Some(miss_east * miss_east / (error * error + share * share * r.east_error * r.east_error) + miss_north * miss_north / (error * error + share * share * r.north_error * r.north_error))
+}
+
+/// Whether a radio source beside the star may give the heat (issue 104, and docs/research/15-radio-beside-heat-stars.md). Red dwarfs can
+/// be radio sources, and heat and radio light from one place is the last thing to throw away: so a source at the star explains nothing.
+/// Nor does one where the heat is not.
+priv fn radio(s: Star, templates: [Star], around: Surroundings) -> evidence.Check {
+    let name = "radio source"
+    let at_star = ""
+    let fits = ""
+    let unknown = ""
+    let elsewhere = ""
+    for r in radio_sources_near(around) {
+        let (year, spread) = looked(r.catalogue)
+        let (ra, dec) = place_in(s, year)
+        let off = errors_apart(r, ra, dec, (s.pm_ra * spread / 1000.0, s.pm_dec * spread / 1000.0))
+        let said = "${title(r.catalogue)} has a source ${show(r.arcsec, 1)} arcseconds away"
+        if off <= SHIFTED { at_star.push("$said, only ${show(off, 1)} of its errors from the star. "); continue }
+        let .Some(m) = misfit(r, s, templates, around) else { unknown.push("$said. "); continue }
+        let by = "chi-square ${show(m, 1)} for 2 numbers; the limit is ${show(SHIFTED * SHIFTED, 0)}"
+        if m <= SHIFTED * SHIFTED { fits.push("$said, and the light at 12 micrometres is centred where a source there would put it ($by). ") }
+        else { elsewhere.push("$said, but the light at 12 micrometres is not centred where a source there would put it ($by), so it explains nothing. ") }
+    }
+    if !at_star.is_empty() { return check(name, .NotRun { why: "${at_star}The star itself may be the radio source, so a person has to look" }, "$fits$unknown$elsewhere".trim()) }
+    if !fits.is_empty() { return check(name, .Explained, "$fits${elsewhere}Ordinary stars are hardly ever that bright in radio light, dusty active galaxies are") }
+    if !unknown.is_empty() { return check(name, .NotRun { why: "${unknown}Without the picture at 12 micrometres nobody can say whether the heat comes from there" }, elsewhere.trim()) }
+    // NVSS and VLASS reach down to -40 degrees, RACS from -80 to +30.
+    let north = s.dec > -40.0
+    let south = s.dec > -80.0 && s.dec < 30.0
+    if !north && !south { return check(name, .NotRun { why: "no radio survey used here covers this place" }, "") }
+    let wanted: Vec<str> = []
+    if north { wanted.push(NVSS.clone()); wanted.push(VLASS.clone()) }
+    if south { wanted.push(RACS.clone()); wanted.push(RACS_PLANE.clone()) }
+    if not_searched(around, wanted) is .Some(o) { return check(name, o, elsewhere.trim()) }
+    let surveys = if north && south { "NVSS, VLASS and RACS" } else { if north { "NVSS and VLASS" } else { "RACS" } }
+    let nothing = if elsewhere.is_empty() { "nothing" } else { "${elsewhere}Nothing else" }
+    let shallow = "$nothing within ${show(NEAR_ARCSEC, 0)} arcseconds in $surveys, which see sources above 1 to 3 mJy"
+    let .Some(lotss) = around.lotss else { return check(name, .NotRun { why: "ASTRON did not answer about LoTSS DR3, which sees fainter sources" }, shallow) }
+    match lotss {
+        .NotCovered => check(name, .NotRun { why: "LoTSS DR3, which sees fainter sources, did not look here. Asked were $surveys" }, shallow)
+        .Seen { noise, .. } => check(name, .Survived,
+            "$shallow, nor within ${show(LOTSS_ARCSEC, 0)} arcseconds in LoTSS DR3, which here sees points above ${show(LOTSS_SNR * noise, 1)} mJy at 144 MHz. That rules out little: it has such a source for only 8 of 156 stars whose heat WISE shows beside them")
+    }
+}
