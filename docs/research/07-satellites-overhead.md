@@ -18,7 +18,8 @@ six tones that satellites alone explained in our reports on Wolf 359 and Lalande
 MHz, and five are open. What is left of the open ones is broad and most likely satellites' too, so this is no argument
 for them. **The check often cannot tell:** on 11% of empty lines in the scans of Ross 128, 36% in those of Wolf 359 and
 48% in those of Lalande 21185, bursts hide the level of the noise. A tone there stays open, whoever sent it. Outside
-Iridium's band the check cannot run. One tone is left there, and it is also there when the telescope points elsewhere.
+Iridium's band this check cannot run, and GPS has [one of its own](11-tones-from-gps.md). One tone is left there, and
+it is also there when the telescope points elsewhere.
 
 **After that, the search changed once more.** All scans have to fit one drift now ([decision
 0005](../adr/0005-explaining-a-radio-tone.md)). Three of the five tones are left, at 1626.466, 1626.434 and 1623.798
@@ -130,7 +131,7 @@ Yes, once the Doppler shift is taken out, and not at other times:
 
 For each tone in a band of the table in `radio/overhead.blood` that nothing else explains, the radio channel now says
 which satellites of the systems there were up in each scan and which came nearest to where the telescope pointed. For
-Iridium it goes on:
+GPS it then looks for the other lines of a satellite's code ([note 11](11-tones-from-gps.md)). For Iridium it goes on:
 
 1. In every spectrum of every scan of the target, look for the shape of a burst around the tone and measure its
    centre.
@@ -356,7 +357,7 @@ in each group, explained / of these by mistake:
 
 | What was asked | Limit, set before | Result |
 |---|---|---|
-| mistakes in each of the eight groups of Wolf 359 and Lalande 21185 | 1% | 0.2% at most, 5 of 8000 in all, before 1237 |
+| mistakes in each of the eight groups of Wolf 359 and Lalande 21185 | 1% | 0.2% at most, 5 of 8000 in all. With each spectrum by itself 1237 |
 | most S/N left in one of them | below 12 | 8.4 |
 | SIMULATED steady lines of S/N 6 to 30 | none explained | none |
 | SIMULATED lines of S/N 15 or 30, on only during bursts that have no S/N 10 of their own in some scan | 1 in 100 | 0 of 1385 at S/N 15, 0 of 1386 at S/N 30 |
@@ -364,8 +365,33 @@ in each group, explained / of these by mistake:
 | true level under SIMULATED bursts in real, quiet band | off by 1% | -0.5 to +0.6% |
 | lines there with nothing put in, over 1 to 27 channels, away from the edges of a coarse channel | S/N 0 ± 1 | at 96 places 0.2 to 1.05 in single scans, so over the limit by a hair, and at 480 others 0.1 to 0.84. As much where the gain drifts by 7.5% as where it drifts by 0.2% |
 
-Weaker lines that are on only during bursts can still be explained: of the slow ones 16 of 879 at S/N 6 and 1 of 1081
-at S/N 8, of the steep ones 10 of 184, 2 of 222 and, at S/N 10, 1 of 232.
+**Step 6 is left out in both tables,** for the check of today and the one before. So 1237 is more than the program
+would have explained by mistake. In the [second
+review](https://github.com/0xRowdy/the-search/pull/95#pullrequestreview-6530777640), on other lines, step 6 took away
+about a third of the old mistakes: 712 were left of 1040.
+
+**Weaker lines that are on only during bursts can still be explained,** the steep ones above all, and most of all under
+bursts that have S/N 10 by themselves in all three scans. How many are, of those that would be without step 4, in the
+scans of Wolf 359 and Lalande 21185:
+
+| S/N of the line | Slow, without those under such bursts | Slow, all | Steep, without those under such bursts | Steep, all |
+|---:|---:|---:|---:|---:|
+| 6 | 16 of 879 | 38 of 939 | 10 of 184 | **73 of 313** |
+| 8 | 1 of 1081 | 11 of 1198 | 2 of 222 | **50 of 405** |
+| 10 | 0 of 1132 | 6 of 1267 | 1 of 232 | **37 of 429** |
+
+**What this test can show.** The limits of the level were fixed before any known tone was run. But the first review had
+already published what comes out for the six tones below, so they do not test the rule. Only the empty lines do. And the
+second 8000 lines lie in the same scans and at the same 112 places as the first, so they were no longer unseen data. That
+matters most for the limit of step 4, which we had changed in between.
+
+So the second review tried the rule on two stars that nobody had used, HIP 56238 and HIP 46843. With `full_bands.py`, 2
+of 6000 empty lines were explained by mistake, both among 1000 steep ones (0.2%), with S/N 8.6 left at most. With the
+reviewer's own copy of the check, all six steps and another reference, it was 4 of 2400, where the old check had 366.
+But of 3262 more steep lines in the target scans of HIP 46843 it was 43, or **1.3%** (95%: 1.0 to 1.8%), with S/N 9.3
+left at most. The level there is at most 0.44% above that reference, and nobody can say which of the two references is
+nearer to the truth. So read the limit of 1% as "about 1%, and always close to S/N 8". Step 4 was not judged there with
+its limit of 1 in 100.
 
 How far the level is too high under SIMULATED bursts, in the median over the same six sets of scans, and how often it
 can be told:
@@ -441,14 +467,19 @@ around the tone or in the quiet part is left out.
 
 **The two tables here are from the check as it was until 28 December 2026.** The level is lower now where bursts were
 taken for noise, and nowhere more than 1% higher. So more is left of nearly every tone, and what steps 1 to 3 left
-open hardly gets explained today. (With a lower level fewer wrong times may fit too, so step 6 could let one through
-that it had stopped. We saw none.) Those that are on only during bursts are up to step 4, which weighs strong bursts a
+open hardly gets explained today. Those that are on only during bursts are up to step 4, which weighs strong bursts a
 little less now.
 
 So we ran two rows again, with the check and the search of today and other places. Of 240 steady tones of S/N 40 the
 search found 96, other checks explained 2, and satellites none of the other 94 (95% limit 3.1%). Of 131 tones of S/N
 70 that are on only during bursts it found 25, other checks explained 4, and satellites none of the other 21 (limit
 13%).
+
+**Some lines are explained now that were open before.** With a lower level fewer wrong times fit too, so step 6 stops
+less. None of the tones in this note is such a case, but empty lines are: in the [second
+review](https://github.com/0xRowdy/the-search/pull/95#pullrequestreview-6530777640) 157 of 4800, out of 671 that the
+check explains now. By the reviewer's reference all 157 are explained rightly. So the check explains less than before
+in sum, but not in every single case.
 
 **Steady tones wrongly explained: none so far.** `tools/check/add_tones.py` adds SIMULATED steady tones to the scans
 of the target, between 1617.8 and 1626.4 MHz, among the real bursts. We put in 1440 with S/N 20 to 280. The search

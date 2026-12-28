@@ -88,7 +88,7 @@ frequency count in a tone's favour. In a band used by satellites, aircraft or th
 `NotRun`, because we do not know who was there, with the two exceptions that follow. In the bands for deep space a tone is explained by a
 spacecraft: the ON-OFF test cannot tell one from a star.
 
-**A satellite explains a tone only by its own bursts.** For Iridium, old public lists of orbits say who was up, and we know
+**An Iridium satellite explains a tone only by its own bursts.** Old public lists of orbits say who was up, and we know
 which channels each of them has. A list can miss a satellite or put it in the wrong place, so it never says that nobody was up. A
 tone is explained if no scan of the target would have shown it without the spectra
 where it lies in a burst that is centred on a channel of a satellite above the horizon, moved as its motion moves it, and
