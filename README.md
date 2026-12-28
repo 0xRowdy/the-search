@@ -25,11 +25,11 @@ Two more radio detections are no stronger than noise in a search this size.
 
 **Corrected:** the radio report in that release says 61,972 and 11. It puts five tones down to satellites that were
 overhead. The check took the noise too large and its level too low. With both [put
-right](docs/research/07-satellites-overhead.md), satellites explain three of the five, and this table counts the other
-two as not fully checked. All five are close to a limit, so do not lean on which three they are. The search also made
-tones of its own where it took bright lines out, and [no longer does](docs/adr/0004-radio-noise-is-local.md). It still
-finds one of the five, and 2 of the 15 tones that were not heard elsewhere (below). A new run will replace the report
-and the radio numbers here.
+right](docs/research/07-satellites-overhead.md) the check explains three of the five, but only where bursts fill the
+whole band and it takes its level too high. So whether satellites sent any of them is open. This table counts the
+other two as not fully checked. The search also made tones of its own where it took bright lines out, and [no longer
+does](docs/adr/0004-radio-noise-is-local.md). It still finds one of the five, and 2 of the 15 tones that were not
+heard elsewhere (below). A new run will replace the report and the radio numbers here.
 
 - **Explained** means that an ordinary cause fits, not that it is proven. Of heat's 1,792, 1,526 were set aside only
   because dust glows in that part of the sky, about half of it. In air it means that such a planet makes the gas
