@@ -477,19 +477,28 @@ priv fn number_after(said: str, text: str) -> f64 {
     std.num.parse_f64(parts[1].split(" ")[0].replace(",", "")) ?? std.f64.NAN
 }
 
+/// A line that crosses ten channels, in a scan of which bursts fill the whole band in these spectra and add 0.6 of the noise.
+priv fn in_a_full_band(rows: Vec<u64>) -> Made { Made { slope: 10, high: 0.4, hump: 3.0, level: [lifted(rows, 1.6), [], []] } }
+
 test "bursts that leave no gap in the band are not taken for noise" {
     provide { std.tasks.PoolTasks } {
-        // Other bursts fill the whole band in four spectra of the first scan, in which the satellite has none, and add 0.6 of the noise. The line crosses ten
-        // channels, and eleven are counted. `tools/check/empty_lines.py tests`: S/N 16.6 ± 1.1. Each spectrum by itself would say 0.
-        let line = Made { slope: 10, high: 0.4, hump: 3.0 }
-        let w = why(Made { level: [lifted([4, 5, 10, 11], 1.6), [], []], ..line.clone() }, [list(IRIDIUM_98)])?
+        // In these four spectra the satellite has no burst. Of the line eleven channels are counted. `tools/check/empty_lines.py tests`: S/N 16.6 ± 1.1.
+        // Each spectrum by itself would say 0.
+        let w = why(in_a_full_band([4, 5, 10, 11]), [list(IRIDIUM_98)])?
         assert w.starts_with("in scan 1 of the target the power on its line has S/N") && w.contains("in the 13 of 16 spectra")
         assert (number_after(w, "satellite that was up it has ") - 16.6).abs() < 3.3
-        // If the band is full in most spectra, so that nobody can tell the level, at least that much is left all the same, and that is what it says.
-        let most = why(Made { level: [lifted(Vec.from_fn(13) { i => i }, 1.6), [], []], ..line.clone() }, [list(IRIDIUM_98)])?
-        assert most.starts_with("in scan 1 of the target the power on its line has S/N")
-        // In the spectra with the satellite's own bursts they change nothing.
-        assert why(Made { level: [lifted([2, 8, 14], 1.6), [], []], ..line }, [list(IRIDIUM_98)])? == "explained"
+    }
+}
+
+test "if the band is full in most spectra, so that nobody can tell the level, what is left all the same is told first" {
+    provide { std.tasks.PoolTasks } {
+        assert why(in_a_full_band(Vec.from_fn(13) { i => i }), [list(IRIDIUM_98)])?.starts_with("in scan 1 of the target the power on its line has S/N")
+    }
+}
+
+test "bursts that fill the band in the spectra with the satellite's own bursts change nothing" {
+    provide { std.tasks.PoolTasks } {
+        assert why(in_a_full_band([2, 8, 14]), [list(IRIDIUM_98)])? == "explained"
     }
 }
 
