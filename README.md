@@ -41,6 +41,8 @@ Add `--json` to save a report, and turn reports into one web page:
     ./the-search page voyager.json > page.html
 
 `about` takes saved reports too: `./the-search about "Ross 128" radio.json` adds what they say of that star.
+It also prints how far away the star is. With `--parsecs` and that number `radio` says how strong a transmitter there
+would have to be, if it knows the receiver.
 
 ## What it has found
 
