@@ -161,4 +161,4 @@ def main():
         print(f"  tone at {f / 1e6:.6f} MHz is line {n}, number {list(strong(prn)).index(n) + 1} in brightness; S/N that {use.sum()} strong lines around it say / its own, in each scan: " + ", ".join(row))
 
 
-main()
+if __name__ == "__main__": main()
