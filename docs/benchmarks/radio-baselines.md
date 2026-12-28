@@ -605,7 +605,7 @@ I=data/power_law_blc73_guppi_58832_16209_MESSIER031_0057.rawspec.0000.h5  C=data
 mkdir -p out/completeness; $PY -I scripts/truth.py $I $C out/completeness/truth.csv out/completeness/quiet.csv
 scripts/completeness_runs.sh snr10 seticore=10 seticore2=10 turboseti-gpu=10 turboseti-rs-gpu=10 turboseti-rs-compat-gpu=10 hyperseti=10 bliss=10 bliss-nofilter=10 the-search=10
 scripts/completeness_runs.sh shipped the-search=8.0
-scripts/completeness_runs.sh low seticore=1.5 seticore2=6 turboseti-gpu=1.5 turboseti-rs-gpu=6 turboseti-rs-compat-gpu=1.5 hyperseti=6 the-search=6.0
+scripts/completeness_runs.sh low seticore=1.5 seticore2=6 turboseti-gpu=1.5 turboseti-rs-gpu=6 turboseti-rs-compat-gpu=1.5 hyperseti=6 bliss-nofilter=6 the-search=6.0
 $PY scripts/report.py thresholds out/completeness low
 scripts/completeness_runs.sh matched seticore=4.30 seticore2=6.21 turboseti-gpu=4.30 turboseti-rs-gpu=6.53 turboseti-rs-compat-gpu=4.30 hyperseti=6.43 bliss-nofilter=41 the-search=6.95
 scripts/completeness_runs.sh matched7 the-search=7.0; scripts/completeness_runs.sh lower seticore2=5 turboseti-rs-gpu=3.5
