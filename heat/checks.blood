@@ -1,6 +1,6 @@
 namespace heat
 
-/// A catalogued source close to a star.
+/// A catalogued source close to a star that is not in a radio survey.
 @derive(Eq, Show)
 pub struct Near {
     /// VizieR's name for the catalogue.
@@ -12,10 +12,11 @@ pub struct Near {
 @derive(Eq, Show)
 pub struct Nearby {
     pub sources: Vec<Near>
+    pub radio: Vec<Radio>
     pub searched: Vec<str>
 }
 
-pub fn nothing_searched() -> Nearby { Nearby { sources: [], searched: [] } }
+pub fn nothing_searched() -> Nearby { Nearby { sources: [], radio: [], searched: [] } }
 
 /// The catalogues nobody has searched yet.
 pub fn Nearby.missing(n: Nearby) -> Vec<str> { [c.clone() for c in near_catalogues() if !n.searched.contains(c)] }
@@ -29,6 +30,7 @@ pub fn Nearby.fill(mut n: Nearby, other: Nearby) -> bool {
         any = true
         n.searched.push(c.clone())
         for s in other.sources { if s.catalogue == c { n.sources.push(s.clone()) } }
+        for r in other.radio { if r.catalogue == c { n.radio.push(r.clone()) } }
     }
     any
 }
@@ -44,6 +46,10 @@ pub struct Surroundings {
     /// Glow of cold dust at 100 micrometres, MJy/sr.
     pub haze: Option<f64>
     pub survey: Option<Survey>
+    pub lotss: Option<Lotss>
+    /// Only for a made-up swarm, which is in no picture: how far from its star, arcseconds east and north, a picture at 12 micrometres
+    /// would show it. See `measured_at_star`.
+    pub made_up: Option<(f64, f64)>
 }
 
 /// Whether the sky is so dusty that this explains any excess, and looking further is a waste of requests.
@@ -62,10 +68,6 @@ priv fn not_searched(around: Surroundings, wanted: Vec<str>) -> Option<evidence.
 /// (arXiv:2405.14921) lie up to 5 arcseconds away, and NVSS places faint sources to about 7.
 pub const NEAR_ARCSEC: f64 = 10.0
 
-const NVSS: str = "VIII/65/nvss"
-const VLASS: str = "J/ApJS/255/30/comp"
-const RACS: str = "J/other/PASA/38.58/galcut"
-const RACS_PLANE: str = "J/other/PASA/38.58/galreg"
 const GAIA: str = "I/355/gaiadr3"
 /// Arcseconds within which a Gaia source is the star we asked about. Gaia DR3 takes two sources closer than
 /// 0.18 for one (its archive's description of `gaia_source.duplicated_source`).
@@ -105,22 +107,28 @@ pub fn read_near(text: str) -> Nearby fails { Bad } {
     if !text.contains("#INFO\tCatalogsExamined=") { fail Bad.Row { line: 0, why: "not an answer from VizieR" } }
     let sources: Vec<Near> = []
     let finished: Vec<str> = []
+    let radio: Vec<Radio> = []
     let catalogue = ""
     let rows = false
+    // The two lines above a table: names and units.
+    let head: Vec<Vec<str>> = []
     let line: u64 = 0
     for l in std.text.split_views(text, "\n") {
         line += 1
-        if l.starts_with("#Name: ") { finished.push(move catalogue); catalogue = l[7..l.len()].trim(); rows = false; continue }
+        if l.starts_with("#Name: ") { finished.push(move catalogue); catalogue = l[7..l.len()].trim(); rows = false; head.clear(); continue }
         if l.starts_with("---") { rows = true; continue }
         if l.starts_with("#") || l.trim().is_empty() { rows = false; continue }
-        if !rows { continue }
+        let cells = [c.trim() for c in std.text.split(l.to_owned(), "\t")]
+        if !rows { head.push(move cells); continue }
         let r = std.num.parse_f64(l[0..l.find("\t") ?? l.len()].trim()) ?? std.f64.NAN
         if !r.is_finite() { fail Bad.Row { line, why: "no distance in the first column" } }
-        sources.push(Near { catalogue: catalogue.clone(), arcsec: r })
+        if !(std.slice.any([NVSS, VLASS, RACS, RACS_PLANE]) { c => c == catalogue }) { sources.push(Near { catalogue: catalogue.clone(), arcsec: r }); continue }
+        if head.len() != 2 { fail Bad.Row { line, why: "no names or units for the columns" } }
+        radio.push(read_radio(catalogue, head[0], head[1], cells, r) ?? fail Bad.Row { line, why: "no place or no error of it" })
     }
     if !(std.slice.any(sources) { n => n.catalogue == GAIA && n.arcsec <= ITSELF }) { fail Bad.Row { line, why: "the star itself is missing" } }
     let searched = [c.clone() for c in near_catalogues() if finished.contains(c) || (c == EXTREME && c == catalogue)]
-    Nearby { sources: move sources, searched: move searched }
+    Nearby { sources: move sources, radio: move radio, searched: move searched }
 }
 
 /// Reads the brightness at 100 micrometres from IRSA's dust service (Schlegel et al. 1998), MJy/sr.
@@ -188,10 +196,10 @@ priv fn check(name: str, outcome: evidence.Outcome, detail: str) -> evidence.Che
 priv fn show(x: f64, places: u64) -> str { std.text.fmt_f64_fixed(x, places) }
 
 /// Tries every ordinary explanation. `searched` is how many stars had the chance to show up.
-pub fn checks(c: Excess, around: Surroundings, usual: Usual, searched: f64) -> Vec<evidence.Check> {
+pub fn checks(c: Excess, templates: [Star], around: Surroundings, usual: Usual, searched: f64) -> Vec<evidence.Check> {
     let s = c.star
     [
-        galaxy(s, searched), shift(s, around), second_star(around), seen_beside(s, around), radio(s, around), haze(around), published(s, around), disk(around), young(s),
+        galaxy(s, searched), shift(s, around), second_star(around), seen_beside(s, around), radio(s, templates, around), haze(around), published(s, around), disk(around), young(s),
         if usual.variability(s) is .Some(v) {
             check("variable star", if v > MAX_VARIABILITY { .Explained } else { .Survived },
                 "varies ${show(v, 2)} times as much as usual for its brightness; the limit is $MAX_VARIABILITY")
@@ -224,25 +232,29 @@ priv fn galaxy(s: Star, searched: f64) -> evidence.Check {
 
 /// How far the W3 light sits from the star, and the error of that, arcseconds.
 pub fn heat_offset(s: Star, around: Surroundings) -> Option<(f64, f64)> {
+    let (east, north, error) = heat_centre(s, around)?
+    .Some((std.f64.hypot(east, north), error))
+}
+
+/// Where the W3 light is centred, east and north of the star, and the error of that along each axis, arcseconds.
+priv fn heat_centre(s: Star, around: Surroundings) -> Option<(f64, f64, f64)> {
+    let error = offset_error(2, s.snr3)
+    if around.made_up is .Some((east, north)) { return .Some((east, north, error)) }
     let .Some(im) = around.w3 else { return .None }
     let (ra, dec) = place_in(s, s.epoch3)
     let .At(east, north) = im.offset(ra, dec, FWHM[2]) else { return .None }
-    .Some((std.f64.hypot(east, north), offset_error(2, s.snr3)))
+    .Some((east, north, error))
+}
+
+/// Where a picture at 12 micrometres would show a made-up swarm: at its star, but for the error of measuring that, which is drawn.
+pub fn measured_at_star(s: Star, seed: u64) -> (f64, f64) {
+    let rng = std.rand.seeded(seed ^ s.id.to_u64())
+    let error = offset_error(2, s.snr3)
+    (error * rng.normal(), error * rng.normal())
 }
 
 /// Whether the picture at 12 micrometres alone shows the heat beside the star.
 pub fn beside_at_12(s: Star, around: Surroundings) -> bool { heat_offset(s, around) is .Some((r, error)) && r > SHIFTED * error }
-
-/// The closest radio source, if a survey lists one within `NEAR_ARCSEC`.
-pub fn radio_source(around: Surroundings) -> Option<Near> {
-    let closest: Option<Near> = .None
-    for n in around.near.sources {
-        if n.catalogue != NVSS && n.catalogue != VLASS && n.catalogue != RACS && n.catalogue != RACS_PLANE { continue }
-        if closest is .Some(c) && c.arcsec <= n.arcsec { continue }
-        closest = .Some(n.clone())
-    }
-    closest
-}
 
 /// The largest share of `stars` that could have a swarm of one kind if `left` finds are not explained, at 95% confidence.
 /// `through` says how many made-up ones came through the cuts and the checks, but for the one that asks whether WISE's pictures show
@@ -335,8 +347,7 @@ priv fn seen_beside(s: Star, around: Surroundings) -> evidence.Check {
             let doubt = ""
             for o in others {
                 if !o.extended { continue }
-                let east = std.f64.sin((o.ra - ra) * DEGREE) / DEGREE * std.f64.cos(dec * DEGREE) * 3600.0
-                let north = (o.dec - dec) * 3600.0
+                let (east, north) = from_place(o.ra, o.dec, ra, dec)
                 let now = std.f64.hypot(east, north)
                 let then = std.f64.hypot(east - s.pm_ra * years / 1000.0, north - s.pm_dec * years / 1000.0)
                 if o.unmeasured && then < BESIDE { doubt = "the DESI Legacy Surveys list something extended ${show(then, 1)} arcseconds away without a usable brightness in z" }
@@ -351,23 +362,6 @@ priv fn seen_beside(s: Star, around: Surroundings) -> evidence.Check {
             check(name, .Survived, "the DESI Legacy Surveys list nothing extended and brighter than ${show(BRIGHT_Z, 0)} in z within ${show(BESIDE, 0)} arcseconds. Points are not counted, and something faint or within ${show(TOO_CLOSE, 0)} arcsecond would not show: they miss the galaxy JWST found beside candidate E$but")
         }
     }
-}
-
-priv fn radio(s: Star, around: Surroundings) -> evidence.Check {
-    let name = "radio source"
-    if radio_source(around) is .Some(n) {
-        return check(name, .Explained, "${n.catalogue} has a source ${show(n.arcsec, 1)} arcseconds away; ordinary stars are silent at that level, dusty active galaxies are not")
-    }
-    // NVSS and VLASS reach down to -40 degrees, RACS from -80 to +30.
-    let north = s.dec > -40.0
-    let south = s.dec > -80.0 && s.dec < 30.0
-    if !north && !south { return check(name, .NotRun { why: "no radio survey used here covers this place" }, "") }
-    let wanted: Vec<str> = []
-    if north { wanted.push(NVSS.clone()); wanted.push(VLASS.clone()) }
-    if south { wanted.push(RACS.clone()); wanted.push(RACS_PLANE.clone()) }
-    if not_searched(around, wanted) is .Some(o) { return check(name, o, "") }
-    let surveys = if north && south { "NVSS, VLASS and RACS" } else { if north { "NVSS and VLASS" } else { "RACS" } }
-    check(name, .Survived, "nothing within ${show(NEAR_ARCSEC, 0)} arcseconds in $surveys, which see sources above 1 to 3 mJy")
 }
 
 priv fn haze(around: Surroundings) -> evidence.Check {
@@ -435,7 +429,7 @@ pub fn report_on(c: Excess, fine: Option<Fit>, templates: [Star], around: Surrou
         // Nobody knows how often chance does this: see the control and the galaxy check instead.
         ln_p_local: .None,
         trials: searched,
-        checks: checks(c, around, usual, searched),
+        checks: checks(c, templates, around, usual, searched),
         refute: "An infrared picture sharper than 0.5 arcseconds, such as JWST's, that shows the heat beside the star; or a mid-infrared spectrum with the features of dust or of a galaxy.",
         sources: sources.clone(),
     }

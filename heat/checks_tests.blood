@@ -64,7 +64,7 @@ test "chance galaxies are as common as published" {
     assert near(chance_galaxies(1.0, 1.0), 1.1e-6, 0.05e-6)
 }
 
-const VIZIER: str = "#INFO\tCatalogsExamined=8\t\n#Name: VIII/65\n#Name: VIII/65/nvss\n#Column\t_r\t(F5.2)\n_r\tNVSS\narcsec\t \n-----\t--------------\n 4.44\t233532-000425\n\n#Name: J/ApJS/255/30/comp\n_r\tCompName\narcsec\t \n------\t----\n 5.690\tVLASS1QLCIR J233532.86-000424.9\n 9.1\tother\n\n#Name: I/355/gaiadr3\n_r\narcsec\n------\n 0.001\n\n#Name: J/ApJS/225/15\n"
+const VIZIER: str = "#INFO\tCatalogsExamined=8\t\n#Name: VIII/65\n#Name: VIII/65/nvss\n#Column\t_r\t(F5.2)\n_r\tNVSS\tRAJ2000\tDEJ2000\te_RAJ2000\te_DEJ2000\narcsec\t \t\"h:m:s\"\t\"d:m:s\"\ts\tarcsec\n-----\t--------------\t-----------\t-----------\t-----\t----\n 4.44\t233532-000425 \t23 35 32.78\t-00 04 25.0\t 0.04\t 0.7\n\n#Name: J/ApJS/255/30/comp\n_r\tCompName\tRAJ2000\tDEJ2000\narcsec\t \tdeg\tdeg\n------\t----\t----\t----\n 5.690\tVLASS1QLCIR J233532.86-000424.9\t353.8869375\t-0.0735958\n\n#Name: J/other/PASA/38.58/galcut\n_r\tRACS-DR1\tRAJ2000\tDEJ2000\te_RAJ2000\te_DEJ2000\narcsec\t \tdeg\tdeg\tarcsec\tarcsec\n------\t----\t----\t----\t----\t----\n 5.500\tJ233532.8-000425\t353.8868708\t-0.0736789\t 0.6\t 0.3\n\n#Name: I/355/gaiadr3\n_r\narcsec\n------\n 0.001\n 9.1\n\n#Name: J/ApJS/225/15\n"
 
 priv fn near_error(text: str) -> str {
     match try read_near(text) { .Ok(_) => "read", .Err(e) => reason(e.clone()) }
@@ -72,10 +72,8 @@ priv fn near_error(text: str) -> str {
 
 test "VizieR's answer is read, and an error page is refused" {
     let got = read_near(VIZIER)?
-    assert got.sources.len() == 4
-    assert got.sources[0] == Near { catalogue: "VIII/65/nvss", arcsec: 4.44 }
-    assert got.sources[2] == Near { catalogue: "J/ApJS/255/30/comp", arcsec: 9.1 }
-    assert got.searched == ["VIII/65/nvss", "J/ApJS/255/30/comp", "I/355/gaiadr3"]
+    assert got.radio.len() == 3 && got.sources == [Near { catalogue: "I/355/gaiadr3", arcsec: 0.001 }, Near { catalogue: "I/355/gaiadr3", arcsec: 9.1 }]
+    assert got.searched == ["VIII/65/nvss", "J/ApJS/255/30/comp", "J/other/PASA/38.58/galcut", "I/355/gaiadr3"]
     assert near_error("<html>busy</html>") == "not an answer from VizieR"
 }
 
@@ -91,6 +89,7 @@ test "a catalogue left out of an answer was not searched, and the checks that ne
     provide { std.sys.Host } {
         let around = nothing_known()
         around.near = read_near(without(incomplete(), "J/AJ/153/165/table4"))?
+        around.lotss = .Some(.Seen { near: [], noise: 0.1 })
         assert around.near.missing() == ["VIII/65/nvss", "J/ApJS/255/30/comp", "J/AJ/153/165/table4"]
         let s = star_of([5.0f64; 10], .None)
         s.dec = 52.5
@@ -114,6 +113,7 @@ test "what one copy of VizieR leaves out may come from the other" {
         s.dec = 52.5
         let around = nothing_known()
         around.near = read_near(incomplete())?
+        around.lotss = .Some(.Seen { near: [], noise: 0.1 })
         // The other copy leaves out NVSS as well.
         assert around.near.fill(read_near(without(all_there(), "VIII/65/nvss"))?)
         assert why_not("radio source", s, around) == "VizieR did not search NVSS (VIII/65/nvss)"
@@ -165,7 +165,7 @@ test "the 100 micron value is read and not the reddening" {
 
 priv fn named(name: str, s: Star, around: Surroundings) -> evidence.Check {
     let c = Excess { star: s.clone(), fit: Fit { rmse: 0.1, template: 0, kelvin: 200.0, cover: 0.1, models: 1, mean_kelvin: 200.0, sd_kelvin: 10.0, mean_cover: 0.1, sd_cover: 0.01 } }
-    for k in checks(c, around, usual_flicker(Vec.filled(20, star_of([5.0f64; 10], .None))), 5.0e6) {
+    for k in checks(c, two_templates(), around, usual_flicker(Vec.filled(20, star_of([5.0f64; 10], .None))), 5.0e6) {
         if k.name == name { return k.clone() }
     }
     evidence.Check { name: name.clone(), outcome: .NotRun { why: "no such check" }, detail: "" }
@@ -201,9 +201,9 @@ test "giants and white dwarfs are told from ordinary stars, hidden or not" {
     assert outcome_of("giant or white dwarf", two_templates()[0], nothing_known()) == "survived"
 }
 
-priv fn nothing_known() -> Surroundings { Surroundings { w3: .None, w4: .None, near: nothing_searched(), haze: .None, survey: .None } }
+priv fn nothing_known() -> Surroundings { Surroundings { w3: .None, w4: .None, near: nothing_searched(), haze: .None, survey: .None, lotss: .None, made_up: .None } }
 
-priv fn whole(sources: Vec<Near>) -> Nearby { Nearby { sources: sources.clone(), searched: near_catalogues() } }
+priv fn whole(sources: Vec<Near>) -> Nearby { Nearby { sources: sources.clone(), radio: [], searched: near_catalogues() } }
 
 test "silence from an archive is never survival" {
     let s = star_of([5.0f64; 10], .None)
@@ -216,6 +216,7 @@ test "each check tells an ordinary explanation from none" {
     let s = star_of([5.0f64; 10], .None)
     let clear = nothing_known()
     clear.near = whole([])
+    clear.lotss = .Some(.Seen { near: [], noise: 0.1 })
     clear.haze = .Some(4.2)
     assert outcome_of("radio source", s, clear) == "survived"
     assert outcome_of("nebula", s, clear) == "survived"
@@ -235,10 +236,10 @@ test "each check tells an ordinary explanation from none" {
     assert outcome_of("nebula", s, clear) == "explained"
     // No survey looks this far south.
     s.dec = -85.0
+    clear.lotss = .Some(.TooFarSouth)
     assert outcome_of("radio source", s, clear) == "not run"
     for (catalogue, name) in [
-        ("VIII/65/nvss", "radio source"), ("J/ApJS/255/30/comp", "radio source"), ("J/other/PASA/38.58/galcut", "radio source"),
-        ("J/other/PASA/38.58/galreg", "radio source"), ("J/ApJS/225/15/table3", "dust disk"), ("J/ApJS/225/15/table4", "dust disk"),
+        ("J/ApJS/225/15/table3", "dust disk"), ("J/ApJS/225/15/table4", "dust disk"),
     ] {
         clear.near = whole([Near { catalogue: catalogue.clone(), arcsec: 1.0 }])
         assert outcome_of(name, s, clear) == "explained"
@@ -293,13 +294,14 @@ test "what others published about a star is named" {
 test "a galaxy behind the star is never ruled out, however few stars were searched" {
     let s = star_of([5.0f64; 10], .None)
     let c = Excess { star: s.clone(), fit: Fit { rmse: 0.1, template: 0, kelvin: 200.0, cover: 0.1, models: 1, mean_kelvin: 200.0, sd_kelvin: 10.0, mean_cover: 0.1, sd_cover: 0.01 } }
-    for k in checks(c, nothing_known(), usual_flicker([]), 1.0) { if k.name == "background galaxy" { assert k.outcome is .NotRun(_) } }
+    for k in checks(c, [], nothing_known(), usual_flicker([]), 1.0) { if k.name == "background galaxy" { assert k.outcome is .NotRun(_) } }
 }
 
 test "the closest radio source counts, whichever survey lists it" {
     let around = nothing_known()
-    around.near = whole([Near { catalogue: "VIII/65/nvss", arcsec: 6.0 }, Near { catalogue: "I/355/gaiadr3", arcsec: 0.0 }, Near { catalogue: "J/ApJS/255/30/comp", arcsec: 2.0 }, Near { catalogue: "J/other/PASA/38.58/galcut", arcsec: 4.0 }])
-    assert radio_source(around).get()? == Near { catalogue: "J/ApJS/255/30/comp", arcsec: 2.0 }
+    around.near = whole([Near { catalogue: "I/355/gaiadr3", arcsec: 0.0 }])
+    around.near.radio = [heard(NVSS, 6.0, 0.0, 1.0), heard(VLASS, 2.0, 0.0, 0.5), heard(RACS, 4.0, 0.0, 1.0)]
+    assert radio_source(around).get()? == heard(VLASS, 2.0, 0.0, 0.5)
 }
 
 /// A made-up picture like IRSA's, 60 arcseconds wide, of one source on a flat sky.
@@ -431,7 +433,7 @@ test "the best a detection can reach is unvetted, because WISE cannot rule out a
         s.ra = 353.88516 + 6.2 / 3600.0
         s.dec = -0.073612 - 0.8 / 3600.0
         s.epoch3 = 2016.0
-        let around = Surroundings { w3: .Some(read_image(picture())?), w4: .Some(read_image(picture())?), near: whole([]), haze: .Some(1.0), survey: .None }
+        let around = Surroundings { w3: .Some(read_image(picture())?), w4: .Some(read_image(picture())?), near: whole([]), haze: .Some(1.0), survey: .None, lotss: .None, made_up: .None }
         let c = Excess { star: s.clone(), fit: Fit { rmse: 0.1, template: 0, kelvin: 275.0, cover: 0.15, models: 9, mean_kelvin: 268.0, sd_kelvin: 37.0, mean_cover: 0.17, sd_cover: 0.02 } }
         let source = evidence.Source { url: "https://example.org/a", sha256: "ab".repeat(32), bytes: 1 }
         let usual = usual_flicker(Vec.filled(20, s.clone()))

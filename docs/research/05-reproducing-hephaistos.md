@@ -7,7 +7,9 @@ and why. Numbers are from real data fetched on 2026-12-27. `the-search verify` r
 `the-search verify --live` asks the archives again. The radio sources come from VizieR, whose terms for
 copies we could not find, so only `--live` checks those. The same goes for the DESI Legacy Surveys. IRSA's map of the
 dust that glows is checked only there too, in one field where [Sanders et al. 2007](https://arxiv.org/abs/astro-ph/0701318)
-print its brightness.
+print its brightness. The counts of stars are those of
+[results-2](https://github.com/0xRowdy/the-search/releases/tag/results-2), and the text says where a later change to the
+search gives others.
 
 ## What agrees
 
@@ -21,6 +23,7 @@ print its brightness.
 | How much A to G vary | within 17% |
 | W3 light of A to F sits 0.70 to 3.77″ from the star ([Ren et al. 2026](https://arxiv.org/abs/2607.03619)) | within 1.1 combined errors, all six |
 | Radio source beside A, B and G, none beside C to F ([Ren et al. 2024](https://arxiv.org/abs/2405.14921)) | the same |
+| Place of the active galaxy beside G ([Ren et al. 2025](https://arxiv.org/abs/2501.05152), table 3) | LoTSS DR3 has it 0.28″ from there |
 | JWST's place for the galaxy behind D ([Hephaistos IV](https://arxiv.org/abs/2607.09460), last table) | the DESI Legacy Surveys list one 0.40″ from it, [farther from the star](#candidate-d-the-surveys-put-the-galaxy-farther-out-than-jwst) |
 | The three ids Hephaistos III prints rounded | Gaia knows none of them |
 
@@ -48,13 +51,19 @@ One full run of `the-search heat`:
   of them are within 300 pc.
 - The paper called 328 of its last 368 stars blends, 89%. Our picture check finds the heat beside the star
   for 252 of the last 282, also 89%.
-- All seven candidates are among our 1,808. The checks explain B, C, D, E and G, and A by the radio source
-  3.6″ from it, which the literature calls suggestive and not settled. F is one of the 16 left.
+- All seven candidates are among our 1,808. The checks explain B, C, D, E and G. F is one of the 16 left. In results-2
+  the radio source 3.6″ from A explained it too. It does not any more: its place is too blurred to say that it is not
+  the star ([note 15](15-radio-beside-heat-stars.md)). Sharper radio pictures exist and did not settle it. The literature calls it
+  suggestive.
 
 ### The 16 that no check explains
 
 They are not findings. Chance alone could account for them, see the next section.
 [Note 13](13-heat-stars-by-hand.md) looks at each by hand.
+
+**Since results-2 it is 15.** The search asks a deeper radio survey, and a radio source explains the heat only if the
+heat can come from there. That explains `326460090507878656` and `1473407875425581312`, and candidate A is open again
+([note 15](15-radio-beside-heat-stars.md)). What follows is about the 16.
 
 There were 20 until the search asked the [DESI Legacy Surveys](https://www.legacysurvey.org/dr11/), whose
 pictures are about five times as sharp as WISE's. The
@@ -206,7 +215,9 @@ The program's range holds the errors of width, middle and link, and that only 68
   the middle, and nine in ten by 0.7 to 3.6. For each error at 12 µm the noise at 22 moves by 0.053 ± 0.009 errors, measured on the stars
   that are too faint at 12. The review has 0.040 ± 0.012 and 0.052 ± 0.013, the two ways round. We take 0.055 with an error of 0.02, so
   that its range goes from 0.015 to 0.095. Stars 2 errors too bright at 12 µm confirm it: the lower part of their fluxes at 22 lies as far
-  up as the link says.
+  up as the link says. At 2.5 to 3.5 errors it lies 0.3 errors higher than that. This is probably real light and not noise: there are 527
+  such stars, and only 254 are as far too faint. If all of it were noise, 8.4 stars would come through the cuts (the review: 8.7, and 4.5
+  through the checks). The ranges hold it either way.
 - **The middle** is that of stars with nothing extra at 12 µm: -0.02 for all, and +0.03 for the redder ones. We take 0 with an error of
   0.03. Our first version had +0.12 and no link. It was measured on 9,510 red dwarfs picked by colour, and faint galaxies among them had
   pulled it up. Of those with nothing extra at 12 µm it is +0.02 ± 0.02.
@@ -292,7 +303,7 @@ costs up to 0.2 mag in W2 and less elsewhere.
 - **Looking at the pictures.** The paper dropped 361 of its last 368 stars by eye, 328 of them as blends.
   We ask instead whether the W3 or W4 light is centred on the star, whether Gaia sees a second source
   within the W3 beam of 6.5″, whether the DESI Legacy Surveys list something extended within 3″, and whether a radio
-  survey sees anything within 10″.
+  survey sees something beside the star [from which the heat can come](15-radio-beside-heat-stars.md).
 
 ### WISE's magnitude system
 
@@ -317,6 +328,8 @@ C still passes, by 0.07. That is no evidence for the limit. 8 more stars are now
 - **Galaxy in sharper pictures.** 10 of 442 random stars (2.3%) would be explained away wrongly, and for up to 8
   more the check cannot tell. These stars have G from 14.5 to 19.5 and lie more than 25° from the Milky Way's plane.
   The review counted 8 of 949 (0.8%) in 14 other places.
+- **Radio source.** 0.12% of the stars that LoTSS covers would be explained away wrongly by it, and for 0.04% the check
+  cannot tell ([note 15](15-radio-beside-heat-stars.md)).
 - **Background galaxy.** WISE cannot rule this out for any star. Within 1″ about 6 of 5 million stars have
   a dusty galaxy behind them by chance ([Hephaistos IV](https://arxiv.org/abs/2607.09460)). The check is
   always `NotRun`, and no star can get past `Unvetted` on WISE data alone.
@@ -349,7 +362,8 @@ The checks cost more. Of 300 random stars given a swarm at 200 K hiding 50%, 67 
 come through the cuts and then the checks. Another 72 pass the cuts and are then explained away wrongly: 61
 by the limit on glowing dust, which closes off the sky near the Milky Way's plane, 8 by a second source in
 the beam, 2 by a galaxy in sharper pictures and 1 by a radio source. WISE's pictures are not part of this number,
-because a made-up swarm is in no picture: the 1.6% above comes on top.
+because a made-up swarm is in no picture: the 1.6% above comes on top. Since results-2 the radio source no longer explains
+that one star, so 68 come through.
 
 ### How rare that makes them
 
@@ -368,6 +382,8 @@ after seeing them. If the checks treat all kinds alike, which nobody has measure
 14,000 for 5% at 120 K and 1 in 160 for 3% at 200 K
 ([review](https://github.com/0xRowdy/the-search/pull/62#issuecomment-8129612924)). And if only the faintest quarter of the stars had
 swarms, the limit would hold in 29% of such searches and not in 95%, because fewer of those are found.
+
+With the 15 stars and the 68 of 300 since results-2 it is 1 in 38,000.
 
 Four more stars left the count through the check for galaxies in sharper pictures, whose limits were set after seeing them. With
 them it is 1 in 30,000.
