@@ -120,13 +120,13 @@ def beside(seed):
 
 def told(name, v):
     m, e, scatter = 4 * v.mean(0), 4 * v.std(0) / len(v) ** 0.5, (v[:, 8:].mean(0) - v[:, 6:8].mean(0) ** 2) ** 0.5
-    print(f"{name:46s}" + " | ".join("  ".join(f"{w} {m[2 * i + j]:6.2f}" for i, w in enumerate(WAYS)) + f" ± {e[6 + j]:.2f}, scatter {scatter[j]:4.2f}" for j in (0, 1)), flush=True)
+    print(f"{name:52s}" + " | ".join("  ".join(f"{w} {m[2 * i + j]:6.2f}" for i, w in enumerate(WAYS)) + f" ± {e[6 + j]:.2f}, scatter {scatter[j]:4.2f}" for j in (0, 1)), flush=True)
 
 
 S = [scan(f"{sys.argv[1]}/scan{i}.fil") for i in (0, 2, 4)] if len(sys.argv) > 1 else []
 TONES = [tuple(map(float, t.split(","))) for t in sys.argv[2:]]
 if __name__ == "__main__":
-    print(f"{'':46s}above the quiet band{'':52s}   above what is beside it")
+    print(f"{'':52s}above the quiet band{'':52s}   above what is beside it")
     with Pool(4) as pool:
         if TONES:
             v = np.concatenate(pool.map(beside, range(24)))

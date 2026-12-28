@@ -138,8 +138,7 @@ multiple of a clock. The paper on blc1 compared the shapes by eye, and found the
 
 ## The real tones
 
-- **Ross 128:** 24 tones in the six scans are not heard elsewhere. Eight move too little for the check. The other 16 (satellites explain 5 of them,
-  [07](07-satellites-overhead.md)) stay `NotRun`. Each has 657 to 1,690 fits in three scans or more, and for 15 of them that is no more than accident. The 16th, at
+- **Ross 128:** 24 tones in the six scans are not heard elsewhere. Eight move too little for the check. The other 16 stay `NotRun`. Each has 657 to 1,690 fits in three scans or more, and for 15 of them that is no more than accident. The 16th, at
   1694.587 MHz, has more, but so do many other drifts.
 - **Its control**, the same scans with the roles swapped: 929 tones are heard in all three scans of other places and in none of Ross 128, going by the list of signals
   alone. (The search itself listens more closely and lets 26 pass.) Of 150 of them the check explains none.
