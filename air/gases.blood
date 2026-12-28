@@ -80,7 +80,7 @@ priv struct Round {
 }
 
 /// What the model of the air cannot hold, for the report.
-const FILLED: str = "Hydrogen and helium fill up what the gases leave, and nitrogen is not in the model. So this says nothing for or against air that is mostly nitrogen, which the spectrum of TRAPPIST-1 e still allows (arXiv:2509.05407)."
+const FILLED: str = "Hydrogen and helium fill up what the gases leave, and nitrogen is not in the model. So where no gas is found, this says nothing for or against air that is mostly nitrogen. The spectra of LHS 1140 b (arXiv:2406.15136) and TRAPPIST-1 e (arXiv:2509.05407) still allow such air."
 
 /// Asks which gases a planet's spectrum needs. A gas joins the model if the spectrum fits much better with it, whatever
 /// clouds, temperature and detector offsets do, and the search goes on until none does.
@@ -96,9 +96,16 @@ pub fn name_gases(subjects: Vec<Subject>, lib: Library) -> (evidence.Report, Vec
     climb(mut looks, lib) { jobs => weigh_all(lib, jobs) }
     let tests = counted(mut looks)
     // By Markov's inequality noise makes a Bayes factor of k at most once in k tries. So this line is crossed by chance in at
-    // most 1 search in 100, whatever the noise looks like, as long as the models cover it.
+    // most 1 search in 100, for noise of the kind the models allow and on average over the ranges of their unknowns. Not
+    // every choice is paid for: see `counted`.
     let line = std.f64.ln(tests.to_f64() / evidence.NOISE_P)
-    let said = "Published JWST spectra from 1 to 12 µm, fitted with a model of a planet's air. ${lib.gases.len()} gases were weighed on each planet, alone and beside others: $tests tests, so a gas counts as found from ln B ${fixed(line, 1)}. Several versions of one planet's spectra are not several chances: each is fitted, and the mean of the Bayes factors over them decides. Noise of the kind the model allows for passes the line in fewer than 1 search in 100. The model has one temperature and one mixture at all heights, and each detector may sit higher or lower by any amount. $FILLED What was missed is measured for ${std.text.join(MEASURED.to_vec(), ", ")} only: for any other gas, finding nothing means nothing. Each is mixed into the air that fits the planet best, with only found gases in it, until its own band has the given height. Heights that such air cannot show are left out. That rate holds for this one air, and its limits cover only the $NOISES noises. In brackets are the lowest and the highest rate in other airs, drawn by how well they fit. The noise, there and in the count of false alarms, is what the found gases leave over, shuffled in blocks of five points. That leaves out noise that keeps its shape over more points. It is also counted in one set of versions for each planet, and not in the mean over all of them. A real band too weak to be found stays in the noise, where it hides others and can raise a false alarm. Where one gas leads another by less than ln B ${fixed(STRONG, 0)} (150 to 1, arXiv:0803.4089, table 1), the spectrum does not tell the two apart. The list of fits names such gases."
+    let controls: Vec<evidence.Control> = []
+    let recovered: Vec<evidence.Recovery> = []
+    if !looks.is_empty() {
+        controls = upside_down(looks, lib, line) { jobs => weigh_all(lib, jobs) }
+        recovered = found_again(looks, lib, line, ADDED.to_vec(), NOISES, AIRS)
+    }
+    let said = "Published JWST spectra from 1 to 12 µm, fitted with a model of a planet's air. ${lib.gases.len()} gases were weighed on each planet, alone and beside others: $tests tests, so a gas counts as found from ln B ${fixed(line, 1)}. Several versions of one planet's spectra are not several chances: each is fitted, and the mean of the Bayes factors over them decides. Noise of the kind the model allows for passes the line in fewer than 1 search in 100.${strict_text(main_looks(looks).len(), lib.gases.len())}${alarms_text(recovered)} The model has one temperature and one mixture at all heights, and each detector may sit higher or lower by any amount. $FILLED What was missed is measured for ${std.text.join(MEASURED.to_vec(), ", ")} only: for any other gas, finding nothing means nothing. Each is mixed into the air that fits the planet best, with only found gases in it, until its own band has the given height. Heights that such air cannot show are left out. That rate holds for this one air, and its limits cover only the $NOISES noises. In brackets are the lowest and the highest rate in other airs, drawn by how well they fit. The noise, there and in the count of false alarms, is what the found gases leave over, shuffled in blocks of five points. That leaves out noise that keeps its shape over more points. It is also counted in one set of versions for each planet, and not in the mean over all of them, which can find a faint gas more or less often. A bump too weak to be found stays in the noise, real or not, where it hides others and can raise a false alarm. Where one gas leads another by less than ln B ${fixed(STRONG, 0)} (150 to 1, arXiv:0803.4089, table 1), the spectrum does not tell the two apart. The list of fits names such gases."
     if !skipped.is_empty() { said.push(" Not fitted, because size, mass or a usable spectrum is missing: ${std.text.join(skipped, ", ")}.") }
     let found = strongest_looks(looks, line)
     let report = evidence.Report {
@@ -107,16 +114,30 @@ pub fn name_gases(subjects: Vec<Subject>, lib: Library) -> (evidence.Report, Vec
         searched: said,
         targets: subjects.len() - skipped.len(),
         detections: judge(looks, found, lib, tests, line) { jobs => weigh_all(lib, jobs) },
-        controls: [],
-        recovered: [],
+        controls,
+        recovered,
         terms: [],
         sources,
     }
-    if !looks.is_empty() {
-        report.controls = upside_down(looks, lib, line) { jobs => weigh_all(lib, jobs) }
-        report.recovered = found_again(looks, lib, line, ADDED.to_vec(), NOISES, AIRS)
-    }
     (report, looks.map { l => shown(l, lib, line) })
+}
+
+/// Where the line would be if each pair of gases were a test. Empty if nothing was fitted.
+priv fn strict_text(planets: u64, gases: u64) -> str {
+    if planets == 0 { return "" }
+    // Every gas alone, and every pair. A gas that joins the model leaves this number as it is, unless two join at once.
+    let tests = planets * gases * (gases + 1) / 2
+    " That leaves one choice out: where no gas is strong enough alone, the others are tried beside the best one, which was picked on the same data. With every pair of gases as a test the line would be about ${fixed(std.f64.ln(tests.to_f64() / evidence.NOISE_P), 1)}."
+}
+
+/// How often some gas was found where none was added, on the planet with the most. Empty if that was not counted.
+priv fn alarms_text(recovered: Vec<evidence.Recovery>) -> str {
+    let bare = recovered.filter { r => r.signal.starts_with(ANY_GAS) && r.signal.ends_with(NOT_ADDED) }
+    if bare.is_empty() { return "" }
+    let most = bare[0].clone()
+    for r in bare { if r.rate.hits > most.rate.hits { most = r.clone() } }
+    let how_often = if most.rate.hits == 0 { "none of ${most.rate.n} on any planet" } else { "up to ${most.rate.hits} of ${most.rate.n} (${most.signal[ANY_GAS.len()..most.signal.len() - NOT_ADDED.len()]})" }
+    " With each planet's own noise and no gas added, some gas passed in $how_often."
 }
 
 /// Every look at every planet whose size and mass are known.
@@ -225,7 +246,9 @@ priv fn climb(mut looks: Vec<Look>, lib: Library, weigh: Vec<Job> -> Vec<Evidenc
 /// Takes the mean over the looks at each planet, and returns how many tests they are. If a gas is not there, its Bayes factor is
 /// 1 on average in every look, and so is the mean of them, however much noise they share. So the choice among K looks costs at
 /// most ln K, and more looks are not more tests (Vovk & Wang 2021, arXiv:1912.06116, section 3). A gas weighed once more beside
-/// other gases is another test: a planet has as many as one of its looks on average, rounded up.
+/// other gases is another test: a planet has as many as one of its looks on average, rounded up. That is a little too few. In a
+/// second try all others are weighed beside the best gas, which was picked on the same data, so strictly each pair is a test:
+/// see `strict_text`.
 priv fn counted(mut looks: Vec<Look>) -> u64 {
     let tests: u64 = 0
     for l in 0..looks.len() {
