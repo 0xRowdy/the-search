@@ -31,7 +31,8 @@ apart are one night, and rows that measured nothing are left out before anything
 if all its exposures together are, not if one of forty is. If a check
 explains the change in either band, it explains it. If either band has fewer than three nights that can
 answer, the check is "not run". It is never "passed" on the strength of the other band. Only the dust check
-looks at the two bands together, since it compares colours.
+looks at the two bands together, since it compares colours. For stars that are too bright for the camera two nights can
+be enough, and other bands are looked at too ([below](#stars-too-bright-for-the-camera)).
 
 No change is given a chance of being noise. Ordinary stars drift for months, so their nights are not
 independent, and a chance worked out as if they were is absurdly small. The upside-down control cannot give
@@ -545,44 +546,69 @@ of them sent an alert, and of 3,391 alerts of stars this bright 9 have the flag 
   We know the sharpness of 94 to 98% of the measurements, from what the alerts of all stars say about the same exposure. The limit is
   the formula of Rubin's own simulator (`SaturationStacker` in
   [rubin_sim](https://github.com/lsst/rubin_sim/blob/173a90b0d8917076b1dcc4f16d39aaa4fa8b66ef/rubin_sim/maf/stackers/general_stackers.py)),
-  with zero points and dark sky from [SMTN-002](https://smtn-002.lsst.io/), exposures of [29 seconds and 38 in
-  u](https://survey-strategy.lsst.io/baseline/changes.html), and 102,000 electrons in a full pixel. That was measured on the sky for
-  one of the two kinds of chip ([arXiv:2606.31806](https://arxiv.org/abs/2606.31806), Table 2). The other kind has 117,000 to 129,000,
-  and the simulator itself takes 150,000, which makes the limit 0.4 magnitudes brighter. We take the lowest, because the limit only says
-  where a pixel can be full. For images of 0.7 arcsec it is magnitude 15.1, 16.8, 16.6, 16.5, 16.1 and 15.1 in u to y, and 0.8 brighter
-  for 1.0 arcsec.
-- **Being bright explains nothing by itself,** since bright stars have real dips too. It takes another band, at most 15 minutes away,
-  in which the star is too faint to fill a pixel and lost less than a quarter as much. Dust between the stars cannot do that: it takes
-  at least 26% as much light in any band as in any other ([Schlafly & Finkbeiner 2011](https://arxiv.org/abs/1012.4804), Table 6). This
-  has to hold on at least half of the faint nights, with no night on which another band lost at least half as much, and none on which
-  the star was too faint to fill a pixel.
+  with zero points and dark sky from [SMTN-002](https://smtn-002.lsst.io/), exposures of [30 seconds and 38 in
+  u](https://survey-strategy.lsst.io/baseline/changes.html) (plan v5.0), and 102,000 electrons in a full pixel. That was measured on
+  the sky for one of the two kinds of chip ([arXiv:2606.31806](https://arxiv.org/abs/2606.31806), Table 2). The other kind has 117,000
+  to 129,000, and the simulator itself takes 150,000, which makes the limit 0.4 magnitudes brighter. We take the lowest, because the
+  limit only says where a pixel can be full. For images of 0.7 arcsec it is magnitude 15.1, 16.8, 16.7, 16.5, 16.1 and 15.2 in u to y,
+  and 0.8 brighter for 1.0 arcsec. A star up to 0.4 magnitudes fainter than that is not said to be too faint for it either, because
+  more exposures lose light there too (first table below).
+- **Being bright explains nothing by itself,** since bright stars have real dips too. The check explains a dip only if all of this holds:
+  - On every faint night the star could fill a pixel.
+  - On two or more of them another band, at most 15 minutes away, in which the star was too faint for that, lost less than a quarter as
+    much and shows no clear loss of its own. "Clear" is what the search asks of a faint night: three times the error and the scatter.
+  - Without those nights fewer than three are left, and the search asks for three. So two nights can be enough here, while every other
+    check needs three that can answer.
+  - On no faint night did another band lose at least half as much.
+  - No band shows a clear loss, of a quarter as much or more, on any night of the change on which the star was too faint to fill a
+    pixel in it. The camera cannot have made that one.
 - **It passes** if on three faint nights the star was too faint to fill a pixel, or another band lost at least half as much. Otherwise it
-  is not run.
+  is not run, and says why.
+
+Dust between the stars does not look like this. By [Schlafly & Finkbeiner 2011](https://arxiv.org/abs/1012.4804), Table 6, the usual
+kind (R_V = 3.1) dims a star in any band by at least 26% as many magnitudes as in any other. For the smallest grains in that table (R_V
+= 2.1) it is 21%, for y against u.
 
 **The limit was not fitted to our dips.** We tried it on 4,160 stars without one. The share of exposures that lose more than 10%, by how
 much fainter the star is than the limit, in magnitudes:
 
-| | -0.4 to -0.2 | -0.2 to 0 | 0 to 0.2 | 0.2 to 0.4 | 1 and more |
-|---|---:|---:|---:|---:|---:|
-| r | 62% | 43% | 16% | 6% | 1.1% |
-| i | 65% | 37% | 11% | 3% | 1.0% |
-| z | 70% | 41% | 12% | 3% | 1.1% |
+| | -0.4 to -0.2 | -0.2 to 0 | 0 to 0.2 | 0.2 to 0.4 | 0.4 to 1 | 1 and more | Stars that come within 0.4 | The same stars at 0.8 and more |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| u | none | none | none | none | 3% of 31 | 5% | 0 | |
+| g | 64% of 39 | 40% | 25% | 20% | 10% | 1.5% | 34 | 16% |
+| r | 64% | 39% | 12% | 5% | 5% | 1.2% | 80 | 3% |
+| i | 69% | 32% | 9% | 3% | 2% | 1.1% | 129 | 2% |
+| z | 72% | 36% | 12% | 3% | 2.5% | 1.3% | 128 | 2% |
+| y | 10% of 20 | 13% of 24 | 40% of 43 | 19% of 58 | 12% | 4% | 9 | 16% |
 
-**What it changes.** Of the 18 dips in the 16 strips it explains two: LSST 313985345528004656, which was open, and LSST
-170028514128429096, a known variable star. The other ten stay open. With the nights shuffled 7.06 open dips come up and not 7.16.
+**So the limit is shown to hold in r, i and z, and not in u, g and y.** In g the same stars lose light nearly as often in blurred images,
+so below the limit it is mostly the stars. In y there are nine of them, and in u none. A report says so where the check meets one of
+these three bands.
+
+**What it changes.** Of the 18 dips in the 16 strips it explains one, LSST 313985345528004656, which was open. The other ten stay open.
+In the known variable LSST 170028514128429096 the light in r was lost on nights on which the star could fill a pixel, but it lost light
+in g and u too, where it could not. So the check is not run for it. With the nights shuffled 7.10 open dips come up and not 7.16.
 Completeness is the same for every made-up signal.
 
-**How often it explains a dip that is real.** We hid dips of 20 to 80%, 10 to 150 days wide, and eclipses of 40 and 60% every 0.25 to 4
-days in stars without a dip:
+**How often it explains a dip that is real.** We hid dips of 20 to 80%, 10 and 50 days wide, and eclipses of 40 and 60% every 0.25 to 4
+days in stars without a dip. Each line of this table stands for 9,000 of them. The 44 bright stars could fill a pixel on three nights or
+more in a band with enough nights to be searched. The light of all 3,180 stars was multiplied until they were as bright as that. "Deeper
+in the red" is ten times as deep in y as in u, and "deeper in the blue" the other way round. All 16 strips are taken together here. So
+the sharpness of more exposures is known than in a search of one strip, and the check runs more often:
 
-| | Found | Explained by this check | and by no other | If brightness alone were enough |
-|---|---:|---:|---:|---:|
-| in the 19 stars that could fill a pixel on three nights | 4,130 | 23 | 2 | 64 |
-| in 3,180 stars made as bright as that (their light multiplied) | 8,355 | 11 | 2 | 4,807 |
+| | Found | Explained by this check | without the flags of alerts | and by no other check | If brightness alone were enough |
+|---|---:|---:|---:|---:|---:|
+| 44 bright stars, as deep in every band | 3,746 | 11 | 1 | 0 | 52 |
+| deeper in the blue | 2,687 | 15 | 12 | 0 | 62 |
+| deeper in the red | 1,521 | 18 | 15 | 0 | 55 |
+| 3,180 stars made bright, as deep in every band | 4,335 | 0 | 0 | 0 | 2,261 |
+| deeper in the blue | 2,436 | 1 | 1 | 0 | 859 |
+| deeper in the red | 2,326 | 41 | 41 | 24 | 1,215 |
 
-- 16 of the 23 and 9 of the 11 come from the flag, as before.
-- The made-up signals are the same in every band. **A real dip that is far deeper in the red than in the blue would be explained
-  wrongly,** such as a cool star that goes behind a much hotter one. So would one that is over within minutes.
+- **It can be wrong about a dip whose depth depends much on the colour,** when the loss in the other band is too small to see. That is an
+  eclipse in which the star that goes behind has nearly all the light in one band and little in the other: a cool star behind a much
+  hotter one, or a white dwarf behind a red dwarf. Of those deeper in the red it explains 2 in 100 in the stars made bright.
+- It would also be wrong about one that is over within minutes.
 - 5 or 60 minutes instead of 15 give the same answer for all 18 dips.
 
 ### Mistakes that the first nights showed
@@ -754,9 +780,10 @@ from the difference image, that check asks about the right image.
   night. The review also shuffled each band by itself, and found fewer: 0.15 and 0.35.
 - **Rubin:** ten nights, and what counts as a certain star. For the brightness: 0.2 arcsec, three measurements, and
   0.48 arcsec. For the seeing: 10%. All four were set before we saw what they do to the dips.
-- **Too bright for the camera:** 15 minutes between two bands, a quarter and half of the loss, half of the faint nights, and that a
-  measurement counts if half of the loss would be five of its errors. We chose the 15 minutes after seeing the exposures of LSST
-  313985345528004656, which are 3 and 7 minutes apart.
+- **Too bright for the camera:** 15 minutes between two bands, a quarter and half of the loss, two contradicted nights with fewer than
+  three left, that a measurement counts if half of the loss would be five of its errors, and the 0.4 magnitudes below the limit. We chose
+  the 15 minutes after seeing the exposures of LSST 313985345528004656, which are 3 and 7 minutes apart, and the 0.4 after seeing the
+  table of the lost light.
 - **Another reference image:** a step of 20% in its light, 5 times the noise, with three nights on either side. **The
   20% was set after seeing the data:** the largest step without a new image was 17%. For the check, three times the
   scatter. That was set before it was tried on real stars.
@@ -785,9 +812,9 @@ from the difference image, that check asks about the right image.
   replaced images, the bad exposures that we planted and the 400 rounds of shuffled nights were made once for [issue
   93](https://github.com/0xRowdy/the-search/issues/93), from Fink's answers of 2026-12-28. *Old* has one line more than
   the code of that time: a vanished star that would not be searched counts as missed there too.
-- *Stars too bright for the camera*: the same 16 strips, run before and after from the brokers' answers of 2026-12-28. The dips in bright
-  stars were made in a copy of `sky/report.blood` with one more function that is not kept. The share by distance from the limit was
-  counted by a Python script that is not kept either. `tools/check/rubin_dips.py bright` counts the same by width and brightness.
+- *Stars too bright for the camera*: the same 16 strips, run before and after from the brokers' answers of 2026-12-28. Both
+  tables are printed by `blood run --release bright_dips.main -- data/rubin-61402` (`tools/check/bright_dips`), from the folder that the
+  16 strips fill. `tools/check/rubin_dips.py bright` counts the lost light by width and brightness, and shares no code with the program.
 - Rubin's fields, neighbours, shapes and places were counted from the brokers' answers of that day, with scripts
   that are not kept here. The 22 objects with colours unlike a star's are from our first search, of 100 objects
   around RA 62, Dec -48 (commit b63105b).
