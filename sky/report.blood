@@ -15,8 +15,9 @@ const SEED: u64 = 1987
 /// Searches real light curves, tries to explain what it finds, repeats the search on the same light
 /// curves turned upside down, and measures what it would have missed.
 pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report needs { std.tasks.Tasks } {
-    let (r, quiet) = found(stars, limits, about)
-    r.recovered = completeness(quiet, stars, limits, .AnyDay)
+    let known = with_seeing(stars)
+    let (r, quiet) = found(known, limits, about)
+    r.recovered = completeness(quiet, known, limits, .AnyDay)
     r
 }
 
@@ -44,15 +45,51 @@ priv fn found(stars: Vec<Star>, limits: Limits, about: About) -> (evidence.Repor
     let r = evidence.Report {
         channel: .Sky,
         origin: .Real,
-        searched: "${about.searched} Passed the cuts, before any check: $passed.${not_shown(searched, limits)} $hidden",
+        searched: "${about.searched} Passed the cuts, before any check: $passed.${not_searched(stars, limits)}${not_shown(searched, limits)} $hidden",
         targets: searched.len(),
         detections: move detections,
-        controls: controls(searched, events, limits),
+        controls: controls(searched, limits),
         recovered: [],
         terms: about.terms.clone(),
         sources: about.sources.clone(),
     }
     (move r, move quiet)
+}
+
+/// How many stars were not searched, and why. Empty if all were.
+priv fn not_searched(stars: Vec<Star>, limits: Limits) -> str {
+    let out = ""
+    let n = stars.count { s => !limits.can_search(s) }
+    if n > 0 { out.push(" $n of the ${stars.len()} light curves were not searched: fewer than ${limits.min_nights} nights in two bands.") }
+    let bands: u64 = 0
+    for s in stars { bands += s.unusable.len() }
+    if bands > 0 { out.push(" In $bands band(s) of ${stars.count { s => !s.unusable.is_empty() }} star(s) there are measurements and still no brightness, because Rubin has no difference image or measured fewer than three times on the star. Nothing was looked for in those.") }
+    out
+}
+
+/// Tells every measurement the seeing of its exposure: the median over what the alerts of all these stars say about it.
+/// Forced photometry does not say.
+pub fn with_seeing(stars: Vec<Star>) -> Vec<Star> {
+    let exposures = Map.new<u64, u64>()
+    let said: Vec<Vec<f64>> = []
+    for s in stars {
+        for w in s.seeings {
+            let at = exposures.lookup(w.mjd.to_bits()) ?? said.len()
+            if at == said.len() {
+                exposures.insert(w.mjd.to_bits(), at)
+                said.push([])
+            }
+            said[at].push(w.fwhm)
+        }
+    }
+    let middle = [median(all) for all in said]
+    let out = stars.clone()
+    for i in 0..out.len() {
+        for j in 0..out[i].points.len() {
+            if exposures.lookup(out[i].points[j].mjd.to_bits()) is .Some(at) { out[i].points[j].seeing = .Some(middle[at]) }
+        }
+    }
+    out
 }
 
 /// For how many of these stars the data could not have shown a fade or a vanished star, and why. Empty if it
@@ -69,32 +106,13 @@ priv fn not_shown(searched: Vec<Star>, limits: Limits) -> str {
     out
 }
 
-/// The same search where nothing can have dimmed, before any check, one count for each kind of change. `events`
-/// is what each of these stars really showed.
-priv fn controls(searched: Vec<Star>, events: Vec<Vec<Event>>, limits: Limits) -> Vec<evidence.Control> needs { std.tasks.Tasks } {
+/// The same search where nothing can have dimmed, before any check, one count for each kind of change.
+priv fn controls(searched: Vec<Star>, limits: Limits) -> Vec<evidence.Control> needs { std.tasks.Tasks } {
     let upside_down = std.tasks.par_map_dynamic(searched, 1) { s => look(s.flipped(), limits) }
-    let out = [evidence.Control {
-        what: "${kind.plural()} upside down. The same light curves mirrored, so that only a brightening can pass. A fault that only takes light away, such as measuring beside the star, cannot show here",
+    [evidence.Control {
+        what: "${kind.plural()} upside down. The same light curves mirrored, so that only a brightening can pass. A fault that only takes light away cannot show here",
         passed: number_of(upside_down, kind),
     } for kind in [Kind.Dip, .Fade]]
-    let still = [s.in_reference() for s in searched]
-    let used = still.count { s => limits.can_search(s) }
-    if used == 0 { return out }
-    let seen = std.tasks.par_map_dynamic(still, 1) { s => if limits.can_search(s) { look(s, limits) } else { [] } }
-    for kind in [Kind.Dip, .Fade, .Vanished] {
-        let (found, here): (u64, u64) = (0, 0)
-        for i in 0..searched.len() {
-            if !limits.can_search(still[i]) || !events[i].any({ e => e.kind == kind }) { continue }
-            found += 1
-            if seen[i].any({ e => e.kind == kind }) { here += 1 }
-        }
-        let same = if found == 0 { "" } else { ". Of the stars where one was found, $found are in this control, and the same shows here for $here" }
-        out.push(evidence.Control {
-            what: "${kind.plural()} in the reference image. The light of one fixed picture, measured at the places and on the nights of $used of the light curves. Nothing in it can dim unless the survey replaces it, so these are faults of the measurement. Faults of the nightly images cannot show here$same",
-            passed: number_of(seen, kind),
-        })
-    }
-    out
 }
 
 /// How many events of one kind there are over all stars.
@@ -146,6 +164,7 @@ pub fn Star.flipped(s: Star) -> Star {
             let turned = p
             turned.flux = usual * usual / p.flux
             turned.err = p.err * turned.flux / p.flux
+            turned.visit = .None
             turned.reference = .None
             points.push(turned)
         }
@@ -154,14 +173,6 @@ pub fn Star.flipped(s: Star) -> Star {
         }
     }
     Star { id: s.id.clone(), ra: s.ra, dec: s.dec, points: move points, references: move references, forced: s.forced, catalogue: s.catalogue.clone() }
-}
-
-/// The light curve that the survey's reference image gives at the same places.
-pub fn Star.in_reference(s: Star) -> Star {
-    let out = s.clone()
-    out.points = []
-    for p in s.points { if p.reference is .Some(flux) { out.points.push(Point { flux, ..p }) } }
-    out
 }
 
 /// A made-up dimming, the same in every band.
@@ -178,7 +189,8 @@ pub struct Signal {
 
 /// Adds a signal to a real light curve. The star's light is scaled down, and fresh noise makes up for
 /// the noise scaled away with it: most of it comes from the sky, which does not dim. Where the survey
-/// lists only detections, points that fall below its limit go, as they would have.
+/// lists only detections, points that fall below its limit go, as they would have. Beside the star an exposure
+/// sees less of its light, and so less of the dimming.
 pub fn inject(s: Star, signal: Signal, mid: f64, mut noise: std.rand.Rng) -> Star {
     let end = s.last()
     let out = s.clone()
@@ -186,7 +198,12 @@ pub fn inject(s: Star, signal: Signal, mid: f64, mut noise: std.rand.Rng) -> Sta
     for p in s.points {
         let left = 1.0 - signal.depth * shape(signal, p.mjd, mid, end)
         let dimmed = p
-        dimmed.flux = p.flux * left + noise.normal() * p.err * std.f64.sqrt(1.0 - left * left)
+        let fresh = noise.normal() * p.err * std.f64.sqrt(1.0 - left * left)
+        dimmed.flux = p.flux * left + fresh
+        if p.visit is .Some(light) {
+            dimmed.flux = p.flux - light * (1.0 - left) + fresh
+            dimmed.visit = .Some(light * left + fresh)
+        }
         if !s.forced && dimmed.flux < DETECTED * dimmed.err { continue }
         out.points.push(dimmed)
     }

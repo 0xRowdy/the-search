@@ -38,8 +38,7 @@ test "report: finds the one dip, stays quiet otherwise, and measures what it mis
     // Drifting stars make any chance worked out from noise meaningless (docs/research/10).
     assert d.ln_p_local.is_none() && r.status(d) == .Unvetted
     assert r.searched.contains("hidden in the 7 light curves")
-    // The dip upside down is a brightening of the same size, and the search only sees dimming. These stars
-    // have no reference image to search.
+    // The dip upside down is a brightening of the same size, and the search only sees dimming.
     assert r.controls.len() == 2 && passed(r, "dips upside down") == 0 && passed(r, "fades upside down") == 0
     // Tzanidakis et al. 2025: about 100% beyond 50 days and 40% deep. A dip of 10% for 3 days hides.
     assert rate_of(r, "even dip, 40% deep, 50 days wide") >= 0.9
@@ -63,56 +62,38 @@ test "report: a flare counts in the control, and made-up signals go only into qu
     assert r.searched.contains("hidden in the 3 light curves")
 }
 
-test "report: a star measured beside its place dims in the reference image too" {
-    let stars = simulated(6, 120)
-    let steady = made_up(120, []).points
-    for i in 0..6 {
-        for j in 0..stars[i].points.len() {
-            stars[i].points[j].reference = .Some(steady[j].flux)
-            stars[i].points[j].place = .Some((stars[i].ra, stars[i].dec))
-        }
-    }
-    // Star 0 dims for real. Star 1 is measured beside its place on the same nights, and star 2 has no
-    // reference image. Star 3 was seen there until the survey changed the image, 60 days before the end.
-    for j in 0..stars[1].points.len() {
-        stars[1].points[j].flux = stars[0].points[j].flux
-        stars[1].points[j].reference = .Some(stars[0].points[j].flux)
-        // Half an arcsec beside it while the dip lasts.
-        let off = if stars[0].points[j].flux < 0.95 * steady[j].flux { 0.5 / 3600.0 } else { 0.0 }
-        stars[1].points[j].place = .Some((stars[1].ra, stars[1].dec + off))
-        stars[2].points[j].reference = .None
-        if j >= 200 { stars[3].points[j].reference = .Some(0.0) }
-    }
-    stars[3].forced = true
-    // Only then are vanished stars among the made-up signals.
-    assert signals(stars).any { g => g.kind is .Vanished }
-    let (r, _) = provide { std.tasks.PoolTasks } { found(stars, Limits.published(), About { searched: "", terms: [], sources: [] }) }
-    assert r.targets == 6 && r.detections.len() == 2 && r.controls.len() == 5
-    assert passed(r, "dips in the reference image") == 1 && passed(r, "fades in the reference image") == 0 && passed(r, "vanished stars in the reference image") == 1
-    assert passed(r, "dips upside down") == 0
-    // Star 2 was not in that control.
-    assert r.controls[2].what.contains("on the nights of 5 of the light curves")
-    // Two stars dim, and one of them does in the reference image too. No star fades.
-    assert r.controls[2].what.ends_with(". Of the stars where one was found, 2 are in this control, and the same shows here for 1")
-    assert r.controls[3].what.ends_with("cannot show here")
-    // Without a reference image the first is not in the control. Star 3 dips too now, and what its reference image
-    // shows, a star that vanished, is not a dip.
-    for j in 0..stars[0].points.len() {
-        stars[0].points[j].reference = .None
-        stars[3].points[j].flux = stars[0].points[j].flux
-    }
-    let limits = Limits.published()
-    let less = provide { std.tasks.PoolTasks } { controls(stars, [look(s, limits) for s in stars], limits) }
-    assert less[2].what.contains("on the nights of 4 of") && less[2].what.ends_with(", 2 are in this control, and the same shows here for 1")
-    let name = "no change on the difference image"
-    assert outcome(r.detections[0].checks, name) is .Survived && outcome(r.detections[1].checks, name) is .Explained
-    assert r.status(r.detections[0]) == .Unvetted && r.status(r.detections[1]) == .Rejected
+test "report: it says which light curves and bands were not searched" {
+    let stars = simulated(4, 120)
+    assert not_searched(stars, Limits.published()) == ""
+    stars[1].points = made_up(40, []).points
+    assert not_searched(stars, Limits.published()) == " 1 of the 4 light curves were not searched: fewer than 50 nights in two bands."
+    stars[1].unusable = [Band.Z, Band.Y]
+    stars[2].unusable = [Band.Z]
+    let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }) }
+    assert r.targets == 3
+    assert r.searched.contains(" vanished stars 0. 1 of the 4 light curves were not searched: fewer than 50 nights in two bands. In 3 band(s) of 2 star(s) there are measurements and still no brightness, because Rubin has no difference image or measured fewer than three times on the star. Nothing was looked for in those.")
 }
 
-test "report: the light curve of the reference image differs from the star's in its brightness only" {
-    let s = simulated(1, 3)[0].clone()
-    s.points[1].reference = .Some(5.0)
-    assert s.in_reference().points == [Point { flux: 5.0, ..s.points[1] }]
+// Any alert of an exposure tells the seeing for all stars in it. By hand: the middle of 1.0, 1.2 and 1.3 is 1.2.
+test "seeing: every star of an exposure has the seeing that its alerts give" {
+    let p = Point { mjd: 60000.1, band: .R, flux: 1.0, err: 1.0 }
+    let stars = Vec.from_fn(3) { i => Star { id: "star $i", ra: 10.0, dec: 20.0, points: [p, Point { mjd: 60000.2, ..p }, Point { mjd: 60000.3, ..p }] } }
+    stars[0].seeings = [Seeing { mjd: 60000.1, fwhm: 1.0 }, Seeing { mjd: 60000.2, fwhm: 0.8 }]
+    stars[1].seeings = [Seeing { mjd: 60000.1, fwhm: 1.3 }, Seeing { mjd: 60000.1, fwhm: 1.2 }]
+    for s in with_seeing(stars) { assert [q.seeing for q in s.points] == [Option.Some(1.2), Option.Some(0.8), Option<f64>.None] }
+}
+
+// The seeing has to reach the checks of a report. The dip lies in nights of 1.5 arcsec, as nights 10 to 19 do.
+test "report: the seeing that one star's alerts give is used to check another" {
+    let stars = simulated(3, 120)
+    let dates = [p.mjd for p in stars[0].points]
+    for i in 0..dates.len() {
+        let night = i / 2
+        let wide = (night >= 40 && night < 80) || (night >= 10 && night < 20)
+        stars[1].seeings.push(Seeing { mjd: dates[i], fwhm: if wide { 1.5 } else { 1.0 } })
+    }
+    let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }) }
+    assert r.detections.len() == 1 && outcome(r.detections[0].checks, "seeing or crowding") is .Survived
 }
 
 test "report: without a quiet star it says that nothing was measured" {
@@ -165,6 +146,12 @@ test "flipped: the reference image turns with the rest" {
     let risen = long_faded(-0.5, -0.5)
     assert fade(faded, .R, .G).is_some() && fade(faded.flipped(), .R, .G).is_none()
     assert fade(risen, .R, .G).is_none() && fade(risen.flipped(), .R, .G).is_some()
+    // What the images showed is not turned over, so it goes: with it the star would still seem to dim.
+    for i in 0..faded.points.len() {
+        faded.points[i].visit = .Some(faded.points[i].flux)
+        faded.points[i].reference = .Some(1.0)
+    }
+    assert !faded.flipped().points.any({ p => p.visit.is_some() || p.reference.is_some() })
 }
 
 /// The share of its usual light that a star has left in r at `mjd`.
@@ -187,6 +174,15 @@ test "inject: takes away the stated share of light, at the stated width and shap
     for (mjd, left) in [(58600.0f64, 0.5f64), (58594.0, 0.75), (58654.0, 0.75), (58570.0, 1.0)] {
         assert close(left_at(lopsided, usual, mjd)?, left, 0.05)
     }
+}
+
+// By hand: a star of 1000 is measured where 700 of its light arrives. If it loses half, 350 are missing there, and it
+// looks like 650 and not 500. The error is tiny, so the fresh noise is too.
+test "inject: a dip measured beside the star looks shallower" {
+    let s = Star { id: "off", ra: 0.0, dec: 0.0, points: [Point { mjd: 60000.0, band: .R, flux: 1000.0, err: 1.0e-6, visit: .Some(700.0), reference: .Some(700.0) }], forced: true }
+    let noise = std.rand.seeded(1)
+    let p = inject(s, Signal { kind: .Dip, depth: 0.5, days: 10.0 }, 60000.0, mut noise).points[0]
+    assert close(p.flux, 650.0, 1.0e-4) && close(p.visit ?? 0.0, 350.0, 1.0e-4) && p.reference == .Some(700.0)
 }
 
 test "inject: a list of detections loses the nights that fall below its limit" {
@@ -215,8 +211,12 @@ test "completeness: a made-up dip that a check explains away does not count as f
     let s = made_up(400, [])
     let signal = Signal { kind: .Dip, depth: 0.4, days: 50.0 }
     assert comes_back(s, signal, [], Limits.published(), .MeasuredNight, 1)
-    // Only the star's own light is made fainter, so the difference image shows the dip.
-    for i in 0..s.points.len() { s.points[i].reference = .Some(s.points[i].flux) }
+    // Only the star's own light is made fainter, and not the reference image.
+    for i in 0..s.points.len() {
+        s.points[i].visit = .Some(s.points[i].flux)
+        s.points[i].reference = .Some(s.points[i].flux)
+        s.points[i].place = .Some((s.ra, s.dec))
+    }
     assert comes_back(s, signal, [], Limits.published(), .MeasuredNight, 1)
     s.catalogue.variable = .Listed { what: "type RR* in SIMBAD" }
     assert !comes_back(s, signal, [], Limits.published(), .MeasuredNight, 1)

@@ -1,14 +1,17 @@
 namespace sky
 
 /// Columns `read_fink` needs from `sources` and from `fp`.
-pub const FINK_SOURCES: str = "r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:ra,r:dec,r:scienceFlux,r:scienceFluxErr,r:templateFlux,r:isDipole,r:glint_trail,r:pixelFlags_streak,r:pixelFlags_saturated,f:xm_simbad_otype,f:xm_vsx_Type,f:xm_spicy_class,f:xm_milliquas_type,f:xm_legacydr8_pstar,f:xm_legacydr8_zphot,f:xm_tns_type,f:xm_tns_fullname"
-pub const FINK_FORCED: str = "r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:ra,r:dec,r:scienceFlux,r:scienceFluxErr,r:psfFlux"
+pub const FINK_SOURCES: str = "r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:ra,r:dec,r:isDipole,r:glint_trail,r:pixelFlags_streak,r:pixelFlags_saturated,r:ixxPSF,r:iyyPSF,r:templateMjdMax,f:xm_simbad_otype,f:xm_vsx_Type,f:xm_spicy_class,f:xm_milliquas_type,f:xm_legacydr8_pstar,f:xm_legacydr8_zphot,f:xm_tns_type,f:xm_tns_fullname"
+pub const FINK_FORCED: str = "r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:ra,r:dec,r:scienceFlux,r:psfFlux,r:psfFluxErr"
 
 /// What is gathered about one object while its rows go by.
 priv struct Gather {
+    /// `finish` gives its points their `flux`.
     star: Star
-    /// Which point each visit gave.
-    visits: Map<u64, u64>
+    /// The warnings of its alerts, by visit.
+    warnings: Map<u64, Warnings>
+    /// Which reference image its alerts were compared with.
+    images: Vec<Compared>
     /// When it was last measured where the survey thinks that it is. `star` has that place.
     placed: f64 = 0.0
     /// SIMBAD's type, "" if it was asked and has none.
@@ -19,75 +22,102 @@ priv struct Gather {
     transient: Option<str>
 }
 
+@derive(Copy)
+priv struct Warnings { streak: Option<bool>, dipole: Option<bool>, saturated: Option<bool> }
+
+/// The reference image of one alert, named by the date of the newest exposure in it.
+@derive(Copy)
+priv struct Compared { band: Band, mjd: f64, newest: f64 }
+
 /// Joins Fink's `sources` (alerts) and `fp` (forced photometry) answers into stars, in the order they
-/// first appear. Brightness is `scienceFlux`, the star itself on the visit image in nJy, and `psfFlux` is
-/// that on the difference image at the same place.
+/// first appear.
 ///
-/// An alert is measured where the change was brightest, which can be more than an arcsec from the star.
-/// Forced photometry is measured where the survey thought at the time that the object is. So a visit that
-/// is in both has the brightness of the second and the warnings of the first, which only an alert has.
+/// Brightness is the light of the reference image on the star plus what forced photometry finds on the
+/// difference image, `psfFlux`, in nJy. The star itself on the visit image, `scienceFlux`, is not used for it:
+/// forced photometry is measured where the survey thought at the time that the object is, and beside the star
+/// that is too faint. The reference image is as faint at the same place, so their difference is not
+/// (docs/research/10).
 ///
-/// `Bad` when a part holds no brightness at all: that is a changed or broken answer, not a quiet sky.
+/// An exposure that only sent an alert is left out. There is one only if something changed, so such nights say
+/// nothing about how the star usually is. From alerts come the warnings, the seeing and the catalogues.
+///
+/// `Bad` when a part holds no exposure or no brightness at all: that is a changed or broken answer, not a quiet
+/// sky.
 pub fn read_fink(sources: [u8], forced: [u8]) -> Vec<Star> fails { Bad } {
     let all: Vec<Gather> = []
-    if (try read_rows(mut all, sources, false)) is .Err(e) { fail bad(e) }
-    if !all.any({ g => !g.star.points.is_empty() }) { fail Bad { why: "no brightness in its alerts" } }
-    if (try read_rows(mut all, forced, true)) is .Err(e) { fail bad(e) }
+    if (try read_alerts(mut all, sources)) is .Err(e) { fail bad(e) }
+    if !all.any({ g => g.warnings.len() > 0 }) { fail Bad { why: "no exposure in its alerts" } }
+    if (try read_forced(mut all, forced)) is .Err(e) { fail bad(e) }
     if !all.any({ g => g.star.forced }) { fail Bad { why: "no brightness in its forced photometry" } }
     [finish(g) for g in all]
 }
 
-/// Rows without a date, a band, a place or a brightness are left out, on either image for forced photometry.
-/// So are objects that have no alert.
-priv fn read_rows(mut all: Vec<Gather>, json: [u8], forced: bool) fails { std.json.Bad } {
+/// Full width at half maximum of a Gaussian per standard deviation: 2 sqrt(2 ln 2).
+const FWHM: f64 = 2.3548200450309493
+
+priv fn read_alerts(mut all: Vec<Gather>, json: [u8]) fails { std.json.Bad } {
     let rows = std.json.Cursor.new(json)
     loop {
         let .Some(r) = rows.next_elem()? else { break }
         let name = "LSST ${r.field("r:diaObjectId")?.as_u64()?}"
         let at = all.find_index { g => g.star.id == name } ?? all.len()
         if at == all.len() {
-            if forced { continue }
             all.push(Gather {
                 star: Star { id: name, ra: r.field("r:ra")?.as_f64()?, dec: r.field("r:dec")?.as_f64()?, points: [] },
-                visits: Map.new<u64, u64>(),
+                warnings: Map.new<u64, Warnings>(), images: [],
                 simbad: .None, vsx: .None, young: .None, galaxy: .None, transient: .None,
             })
         }
-        if !forced { about(mut all[at], r)? }
-        let .Some(name) = text(r, "r:band")? else { continue }
-        let .Some(band) = band_named(name) else { continue }
-        let .Some(mjd) = r.opt_f64("r:midpointMjdTai")? else { continue }
-        let .Some(flux) = r.opt_f64("r:scienceFlux")? else { continue }
-        let .Some(err) = r.opt_f64("r:scienceFluxErr")? else { continue }
-        let .Some(visit) = r.opt_u64("r:visit")? else { continue }
+        about(mut all[at], r)?
+        let .Some((visit, band, mjd)) = exposure(r)? else { continue }
+        all[at].warnings.insert(visit, Warnings {
+            streak: either(flag(r, "r:pixelFlags_streak")?, flag(r, "r:glint_trail")?),
+            dipole: flag(r, "r:isDipole")?,
+            saturated: flag(r, "r:pixelFlags_saturated")?,
+        })
+        if r.opt_f64("r:templateMjdMax")? is .Some(newest) { all[at].images.push(Compared { band, mjd, newest }) }
+        // Second moments of the image of a star, in arcsec^2 (`DiaSource` in Rubin's schema).
+        if r.opt_f64("r:ixxPSF")? is .Some(xx) && r.opt_f64("r:iyyPSF")? is .Some(yy) && xx > 0.0 && yy > 0.0 {
+            all[at].star.seeings.push(Seeing { mjd, fwhm: FWHM * std.f64.sqrt((xx + yy) / 2.0) })
+        }
+    }
+}
+
+/// Rows without a date, a band, a place, an error or a brightness on either image are left out. So are objects
+/// that have no alert.
+priv fn read_forced(mut all: Vec<Gather>, json: [u8]) fails { std.json.Bad } {
+    let rows = std.json.Cursor.new(json)
+    loop {
+        let .Some(r) = rows.next_elem()? else { break }
+        let name = "LSST ${r.field("r:diaObjectId")?.as_u64()?}"
+        let .Some(at) = all.find_index { g => g.star.id == name } else { continue }
+        let .Some((visit, band, mjd)) = exposure(r)? else { continue }
+        let .Some(light) = r.opt_f64("r:scienceFlux")? else { continue }
+        let .Some(change) = r.opt_f64("r:psfFlux")? else { continue }
+        let .Some(err) = r.opt_f64("r:psfFluxErr")? else { continue }
         let .Some(ra) = r.opt_f64("r:ra")? else { continue }
         let .Some(dec) = r.opt_f64("r:dec")? else { continue }
-        let p = Point { mjd, band, flux, err, place: .Some((ra, dec)) }
-        let known = all[at].visits.lookup(visit)
-        if forced {
-            let .Some(change) = r.opt_f64("r:psfFlux")? else { continue }
-            p.reference = .Some(flux - change)
-            all[at].star.forced = true
-            if mjd > all[at].placed {
-                all[at].placed = mjd
-                all[at].star.ra = ra
-                all[at].star.dec = dec
-            }
-            if known is .Some(i) {
-                let of = all[at].star.points[i]
-                all[at].star.points[i] = Point { streak: of.streak, dipole: of.dipole, saturated: of.saturated, ..p }
-                continue
-            }
-        } else {
-            p.reference = r.opt_f64("r:templateFlux")?
-            p.streak = either(flag(r, "r:pixelFlags_streak")?, flag(r, "r:glint_trail")?)
-            p.dipole = flag(r, "r:isDipole")?
-            p.saturated = flag(r, "r:pixelFlags_saturated")?
+        let w = all[at].warnings.lookup(visit) ?? Warnings { streak: .None, dipole: .None, saturated: .None }
+        all[at].star.points.push(Point {
+            mjd, band, flux: 0.0, err, place: .Some((ra, dec)), visit: .Some(light), reference: .Some(light - change),
+            streak: w.streak, dipole: w.dipole, saturated: w.saturated,
+        })
+        all[at].star.forced = true
+        if mjd > all[at].placed {
+            all[at].placed = mjd
+            all[at].star.ra = ra
+            all[at].star.dec = dec
         }
-        if known.is_some() { continue }
-        all[at].visits.insert(visit, all[at].star.points.len())
-        all[at].star.points.push(p)
     }
+}
+
+/// Which exposure a row is about, in which band and when, or `.None` if it does not say.
+priv fn exposure(r: std.json.Cursor) -> Option<(u64, Band, f64)> fails { std.json.Bad } {
+    let .Some(name) = text(r, "r:band")? else { return .None }
+    let .Some(band) = band_named(name) else { return .None }
+    let .Some(mjd) = r.opt_f64("r:midpointMjdTai")? else { return .None }
+    let .Some(visit) = r.opt_u64("r:visit")? else { return .None }
+    .Some((visit, band, mjd))
 }
 
 /// `.None` if the column is missing or holds anything but true or false.
@@ -125,41 +155,123 @@ priv fn about(mut g: Gather, r: std.json.Cursor) fails { std.json.Bad } {
 }
 
 /// A place within one of Rubin's pixels, 0.2 arcsec (Ivezic et al. 2019, arXiv:0805.2366, Table 1), is on the
-/// star. Farther off the reference image is too faint: over all alerts of a star, by more than 10% in one band of
-/// four (docs/research/10).
+/// star. There the reference image loses 0.7% of the light in the middle, and 6% from there to 0.3 arcsec
+/// (docs/research/10).
 const ON_STAR_ARCSEC: f64 = 0.2
+/// Fewest measurements on the star that say how bright it is in a reference image, and fewest nights that show another.
+const MIN_ON_STAR: u64 = 3
 
 /// Where Rubin has no difference image the change is not missing: it is 0, or nearly. Noise alone puts 8 of 100
 /// changes this close to 0, in errors. On 2026-12-27 it was over 3 of 10 in 61 of 1392 bands of stars, and in the
 /// others 3 of 100 and never exactly 0 (docs/research/10).
 const NO_CHANGE: f64 = 0.1
 
-/// Forgets a reference image that was worked out from such changes. It would be the star itself, and dim with it.
-priv fn drop_empty(mut s: Star, band: Band) {
-    let (n, empty): (u64, u64) = (0, 0)
-    for p in s.points {
-        let still = p.reference ?? continue
-        if p.band != band { continue }
-        n += 1
-        if (p.flux - still).abs() < NO_CHANGE * p.err { empty += 1 }
+/// What the difference image shows, for a point from forced photometry.
+priv fn Point.change(p: Point) -> f64 { (p.visit ?? 0.0) - (p.reference ?? 0.0) }
+
+/// Which reference image an exposure at `mjd` was compared with, by the alerts of the same band in time order.
+/// Alerts carry its date since December 2026. Those before had the one that the first dated alert has: its light
+/// on the star is the same before and after (docs/research/10). `.None` if it cannot be known: the exposure lies
+/// between alerts with different ones, or is older than what is in it.
+priv fn image_at(images: Vec<Compared>, mjd: f64) -> Option<f64> {
+    let before: Option<f64> = .None
+    let after: Option<f64> = .None
+    for i in images {
+        if i.mjd <= mjd { before = .Some(i.newest) }
+        if i.mjd >= mjd && after.is_none() { after = .Some(i.newest) }
     }
-    for i in 0..s.points.len() {
-        let p = s.points[i]
-        // A change that was measured is never exactly 0.
-        if p.band == band && (10 * empty > 3 * n || p.reference == .Some(p.flux)) { s.points[i].reference = .None }
+    if before.is_none() && after.is_none() { return .Some(0.0) }
+    let newest = before ?? after ?? 0.0
+    if (after ?? newest) != newest || newest > mjd { .None } else { .Some(newest) }
+}
+
+/// A step in the light of the reference image on the star that is another image, if it is also more than the noise. No
+/// image was replaced in the 2191 bands of 2026-12-28 with enough nights, and the largest such step was 17%
+/// (docs/research/10).
+const STEP: f64 = 0.2
+
+/// The stretches of time in which one reference image was used, by its light on the star in these measurements. A star
+/// that stays as faint as a new image shows it changes no more, so no alert says that there is a new image.
+priv fn stretches(on_star: Vec<Point>, from: f64, to: f64) -> Vec<(f64, f64)> {
+    if on_star.is_empty() { return [(from, to)] }
+    let points = [p for p in on_star if p.mjd >= from && p.mjd <= to]
+    let nights = Star { id: "", ra: 0.0, dec: 0.0, points: move points }.table(on_star[0].band)
+    let light = [n.reference ?? 0.0 for n in nights]
+    // The moment that leaves the least scatter on both sides of it.
+    let best: (f64, u64) = (std.f64.INFINITY, 0)
+    for k in 1..nights.len() {
+        let left = scatter(light.slice(0, k)) + scatter(light.slice(k, light.len()))
+        if left < best.0 { best = (left, k) }
     }
+    let k = best.1
+    if k < MIN_ON_STAR || nights.len() - k < MIN_ON_STAR { return [(from, to)] }
+    let (before, after) = (median(light.slice(0, k)), median(light.slice(k, light.len())))
+    let step = (before - after).abs()
+    if step < STEP * std.f64.max(before, after) { return [(from, to)] }
+    if step < DETECTED * median([n.err for n in nights]) { return [(from, to)] }
+    let out = stretches(on_star, from, nights[k - 1].to)
+    out.append_move(stretches(on_star, nights[k].from, to))
+    out
+}
+
+/// How far these values are from their middle, added up.
+priv fn scatter(values: Vec<f64>) -> f64 {
+    let middle = median(values)
+    let sum: f64 = 0.0
+    for v in values { sum += (v - middle).abs() }
+    sum
+}
+
+/// Gives each measurement of one band its brightness. Each reference image has one light on the star, the median
+/// over the measurements there, and the difference image adds the change since. The points that are left are those
+/// whose brightness can be known, and the light is that of the first image.
+priv fn brightness(s: Star, band: Band, images: Vec<Compared>) -> (Option<f64>, Vec<Point>) {
+    let rows = s.measured(band)
+    // Without a difference image the star itself would look like the reference image, and dim with it.
+    if 10 * rows.count({ p => p.change().abs() < NO_CHANGE * p.err }) > 3 * rows.len() { return (.None, []) }
+    let good: Vec<Point> = []
+    let on_star: Vec<Point> = []
+    for p in rows {
+        let at = p.place ?? continue
+        let off = arcsec_between(at.0, at.1, s.ra, s.dec)
+        // A change that was measured is never exactly 0. And where half of a change would be missed, none is no news.
+        if p.change() == 0.0 || missed(off) >= 0.5 { continue }
+        good.push(p)
+        if off <= ON_STAR_ARCSEC { on_star.push(p) }
+    }
+    let first: Option<f64> = .None
+    let out: Vec<Point> = []
+    for (from, to) in stretches(on_star, std.f64.NEG_INFINITY, std.f64.INFINITY) {
+        let dated = [i for i in images if i.mjd >= from && i.mjd <= to]
+        let known: Vec<(f64, Point)> = []
+        for p in good {
+            if p.mjd >= from && p.mjd <= to && image_at(dated, p.mjd) is .Some(image) { known.push((image, p)) }
+        }
+        let done: Vec<f64> = []
+        for (image, _) in known {
+            if done.contains(image) { continue }
+            done.push(image)
+            let here = [p for p in on_star if p.mjd >= from && p.mjd <= to]
+            let seen = [p.reference ?? 0.0 for p in here if image_at(dated, p.mjd) == .Some(image)]
+            if seen.len() < MIN_ON_STAR { continue }
+            let light = median(seen)
+            if first.is_none() { first = .Some(light) }
+            out.append_move([Point { flux: light + k.1.change(), ..k.1 } for k in known if k.0 == image])
+        }
+    }
+    (first, out)
 }
 
 priv fn finish(g: Gather) -> Star {
     let star = g.star.clone()
+    star.points = []
     for band in BANDS {
-        drop_empty(mut star, band)
-        let on_star: Vec<f64> = []
-        for p in star.points {
-            let (at, flux) = (p.place ?? continue, p.reference ?? continue)
-            if p.band == band && arcsec_between(at.0, at.1, star.ra, star.dec) <= ON_STAR_ARCSEC { on_star.push(flux) }
-        }
-        if !on_star.is_empty() { star.references.push(Reference { band, flux: median(on_star) }) }
+        let images = [i for i in g.images if i.band == band]
+        images.sort_by { a, b => a.mjd.cmp(b.mjd) }
+        let (light, points) = brightness(g.star, band, images)
+        if light is .Some(flux) { star.references.push(Reference { band, flux }) }
+        if light.is_none() && g.star.points.any({ p => p.band == band }) { star.unusable.push(band) }
+        star.points.append_move(points)
     }
     star.catalogue = Catalogue {
         variable: answer(g.simbad, VARIABLE_TYPES, g.vsx),
