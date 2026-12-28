@@ -213,7 +213,9 @@ The program's range holds the errors of width, middle and link, and that only 68
   the middle, and nine in ten by 0.7 to 3.6. For each error at 12 µm the noise at 22 moves by 0.053 ± 0.009 errors, measured on the stars
   that are too faint at 12. The review has 0.040 ± 0.012 and 0.052 ± 0.013, the two ways round. We take 0.055 with an error of 0.02, so
   that its range goes from 0.015 to 0.095. Stars 2 errors too bright at 12 µm confirm it: the lower part of their fluxes at 22 lies as far
-  up as the link says.
+  up as the link says. At 2.5 to 3.5 errors it lies 0.3 errors higher than that. This is probably real light and not noise: there are 527
+  such stars, and only 254 are as far too faint. If all of it were noise, 8.4 stars would come through the cuts (the review: 8.7, and 4.5
+  through the checks). The ranges hold it either way.
 - **The middle** is that of stars with nothing extra at 12 µm: -0.02 for all, and +0.03 for the redder ones. We take 0 with an error of
   0.03. Our first version had +0.12 and no link. It was measured on 9,510 red dwarfs picked by colour, and faint galaxies among them had
   pulled it up. Of those with nothing extra at 12 µm it is +0.02 ± 0.02.

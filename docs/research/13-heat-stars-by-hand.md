@@ -102,7 +102,7 @@ the error of the neighbour's place counts too.
 ## Noise at 22 µm: on average 5 to 8 stars, in one search 1 to 14
 
 The search looks at 326,455 stars and asks for S/N 3.5 at 22 µm. So many stars give noise many chances, and the program
-has no control for that: the one it has counts only [galaxies behind stars](05-reproducing-hephaistos.md).
+had no control for that then: the one it had counts only [galaxies behind stars](05-reproducing-hephaistos.md).
 
 We took the noise from AllWISE itself, at 6,953 stars like ours in 12 fields. Its fluxes can go below zero, and nothing
 but noise does that. 61 stars are below -2 errors where the catalogue's errors predict 158, so the noise is 0.92 times
@@ -126,7 +126,7 @@ is unlikely for 2, 3, 9 and 12 and ruled out for 10, 11 and 14.
 - **Since then the search measures this itself:** where little dust glows, 0 to 12 stars through the cuts and 0 to 8 through the
   checks, in one search ([note 05](05-reproducing-hephaistos.md#what-the-controls-measure-and-what-not)). All of the 16 lie in such
   places. It is less than here for two reasons. In 20 places picked at random the middle of the noise is zero once the star's own light
-  is taken off, and not 0.18, if one leaves out faint galaxies. And the picture at 12 µm explains some of these stars too.
+  is taken off, and not 0.18, as we took it above, if one leaves out faint galaxies. And the picture at 12 µm explains some of these stars too.
 - **Taking exposures away does not tell noise from steady light.** Both lose S/N when the strongest exposure goes. It
   only shows a single bad exposure or an asteroid.
 
