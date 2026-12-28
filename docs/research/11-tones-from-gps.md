@@ -112,8 +112,9 @@ a scan of Lalande 21185. By then we knew this note, so it is no blind test.
 - *Half.* So whatever else is on the line is no stronger than the line. With 0.4 a copy of the rule in Python explains
   111 of the 128 moving tones below, with 0.5 98 and with 0.6 79.
 
-**The two tones.** We then ran it once on all six scans, 1.0 to 1.9 GHz. Both tones are explained by PRN 19, as the lines
--5508 and -5745. No other status changed. S/N by the other lines, and as found, in the three scans of the star:
+**The two tones.** We then ran it once on all six scans, 1.0 to 1.9 GHz. Both tones are explained by PRN 19, as the
+lines -5508 and -5745. No other status changed, here or in the same bands of Wolf 359 and Ross 128. S/N by the other
+lines, and as found, in the three scans of the star:
 
 | Tone, MHz | | | |
 |---|---:|---:|---:|
