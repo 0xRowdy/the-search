@@ -52,6 +52,7 @@ One full run of `the-search heat`:
 ### The 16 that no check explains
 
 They are not findings. Chance alone could account for them, see the next section.
+[Note 13](13-heat-stars-by-hand.md) looks at each by hand.
 
 There were 20 until the search asked the [DESI Legacy Surveys](https://www.legacysurvey.org/dr11/), whose
 pictures are about five times as sharp as WISE's. The
