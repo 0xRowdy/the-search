@@ -112,20 +112,23 @@ a scan of Lalande 21185. By then we knew this note, so it is no blind test.
 - *Half.* So whatever else is on the line is no stronger than the line. With 0.4 a copy of the rule in Python explains
   111 of the 128 moving tones below, with 0.5 98 and with 0.6 79.
 
-**The two tones.** Both are explained by PRN 19, as the lines -5508 and -5745. S/N by the other lines, and as found, in
-the three scans of the star (`the-search verify satellites` repeats this from 27 MB of the original files):
+**The two tones.** We then ran it once on all six scans, 1.0 to 1.9 GHz. Both tones are explained by PRN 19, as the lines
+-5508 and -5745. No other status changed. S/N by the other lines, and as found, in the three scans of the star:
 
 | Tone, MHz | | | |
 |---|---:|---:|---:|
-| 1569.912059 | 26.8 / 24.8 | 8.2 / 9.7 | 46.7 / 44.7 |
-| 1569.675059 | 22.0 / 21.3 | 6.1 / 8.6 | 43.1 / 41.8 |
+| 1569.912059 | 26.8 / 25.2 | 8.2 / 10.1 | 46.7 / 43.7 |
+| 1569.675059 | 22.0 / 20.0 | 6.1 / 8.5 | 43.1 / 43.3 |
 
-They are twins: 5508 and 5745 are 6 x 1023 less 630 and 393, and 630 + 393 = 1023. So the two rows are nearly one
+`the-search verify satellites` repeats this from 27 MB of the original files. The noise there is measured in other blocks, so the
+tones have S/N 24.8, 9.7 and 44.7, and 21.3, 8.6 and 41.8.
+
+The two are twins: 5508 and 5745 are 6 x 1023 less 630 and 393, and 630 + 393 = 1023. So the two rows are nearly one
 finding, not two.
 
 **The scans of Ross 128**, 1563.5 to 1587.3 MHz, 2016 May 24. The search follows 1426 tones there. 128 of them move by
-more than 0.1 Hz/s, as satellites do, and it explains 100. The other 1298 stand still. They are a comb 1 kHz apart that
-is made on the ground, and it explains none.
+more than 0.1 Hz/s, as satellites do, and it explains 100. The other 1298 are 1 kHz apart and stand still, as things on
+the ground do. It explains none of them.
 
 **Steady tones that are not GPS.** SIMULATED ones, put into the same scans with S/N 10 to 50
 (`tools/check/gps_tones.py`):
