@@ -16,7 +16,7 @@ Macs with Apple silicon. It needs `curl`. Unpack it and go into its folder. A Ma
 downloaded: allow it once with `xattr -d com.apple.quarantine the-search`.
 
 Begin with a signal that somebody did send. These are six radio scans of 2020, three of them of the spacecraft Voyager
-1, 22 billion km away:
+1, which was then 22 billion km away:
 
     curl --remote-name-all "https://bldata.berkeley.edu/voyager_2020/single_coarse_channel/single_coarse_guppi_59046_{80036_DIAG_VOYAGER-1_0011,80354_DIAG_VOYAGER-1_0012,80672_DIAG_VOYAGER-1_0013,80989_DIAG_VOYAGER-1_0014,81310_DIAG_VOYAGER-1_0015,81628_DIAG_VOYAGER-1_0016}.rawspec.0000.h5"
     ./the-search radio single_coarse_*.h5
@@ -32,13 +32,15 @@ explanation, and how many made-up tones it would have missed. Then:
 | `./the-search heat 100` | the stars within 100 parsecs (326 light-years) | about ten minutes |
 | `./the-search air` | gases in the published James Webb spectra of 10 planets | half an hour on six cores |
 | `./the-search radio on1.h5 off1.h5 on2.h5 off2.h5 on3.h5 off3.h5` | scans that you have downloaded, in the order in which they were made | depends on them |
-| `./the-search roman 1018` | joins Roman's first public catalogues into light curves of about 100,000 stars. It does not search them yet | some minutes |
+| `./the-search roman 1018` | joins Roman's first public catalogues into the brightness over time of about 100,000 stars. It does not search them yet | some minutes |
 | `./the-search verify` | does the published results that it should reproduce, one after the other | some minutes, 500 MB |
 
 Add `--json` to save a report, and turn reports into one web page:
 
     ./the-search radio single_coarse_*.h5 --json > voyager.json
     ./the-search page voyager.json > page.html
+
+`about` takes saved reports too: `./the-search about "Ross 128" radio.json` adds what they say of that star.
 
 ## What it has found
 
@@ -48,18 +50,20 @@ reports](https://github.com/0xRowdy/the-search/releases/tag/results-2) list ever
 
 | What it looks for | Searched | Found | Explained | Not fully checked | A person should look |
 |---|---|---:|---:|---:|---:|
-| Radio: narrow tones that drift | the star Ross 128, 1.0 to 1.9 GHz\* | 59,977 | 59,971 | 4 | 0 |
-| | Barnard's star, 1.1 to 1.9 GHz\* | 46,722 | 46,715 | 7 | 0 |
+| Radio: tones a few hertz wide whose frequency drifts | the star Ross 128 (GJ 447), 1.0 to 1.9 GHz\* | 59,977 | 59,971 | 4 | 0 |
+| | Barnard's star (GJ 699), 1.1 to 1.9 GHz\* | 46,722 | 46,715 | 7 | 0 |
 | | Barnard's star, 1.8 to 2.7 GHz\* | 14,644 | 14,643 | 1 | 0 |
-| | Wolf 359, 1.0 to 1.9 GHz\* | 53,549 | 53,549\*\* | 0 | 0 |
-| | Lalande 21185, 1.0 to 1.9 GHz\* | 54,537 | 54,531\*\* | 6 | 0 |
-| Heat: starlight that comes back as heat | 4.9 million stars within 300 parsecs (980 light-years): Gaia, 2MASS, WISE | 1,808 | 1,792 | 16 | 0 |
+| | Wolf 359 (GJ 406), 1.0 to 1.9 GHz\* | 53,549 | 53,549\*\* | 0 | 0 |
+| | Lalande 21185 (GJ 411), 1.0 to 1.9 GHz\* | 54,537 | 54,531\*\* | 6 | 0 |
+| Heat: starlight that comes back as heat | about 4.9 million stars within 300 parsecs (980 light-years), 326,455 of them seen well enough, in the surveys Gaia, 2MASS and WISE | 1,808 | 1,792 | 16 | 0 |
 | Air: gases on other planets | published James Webb spectra of 10 planets | 9 | 7 | 2 | 0 |
-| Sky: stars that dim or vanish | 514 stars that sent alerts from Rubin, in 35 days | 36 | 35 | 1 | 0 |
+| Sky: stars that dim or vanish | 514 stars for which Rubin sent an alert, in 35 days | 36 | 35 | 1 | 0 |
 
 \* The receiver does not hear all of it: 7 to 27% of each of these bands says nothing about the star.
 
 \*\* Five of these for Wolf 359 and one for Lalande 21185 rest on a check that explains too easily. Take them as open.
+
+Two more tones of Ross 128 are no stronger than noise in a search this size, so they are in no other column.
 
 - **Explained** means that an ordinary cause fits, not that it is proven.
 - **Not fully checked** means that a check could not run. It does not mean that anything passed.
@@ -71,9 +75,10 @@ reports](https://github.com/0xRowdy/the-search/releases/tag/results-2) list ever
 
 - **Known answers first.** `the-search verify` reproduces published results from real data: Voyager 1's tones, the ten
   stars that [Project Hephaistos](docs/research/05-reproducing-hephaistos.md) picked out for their heat, CO2 on the
-  planet WASP-39 b, stars that ZTF saw dim, pulsating stars in the first Roman catalogues. It explains
-  [blc1](docs/research/06-blc1.md), a signal from the direction of Proxima Centauri that made headlines in 2020, as
-  its discoverers did, when it looks where they found its copies. All of this runs on every change to the program.
+  planet WASP-39 b, stars that the survey ZTF saw dim, pulsating stars in the first Roman catalogues. It finds
+  [blc1](docs/research/06-blc1.md), a signal from the direction of Proxima Centauri that made headlines in 2020. It
+  explains it as its discoverers did, but only when it is told at which other frequencies to look for copies of it.
+  All of this runs on every change to the program.
 - **It tries to explain everything away.** Each kind of search brings the ordinary explanations it tests. A check that
   could not run is shown as not run, never as passed.
 - **It searches where nothing can be**, to count its own false alarms.
@@ -85,7 +90,7 @@ reports](https://github.com/0xRowdy/the-search/releases/tag/results-2) list ever
 - **Check something that is not fully checked.** Every detection in a report says what would show that it has an
   ordinary cause. [How we check one by hand](.claude/skills/verify-detection/SKILL.md) works for people too. Tell us
   what you find in an [issue](https://github.com/0xRowdy/the-search/issues), above all if it is dull.
-- **Show that we are wrong.** Each mistake so far was found by somebody who did not believe a number.
+- **Show that we are wrong.** Many mistakes were found by somebody who did not believe a number.
 - **Change the program.** [CONTRIBUTING.md](CONTRIBUTING.md) is short. [docs/research](docs/research) says what exists
   already, [docs/adr](docs/adr) why things are as they are, and [GLOSSARY.md](GLOSSARY.md) what the words mean. To
   build it, on a Mac with Apple silicon or on Linux:
