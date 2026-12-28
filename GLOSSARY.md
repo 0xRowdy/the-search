@@ -111,3 +111,5 @@ over everything each allows. If both were equally likely before, the worse one k
 chance of life, and it is never turned into sigma.
 
 **Look**: one version of each of a planet's transits, fitted together. Every version of every transit is in some look.
+Several looks are several answers to one question, not several chances. So the mean of their Bayes factors decides
+whether a gas counts as found, and more looks are not more trials.
