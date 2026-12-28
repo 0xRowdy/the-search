@@ -43,6 +43,8 @@ struct Answered {
     service: str
     what: str
     source: evidence.Source
+    /// Whether it was given earlier on the same day, and nobody was asked now.
+    kept: bool
 }
 
 /// The radio files of a star that the radio channel can read.
@@ -110,7 +112,7 @@ priv fn ask_one<T>(mut a: Asking, service: str, what: str, url: str, body: str, 
         }
         answered = true
         match read(std.sys.Fs.read(got.path)?) {
-            .Ok(answer) => { a.sources.push(Answered { service: service.clone(), what: what.clone(), source: got.source.clone() }); return .Got(answer) }
+            .Ok(answer) => { a.sources.push(Answered { service: service.clone(), what: what.clone(), source: got.source.clone(), kept: reuse }); return .Got(answer) }
             .Err(e) => why = "its answer could not be used: ${e.why}"
         }
     }
@@ -129,6 +131,16 @@ const LISTEN: str = "Breakthrough Listen"
 /// The day this was written. A clock that says it is earlier is wrong, and would put every star in the wrong place.
 const ABOUT_SINCE: f64 = 61_401.0
 
+/// Whether an argument after the first is the name of a file and not a part of a star's: it ends in a dot and letters, such as `.txt` or
+/// `.h5`. Numbers of planets that nobody has confirmed end in a dot and digits, such as KOI-1611.01.
+priv fn is_file(arg: str) -> bool {
+    let parts = arg.split(".")
+    let end = parts[parts.len() - 1]
+    if parts.len() < 2 || end.len() < 2 { return false }
+    let c = end.byte(0).to_u32()
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
 /// `about NAME [REPORT...]`, with the name in one argument or several. What ends in `.json` is a saved report.
 priv fn about_command(args: Vec<str>, json: bool) -> u8
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
@@ -137,6 +149,11 @@ priv fn about_command(args: Vec<str>, json: bool) -> u8
     let name = std.text.join([a.clone() for a in args if !a.ends_with(".json")], " ").trim().clone()
     if name.is_empty() || name.starts_with("--") {
         std.sys.Stdio.eprintln("usage: the-search about NAME [REPORT.json...] [--json]")
+        return 2
+    }
+    for file in args.slice(1, args.len()) {
+        if file.ends_with(".json") || !is_file(file) { continue }
+        let _ = complain("$file is not a report: those end in .json, as saved with --json. If it is a part of the star's name, put quotes around the whole name")
         return 2
     }
     let reports: Vec<(str, evidence.Report)> = []

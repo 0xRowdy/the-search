@@ -56,13 +56,13 @@ priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys
         archive.Error.Digest { url, want, got } => complain("$url has SHA-256 $got, expected $want")
         air.Bad.Format { detail } => complain("cannot use this spectrum: $detail")
         archive.Error.Changed { url, want, got } => complain("$url changed while it was read: $got, not $want")
-        std.sys.IoError { path, kind } => complain("$path: $kind")
+        std.sys.IoError { path, kind } => complain("$path: $kind${if kind is .Denied && "$path/".starts_with("$CACHE/") { ". What is downloaded goes into the folder $CACHE, where the program is started. Start it in a folder that you may write to" } else { "" }}")
         heat.Bad.Column { name } => complain("the archive's answer has no column $name")
         heat.Bad.Row { line, why } => complain("line $line of the archive's answer: $why")
         heat.Bad.RoundedIds => complain("the star ids were rounded by a floating-point number")
         heat.Bad.Image { why } => complain("cannot use a picture: $why")
         radio.Bad.Truncated => complain("the file ends too early")
-        radio.Bad.Header { detail } => complain("not a filterbank file: $detail")
+        radio.Bad.Header { detail } => complain("not a radio scan that can be read, which is a filterbank (.fil) or an HDF5 (.h5) file: $detail")
         radio.Bad.Unsupported { detail } => complain("cannot search this file: $detail")
         satellites.Bad { line, why } => complain("cannot use this list of orbits: line $line, $why")
         sky.Bad { why } => complain("cannot read the light curves: $why")
@@ -76,15 +76,21 @@ priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys
 /// An address without the long question at its end, which would hide what went wrong.
 priv fn briefly(url: str) -> str { if url.len() <= 200 { url.clone() } else { "${url.split("?")[0]}?..." } }
 
-/// Why the arguments cannot be used, to say below the list of commands.
-priv fn mistaken(args: Vec<str>) -> str {
-    if args.is_empty() { return "" }
+/// Says why the arguments cannot be used, and where the list of commands is. The list itself would hide the one line that helps.
+priv fn refuse(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    let _ = complain(mistaken(args))
+    std.sys.Stdio.eprintln("`the-search help` lists the commands, their parts and their options.")
+    2
+}
+
+priv fn mistaken(args: Vec<str>) -> str requires !args.is_empty() {
     let rest = std.text.join(args.slice(1, args.len()), " ")
     match args[0] {
         "heat" => "heat takes one number, the parsecs to search: more than 0 and at most ${fixed(heat.MAX_PC, 0)}. It cannot use \"$rest\""
-        "sky" => "sky takes nothing, or RA DEC ARCSEC [MOST] in the ranges above. It cannot use \"$rest\""
-        "verify" => "verify takes nothing, or one of the parts above. It cannot use \"$rest\""
+        "sky" => "sky takes nothing, or RA DEC ARCSEC [MOST]: a place in degrees, up to ${fixed(WIDEST_ARCSEC, 0)} arcsec around it, and up to $MOST_STARS stars. It cannot use \"$rest\""
+        "verify" => "verify takes nothing, or the name of one part. It cannot use \"$rest\""
         "about" => "about needs the name of a star"
+        "air" => "air takes nothing, or one file with a spectrum. It cannot use \"$rest\""
         "radio" => "radio needs the files of one scan or more"
         "page" => "page needs reports saved with --json"
         "fetch" => "fetch takes one address"
@@ -113,7 +119,7 @@ priv fn run(all: Vec<str>) -> u8
         args = [args[k].clone() for k in 0..args.len() if k != i && k != i + 1]
         break
     }
-    if args.len() == 1 && args[0] == "version" {
+    if args.len() == 1 && (args[0] == "version" || args[0] == "--version") {
         std.sys.Stdio.write_out("$VERSION\n")?
         return 0
     }
@@ -139,9 +145,8 @@ priv fn run(all: Vec<str>) -> u8
         std.sys.Stdio.write_out("${got.path} ${got.source.bytes} bytes\n")?
         return 0
     }
+    if !args.is_empty() { return refuse(args) }
     std.sys.Stdio.eprintln(USAGE)
-    let why = mistaken(args)
-    if !why.is_empty() { let _ = complain(why) }
     2
 }
 
