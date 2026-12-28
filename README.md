@@ -103,6 +103,9 @@ five of Wolf 359 and one of Lalande 21185. Take them as open.
 
 ## Try it
 
+The [latest release](https://github.com/0xRowdy/the-search/releases/latest) has the program for Linux on x64 and for Macs
+with Apple silicon. Unpack it and run `./the-search` in its folder. It needs `curl`. Or build it:
+
     git clone https://github.com/0xRowdy/the-search && cd the-search
     export PATH="$(tools/install-blood.sh):$PATH"
     blood pkg fetch && blood build cli.main -o bin/the-search
