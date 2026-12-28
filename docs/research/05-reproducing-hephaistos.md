@@ -1,7 +1,7 @@
 # 05. Reproducing Project Hephaistos
 
 What the `heat` channel reproduces from [Hephaistos II](https://arxiv.org/abs/2405.02927) (Suazo et al.
-2024) and [Hephaistos III](https://arxiv.org/abs/2607.25701) (Contardo et al. 2026), what it does not,
+2024) and [Hephaistos III](https://arxiv.org/abs/2607.25701) (Korn et al. 2026), what it does not,
 and why. Numbers are from real data fetched on 2026-12-27. `the-search verify` repeats the first table from
 [recorded answers](https://github.com/0xRowdy/the-search/releases/tag/data-heat-1) of the archives, and
 `the-search verify --live` asks the archives again. The radio sources come from VizieR, whose terms for
