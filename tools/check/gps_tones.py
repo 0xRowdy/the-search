@@ -110,7 +110,7 @@ def count(folders):
                 c[3] += "known-transmitters" in why
                 c[4] += why == {"known-transmitters"}
     for (where, level), (n, found, others, gps, only) in total.items():
-        print(f"{where:7s} S/N {level!s:3s}: {n:5d} put in, {found:5d} found, {others:4d} explained by other checks, {gps:3d} by a satellite, {only:3d} by that only; 95% limit of these {100 * limit(only, found) if found else 100:.2f}%")
+        print(f"{where:7s} S/N {level!s:3s}: {n:5d} put in, {found:5d} found, {others:4d} explained by other checks, {gps:3d} by a satellite. Of the {found - others:4d} that nothing else explains {only:3d} by a satellite, 95% limit {100 * limit(only, found - others) if found > others else 100:.2f}%")
 
 
 if __name__ == "__main__":

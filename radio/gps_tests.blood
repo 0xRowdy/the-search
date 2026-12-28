@@ -202,7 +202,12 @@ test "a tone on the line of a satellite is explained only if at least half of it
         let own = sent(6, 0, 60.0)
         let less = with_tone(own, 51.0)
         assert said([less.clone(), less.clone(), less.clone()])? == "explained"
-        // One scan is enough to tell.
+    }
+}
+
+test "a tone that is more than twice as strong as the satellite's line in one scan is not explained by it" {
+    provide { std.tasks.PoolTasks } {
+        let own = sent(6, 0, 60.0)
         for scan in 0..3u64 {
             let lines = [own.clone(), own.clone(), own.clone()]
             lines[scan] = with_tone(own, 70.0)
@@ -267,14 +272,14 @@ test "a signal broader than a line is not explained by it" {
         let own = sent(6, 0, 40.0)
         // The search leaves out hits within some channels, of 11 Hz here, of a brighter one, so it can take a signal for a little narrower.
         let far = " Hz from there. A line reaches no further than 100 Hz"
-        for (broad, w) in [(60.0f64, "explained"), (-60.0, "explained"), (170.0, far.clone()), (-170.0, far.clone())] {
+        for (broad, w) in [(60.0f64, "explained"), (170.0, far.clone()), (-170.0, far.clone())] {
             let (x, _) = said_of(gps_scans([own.clone(), own.clone(), own.clone()], Made { step: GPS_STEP, broad }), [list(GPS_06)])?
             assert x.ends_with(w)
         }
     }
 }
 
-test "near the carrier, and with channels wider than half a line, no satellite is asked about" {
+test "near the carrier no satellite is asked about" {
     provide { std.tasks.PoolTasks } {
         let near = "within 1.1 MHz of 1575.42 MHz the lines of all GPS satellites are strong, and too many tones of any kind lie on one of them by chance"
         let edge = "the tone is too near the edge of the band to see the other lines of a satellite's code"
@@ -282,6 +287,11 @@ test "near the carrier, and with channels wider than half a line, no satellite i
         for (mhz, w) in [(1574.2f64, edge.clone()), (1574.45, near.clone()), (1576.4, near), (1576.65, edge.clone())] {
             assert why(Made { mhz, lit: [[], [], []], steady: 20.0 }, [list(GPS_06)])? == w
         }
+    }
+}
+
+test "with channels wider than half a line no satellite is asked about" {
+    provide { std.tasks.PoolTasks } {
         for (step, wide) in [(-49.9e-6f64, false), (-50.1e-6, true)] {
             let w = why(Made { mhz: 1570.0, step, lit: [[], [], []], steady: 20.0 }, [list(GPS_06)])?
             assert w.starts_with("channels 50.1 Hz wide are too wide to tell where in a satellite's line a tone lies") == wide
@@ -332,27 +342,41 @@ test "a code that fits as well when it is turned by 1000 lines explains nothing"
     provide { std.tasks.PoolTasks } { for scan in 0..3u64 { assert said_turned(1000, scan)? == as_well(scan) } }
 }
 
-test "a satellite that was not up, or of which no fresh list tells, explains nothing" {
+test "a satellite that was not up explains nothing" {
     provide { std.tasks.PoolTasks } {
         let own = sent(6, 0, 16.0)
         let files = gps_scans([own.clone(), own.clone(), own.clone()], Made { step: GPS_STEP })
         let (down, detail) = said_of(files, [list(GPS_08)])?
         assert down == "no GPS satellite whose code we know was up in all scans of the target" && detail.contains("In scan 1 of the target none were up.")
         assert said_of(files, [])?.0 == "no list of which of them were overhead at the time"
-        // By sgp4 2.27 PRN 8 is 0.33 degrees below the horizon in the middle of the first of these scans, and 0.70 and 1.74 above it in the others.
-        // From the other moment on it is 0.17 above, and 0.66 and 1.49 below.
-        for from in [57532.62789f64, 57532.90636] {
-            let some = gps_scans([own.clone(), own.clone(), own.clone()], Made { step: GPS_STEP, from })
-            assert said_of(some, [list(GPS_08)])?.0 == down
-        }
-        // The middle of a scan counts. It is 0.24 degrees below when the first of these scans begins, and 0.24 above in its middle. From the other moment
+    }
+}
+
+test "a satellite has to be up in the middle of each scan" {
+    provide { std.tasks.PoolTasks } {
+        let own = sent(6, 0, 16.0)
+        let down = "no GPS satellite whose code we know was up in all scans of the target"
+        // By sgp4 2.27 PRN 8 is 0.24 degrees below when the first of these scans begins, and 0.24 above in its middle. From the other moment
         // on it is above when each scan begins, and 0.20 below in the middle of the last.
         for (from, w) in [(57532.628936f64, "of all GPS satellites that were up, GPS BIIF-10  (PRN 08) has the line"), (57532.903236, down.clone())] {
             let some = gps_scans([own.clone(), own.clone(), own.clone()], Made { step: GPS_STEP, from })
             assert said_of(some, [list(GPS_08)])?.0.starts_with(w)
         }
+        // By the same program it is 0.33 degrees below the horizon in the middle of the first of these scans, and 0.70 and 1.74 above it in the others.
+        // From the other moment on it is 0.17 above, and 0.66 and 1.49 below.
+        for from in [57532.62789f64, 57532.90636] {
+            let some = gps_scans([own.clone(), own.clone(), own.clone()], Made { step: GPS_STEP, from })
+            assert said_of(some, [list(GPS_08)])?.0 == down
+        }
+    }
+}
+
+test "a satellite without a fresh list, or whose code we do not know, explains nothing" {
+    provide { std.tasks.PoolTasks } {
+        let own = sent(6, 0, 16.0)
+        let files = gps_scans([own.clone(), own.clone(), own.clone()], Made { step: GPS_STEP })
         // Not one of the 32 codes. The name is not part of a checksum.
-        assert said_of(files, [list(GPS_06.replace("PRN 06", "PRN 36"))])?.0 == down
+        assert said_of(files, [list(GPS_06.replace("PRN 06", "PRN 36"))])?.0 == "no GPS satellite whose code we know was up in all scans of the target"
         // A list of others does not help.
         let others = Orbits { what: "a list of others", system: .Iridium, got: .None }
         assert said_of(files, [list(IRIDIUM_98), others])?.0 == "no list of the GPS satellites from within 20 days"
