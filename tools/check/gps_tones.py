@@ -2,10 +2,10 @@
 tones to cuts of real scans, in the scans of the target only, and counts what the program says of them. Shares no code with it.
 
     pip install numpy sgp4==2.27
-    python3 -I gps_tones.py put CUTS OUT ORBITS.txt WHERE SEED
-WHERE is `random`: any place and drift, or `line`: on a line of a satellite that was up, moving as it moves, or `bright`: the same within 1.1 MHz of
-1575.42 MHz, where satellites are strongest. CUTS holds scan0.fil to scan5.fil of a cadence that begins with the target, as gj447_cut.py makes them, ORBITS two-line elements of
-days near them. Then
+    python3 -I gps_tones.py put CUTS OUT ORBITS.txt WHERE SEED [APART]
+WHERE is `random`: any place and drift, or `line`: on a line of a satellite that was up, moving as it moves, or `loud`: the same with one to three
+neighbours 10 to 100 times louder, up to 127 lines away, or `bright`: like `line` within 1.1 MHz of 1575.42 MHz, where satellites are strongest. CUTS holds scan0.fil to scan5.fil of a cadence that begins with the target, as gj447_cut.py makes them, ORBITS two-line elements of
+days near them, APART the distance of the tones in Hz, for a smaller sample. Then
     the-search radio --json --simulated OUT/scan0.fil CUTS/scan1.fil OUT/scan2.fil CUTS/scan3.fil OUT/scan4.fil CUTS/scan5.fil > OUT/report.json
     python3 -I gps_tones.py count OUT..."""
 import json, re, struct, sys
@@ -13,7 +13,7 @@ import numpy as np
 
 L1, LIGHT, KHZ = 1575.42e6, 299792458.0, 1000.0
 LEVELS = [10, 15, 20, 30, 50]
-# So far apart that the tones on lines of one satellite, of a dozen, are not among the lines that the program compares each other with.
+# So far apart that the tones on lines of one satellite, of ten or more, are not among the lines that the program compares each other with.
 APART = 11_000.0
 GBT = np.array([882589.289, -4924872.368, 3943729.418]) / 1000   # km; PINT 1.1.1, observatories.json
 
@@ -35,7 +35,7 @@ def moves(sat, mjd):
     return 1 - (v @ away) / far * 1000 / LIGHT, np.degrees(np.arcsin(away @ up / far / np.linalg.norm(up)))
 
 
-def put(cuts, out, orbits, where, seed):
+def put(cuts, out, orbits, where, seed, apart=APART):
     from sgp4.api import Satrec
     rng = np.random.default_rng(seed)
     files = [bytearray(open(f"{cuts}/scan{scan}.fil", "rb").read()) for scan in (0, 2, 4)]
@@ -46,12 +46,16 @@ def put(cuts, out, orbits, where, seed):
     l = open(orbits).read().splitlines()
     sats = [Satrec.twoline2rv(l[i + 1], l[i + 2]) for i in range(0, len(l) - 2, 3)]
     sats = [s for s in sats if moves(s, start)[1] > 0 and moves(s, end)[1] > 0]
-    tones = []
-    for k, f in enumerate(np.arange(low, high, APART) + rng.uniform(0, APART)):
+    tones, louder = [], []
+    for k, f in enumerate(np.arange(low, high, apart) + rng.uniform(0, apart)):
         level = LEVELS[(k // len(sats) + seed) % len(LEVELS)]
         drift = (rng.uniform(0.01, 0.16) if k % 2 else rng.uniform(0.16, 3.9)) * rng.choice([-1, 1])
         sat, line = (None, 0) if where == "random" else (sats[k % len(sats)], round((f - L1) / KHZ))
         tones.append((level, f + rng.uniform(-3e3, 3e3), drift, sat, line))
+        if where != "loud": continue
+        for i in range(1 + k % 3):
+            side = line + int(rng.integers(1, 128)) * int(rng.choice([-1, 1]))
+            louder.append((level * 10 ** rng.uniform(1, 2), 0.0, 0.0, sat, side))
     truth = []
     for b in files:
         t0, tsamp = field(b, "tstart", "d"), field(b, "tsamp", "d")
@@ -59,7 +63,7 @@ def put(cuts, out, orbits, where, seed):
         rows = len(power)
         parts = (np.arange(rows * 8) + 0.5) / 8   # it moves while a spectrum is taken
         each = np.array([moves(s, t0 + tsamp * x / 86400)[0] for s in sats for x in (0, rows / 2, rows)]).reshape(-1, 3)
-        for level, f, drift, sat, line in tones:
+        for i, (level, f, drift, sat, line) in enumerate(tones + louder):
             since = (t0 - start) * 86400 + parts * tsamp
             if sat is None: hz = f + drift * since
             else:   # the motion over five minutes is a parabola to far better than a channel
@@ -68,7 +72,7 @@ def put(cuts, out, orbits, where, seed):
             # Noise scatters by 1 / sqrt(2 * time * width) of itself: two polarisations are added up (Lebofsky et al. 2019, arXiv:1906.07391).
             one = level * np.sqrt(rows) / rows * np.median(power[:, at[0] - 3000:at[0] + 3000]) / np.sqrt(2 * tsamp * abs(foff))
             np.add.at(power, (np.arange(rows * 8) // 8, at), one / 8)
-            if b is files[0]: truth.append((level, float(hz[rows * 4]), rows / 2 * tsamp))
+            if b is files[0] and i < len(tones): truth.append((level, float(hz[rows * 4]), rows / 2 * tsamp))
     for scan, b in zip((0, 2, 4), files): open(f"{out}/scan{scan}.fil", "wb").write(b)
     json.dump([where, truth], open(f"{out}/tones.json", "w"))
 
@@ -97,17 +101,18 @@ def count(folders):
             off = np.abs(hz + rate * t - f)
             near = off.argmin() if len(off) else 0
             for key in ((where, level), (where, "all")):
-                c = total.setdefault(key, [0, 0, 0, 0])
+                c = total.setdefault(key, [0, 0, 0, 0, 0])
                 c[0] += 1
                 if not len(off) or off[near] > 15: continue
                 why = said[near][2]
                 c[1] += 1
                 c[2] += bool(why - {"known-transmitters"})
                 c[3] += "known-transmitters" in why
-    for (where, level), (n, found, others, gps) in total.items():
-        print(f"{where:7s} S/N {level!s:3s}: {n:5d} put in, {found:5d} found, {others:4d} explained by other checks, {gps:3d} by a satellite; 95% limit {100 * limit(gps, found) if found else 100:.2f}%")
+                c[4] += why == {"known-transmitters"}
+    for (where, level), (n, found, others, gps, only) in total.items():
+        print(f"{where:7s} S/N {level!s:3s}: {n:5d} put in, {found:5d} found, {others:4d} explained by other checks, {gps:3d} by a satellite, {only:3d} by that only; 95% limit of these {100 * limit(only, found) if found else 100:.2f}%")
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "put": put(*sys.argv[2:6], int(sys.argv[6]))
+    if sys.argv[1] == "put": put(*sys.argv[2:6], int(sys.argv[6]), *map(float, sys.argv[7:]))
     else: count(sys.argv[2:])

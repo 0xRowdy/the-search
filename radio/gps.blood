@@ -118,8 +118,6 @@ priv fn shares(powers: Vec<f64>, n: i64, turned: u64) -> Vec<f64> {
 /// without a satellite make it about 0.
 priv fn due(beside: Vec<f64>, share: Vec<f64>) -> f64 {
     let order = [i for i in 0..beside.len() if i != BESIDE_LINES.to_u64()]
-    // Nothing can be told from lost data.
-    if order.any({ i => beside[i].is_nan() }) { return 0.0 }
     order.sort_by { a, b =>
         let (x, y) = (beside[a] / share[a], beside[b] / share[b])
         if x < y { .Less } else if x > y { .Greater } else { .Equal }
@@ -134,7 +132,8 @@ priv fn due(beside: Vec<f64>, share: Vec<f64>) -> f64 {
     0.0
 }
 
-/// How well the strengths of the lines beside a tone follow a code: their correlation with its shares. Lost data can make it NaN.
+/// How well the strengths of the lines beside a tone follow a code: their correlation with its shares. Lost data can make it NaN, which
+/// is no better than any turn.
 priv fn follows(beside: Vec<f64>, share: Vec<f64>) -> f64 {
     let mid = BESIDE_LINES.to_u64()
     let count = (beside.len() - 1).to_f64()
@@ -201,22 +200,17 @@ priv fn line_of_gps(sky: Sky, k: Track, band: BandFiles, last: u64) -> (evidence
     }
     let found = [g.line.snr for g in k.on]
     let open = "no GPS satellite whose code we know was up in all scans of the target"
-    let most: f64 = -1.0
+    // What is said is said of the satellite whose line is nearest.
     let nearest = std.f64.INFINITY
     for which in 0..sky.names.len() {
         let .Some(prn) = prn_of(sky.names[which]) else { continue }
         let name = sky.names[which].clone()
         let .Some(c) = claim(sky, which, sky.codes[prn - 1], beside, spots, found) else { continue }
-        if c.reach > REACH_HZ {
-            if most < 0.0 && c.reach < nearest {
-                nearest = c.reach
-                open = "of all GPS satellites that were up, $name has the line that fits its place best, and in scan ${c.astray + 1} of the target the signal reaches ${fixed(c.reach, 0)} Hz from there. A line reaches no further than ${fixed(REACH_HZ, 0)} Hz"
-            }
-            continue
-        }
         let (number, due, snr) = (c.lines[c.scan], fixed(c.due[c.scan], 1), fixed(found[c.scan], 1))
         let why = "by the lines of $name beside it, the tone should have S/N $due in scan ${c.scan + 1} of the target, and it has $snr. That is less than half, so something else may have sent it"
-        if c.share >= LEAST_SHARE {
+        if c.reach > REACH_HZ {
+            why = "of all GPS satellites that were up, $name has the line that fits its place best, and in scan ${c.astray + 1} of the target the signal reaches ${fixed(c.reach, 0)} Hz from there. A line reaches no further than ${fixed(REACH_HZ, 0)} Hz"
+        } else if c.share >= LEAST_SHARE {
             let .Some(scan) = fits_turned(sky.codes[prn - 1], beside, c.lines) else {
                 let parts = [fixed(x, 1) for x in c.due]
                 let there = [fixed(x, 1) for x in found]
@@ -225,7 +219,7 @@ priv fn line_of_gps(sky: Sky, k: Track, band: BandFiles, last: u64) -> (evidence
             }
             why = "by the lines of $name beside it, the tone could be its line $number, but in scan ${scan + 1} of the target their strengths follow the code no better than the same code turned by some number of lines"
         }
-        if c.share > most { most = c.share; open = why }
+        if c.reach < nearest { nearest = c.reach; open = why }
     }
     (.NotRun(open), sky.seen.clone())
 }
