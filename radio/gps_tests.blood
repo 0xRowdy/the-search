@@ -199,6 +199,24 @@ test "a tone on a line of a GPS satellite that was up is explained by it" {
     }
 }
 
+test "the lines beside a tone have the S/N that they have in the whole file, the outer ones too" {
+    provide { std.tasks.PoolTasks } {
+        let bytes = gps_scans([sent(6, 0, 16.0), sent(6, 0, 16.0), sent(6, 0, 16.0)], Made { step: GPS_STEP })
+        let file = File.open(bytes[0])?
+        let h = file.header()
+        let line = Hit { chan: Made {}.chan, steps: 0, wide: 1, snr: 0.0 }
+        let g = file.read(0, h.nchans)?
+        let lost = clean(mut g, 0, h.coarse(), BLOCK_CHANNELS)
+        let s = Spectra { rows: g.rows, width: g.width, power: g.power, over: g.rows - 1 }
+        let noise = local_noise(total_power(s), BLOCK_CHANNELS, lost)
+        let .Some(beside) = lines_beside(file, h, line, g.rows - 1)? else { assert false; return }
+        for i in 0..beside.len() {
+            let chan = line.chan.to_i64() + std.f64.round((i.to_i64() - BESIDE_LINES).to_f64() * LINE_HZ / (h.foff * 1.0e6)).to_i64()
+            assert (beside[i] - along(Hit { chan: chan.to_u64(), ..line }, [], s, noise).snr).abs() < 1.0e-9
+        }
+    }
+}
+
 test "a tone on the line of a satellite is explained only if at least half of it is the satellite's" {
     provide { std.tasks.PoolTasks } {
         // Lines as strong as these tell shares of 0.54 and 0.46 apart: 60 / 111 and 60 / 130.
@@ -218,7 +236,9 @@ test "a tone that is more than twice as strong as the satellite's line in one sc
             assert w.starts_with("by the lines of GPS BIIF-6  (PRN 06) beside it, the tone should have S/N ") && w.contains(" in scan ${scan + 1} of the target, and it has ")
             assert w.contains(". That is less than half. That does not rule GPS out: ")
             let share = numbers(w, "the tone should have S/N ")[0] / (std.num.parse_f64(w.split("and it has ")[1].split(". That")[0]) ?? 0.0)
-            assert (share - 0.46).abs() < 0.03
+            // Both come with the noise around them, of which 1024 channels tell the spread to 3.7%: 1.17 / sqrt(1024) by the median distance from the
+            // middle. That is 0.017 for this share, and three times that is allowed.
+            assert (share - 0.46).abs() < 0.05
         }
     }
 }

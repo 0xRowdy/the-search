@@ -150,7 +150,8 @@ lines, and as found, in the three scans of the star:
 | 1569.675059 | 22.4 / 20.0 | 7.0 / 8.5 | 41.7 / 43.3 |
 
 `the-search verify satellites` repeats this from 27 MB of the original files. The noise there is measured in other
-blocks, so the tones have S/N 24.8, 9.7 and 44.7, and 21.3, 8.6 and 41.8. It also compares their places: the program has
+blocks, so the tones have S/N 24.8, 9.7 and 44.7, and 21.3, 8.6 and 41.8. Since the noise is measured
+[around each channel](../adr/0004-radio-noise-is-local.md), they have 26.4, 9.7 and 44.1, and 20.0, 8.3 and 43.2, in any cut. It also compares their places: the program has
 their brightest parts 0.2 to 2.8 Hz from the line, `tools/check/gps_lines.py` at most 2 Hz. The two are twins: 5508 and 5745 are 6 x 1023
 less 630 and 393, and 630 + 393 = 1023. So the two rows are nearly one finding, not two.
 

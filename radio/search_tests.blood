@@ -153,12 +153,12 @@ test "of two tones closer than the limit only the brighter is kept" {
 priv fn lines_in(tones: [(u64, i64, f64)]) -> Vec<Hit> needs { std.tasks.Tasks } { lines_over(15, tones) }
 
 /// `lines_in` in a scan of a cadence whose steps are counted over `over` spectra. The steps of the tones are still
-/// channels in this scan of 16. Each block of 1024 channels is 1000 louder than the one before. In the spectra `burst`, all
+/// channels in this scan of 16. At channels 100, 2400, 4700 and 7000 the level rises by 1000. In the spectra `burst`, all
 /// channels are 900 louder still, or 30 times the noise of one sample.
 priv fn lines_over(over: u64, tones: [(u64, i64, f64)], burst: Vec<u64> = []) -> Vec<Hit> needs { std.tasks.Tasks } {
     let rng = std.rand.seeded(5)
     let v: Vec<f32> = Vec.from_fn(16 * 8192) { i =>
-        let floor = 1000.0 * (1 + i % 8192 / 1024).to_f64() + if burst.contains(i / 8192) { 900.0f64 } else { 0.0f64 }
+        let floor = 1000.0 * (1 + (i % 8192 + 2200) / 2300).to_f64() + if burst.contains(i / 8192) { 900.0f64 } else { 0.0f64 }
         (floor + 30.0 * rng.normal()).to_f32()
     }
     for (chan, steps, level) in tones {
@@ -175,6 +175,19 @@ priv fn lines_over(over: u64, tones: [(u64, i64, f64)], burst: Vec<u64> = []) ->
 /// Whether a tone was found, give or take what it loses where something brighter covers its start.
 priv fn holds(hits: Vec<Hit>, chan: u64, steps: i64) -> bool {
     hits.any { h => (h.chan.to_i64() - chan.to_i64()).abs() <= 3 && (h.steps - steps).abs() <= 2 }
+}
+
+test "a step in the level of the noise is no signal, wherever it is" {
+    provide { std.tasks.PoolTasks } {
+        // The upper side is 133 times the noise of the sum louder. If the noise were measured in blocks, the smaller part of the block with the step would
+        // stand out by that. Around a channel, at least half of the channels are on its own side of the step.
+        for step in [4000u64, 4300, 4600, 4900] {
+            let rng = std.rand.seeded(step)
+            let v: Vec<f32> = Vec.from_fn(16 * 8192) { i => (if i % 8192 < step { 1000.0f64 } else { 2000.0 } + 30.0 * rng.normal()).to_f32() }
+            let s = Spectra { rows: 16, width: 8192, power: v }
+            assert search(s, local_noise(total_power(s), 1024), Limits { max_steps: 60, min_snr: 8.0, method: .Full }).is_empty()
+        }
+    }
 }
 
 test "tones that start in one channel are found one behind the other" {
@@ -249,8 +262,7 @@ test "a scan that lost spectra is searched as deeply as the spectra it kept allo
         for t in 3..16 { power[t * 4096 + 2000 + t] += 300.0f32 }
         let s = Spectra { rows: 16, width: 4096, power }
         let kept = std.f64.sqrt(13.0 / 16.0)
-        // What `local_noise` finds in the sum of 13 spectra.
-        let noise = Noise { span: 4096, mid: [16_000.0], sigma: [120.0 * kept], lost: [] }.without([t < 3 for t in 0..16])
+        let noise = Noise { span: 4096, mid: [16_000.0], sigma: [120.0], lost: [t < 3 for t in 0..16] }
         let hits = search(s, noise, Limits { max_steps: 40, min_snr: 10.0, method: .Full })
         assert hits.len() == 1 && hits[0].chan == 2000 && hits[0].steps == 15
         // 13 of 16 samples, against the spread of 13 spectra. The careful sum of the same line says the same.

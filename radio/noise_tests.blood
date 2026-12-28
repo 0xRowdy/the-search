@@ -12,12 +12,67 @@ test "local noise is right for a normal curve and still usable with interference
     assert (hurt.mid[0] - 513.5).abs() < 0.5 && (hurt.sigma[0] - 41.8).abs() < 0.6
 }
 
-test "each block has its own noise, and one without any spread is unusable" {
-    let rng = std.rand.seeded(8)
-    let z: Vec<f32> = Vec.from_fn(3000) { i =>
-        if i < 1000 { rng.normal_f32() } else if i < 2000 { 5.0 } else { 100.0 * rng.normal_f32() }
+/// Whether the noise of a channel has this middle, and a median distance of `off` from it.
+priv fn is_noise(n: Noise, c: u64, mid: f64, off: f64) -> bool { (n.mid[c] - mid).abs() < 1.0e-9 && (n.sigma[c] / 1.4826 - off).abs() < 1.0e-9 }
+
+test "the noise of a channel is that of the channels around it" {
+    let z: Vec<f32> = [11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 118.0, 18.0, 19.0, 20.0, 27.0]
+    let five = local_noise(z, 5)
+    // By hand. Around 13 are 11 to 15, at distances 2, 1, 0, 1, 2. Around 15 are 13 to 16 and 118, at 2, 1, 0, 1, 103. Around 18 are 16, 118, 18, 19 and 20:
+    // the middle is 19, and the distances 3, 99, 1, 0, 1. At the ends it is the nearest five: for 27, those are 118, 18, 19, 20, 27, with 20 and 98, 2, 1, 0, 7.
+    for (c, mid, off) in [(0u64, 13.0f64, 1.0f64), (2, 13.0, 1.0), (4, 15.0, 1.0), (7, 19.0, 1.0), (9, 20.0, 2.0), (10, 20.0, 2.0)] { assert is_noise(five, c, mid, off) }
+    // Of four there are two below and one above: 11 to 14 for 13, with 12.5 in the middle and the distances 1.5, 0.5, 0.5, 1.5.
+    let four = local_noise(z, 4)
+    assert is_noise(four, 2, 12.5, 1.0)
+    // 16, 118, 18, 19 for 18: 18.5 and 2.5, 99.5, 0.5, 0.5.
+    assert is_noise(four, 7, 18.5, 1.5)
+    // Fewer channels than asked for are all used.
+    assert is_noise(local_noise([11.0, 12.0, 14.0], 1024), 1, 12.0, 1.0)
+}
+
+test "the noise of each channel is what another program finds by sorting" {
+    // `tools/check/local_noise.py numbers`, with numpy 2.4.0.
+    let z: Vec<f32> = Vec.from_fn(3000) { i => (1000 + (i * i * 31 + 17 * i) % 997 + i).to_f32() }
+    let n = local_noise(z, 1024)
+    for (c, mid, sigma) in [(0u64, 2011.0f64, 436.6257f64), (511, 2011.0, 436.6257), (513, 2011.5, 433.6605), (1500, 3002.5, 435.1431), (2487, 3992.5, 435.1431), (2999, 3994.0, 434.4018)] {
+        assert (n.mid[c] - mid).abs() < 1.0e-6 && (n.sigma[c] - sigma).abs() < 1.0e-3
     }
-    let n = local_noise(z, 1000)
-    assert n.sigma.len() == 3
-    assert (n.sigma[0] - 1.0).abs() < 0.15 && n.sigma[1].is_infinite() && (n.sigma[2] - 100.0).abs() < 15.0
+}
+
+test "a tone beside many lines has the S/N that another program finds" {
+    // `tools/check/local_noise.py numbers`. Blocks of 1024 channels from the first one on would give 13.208, because the lines begin behind the end of one.
+    let power: Vec<f32> = Vec.from_fn(16 * 4096) { i => (1000.0 + ((i % 4096 * (i % 4096) * 31 + i / 4096 * (i / 4096) * 977 + i % 4096 * (i / 4096) * 13) % 997).to_f64() / 10.0).to_f32() }
+    let tone = Hit { chan: 2000, steps: 12, wide: 1, snr: 0.0 }
+    for t in 0..16u64 {
+        for k in 0..220u64 { power[t * 4096 + 2060 + 2 * k] += 500.0f32 }
+        power[t * 4096 + span_at(tone, t, 15).0.to_u64()] += 100.0f32
+    }
+    let s = Spectra { rows: 16, width: 4096, power }
+    assert (along(tone, [], s, local_noise(total_power(s), 1024)).snr - 8.572).abs() < 0.002
+}
+
+test "channels without data have no noise, and take nothing from that of the others" {
+    let rng = std.rand.seeded(8)
+    // Dropped data, one value that is none, and one that no receiver can give.
+    let z: Vec<f32> = Vec.from_fn(4000) { i => if i >= 1000 && i < 2000 { 0.0f32 } else if i < 1000 { 500.0 + rng.normal_f32() } else { 900.0 + 100.0 * rng.normal_f32() } }
+    z[2500] = std.f32.NAN
+    z[3900] = 1.0e14
+    let n = local_noise(z, 400)
+    // 400 channels give the spread to 1 / sqrt(400) * 1.17 = 6%, and here are thousands of them.
+    for c in 0..1000 { assert (n.sigma[c] - 1.0).abs() < 0.3 && (n.mid[c] - 500.0).abs() < 0.5 }
+    for c in 1000..2000 { assert n.sigma[c].is_infinite() && n.mid[c] == 0.0 }
+    for c in 2000..3700 { assert if c == 2500 { n.sigma[c].is_infinite() } else { (n.sigma[c] - 100.0).abs() < 30.0 && (n.mid[c] - 900.0).abs() < 50.0 } }
+    // The last 400 channels are measured together, so the damage hides all of them, and those that reach it.
+    for c in 3701..4000 { assert n.sigma[c].is_infinite() }
+    assert local_noise([7.0 for _ in 0..500], 400).sigma.all { x => x.is_infinite() }
+}
+
+test "channels that lost unlike shares of their spectra are not measured together" {
+    // Blocks of four channels, four spectra. The first block lost one of them.
+    let z: Vec<f32> = [11.0, 12.0, 13.0, 14.0, 21.0, 23.0, 25.0, 27.0]
+    let n = local_noise(z, 4, [i == 0 for i in 0..8])
+    // By hand: 12.5 with the distances 1.5, 0.5, 0.5 and 1.5, and 24 with 3, 1, 1 and 3. Three spectra of four spread by sqrt(3/4) of a whole sum, so for that
+    // the first is 1 / 0.8660254 = 1.1547005.
+    for c in 0..4 { assert (n.mid[c] - 12.5).abs() < 1.0e-9 && (n.sigma[c] / 1.4826 - 1.1547005).abs() < 1.0e-7 }
+    for c in 4..8 { assert is_noise(n, c, 24.0, 2.0) }
 }

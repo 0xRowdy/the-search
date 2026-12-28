@@ -5,8 +5,8 @@ const WINDOW: u64 = 1_048_576
 /// Spectra, over all scans, that a window of that size is meant for: six scans of 16. More of them get
 /// narrower windows, so that long scans need no more memory than short ones.
 const SPECTRA: u64 = 96
-/// Noise is measured in blocks of this many channels: about 3 kHz, narrow enough to follow the
-/// receiver's bandpass and wide enough to give the spread to 4%.
+/// Noise is measured in the so many channels around each one: about 3 kHz, narrow enough to follow the
+/// receiver's bandpass and wide enough to give the spread to 4%. What is lost is left out in blocks as wide as that.
 const BLOCK_CHANNELS: u64 = 1024
 /// Windows in which completeness is measured, about: enough to cover the band's quiet and busy parts.
 const SAMPLED: u64 = 8
@@ -192,8 +192,7 @@ priv fn search_window(files: Vec<[u8]>, plan: Plan, index: u64, seed: Option<u64
     let over = counted_over(plan.rows)
     let t = over.to_f64() * axis.tsamp
     let margin = (limits.max_steps.to_f64() * (plan.starts[on.len() - 1] + 2.0 * t) / t).to_u64() + BLOCK_CHANNELS
-    let lo = from.saturating_sub(margin)
-    let hi = std.num.min(to + margin, plan.nchans)
+    let (lo, hi) = whole_blocks(from.saturating_sub(margin), to + margin, plan.nchans)
     let grids: Vec<Grid> = []
     let lost: Vec<Vec<bool>> = []
     for i in 0..on.len() {
@@ -204,7 +203,7 @@ priv fn search_window(files: Vec<[u8]>, plan: Plan, index: u64, seed: Option<u64
     let looks: Vec<Look> = []
     for i in 0..on.len() {
         let s = Spectra { rows: plan.rows[i], width: hi - lo, power: grids[i].power, over }
-        looks.push(Look { on: on[i], start: plan.starts[i], s, noise: local_noise(total_power(s), BLOCK_CHANNELS).without(lost[i]) })
+        looks.push(Look { on: on[i], start: plan.starts[i], s, noise: local_noise(total_power(s), BLOCK_CHANNELS, lost[i]) })
     }
     let seen = listen_to_all(looks, limits)
     let by = plan.first + lo
@@ -220,6 +219,12 @@ priv fn search_window(files: Vec<[u8]>, plan: Plan, index: u64, seed: Option<u64
     let recovered = if seed is .Some(n) { completeness(looks, seen, axis, limits, n) } else { [] }
     let (deaf, dead, gaps) = missing(looks, from - lo, to - lo)
     Window { heard, tracks, deaf, dead, gaps, swapped, recovered }
+}
+
+/// Channels `lo..hi` and what is missing to whole blocks, counted from the first of a file with `nchans` channels. So it does not hang on what
+/// is asked for which channels lose a spectrum together.
+priv fn whole_blocks(lo: u64, hi: u64, nchans: u64) -> (u64, u64) {
+    (lo / BLOCK_CHANNELS * BLOCK_CHANNELS, std.num.min((hi + BLOCK_CHANNELS - 1) / BLOCK_CHANNELS * BLOCK_CHANNELS, nchans))
 }
 
 /// The tracks that are quiet elsewhere, and the loudest of those that are not, in the order given.
@@ -335,15 +340,10 @@ priv fn missing(looks: Vec<Look>, from: u64, to: u64) -> (u64, u64, u64) {
     let deaf: u64 = 0
     let dead: u64 = 0
     let gaps: u64 = 0
-    let c = from
-    while c < to {
-        let b = c / BLOCK_CHANNELS
-        let end = std.num.min((b + 1) * BLOCK_CHANNELS, to)
-        if looks.any({ l => l.on && l.noise.sigma[b].is_infinite() }) { deaf += end - c }
-        if looks.any({ l => l.noise.sigma[b].is_infinite() }) { dead += end - c } else {
-            for l in looks { for t in 0..l.s.rows { if lacks(l.noise, t, b) { gaps += end - c } } }
-        }
-        c = end
+    for c in from..to {
+        if looks.any({ l => l.on && l.noise.sigma[value_at(l.noise, c)].is_infinite() }) { deaf += 1 }
+        if looks.any({ l => l.noise.sigma[value_at(l.noise, c)].is_infinite() }) { dead += 1; continue }
+        for l in looks { if !l.noise.lost.is_empty() { for t in 0..l.s.rows { if lacks(l.noise, t, c) { gaps += 1 } } } }
     }
     (deaf, dead, gaps)
 }

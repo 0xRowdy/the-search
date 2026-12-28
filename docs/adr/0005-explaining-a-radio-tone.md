@@ -209,7 +209,10 @@ real tone loses nothing by it outside the protected bands, because it cannot rea
   all in the bands of satellites, and move by 6 to 14 channels more in one step than in the other. The three that pass get `NotRun`.
 - *This too is one draw.* With the noise blocks 256, 512 or 768 channels earlier it is 7 and 4, 2 and 6, or 5 and 6. Over these four draws for Ross 128 and four for
   Barnard's star, 62 tones on the target became 34, and 70 elsewhere became 35. So the rule takes away about half.
-- *One tone that should go stays.* The first signal of 1623.798 MHz is 193 channels broad, so its drift may be almost anything. Its places fit
+- *Since the noise is measured around each channel* ([0004](0004-radio-noise-is-local.md)), no block is left to move. For Ross 128 it is 3 tones and 4:
+  1619.361106, 1619.528069 and 1624.350863 MHz, and none of the three from before. Bursts lie along them all, and where one line passes a limit in one scan,
+  a tone comes or goes. All three get `NotRun`.
+- *One tone that should go stayed until then.* The first signal of 1623.798 MHz was 193 channels broad, so its drift could be almost anything. Its places fit
   only 439 to 487 steps in a scan, and we search at most 392 ([issue 75](https://github.com/0xRowdy/the-search/issues/75)).
 - *A tone also has to keep its frequency.* Of SIMULATED thin tones that are off by 6 Hz from scan to scan, 4 parts in 10⁹, 173 of 240 come back, before 197.
   Steady ones all do that did before, 203 of 240. So a transmitter whose clock wanders is the real tone that this rule loses. Completeness counts only steady ones.
