@@ -801,7 +801,8 @@ These numbers count 1,296 weighings, so the line is ln B 11.8. Before the spectr
 and 11.6. They were not printed by a run of this version of the program. They come from one run on 2026-12-28 of the version
 for [issue 92](https://github.com/0xRowdy/the-search/issues/92), about 210 minutes on one thread. It fits the same models to
 the same spectra, but counts the weighings in another way and prints against a line of 10.9. A script then counted
-the same fits, looks and noises at 11.8. At 10.9 it gave all 127 numbers that the program had printed.
+the same fits, looks and noises at 11.8. To check the script, it also counted at 10.9: all 121 rates of the table under "How
+much it would have missed", with the lowest and highest beside them, came out as the program had printed them.
 
 | Planet | Found | In the model but below the line, or next best | Status | Published |
 |---|---|---|---|---|
