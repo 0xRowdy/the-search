@@ -103,11 +103,11 @@ with these results known. The search lists the same 223 dips. Of these, 58 were 
 | The same, light curves upside down | 2 | 0 |
 | The same, exposures in random order | 0 | 0 |
 
-**These 200 exposures were not searched again with the last version of the check of neighbours**, to spare the archive another 1.4 GB. The
-check now explains nothing. Ten dips, 4 and 6, had been explained by the older one alone, so they are counted as open here.
-All else in the table does not depend on it.
+**The numbers in this table are those of the release [results-3](https://github.com/0xRowdy/the-search/releases/tag/results-3)**, made
+with version 0.2.0. The same dips had been found before. Ten of them, 4 and 6, had been explained by an older check of neighbours
+alone. The check as it is now explains nothing, so they are open.
 
-What follows was measured with the program as it is now, with the default of 100 exposures. All dips are in the 21-hour run:
+What follows was measured with the default of 100 exposures. All dips are in the 21-hour run:
 
 | | Detector 1 | Detector 2 |
 |---|---:|---:|
@@ -182,7 +182,7 @@ and five are RR Lyrae stars. With 100 exposures it is 52 and three. Moved by 5â€
 **A star can lose more light than any measurement of it shows.** It is not always listed while it is faint. In 26 of the 252 dips, 13
 on each detector, it was not measured in some of the exposures. Inside the dips that is so for 58 of 3,120 exposures, outside
 them for 27 of 15,096. So most of these points are probably missing because the star was too faint. The report says for each such dip
-in how many exposures the star was not measured, and that it may have lost more. How many of the 438 it concerns was not counted.
+in how many exposures the star was not measured, and that it may have lost more. With 200 exposures it concerns 77 of the 438.
 
 **What the open ones look like.** Of the 191 with 100 exposures, the star in the middle case has AB 21.3, and has lost 18% of its light at its
 faintest measurement. The largest such loss is 51%.
@@ -218,24 +218,21 @@ counts as found if it passes the search and no check explains it away. Points th
 list are taken out. The dips go in after the exposures were joined and levelled and the steady stars picked, so what is lost
 there is not counted. Only stars that were measured often enough in the run get one: see the table above for how many are not.
 
-**The numbers for 200 exposures are a little too low.** They were measured when the check of neighbours still explained dips away, and it
-did so for about 3 in 100 of the made-up ones. Those for 100 exposures are of the program as it is now.
-
 Found again in the **21-hour run** with 200 exposures, in percent, on detector 1 and on detector 2:
 
 | Width at half its depth | 5% deep | 10% | 20% | 40% | 80% |
 |---|---:|---:|---:|---:|---:|
-| 1 hour | 9, 19 | 52, 56 | 73, 75 | 72, 70 | 60, 59 |
-| 2 hours | 18, 31 | 68, 72 | 81, 76 | 80, 73 | 70, 68 |
-| 4 hours | 13, 20 | 53, 60 | 78, 80 | 77, 75 | 67, 66 |
-| 8 hours | 1, 2 | 6, 12 | 21, 28 | 22, 28 | 21, 21 |
+| 1 hour | 9, 19 | 52, 56 | 74, 75 | 73, 70 | 61, 59 |
+| 2 hours | 18, 31 | 68, 73 | 83, 78 | 82, 74 | 72, 70 |
+| 4 hours | 13, 20 | 53, 64 | 81, 82 | 81, 77 | 71, 68 |
+| 8 hours | 1, 2 | 6, 12 | 22, 28 | 23, 28 | 23, 21 |
 
 In the **7-hour run** with 200 exposures. It is nearly blind to dips of four hours and more:
 
 | Width at half its depth | 5% deep | 10% | 20% | 40% | 80% |
 |---|---:|---:|---:|---:|---:|
-| 1 hour | 0, 0 | 13, 14 | 49, 52 | 60, 54 | 35, 37 |
-| 2 hours | 0, 0 | 5, 10 | 28, 45 | 48, 54 | 38, 36 |
+| 1 hour | 0, 0 | 13, 15 | 49, 55 | 60, 55 | 35, 37 |
+| 2 hours | 0, 0 | 5, 10 | 28, 47 | 48, 56 | 38, 37 |
 | 4 hours | 0, 0 | 0, 0 | 0, 1 | 2, 3 | 0, 4 |
 | 8 hours | 0, 0 | 0, 0 | 0, 0 | 0, 0 | 0, 0 |
 
@@ -252,11 +249,11 @@ By the star's brightness, for dips 2 hours wide and 10% deep:
 
 | AB magnitude | 21-hour run, 200 exposures | 7-hour run, 200 | 21-hour run, 100 |
 |---|---:|---:|---:|
-| 17 to 19 | 91, 93 | 24, 25 | 85, 77 |
-| 19 to 20 | 91, 92 | 15, 15 | 80, 84 |
-| 20 to 21 | 83, 90 | 7, 12 | 64, 75 |
-| 21 to 22 | 66, 79 | 5, 9 | 35, 44 |
-| 22 to 23 | 36, 51 | 1, 1 | 4, 10 |
+| 17 to 19 | 92, 94 | 24, 25 | 85, 77 |
+| 19 to 20 | 92, 93 | 15, 15 | 80, 84 |
+| 20 to 21 | 84, 90 | 7, 13 | 64, 75 |
+| 21 to 22 | 70, 80 | 5, 9 | 35, 44 |
+| 22 to 23 | 37, 52 | 1, 1 | 4, 10 |
 
 Each number is uncertain by up to 10.
 

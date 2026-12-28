@@ -354,6 +354,47 @@ bad nights that fall together:
   score would not help much. The review tried 3.5 in place of 3.0, and only a quarter of them went.
 - **Every report says how many to expect,** since 2026-12-28, from 50 rounds. That takes two seconds.
 
+#### All 16 strips
+
+On 2026-12-28 the search went through all 16 strips, with the alerts up to MJD 61402. The reports are in the release
+[results-3](https://github.com/0xRowdy/the-search/releases/tag/results-3). "Listed" are the certain stars with at least ten
+nights in two bands, by ALeRCE's count. "By chance" is what the nights in another order give:
+
+| Strip | Listed | Searched | Dips | not `Rejected` | Dips by chance | not `Rejected` |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 315 | 265 | 2 | 1 | 0.68 | 0.02 |
+| 2 | 231 | 187 | 0 | 0 | 0.66 | 0.30 |
+| 3 | 210 | 168 | 1 | 0 | 0.48 | 0.04 |
+| 4 | 265 | 198 | 0 | 0 | 0.66 | 0.54 |
+| 5 | 258 | 192 | 1 | 1 | 0.52 | 0.46 |
+| 6 | 224 | 166 | 2 | 2 | 0.62 | 0.50 |
+| 7 | 201 | 154 | 2 | 0 | 0.58 | 0.22 |
+| 8 | 231 | 177 | 2 | 2 | 1.50 | 1.46 |
+| 9 | 225 | 174 | 1 | 1 | 0.40 | 0.12 |
+| 10 | 286 | 215 | 0 | 0 | 0.32 | 0.18 |
+| 11 | 275 | 201 | 2 | 1 | 1.88 | 0.98 |
+| 12 | 323 | 254 | 2 | 1 | 1.02 | 0.54 |
+| 13 | 329 | 257 | 2 | 1 | 0.68 | 0.44 |
+| 14 | 277 | 230 | 1 | 1 | 1.50 | 1.08 |
+| 15 | 239 | 194 | 0 | 0 | 0.14 | 0.14 |
+| 16 | 289 | 246 | 0 | 0 | 0.30 | 0.14 |
+| **all** | 4,178 | 3,278 | 18 | 11 | 11.9 | 7.2 |
+
+There were no fades and no vanished stars. Upside down 2 dips and 2 fades pass, and 1 dip within a night. The 11 open
+dips were looked at one by one ([note 16](16-rubin-dips-by-hand.md)).
+
+Made-up dips found again and not explained away, in percent of 1,600 each, for even and for lopsided ones:
+
+| Width | 10% deep | 20% | 40% | 80% |
+|---|---:|---:|---:|---:|
+| 3 days | 4, 3 | 7, 6 | 9, 7 | 11, 8 |
+| 10 days | 8, 9 | 17, 17 | 23, 21 | 25, 22 |
+| 50 days | 9, 11 | 24, 25 | 38, 33 | 47, 36 |
+| 150 days | 9, 8 | 21, 25 | 31, 39 | 35, 45 |
+
+Of stars that lose light for good 150 days before the end, 21% were found if they lose 10%, 52% at 20% and 67% at 40%. Of
+stars that are gone for the last 60 days it is 23%.
+
 #### What became of the 36 dips
 
 **35 of the 36 dips are gone, and one stays. 34 of them were faults of the measurement, and two were not.** On their
