@@ -83,13 +83,19 @@ if satellites at wrong times hardly ever do as well. That a satellite was up is 
 or if the tone in those spectra is a line too narrow for a burst of 20 ms, which something else may have sent at the same moments,
 the check stays `NotRun`, never `Survived`: a satellite missing from our list must not make a tone look better.
 What is left is weighed against noise that is measured in the file, where the fewest bursts are: how far it scatters, and its mean. A line with
-nothing on it must get S/N 0 and scatter by 1, however many channels it crosses, as long as a tenth of the band is free of bursts. That is a
-test, because we broke it twice. The noise was worked out from time and width, as if the files held one polarisation. They add up two, and no
-header says so ([issue 64](https://github.com/0xRowdy/the-search/issues/64)). And its level came from the channels that are lowest, which lies
-below the mean. The first made tones too easy to explain and the second too hard. In the real scans less than a tenth of the band is often free,
-and there the check still explains too easily ([issue 76](https://github.com/0xRowdy/the-search/issues/76)). Of the five tones that we published
-as explained, three still are, all of them narrowly and only for that reason, so the number of explained tones is nothing to lean on. Where
-channels are too wide to tell a line from a burst, the check is `NotRun`.
+nothing on it must get S/N 0 and scatter by 1, however many channels it crosses. That is a test, because we broke it three times. The noise
+was worked out from time and width, as if the files held one polarisation. They add up two, and no header says so
+([issue 64](https://github.com/0xRowdy/the-search/issues/64)). Its level came from the channels that are lowest, which lies below the mean. And each
+spectrum was asked by itself, so where bursts fill the band around the tone, their power passed for noise
+([issue 76](https://github.com/0xRowdy/the-search/issues/76)). The first and the last made tones too easy to explain, the second too hard.
+
+**So the spectra of a scan are compared, and a check that cannot tell does not explain.** No spectrum may have a level more than 2% above that of
+the quietest one in its scan, which is as much as the receiver drifts. A quarter of them, and at least four, have to agree on it. If fewer do,
+nobody can tell noise from bursts there, and the check is `NotRun`. Of the six tones that satellites alone explained in the reports we
+published, none still is. What this cannot see is a scan in which bursts lift every spectrum by the same. We could have measured the receiver's gain above the band
+instead, where it is quiet. That was our reference to judge the rule by, but it takes a quiet band near by, and other scans, which not every file has.
+
+Where channels are too wide to tell a line from a burst, the check is `NotRun` too.
 [Research note 07](../research/07-satellites-overhead.md) has the measurements and what the check gets wrong.
 
 **Does interference pass the same test here?** With the roles of target and elsewhere swapped, `off-source` can pass nothing that comes

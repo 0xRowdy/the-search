@@ -45,6 +45,9 @@ track as well, a copy says nothing.
 **Burst**: what a transmitter sends in one go, a few thousandths of a second long and many channels wide. A straight line
 through several of them can look like a **track**.
 
+**Level**: the mean power of the noise, from which everything else is counted. Where **bursts** fill the band, the quietest
+channels of a spectrum hold bursts too. So the spectra of a scan are compared, and if too few of them agree, the level cannot be told.
+
 **Wrong time**: a control for satellites. They are moved to where they were some minutes before or after a scan. What fits as
 well then says nothing.
 
