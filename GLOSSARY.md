@@ -45,6 +45,15 @@ track as well, a copy says nothing.
 **Burst**: what a transmitter sends in one go, a few thousandths of a second long and many channels wide. A straight line
 through several of them can look like a **track**.
 
+**Level**: the mean power of the noise, from which everything else is counted. It is the **response** at a place times the
+**gain** of a spectrum. Where **bursts** fill the band, the quietest channels of a spectrum hold bursts too. So the spectra of
+all scans are compared, and if too few of them agree, the level cannot be told.
+
+**Gain**: how much a receiver amplifies everything. It drifts within minutes, and by the same all over a band. We measure it in
+each spectrum where hardly anybody sends.
+
+**Response**: how much a receiver makes of the noise at one place in the band. It is the same in all scans.
+
 **Wrong time**: a control for satellites. They are moved to where they were some minutes before or after a scan. What fits as
 well then says nothing.
 

@@ -5,17 +5,20 @@ in docs/research/07-satellites-overhead.md. Shares no code with the program.
     python3 -I empty_lines.py                        SIMULATED noise and bursts
     python3 -I empty_lines.py CUTS                   random places in cuts of the real scans (gj447_cut.py; 171 174 is a band without bursts)
     python3 -I empty_lines.py CUTS MHZ,HZ/S ...      lines parallel to these tones, 60 Hz to 1 kHz beside them
+    python3 -I empty_lines.py tests                  the S/N that radio/overhead_tests.blood expects
 
-Four ways to take the levels: `was`, the lowest tenth of the bins and the middle of the channels beside the line; `offset`, the same, each
-less what it is off by if there is only noise; `mode`, where most bins lie; `now`, what the check does. All S/N are those of a scan of 16
-spectra. The first is held against 8, that of a narrow line against 3. The scatter is that of `now` in one spectrum, and should be 1."""
+Five ways to take the levels: `was`, the lowest tenth of the bins and the middle of the channels beside the line; `offset`, the same, each
+less what it is off by if there is only noise; `mode`, where most bins lie; `alone`, the mean of the noise in the quietest tenth, in each spectrum by
+itself; `now`, what the check does: the level that the spectra of all three scans agree on, the gain taken out; where they do not, the line is left
+out. All S/N are those of a scan of 16 spectra. The first is held against 8, that of a narrow line against 3. The scatter is that of `now` in one
+spectrum, and should be 1."""
 import struct, sys
 from multiprocessing import Pool
 import numpy as np
 
 WIDTH, TSAMP, ROWS = 2.835503418452676, 17.986224128, 16
 CHANNEL, FLAT, END = 1e6 / 24, 7500, 17500  # Iridium's, as in radio/overhead.blood
-WAYS, STEEP = ("was", "offset", "mode", "now"), (1, 7, 27)
+WAYS, STEEP = ("was", "offset", "mode", "alone", "now"), (1, 7, 27)
 BIN = round(181 / WIDTH)
 x = np.arange(-int(CHANNEL / 2 / BIN / WIDTH), int(CHANNEL / 2 / BIN / WIDTH) + 1) * BIN * WIDTH
 burst = lambda hz: 0.5 * (1 + np.cos(np.pi * np.clip((abs(hz) - FLAT) / (END - FLAT), 0, 1)))
@@ -38,22 +41,51 @@ def mode(v):
     return v.mean()
 
 
-def look(p, n):
-    """For the n channels in the middle of one spectrum: S/N above the quiet band and above what is beside, each way; in a burst or not."""
-    p = p.astype(float)
-    a = SIZE // 2 - n // 2
-    z = a + n - 1
+def alone(p):
+    """The mean and the scatter of the noise in one spectrum, by itself."""
     bins = p.reshape(-1, BIN)
-    means, line, side = bins.mean(1), p[a:z + 1].mean(), sides(p, a, z, 21, 21 + int(940 / WIDTH))
-    low, noise = tenth(means), spread(bins[means <= tenth(means)].ravel())
     even, odd = bins[:, 0::2], bins[:, 1::2]
     kept = np.r_[odd[even.mean(1) <= tenth(even.mean(1))].ravel(), even[odd.mean(1) <= tenth(odd.mean(1))].ravel()]
-    fair = np.median(kept) + spread(kept) ** 2 / 3 / np.median(kept)
-    up = 1 + (noise / low) ** 2 / 3
-    ways = [(low, np.median(side), noise), (low + 1.2816 * noise / BIN ** 0.5, np.median(side) * up, noise),
-            (mode(means), np.median(side) * up, noise), (fair, side.mean(), spread(kept))]
-    fit = np.correlate(np.log(means), SHAPE, "valid")
-    return [[(line - q) / s * n ** 0.5, (line / f - 1) * q / s * n ** 0.5] for q, f, s in ways], fit.max() >= 0.1 and 0 < fit.argmax() < len(fit) - 1
+    return np.median(kept) + spread(kept) ** 2 / 3 / np.median(kept), spread(kept)
+
+
+def gains(scans):
+    """The gain of every spectrum: its level from 1627.6 to 1631.5 MHz over the median of all of them, in each of nine places, and of these the median."""
+    out = []
+    for power, fch1, foff, _ in scans:
+        a, z = sorted(min(max(int((mhz - fch1) / foff), 0), power.shape[1]) for mhz in (1627.6, 1631.5))
+        if z == a: a, z = 0, power.shape[1]  # the band without bursts is quiet everywhere
+        size = min((z - a) // 9, 16384)
+        out.append([[np.median(power[r, at:at + size]) for r in range(ROWS)] for at in (a + k * (z - a) // 9 for k in range(9))])
+    out = np.array(out)
+    return np.median(out / np.median(out, (0, 2))[None, :, None], 1).ravel()
+
+
+def response(own, gain):
+    """The levels of the spectra of all three scans, and whether enough of them agree."""
+    seen = own / gain
+    alike = seen <= 1.01 * seen.min()
+    return seen[alike].mean() * gain, alike.sum() >= max(-(-len(own) // 8), 4)
+
+
+def look(spectra, n, gain):
+    """For the n channels in the middle of each spectrum of three scans: S/N above the quiet band and above what is beside, each way; in a burst or not."""
+    spectra = [p.astype(float) for p in spectra]
+    noise = [alone(p) for p in spectra]
+    levels, agreed = response(np.array([q for q, _ in noise]), gain)
+    out = []
+    for p, (own, s), level in zip(spectra, noise, levels):
+        a = SIZE // 2 - n // 2
+        z = a + n - 1
+        bins = p.reshape(-1, BIN)
+        means, line, side = bins.mean(1), p[a:z + 1].mean(), sides(p, a, z, 21, 21 + int(940 / WIDTH))
+        low, rough = tenth(means), spread(bins[means <= tenth(means)].ravel())
+        up = 1 + (rough / low) ** 2 / 3
+        ways = [(low, np.median(side), rough), (low + 1.2816 * rough / BIN ** 0.5, np.median(side) * up, rough),
+                (mode(means), np.median(side) * up, rough), (own, side.mean(), s), (level, side.mean(), s / own * level)]
+        fit = np.correlate(np.log(means), SHAPE, "valid")
+        out.append(([[(line - q) / s * n ** 0.5, (line / f - 1) * q / s * n ** 0.5] for q, f, s in ways], fit.max() >= 0.1 and 0 < fit.argmax() < len(fit) - 1))
+    return out if agreed else []
 
 
 def stretch(rng, seconds):
@@ -66,20 +98,31 @@ def stretch(rng, seconds):
 
 def simulated(a):
     n, full, seed = a
-    rng, hz, out = np.random.default_rng([seed, n, int(full * 10)]), (np.arange(SIZE) - SIZE / 2) * WIDTH, []
-    for _ in range(40):
+    rng, hz = np.random.default_rng([seed, n, int(full * 10)]), (np.arange(SIZE) - SIZE / 2) * WIDTH
+    spectra, held = [], np.zeros((3 * ROWS, SIZE), bool)
+    for r in range(3 * ROWS):
         samples = 2 * TSAMP * WIDTH
-        p, held = rng.gamma(samples, 1 / samples, SIZE), np.zeros(SIZE, bool)
+        p = rng.gamma(samples, 1 / samples, SIZE)
         first = 0 if full > 1 else rng.uniform(18600, CHANNEL - 18600)  # the line in the middle of a burst, or 1.1 kHz or more from any
         for c in [0] if full > 1 else first + CHANNEL * np.arange(-2, 2):
             if rng.random() >= full: continue
             many = rng.choice([1, 3, 9])
             power = np.exp(rng.uniform(np.log(0.1), np.log(10))) if full <= 1 else 0.5
             p += power * burst(hz - c) * sum(stretch(rng, rng.choice([0.00828, 0.02032])) for _ in range(many)) / many
-            held |= abs(hz - c) < END
-        lines = np.array([look(np.roll(p, 40 * k), n)[0] for k in range(-4, 5)])  # in one spectrum, but they share no channel
-        out.append([held.mean(), *lines.mean(0).ravel(), *(lines[:, 3] ** 2).mean(0)])
-    return np.array(out)
+            held[r] |= abs(hz - c) < END
+        spectra.append(p)
+    lines = np.array([[got for got, _ in look([np.roll(p, 40 * k) for p in spectra], n, np.ones(3 * ROWS))] for k in range(-4, 5)])  # they share no channel
+    return np.array([[held[r].mean(), *lines[:, r].mean(0).ravel(), *(lines[:, r, -1] ** 2).mean(0)] for r in range(3 * ROWS)])
+
+
+def expected(name, n, level, scatter, line=0.0):
+    """The S/N of n channels over noise of level 1, in spectra whose noise is `level` times as high, with a line of S/N `line` over ten channels. Drawn, 4000
+    times."""
+    rng, level = np.random.default_rng(76), np.array(level)
+    p = level[:, None] * rng.normal(1, scatter, (4000, len(level), n))
+    p[:, :, :10] += line * scatter / np.sqrt(10 * len(level))
+    s = ((p.mean(2) - 1) / scatter * np.sqrt(n)).sum(1) / np.sqrt(len(level))
+    print(f"{name}: S/N {s.mean():.1f} ± {s.std():.1f}")
 
 
 def scan(path):
@@ -95,37 +138,49 @@ def window(p, r, middle): return np.array(p[r, middle - SIZE // 2:middle - SIZE 
 def anywhere(a):
     n, seed = a
     rng, out = np.random.default_rng([seed, n]), []
-    for _ in range(100):
-        p, fch1, foff, _ = S[rng.integers(3)]
+    for _ in range(4):
+        p, fch1, foff, _ = S[0]
         c = rng.integers(SIZE, p.shape[1] - SIZE)
-        got, lit = look(window(p, rng.integers(ROWS), c), n)
         # Green Bank's coarse channels are 187.5 / 64 MHz wide, and the first of the whole file begins at 1926.26953125 MHz.
-        out.append([lit, abs((1926.26953125 - fch1 - c * foff) / (187.5 / 64) % 1 - 0.5) > 0.4, *np.ravel(got), *np.square(got[3])])
+        edge = abs((1926.26953125 - fch1 - c * foff) / (187.5 / 64) % 1 - 0.5) > 0.4
+        out += [[lit, edge, *np.ravel(got), *np.square(got[-1])] for got, lit in look([window(p, r, c) for p, *_ in S for r in range(ROWS)], n, GAIN)]
     return np.array(out)
 
 
 def beside(seed):
     rng, out = np.random.default_rng(seed), []
-    for _ in range(25):
+    for _ in range(8):
         mhz, drift = TONES[rng.integers(len(TONES))]
-        p, fch1, foff, tstart = S[rng.integers(3)]
-        steps = drift * (ROWS - 1) * TSAMP / foff / 1e6
-        first = (mhz + drift * (tstart - S[0][3]) * 0.0864 - fch1) / foff + rng.choice((-1, 1)) * rng.uniform(60, 1000) / WIDTH
-        n = int(abs(steps)) // (ROWS - 1) + 1
-        for r in range(ROWS):
-            got, lit = look(window(p, r, round(first + steps * r / (ROWS - 1) + np.sign(steps) * (n - 1) / 2)), n)
-            out.append([lit, 0, *np.ravel(got), *np.square(got[3])])
+        off, spectra = rng.choice((-1, 1)) * rng.uniform(60, 1000), []
+        for p, fch1, foff, tstart in S:
+            steps = drift * (ROWS - 1) * TSAMP / foff / 1e6
+            first = (mhz + drift * (tstart - S[0][3]) * 0.0864 - fch1) / foff + off / WIDTH
+            n = int(abs(steps)) // (ROWS - 1) + 1
+            spectra += [window(p, r, round(first + steps * r / (ROWS - 1) + np.sign(steps) * (n - 1) / 2)) for r in range(ROWS)]
+        out += [[lit, 0, *np.ravel(got), *np.square(got[-1])] for got, lit in look(spectra, n, GAIN)]
     return np.array(out)
 
 
 def told(name, v):
-    m, e, scatter = 4 * v.mean(0), 4 * v.std(0) / len(v) ** 0.5, (v[:, 8:].mean(0) - v[:, 6:8].mean(0) ** 2) ** 0.5
-    print(f"{name:52s}" + " | ".join("  ".join(f"{w} {m[2 * i + j]:6.2f}" for i, w in enumerate(WAYS)) + f" ± {e[6 + j]:.2f}, scatter {scatter[j]:4.2f}" for j in (0, 1)), flush=True)
+    m, e, scatter = 4 * v.mean(0), 4 * v.std(0) / len(v) ** 0.5, (v[:, 10:].mean(0) - v[:, 8:10].mean(0) ** 2) ** 0.5
+    print(f"{name:52s}" + " | ".join("  ".join(f"{w} {m[2 * i + j]:6.2f}" for i, w in enumerate(WAYS)) + f" ± {e[8 + j]:.2f}, scatter {scatter[j]:4.2f}" for j in (0, 1)), flush=True)
 
 
-S = [scan(f"{sys.argv[1]}/scan{i}.fil") for i in (0, 2, 4)] if len(sys.argv) > 1 else []
+MODE = sys.argv[1:] == ["tests"]
+S = [scan(f"{sys.argv[1]}/scan{i}.fil") for i in (0, 2, 4)] if len(sys.argv) > 1 and not MODE else []
+GAIN = gains(S) if S else None
 TONES = [tuple(map(float, t.split(","))) for t in sys.argv[2:]]
 if __name__ == "__main__":
+    if MODE:
+        scatter = lambda polarisations: 1 / np.sqrt(polarisations * 10 * 2.835503418)
+        rows = range(16)
+        expected("no gap in 4 of the 13 spectra that are left, 1.6 times the noise", 11, [1.6 if r in (4, 5, 10, 11) else 1 for r in rows if r not in (2, 8, 14)], scatter(2))
+        expected("no gap in any of these 13", 11, [1.6] * 13, scatter(2))
+        expected("all 13 lifted by 1.5%, on four channels, with ten times the samples", 4, [1.015] * 13, scatter(20))
+        expected("a line of S/N 20 over ten of eleven channels, with a hundred times the samples", 11, [1] * 16, scatter(200), 20)
+        expected("the same if the level is taken 0.4% too high", 11, [1 / 1.004] * 16, scatter(200), 20)
+        expected("the same if a receiver that is 7% higher in 8 of 16 spectra were taken for bursts", 11, [1] * 8 + [1.07] * 8, scatter(200), 20)
+        sys.exit()
     print(f"{'':52s}above the quiet band{'':52s}   above what is beside it")
     with Pool(4) as pool:
         if TONES:
