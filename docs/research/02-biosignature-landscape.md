@@ -799,7 +799,7 @@ Before the spectra of Hu et al. (section 4.5) it was 1,122 and 11.6.
 
 | Planet | Found | In the model but below the line, or next best | Status | Published |
 |---|---|---|---|---|
-| WASP-39 b | CO2 120.1, H2O 88.3, SO2 15.0 | CO 9.0, H2CO 6.9 | CO2 and SO2 `Rejected`: such a planet makes them without life. H2O `Unvetted` | CO2 [26 sigma](https://arxiv.org/abs/2208.11692), SO2 [2.7 and 4.5 sigma](https://arxiv.org/abs/2211.10490), H2O seen |
+| WASP-39 b | CO2 120.1, H2O 88.3, SO2 15.0 | CO 9.0, H2CO 6.9 | `Rejected`: such a planet makes all three without life | CO2 [26 sigma](https://arxiv.org/abs/2208.11692), SO2 [2.7 and 4.5 sigma](https://arxiv.org/abs/2211.10490), H2O seen |
 | TOI-270 d | CH4 23.9 | CO2 9.2 | `Rejected`: such a planet makes it without life | CH4 [9.4 sigma](https://arxiv.org/abs/2403.03325) and CO2 4.8, or [6.4](https://arxiv.org/abs/2511.13830) and 3.9 |
 | K2-18 b | CH4 29.7 (17.8 to 29.7 over eight looks) | CO2 4.8 (1.1 to 4.9), DMS 1.5 (0.5 to 2.0), DMDS 0.6 (-0.1 to 0.9) | `Rejected`: such a planet makes it without life | CH4 [5 sigma](https://arxiv.org/abs/2309.05566), [four fits](https://arxiv.org/abs/2507.12622) at ln B 26.6 to 34.4; DMS disputed (section 2.1) |
 | L 98-59 c | nothing | CH3Cl 0.1 | none | [nothing](https://arxiv.org/abs/2409.07552) |
