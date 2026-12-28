@@ -4,8 +4,8 @@ const USAGE: str = """
     usage: the-search COMMAND
 
       verify [PART]      reproduce every known answer; exit 1 if any differs. PART is one of targets,
-                         radio, satellites, radio-blc1, air, air-gases, sky, roman, heat,
-                         heat-offsets, heat-radio and heat-galaxy
+                         radio, radio-limits, satellites, radio-blc1, air, air-gases, sky, roman,
+                         heat, heat-offsets, heat-radio and heat-galaxy
       targets [NAME]     list the planets and stars to look at first, and why; or explain where one
                          planet is placed
       about NAME [REPORT.json...]
@@ -33,6 +33,8 @@ const USAGE: str = """
 
       --json             print the full result as JSON
       --from URL         the web folder the radio files were downloaded from, to name it in the report
+      --parsecs PC       with radio: how far away the star is, as `about` prints it. Then the report says how
+                         strong a transmitter there has to be for each S/N of the simulated tones
       --simulated        say that the radio scans are simulated, so that nothing found in them counts
       --live             with verify: ask the archives again instead of using recorded answers
     """
@@ -57,13 +59,14 @@ priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys
         archive.Error.Digest { url, want, got } => complain("$url has SHA-256 $got, expected $want")
         air.Bad.Format { detail } => complain("cannot use this spectrum: $detail")
         archive.Error.Changed { url, want, got } => complain("$url changed while it was read: $got, not $want")
-        std.sys.IoError { path, kind } => complain("$path: $kind")
+        // A file that the user named was only to be read.
+        std.sys.IoError { path, kind } => complain("$path: $kind${if locked(kind) && "$path/".starts_with("$CACHE/") && !args.contains(path) { ". What is downloaded goes into the folder $CACHE, where the program is started. Start it in a folder that you may write to" } else { "" }}")
         heat.Bad.Column { name } => complain("the archive's answer has no column $name")
         heat.Bad.Row { line, why } => complain("line $line of the archive's answer: $why")
         heat.Bad.RoundedIds => complain("the star ids were rounded by a floating-point number")
         heat.Bad.Image { why } => complain("cannot use a picture: $why")
         radio.Bad.Truncated => complain("the file ends too early")
-        radio.Bad.Header { detail } => complain("not a filterbank file: $detail")
+        radio.Bad.Header { detail } => complain("not a radio scan that can be read, which is a filterbank (.fil) or an HDF5 (.h5) file: $detail")
         radio.Bad.Unsupported { detail } => complain("cannot search this file: $detail")
         satellites.Bad { line, why } => complain("cannot use this list of orbits: line $line, $why")
         sky.Bad { why } => complain("cannot read the light curves: $why")
@@ -74,22 +77,36 @@ priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys
     }
 }
 
+/// Whether this is what a place says where nothing may be written.
+priv fn locked(kind: std.sys.IoKind) -> bool {
+    match kind {
+        .Denied | .NotPermitted => true
+        .Other { code } => code == std.os.EROFS
+        _ => false
+    }
+}
+
 /// An address without the long question at its end, which would hide what went wrong.
 priv fn briefly(url: str) -> str { if url.len() <= 200 { url.clone() } else { "${url.split("?")[0]}?..." } }
 
-/// Why the arguments cannot be used, to say below the list of commands.
-priv fn mistaken(args: Vec<str>) -> str {
-    if args.is_empty() { return "" }
+/// Says why the arguments cannot be used, and where the list of commands is. The list itself would hide the one line that helps.
+priv fn refuse(why: str) -> u8 needs { std.sys.Stdio } {
+    let _ = complain(why)
+    std.sys.Stdio.eprintln("`the-search help` lists the commands, their parts and their options.")
+    2
+}
+
+priv fn mistaken(args: Vec<str>) -> str requires !args.is_empty() {
     let rest = std.text.join(args.slice(1, args.len()), " ")
     match args[0] {
         "heat" => "heat takes one number, the parsecs to search: more than 0 and at most ${fixed(heat.MAX_PC, 0)}. It cannot use \"$rest\""
-        "sky" => "sky takes nothing, or RA DEC ARCSEC [MOST] in the ranges above. It cannot use \"$rest\""
-        "verify" => "verify takes nothing, or one of the parts above. It cannot use \"$rest\""
+        "sky" => "sky takes nothing, or RA DEC ARCSEC [MOST]: a place in degrees (RA from 0 to below 360, Dec from -90 to 90), up to ${fixed(WIDEST_ARCSEC, 0)} arcsec around it, and up to $MOST_STARS stars. It cannot use \"$rest\""
+        "verify" => "verify takes nothing, or the name of one part. It cannot use \"$rest\""
         "about" => "about needs the name of a star"
         "radio" => "radio needs the files of one scan or more"
         "page" => "page needs reports saved with --json"
-        "fetch" => "fetch takes one address"
-        "version" => "version takes nothing more"
+        "fetch" => "fetch takes one address, which starts with https://"
+        "version" | "--version" => "version takes nothing more"
         _ => "there is no command \"${args[0]}\""
     }
 }
@@ -107,73 +124,95 @@ priv fn run(all: Vec<str>) -> u8
     let live = all.contains("--live")
     let origin: evidence.Origin = if all.contains("--simulated") { .Simulated } else { .Real }
     let args = [a.clone() for a in all if a != "--json" && a != "--live" && a != "--simulated"]
-    let folder: Option<str> = .None
-    for i in 0..args.len() {
-        if args[i] != "--from" || i + 1 >= args.len() { continue }
-        folder = .Some(args[i + 1].clone())
-        args = [args[k].clone() for k in 0..args.len() if k != i && k != i + 1]
-        break
+    let folder = word_after(mut args, "--from")
+    let far = word_after(mut args, "--parsecs")
+    if args.is_empty() {
+        if !all.is_empty() { return refuse("there is no command, only options") }
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
     }
-    if args.len() == 1 && args[0] == "version" {
-        std.sys.Stdio.write_out("$VERSION\n")?
+    // `roman` has options and a help of its own.
+    if args[0] != "roman" && (args[0] == "help" || args[0] == "-h" || args.contains("--help")) {
+        std.sys.Stdio.write_out("$USAGE\n")?
         return 0
     }
-    if args.len() == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
-        std.sys.Stdio.write_out("$USAGE\n")?
+    let parsecs: Option<f64> = if far is .Some(x) { .Some(std.num.parse_f64(x) ?? 0.0) } else { .None }
+    // From less than the distance of the Sun to more than that of anything seen. False for a NaN too.
+    let placed = if parsecs is .Some(d) { args.len() >= 2 && args[0] == "radio" && d >= 1.0e-6 && d <= 1.0e11 } else { true }
+    if !placed || args.contains("--parsecs") { return refuse("--parsecs goes with radio and its files, and takes a number from 1e-6 to 1e11") }
+    if args[0] == "roman" { return roman_command(args.slice(1, args.len()), json)? }
+    // A misspelt option would be taken for a file, or for a part of a star's name. One dash can be a part of one: BD -12 4523.
+    for i in 0..args.len() {
+        if args[i] == "--from" { return refuse("--from takes the address of one web folder") }
+        if args[i].starts_with("--") && (i > 0 || args[0] != "--version") { return refuse("there is no option ${args[i]}") }
+    }
+    if args.len() == 1 && (args[0] == "version" || args[0] == "--version") {
+        std.sys.Stdio.write_out("$VERSION\n")?
         return 0
     }
     if args.len() == 1 && args[0] == "verify" { return verify(live) }
     if args.len() == 2 && args[0] == "verify" && known_answers(args[1], live)? is .Some(known) { return show_known(known)? }
-    if !args.is_empty() && args[0] == "sky" && sweep_of(args.slice(1, args.len())) is .Some(sweep) { return sky_now(sweep, json)? }
+    if args[0] == "sky" && sweep_of(args.slice(1, args.len())) is .Some(sweep) { return sky_now(sweep, json)? }
     if args.len() >= 1 && args[0] == "targets" { return show_targets(args.slice(1, args.len()), json)? }
     if args.len() >= 2 && args[0] == "about" { return about_command(args.slice(1, args.len()), json)? }
-    if args.len() >= 2 && args[0] == "radio" { return show(radio_files(args.slice(1, args.len()), folder, origin)?, json)? }
+    if args.len() >= 2 && args[0] == "radio" { return show(radio_files(args.slice(1, args.len()), folder, origin, parsecs)?, json)? }
     if args.len() >= 2 && args[0] == "page" { return show_page(args.slice(1, args.len()))? }
-    if !args.is_empty() && args[0] == "air" { return air_command(args.slice(1, args.len()), json)? }
+    if args[0] == "air" { return air_command(args.slice(1, args.len()), json)? }
     if (args.len() == 1 || args.len() == 2) && args[0] == "heat" {
         let pc = if args.len() == 2 { std.num.parse_f64(args[1]) ?? 0.0 } else { heat.MAX_PC }
         if pc > 0.0 && pc <= heat.MAX_PC { return show(heat_search(pc)?, json)? }
     }
-    if !args.is_empty() && args[0] == "roman" { return roman_command(args.slice(1, args.len()), json)? }
-    if args.len() == 2 && args[0] == "fetch" {
+    if args.len() == 2 && args[0] == "fetch" && args[1].starts_with("https://") {
         let got = archive.fetch_live(CACHE, args[1], MAX_BYTES, false)?
         std.sys.Stdio.write_out("${got.path} ${got.source.bytes} bytes\n")?
         return 0
     }
-    std.sys.Stdio.eprintln(USAGE)
-    let why = mistaken(args)
-    if !why.is_empty() { let _ = complain(why) }
-    2
+    refuse(mistaken(args))
 }
 
-/// A saved report, from any channel. Whatever else was saved beside it is left alone: the page works out the
-/// statuses again.
+/// Takes an option and the word after it out of the arguments, and gives that word.
+priv fn word_after(mut args: Vec<str>, name: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] != name || i + 1 >= args.len() { continue }
+        let word = args[i + 1].clone()
+        args = [args[k].clone() for k in 0..args.len() if k != i && k != i + 1]
+        return .Some(word)
+    }
+    .None
+}
+
+/// A saved report, from any channel, and when it was made if it says so. Whatever else was saved beside it is left alone: the page
+/// works out the statuses again.
 @derive(std.Json)
-priv struct Saved { report: evidence.Report }
+priv struct Saved { report: evidence.Report, made: Option<page.Made> }
 
 priv fn show_page(paths: Vec<str>) -> u8
     needs { std.sys.Stdio, std.sys.Fs }
     fails { std.sys.IoError }
 {
     let reports: Vec<evidence.Report> = []
+    let files: Vec<page.File> = []
     for p in paths {
         let bytes = std.sys.Fs.read(p)?
         let saved = try { std.json.decode_bytes<Saved>(bytes)? } catch {
             std.json.Bad { .. } => return complain("$p does not hold a report as `--json` prints it")
         }
         // The same report twice would count twice.
-        if !reports.contains(saved.report) { reports.push(saved.report.clone()) }
+        if reports.contains(saved.report) { continue }
+        reports.push(saved.report.clone())
+        // The full path would tell readers about this computer.
+        files.push(page.File { name: file_name(p), made: saved.made.clone() })
     }
-    std.sys.Stdio.write_out(page.html(reports))?
+    std.sys.Stdio.write_out(page.html(reports, files))?
     0
 }
 
-priv fn radio_files(paths: Vec<str>, folder: Option<str>, origin: evidence.Origin) -> evidence.Report
+priv fn radio_files(paths: Vec<str>, folder: Option<str>, origin: evidence.Origin, parsecs: Option<f64> = .None) -> evidence.Report
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { std.sys.IoError, radio.Bad }
 {
     let sources = sources_of(paths, folder)?
-    mapped(paths, [], sources, origin)?
+    mapped(paths, [], sources, origin, parsecs)?
 }
 
 /// Where each file came from, and its digest.
@@ -186,7 +225,7 @@ priv fn sources_of(paths: Vec<str>, folder: Option<str>) -> Vec<evidence.Source>
     let digests = std.tasks.for_n_bounded(paths.len(), paths.len()) { i => try archive.digest_file(paths[i]) }
     let sources: Vec<evidence.Source> = []
     for i in 0..paths.len() {
-        let (sha256, bytes) = match digests[i] { .Ok(d) => d.clone(), .Err(e) => { fail e.clone() } }
+        let (sha256, bytes) = match digests[i] { .Ok(d) => d.clone(), .Err(e) => { fail std.sys.IoError { path: paths[i].clone(), ..e.clone() } } }
         sources.push(evidence.Source { url: address(paths[i], folder), sha256, bytes })
     }
     sources
@@ -203,7 +242,7 @@ priv fn address(path: str, folder: Option<str>) -> str {
 
 /// Maps the files into memory one inside the other, so that scans larger than memory can be searched
 /// and each is closed again whatever happens.
-priv fn mapped(paths: Vec<str>, open: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidence.Origin) -> evidence.Report
+priv fn mapped(paths: Vec<str>, open: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidence.Origin, parsecs: Option<f64>) -> evidence.Report
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { std.sys.IoError, radio.Bad }
 {
@@ -216,16 +255,16 @@ priv fn mapped(paths: Vec<str>, open: Vec<[u8]>, sources: Vec<evidence.Source>, 
                 .Err(radio.Bad.Truncated) => fail radio.Bad.Header { detail: "${paths[i]} ends too early" }
             }
         }
-        return cadence(open, sources, origin, orbits_near(radio.File.open(open[0])?.header().tstart))?
+        return cadence(open, sources, origin, orbits_near(radio.File.open(open[0])?.header().tstart), parsecs)?
     }
     let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(paths[open.len()]))?
     defer { let _ = try std.ReadMap.close(move map) }
     let more = Vec.from_fn(open.len() + 1) { i => if i < open.len() { open[i] } else { map.view_of() } }
-    mapped(paths, more, sources, origin)?
+    mapped(paths, more, sources, origin, parsecs)?
 }
 
 /// Searches scans of the target and of other places. The first is one of the target.
-priv fn cadence(scans: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidence.Origin, orbits: Vec<radio.Orbits> = []) -> evidence.Report
+priv fn cadence(scans: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidence.Origin, orbits: Vec<radio.Orbits> = [], parsecs: Option<f64> = .None) -> evidence.Report
     needs { std.tasks.Tasks }
     fails { radio.Bad }
 {
@@ -234,7 +273,7 @@ priv fn cadence(scans: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidenc
         let h = radio.File.open(s)?.header()
         files.push((h.tstart, h.source_name.clone()))
     }
-    radio.survey(scans, aimed(files), sources, origin, SEARCH, orbits)?
+    radio.survey(scans, aimed(files), sources, origin, SEARCH, orbits, parsecs)?
 }
 
 /// Which scans point at the target, from the start and the source each file names. Files that start together are the

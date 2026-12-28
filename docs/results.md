@@ -48,9 +48,10 @@ beside it. Of the other 38:
 **The receiver does not hear all of the band.** Green Bank's L-band receiver has a filter that blocks 1.20 to 1.34
 GHz, and is used from 1.10 to 1.90 GHz. In S band it blocks 2.30 to 2.36 GHz ([Price et al.
 2020](https://arxiv.org/abs/1906.07750), section 2.3). In the scans of Ross 128 the power at 1.27 GHz is 400 times
-lower than at 1.45 GHz. So 27% of the band says nothing about Ross 128, Wolf 359 and Lalande 21185. For Barnard's star
-it is 19% from 1.1 to 1.9 GHz and 7% from 1.8 to 2.7 GHz. The reports do not say so yet ([issue
-85](https://github.com/0xRowdy/the-search/issues/85)).
+lower than at 1.45 GHz. The receiver is not known to hear 27% of the band searched for Ross 128, Wolf 359 and Lalande
+21185. For Barnard's star it is 19% from 1.1 to 1.9 GHz and 9% from 1.8 to 2.7 GHz. These reports do not say so. Newer
+ones do, and with `--parsecs` also [how strong a transmitter has to
+be](research/01-technosignature-landscape.md#how-our-limits-are-worked-out).
 
 **What would have been missed.** Steady tones added to the same scans, and how many the search followed again. Each
 cell is the lowest and the highest of the five searches, in brackets the widest 95% range:
