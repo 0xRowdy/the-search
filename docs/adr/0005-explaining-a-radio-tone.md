@@ -82,6 +82,14 @@ where it lies in a burst that is centred on a channel of a satellite above the h
 if satellites at wrong times hardly ever do as well. That a satellite was up is not enough, because one always is. If anything is left,
 or if the tone in those spectra is a line too narrow for a burst of 20 ms, which something else may have sent at the same moments,
 the check stays `NotRun`, never `Survived`: a satellite missing from our list must not make a tone look better.
+What is left is weighed against noise that is measured in the file, where the fewest bursts are: how far it scatters, and its mean. A line with
+nothing on it must get S/N 0 and scatter by 1, however many channels it crosses, as long as a tenth of the band is free of bursts. That is a
+test, because we broke it twice. The noise was worked out from time and width, as if the files held one polarisation. They add up two, and no
+header says so ([issue 64](https://github.com/0xRowdy/the-search/issues/64)). And its level came from the channels that are lowest, which lies
+below the mean. The first made tones too easy to explain and the second too hard. In the real scans less than a tenth of the band is often free,
+and there the check still explains too easily ([issue 76](https://github.com/0xRowdy/the-search/issues/76)). Of the five tones that we published
+as explained, three still are, all of them narrowly and only for that reason, so the number of explained tones is nothing to lean on. Where
+channels are too wide to tell a line from a burst, the check is `NotRun`.
 [Research note 07](../research/07-satellites-overhead.md) has the measurements and what the check gets wrong.
 
 **Does interference pass the same test here?** With the roles of target and elsewhere swapped, `off-source` can pass nothing that comes

@@ -51,6 +51,9 @@ pub const TOLERANCE_HZ: f64 = 1000.0
 const LEAST_CONTRAST: f64 = 0.1
 /// Channels are averaged over about this width to see the shape of a burst.
 const COARSE_HZ: f64 = 181.0
+/// The fewest channels in such a mean. With fewer a channel is wider than 11.7 Hz, and too few of them lie 17 to 40 Hz beside a
+/// tone to tell a line from a burst.
+const LEAST_BIN: u64 = 16
 /// Channels this far from a tone, Hz, tell how much power there is without it: beyond its spill, and within a burst.
 const BESIDE_HZ: (f64, f64) = (57.0, 940.0)
 /// The same right beside the tone, 17 to 40 Hz away, for the power that a burst itself has there. The longest burst lasts
@@ -260,6 +263,10 @@ priv fn Sky.explains(sky: Sky, k: Track, band: BandFiles, last: u64, min_snr: f6
     if !sky.fleet.iridium {
         return (.NotRun("we do not know at which frequencies the ${sky.fleet.who} sent, and that they were up fits any tone here"), sky.seen.clone())
     }
+    let width = band.heads[0].foff.abs() * 1.0e6
+    if bin_of(width) < LEAST_BIN {
+        return (.NotRun("channels ${fixed(width, 1)} Hz wide are too wide to tell a narrow line from a burst"), sky.seen.clone())
+    }
     let spots: Vec<Vec<Option<Spot>>> = []
     for i in 0..band.files.len() {
         let line = Hit { chan: k.on[i].line.chan - band.first, ..k.on[i].line }
@@ -464,28 +471,69 @@ priv fn spot(power: [f32], from: u64, to: u64, bin: u64, half: u64, shape: Vec<f
     let burst: Option<f64> = if centre(bins, shape) is .Some(i) { .Some(h.freq(first + start + i * bin + bin / 2) * 1.0e6) } else { .None }
 
     let width = h.foff.abs() * 1.0e6
-    let sides = both_sides(power, from, to, BESIDE_HZ, width)
-    std.slice.sort_f32(mut sides.items.slice_mut(0, sides.len()))
-    let floor = percentile(sides, 0.5)
-    std.slice.sort_f64(mut bins.items.slice_mut(0, bins.len()))
-    let quiet = bins[bins.len() / 10]
+    // Means, because a mean is right however the power there is spread: noise is almost even, a burst is not.
+    let around = mean_of(both_sides(power, from, to, BESIDE_HZ, width))
     let line = 0.0
     for c in from..to + 1 { line += power[c].to_f64() }
     let n = (to - from + 1).to_f64()
-    // The power in a channel of noise scatters by 1 / sqrt(time * width) of itself.
-    let samples = std.f64.sqrt(h.tsamp * width * n)
+    // By how much noise scatters depends on how many samples were added up: time * width in one polarisation, and twice that in the
+    // files of Breakthrough Listen, which add up two (Lebofsky et al. 2019, arXiv:1906.07391). No header says which. So it is
+    // measured, as the search does, but where the fewest bursts are.
+    let (quiet, scatter) = level(calm(power, start, bin, bins.len()))
+    // Without any scatter this is no data.
+    if !quiet.is_finite() { return .None }
+    let clear = std.f64.sqrt(n) * quiet / scatter
     let close = both_sides(power, from, to, RIGHT_BESIDE_HZ, width)
-    let there: f64 = 0.0
-    for x in close { there += x.to_f64() / close.len().to_f64() }
+    let there = mean_of(close)
     // Noise scatters less in a mean over more channels. A burst can scatter by as much as its own power however wide the line is:
     // one stretch of a random signal has a spectrum whose standard deviation is all of its mean (Press et al., Numerical
     // Recipes, section 13.4). Many bursts in one spectrum scatter less, but nothing tells how many there were.
-    let noise = std.f64.max(there / quiet, 1.0) * std.f64.sqrt(1.0 + n / close.len().to_f64()) / samples
+    let chance = std.f64.max(there / quiet, 1.0) * std.f64.sqrt(1.0 + n / close.len().to_f64()) / clear
     let own = std.f64.max(there / quiet - 1.0, 0.0)
     .Some(Spot {
-        above: (line / n / quiet - 1.0) * samples, beside: (line / n / floor - 1.0) * samples,
-        narrow: (line / n - there) / quiet, strays: std.f64.sqrt(noise * noise + own * own), burst,
+        above: (line / n / quiet - 1.0) * clear, beside: (line / n / around - 1.0) * clear,
+        narrow: (line / n - there) / quiet, strays: std.f64.sqrt(chance * chance + own * own), burst,
     })
+}
+
+/// The channels of the quietest tenth of `count` bins, which begin at channel `start`. Every other channel says which bins those
+/// are, and the ones between are taken. Channels chosen by their own power would lie below the noise, and the further the more of
+/// the band is noise. So a line with nothing on it would have an S/N above 0, which grows with the channels it crosses.
+///
+/// Where less than a tenth of the bins is free of bursts this is their level, which is too high, so satellites explain too easily.
+/// In the scans of docs/research/07 that is so in 29% of the spectra.
+priv fn calm(power: [f32], start: u64, bin: u64, count: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for half in 0..2 {
+        let sums: Vec<f64> = []
+        for i in 0..count {
+            let sum = 0.0
+            for k in 0..bin { if k % 2 == half { sum += power[start + i * bin + k].to_f64() } }
+            sums.push(sum)
+        }
+        let sorted = sums.clone()
+        std.slice.sort_f64(mut sorted.items.slice_mut(0, sorted.len()))
+        for i in 0..count {
+            if sums[i] > sorted[count / 10] { continue }
+            for k in 0..bin { if k % 2 != half { out.push(power[start + i * bin + k]) } }
+        }
+    }
+    out
+}
+
+/// The mean power in channels that hold noise, and how far it scatters; not finite if nothing scatters. A narrow line in one of them
+/// would move their mean, so it comes from the median. Power that is added up over samples follows a gamma distribution, and
+/// the median of that lies a third of scatter² / mean below its mean (Choi 1994, Proceedings of the AMS 121, 245).
+priv fn level(power: Vec<f32>) -> (f64, f64) {
+    let noise = local_noise(power, power.len())
+    let (mid, scatter) = (noise.mid[0], noise.sigma[0])
+    (mid + scatter * scatter / (3.0 * mid), scatter)
+}
+
+priv fn mean_of(power: Vec<f32>) -> f64 requires !power.is_empty() {
+    let sum: f64 = 0.0
+    for x in power { sum += x.to_f64() }
+    sum / power.len().to_f64()
 }
 
 /// The channels on both sides of `from..=to` that begin `hz.0` away and go on for `hz.1`; at least one on each side, unless

@@ -16,12 +16,20 @@ were there wherever the telescope pointed, they list only the 100 loudest.
 
 | Channel and what it looks for | Searched | Detections | Explained | Not fully checked | A person should look |
 |---|---|---:|---:|---:|---:|
-| Radio: narrow tones that drift | the star Ross 128 (GJ 447): six Green Bank scans of 2016, 1.0 to 1.9 GHz | 61,985 | 61,972 | 11 | 0 |
+| Radio: narrow tones that drift | the star Ross 128 (GJ 447): six Green Bank scans of 2016, 1.0 to 1.9 GHz | 61,985 | 61,970 | 13 | 0 |
 | Heat: starlight turned into heat | about 4.9 million stars within 300 parsecs: Gaia, 2MASS, WISE | 1,808 | 1,792 | 16 | 0 |
 | Air: gases on other planets | published JWST spectra of 10 planets | 9 | 7 | 2 | 0 |
 | Sky: stars that dim or vanish | Rubin alerts of 35 days, in one part of its deep fields: 267 stars | 18 | 18 | 0 | 0 |
 
 Two more radio detections are no stronger than noise in a search this size.
+
+**Corrected:** the radio report in that release says 61,972 and 11. It puts five tones down to satellites that were
+overhead. The check took the noise too large and its level too low. With both [put
+right](docs/research/07-satellites-overhead.md) the check explains three of the five, but only where bursts fill the
+whole band and it takes its level too high. So whether satellites sent any of them is open. This table counts the
+other two as not fully checked. The search also made tones of its own where it took bright lines out, and [no longer
+does](docs/adr/0004-radio-noise-is-local.md). It still finds one of the five, and 2 of the 15 tones that were not
+heard elsewhere (below). A new run will replace the report and the radio numbers here.
 
 - **Explained** means that an ordinary cause fits, not that it is proven. Of heat's 1,792, 1,526 were set aside only
   because dust glows in that part of the sky, about half of it. In air it means that such a planet makes the gas

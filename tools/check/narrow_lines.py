@@ -5,8 +5,7 @@ them by a copy of steps 1 to 4 of the check. The copy shares no code with the pr
     pip install numpy sgp4==2.27 skyfield==1.55
     python3 -I narrow_lines.py CUTS LIST...     LIST are the lists of Iridium's orbits that cli/orbits.blood names
 
-S/N is that of all the power on the line in a scan, in the noise that the files have: a tenth of the power in one channel of
-one spectrum. The search follows one channel in each spectrum, so of a line that crosses several it sees less."""
+S/N is that of all the power on the line in a scan, in the noise that each spectrum has: about a tenth of the power in one channel. The search follows one channel in each spectrum, so of a line that crosses several it sees less."""
 import struct, sys
 from multiprocessing import Pool
 import numpy as np
@@ -57,8 +56,20 @@ HALF = len(SHAPE) // 2 + REACH
 def sides(power, a, z, near, far): return np.r_[power[a - far:a - near + 1], power[z + near:z + far + 1]].astype(float)
 
 
+def quiet(bins):
+    """The mean and the scatter of the noise. Every other channel says which bins are the quietest tenth, the others are measured."""
+    kept = []
+    for a, b in ((bins[:, 0::2], bins[:, 1::2]), (bins[:, 1::2], bins[:, 0::2])):
+        means = a.mean(1)
+        kept.append(b[means <= np.sort(means)[len(means) // 10]].ravel())
+    kept = np.concatenate(kept)
+    middle = np.median(kept)
+    scatter = 1.4826 * np.median(abs(kept - middle))
+    return middle + scatter ** 2 / 3 / middle, scatter  # the mean of a gamma distribution (Choi 1994)
+
+
 def look(k, chan, steps):
-    """In each spectrum: whether the line is in a satellite's burst, the mean on it, right beside it, further out, and in the quiet band."""
+    """In each spectrum: whether the line is in a satellite's burst, the mean on it, right beside it, further out, and the quiet band."""
     power, fch1, foff, _, _ = S[k]
     out = []
     for r in range(ROWS):
@@ -66,15 +77,16 @@ def look(k, chan, steps):
         wide = abs(steps) // (ROWS - 1)
         a, z = (a - wide, a) if steps < 0 else (a, a + wide)
         start = (a + z) // 2 - HALF * BIN - BIN // 2
-        bins = power[r, start:start + (2 * HALF + 1) * BIN].astype(float).reshape(-1, BIN).mean(1)
+        channels = power[r, start:start + (2 * HALF + 1) * BIN].astype(float).reshape(-1, BIN)
+        bins = channels.mean(1)
         fit = np.correlate(np.log(bins), SHAPE, "valid")
         i = fit.argmax()
         hz = fch1 + foff * (start + (i + len(SHAPE) // 2) * BIN + BIN // 2)
         burst = fit[i] >= 0.1 and 0 < i < len(fit) - 1
         off = lambda shift: abs((hz / shift - 1616e6) / CHANNEL % 1 - 0.5) * CHANNEL
         theirs = burst and any(off(shift) <= 1000 + hz * swing for shift, swing in UP[k][r])
-        near, wider = sides(power[r], a, z, 6, 14).mean(), np.median(sides(power[r], a, z, 21, 21 + int(940 / WIDTH)))
-        out.append((theirs, power[r, a:z + 1].astype(float).mean(), near, wider, np.sort(bins)[len(bins) // 10], z - a + 1))
+        near, wider = sides(power[r], a, z, 6, 14).mean(), sides(power[r], a, z, 21, 21 + int(940 / WIDTH)).mean()
+        out.append((theirs, power[r, a:z + 1].astype(float).mean(), near, wider, *quiet(channels), z - a + 1))
     return out
 
 
@@ -83,15 +95,15 @@ def explained(looks, on, snr):
     before = after = True
     for spectra, lit in zip(looks, on):
         above = beside = num = den = left = 0
-        for r, (theirs, line, near, wider, quiet, n) in enumerate(spectra):
-            samples = np.sqrt(TSAMP * WIDTH)
+        for r, (theirs, line, near, wider, level, scatter, n) in enumerate(spectra):
+            clear = level / scatter * np.sqrt(n)
             if not theirs:
                 left += 1
-                above, beside = above + (line / quiet - 1) * samples * np.sqrt(n), beside + (line / wider - 1) * samples * np.sqrt(n)
+                above, beside = above + (line / level - 1) * clear, beside + (line / wider - 1) * clear
                 continue
-            if r in lit: line = line + snr * 0.1 * np.sqrt(ROWS / n) / len(lit) * quiet
-            strays = (near / quiet / samples) ** 2 * (1 / n + 1 / 18) + max(near / quiet - 1, 0) ** 2
-            num, den = num + (line - near) / quiet / strays, den + 1 / strays
+            if r in lit: line = line + snr * scatter * np.sqrt(ROWS / n) / len(lit)
+            strays = max(near / level, 1) ** 2 * (1 + n / 18) / clear ** 2 + max(near / level - 1, 0) ** 2
+            num, den = num + (line - near) / level / strays, den + 1 / strays
         root = np.sqrt(max(left, 1))
         before &= above / root < 8 and beside / root < 3 and snr * np.sqrt(left / ROWS) - beside / root >= 3
         after &= num / np.sqrt(den) < 3
