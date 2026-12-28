@@ -6,7 +6,7 @@ them by a copy of steps 1 to 4 of the check. The copy shares no code with the pr
     python3 -I narrow_lines.py CUTS LIST...     LIST are the lists of Iridium's orbits that cli/orbits.blood names
 
 S/N is that of all the power on the line in a scan, in the noise that each spectrum has: about a tenth of the power in one channel. The search follows one channel in each spectrum, so of a line that crosses several it sees less."""
-import struct, sys
+import os, struct, sys
 from multiprocessing import Pool
 import numpy as np
 from skyfield.api import EarthSatellite, load, wgs84
@@ -42,7 +42,20 @@ def overhead(tstart, tsamp):
     return up
 
 
-S = [scan(f"{cuts}/scan{i}.fil") for i in (0, 2, 4)]
+def gains(scans):
+    """The gain of every spectrum: its level from 1627.6 to 1631.5 MHz over the median of all of them, in each of nine places, and of these the median."""
+    out = []
+    for power, fch1, foff, _, _ in scans:
+        a, z = sorted(min(max(int((mhz * 1e6 - fch1) / foff), 0), power.shape[1]) for mhz in (1627.6, 1631.5))
+        size = min((z - a) // 9, 16384)
+        out.append([[np.median(power[r, at:at + size]) for r in range(ROWS)] for at in (a + k * (z - a) // 9 for k in range(9))])
+    out = np.array(out)
+    return np.median(out / np.median(out, (0, 2))[None, :, None], 1)
+
+
+FIRST = int(os.environ.get("FIRST", 0))  # 1 for the scans of the other places
+S = [scan(f"{cuts}/scan{i}.fil") for i in range(FIRST, FIRST + 6, 2)]
+GAIN = gains(S)
 UP = [overhead(s[4], s[3]) for s in S]
 WIDTH, TSAMP = abs(S[0][2]), S[0][3]
 BIN = round(181 / WIDTH)
@@ -68,8 +81,17 @@ def quiet(bins):
     return middle + scatter ** 2 / 3 / middle, scatter  # the mean of a gamma distribution (Choi 1994)
 
 
+def response(own):
+    """The level of the noise around a line in every spectrum of the scans, from what each has by itself, and whether it can be told. Without the gain it is the
+    same in all of them, and bursts only add to it. So those within 1% of the lowest are noise, and an eighth of the spectra, at least 4, have to be."""
+    seen = own / GAIN
+    alike = seen <= 1.01 * seen.min()
+    return seen[alike].mean() * GAIN, alike.sum() >= max(-(-seen.size // 8), 4)
+
+
 def look(k, chan, steps):
-    """In each spectrum: whether the line is in a satellite's burst, the mean on it, right beside it, further out, and the quiet band."""
+    """In each spectrum: whether the line is in a satellite's burst, the mean on it, right beside it, further out, the level of the noise by itself and how
+    far it scatters, and the channels on the line."""
     power, fch1, foff, _, _ = S[k]
     out = []
     for r in range(ROWS):
@@ -90,9 +112,18 @@ def look(k, chan, steps):
     return out
 
 
-def explained(looks, on, snr):
+def looks_at(hz, drift):
+    """The same in all three scans, with the level that all of them agree on, and whether it can be told. The line begins at `hz` and drifts by `drift` Hz/s."""
+    looks = []
+    for k, (_, fch1, foff, tsamp, tstart) in enumerate(S):
+        looks.append(look(k, round((hz + drift * (tstart - S[0][4]) * 86400 - fch1) / foff), round(drift * (ROWS - 1) * tsamp / foff)))
+    level, told = response(np.array([[o[4] for o in scan] for scan in looks]))
+    return [[(*o[:4], l, o[5] / o[4] * l, o[6]) for o, l in zip(scan, levels)] for scan, levels in zip(looks, level)], told
+
+
+def explained(looks, told, on, snr):
     """Without step 4 and with it."""
-    before = after = True
+    before, after = told, True
     for spectra, lit in zip(looks, on):
         above = beside = num = den = left = 0
         for r, (theirs, line, near, wider, level, scatter, n) in enumerate(spectra):
@@ -115,14 +146,11 @@ def some(seed, places=60):
     while len(out) < places:
         fast, hz = rng.random() < 0.5, rng.uniform(1617.9e6, 1626.4e6)
         drift = rng.choice([-1, 1]) * (rng.uniform(0.16, 3.9) if fast else rng.uniform(0.01, 0.16))
-        looks = []
-        for k, (_, fch1, foff, tsamp, tstart) in enumerate(S):
-            chan = round((hz + drift * (tstart - S[0][4]) * 86400 - fch1) / foff)
-            looks.append(look(k, chan, round(drift * (ROWS - 1) * tsamp / foff)))
+        looks, told = looks_at(hz, drift)
         on = [[r for r in range(ROWS) if spectra[r][0]] for spectra in looks]
         if not all(on): continue
         if rng.random() < 0.5: on = [rng.choice(o, min(len(o), rng.integers(1, 4)), replace=False) for o in on]
-        out.append([fast, *(explained(looks, on, snr) for snr in LEVELS)])
+        out.append([fast, *(explained(looks, told, on, snr) for snr in LEVELS)])
     return out
 
 
