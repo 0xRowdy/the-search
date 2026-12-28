@@ -61,7 +61,7 @@ const OGLE_RR_LYRAE: Vec<(u64, f64, f64, f64)> = [
 ]
 
 /// Detector 1, F146, every 24th visit of the two runs on this field, from the eleventh. All 36 are on
-/// STScI's list for its dataset M. About 200 MB.
+/// STScI's list for its dataset M. About 150 MB.
 priv fn lmc_visits() -> Vec<str> {
     let runs = ["0101801003001001", "0101802001001001", "0101802001001002", "0101802001001003"]
     let out: Vec<str> = []
@@ -74,20 +74,26 @@ priv fn lmc_visits() -> Vec<str> {
     out
 }
 
-/// SHA-256 over the digests of every part read, one per line, on 2026-12-27.
-const LMC_SHA: str = "04150b74497e8ded3ff5cddc4aedf1041189ed86bb4c7d3d02a2c247250e4471"
+/// SHA-256 over the digests of every part read, one per line, on 2026-12-28. Python gets the same from the same parts.
+const LMC_SHA: str = "58d319c5538d0279c2ff965e1e93577e8b730551fabccb3d6e1c96cf4771ffed"
 
 /// Stars that are measured in most of these exposures and not in one of them: the place, which exposure, and why, as
-/// `tools/check/roman_missing.py` tells from the same files. Its own words for each:
+/// `tools/check/roman_missing.py` tells from the same files. What these say of each:
 ///   AB 14.3, a row 33 mas away whose fit gave neither a position nor a flux
 ///   AB 14.4, a row 44 mas away with a flux and no error
-///   AB 15.1, and the nearest row of any kind is 932 mas away. The exposure before lists it 4 mas from here
+///   AB 15.1, and the nearest row of any kind is 932 mas away. The exposure before lists it 4 mas from here. Its pixel
+///     belongs to no row, and the image has a gap of 8 by 8 pixels there
 ///   AB 18.0, 4.5 arcseconds outside the detector
+///   AB 19.0, in a pixel of row 1335, 333 mas away. The two are measured side by side in all 34 exposures that have the
+///     star, and here that row has 0.98 times the star's usual light more than in those
+///   AB 20.2, in a pixel of row 13636, 213 mas away and with 0.87 of its light. No exposure has both
 const ROMAN_MISSING: Vec<(f64, f64, u64, roman.Missing)> = [
     (80.49970, -69.52280, 0, .NoPosition)
     (80.56042, -69.51746, 2, .NoError)
-    (80.55196, -69.45574, 6, .NotListed)
+    (80.55196, -69.45574, 6, .Unclaimed)
     (80.31768, -69.51704, 0, .NotCovered)
+    (80.43908, -69.54826, 0, .Neighbour)
+    (80.47756, -69.52878, 0, .Unclear)
 ]
 
 /// Finds the periods of the known RR Lyrae stars in a field from Roman's light curves alone, searching
@@ -107,6 +113,7 @@ priv fn roman_answers() -> Vec<Known>
         files.push(archive.fetch_end(CACHE, roman.catalogue_url(1018, visit, 1, 1, "f146"), ROMAN_END, true)?.0.clone())
     }
     let run = roman_join(files, "F146")?
+    let told = roman_reasons(mut run)?
     let f = run.field
     let min_points = f.frames.len() / 2
     let levels = f.levels(min_points)
@@ -119,18 +126,33 @@ priv fn roman_answers() -> Vec<Known>
     }
     let sha = digest_of(run.sources)
     let detail = "\n    $good of ${OGLE_RR_LYRAE.len()} published periods found again within 1%"
-    if sha != LMC_SHA { detail.push("\n    the archive has changed these files since 2026-12-27; their digest is now $sha") }
-    let told: u64 = 0
-    for (ra, dec, frame, why) in ROMAN_MISSING {
-        let .Some(c) = f.nearest(ra, dec, 50.0, min_points, 14.0, 23.0) else { continue }
-        if f.missing(c, levels).contains((frame, why)) { told += 1 }
-    }
+    if sha != LMC_SHA { detail.push("\n    the archive has changed these files since 2026-12-28; their digest is now $sha") }
     [
         Known { name: "RR Lyrae stars in the Large Magellanic Cloud (Roman, 2026)", ok: good >= 34, detail }
         Known {
             name: "Stars without a measurement in one exposure (Roman, 2026)", ok: told == ROMAN_MISSING.len()
-            detail: "\n    $told of ${ROMAN_MISSING.len()} told apart: seen and not measured (2), not listed, not covered"
+            detail: "\n    $told of ${ROMAN_MISSING.len()} told apart: seen and not measured (2), not covered, and not listed with its pixel given to a neighbour, to a row that may be its own, and to no row"
         }
         eclipse_answer(mut run)?
     ]
+}
+
+/// How many of the stars of `ROMAN_MISSING` have no point for the reason given there.
+priv fn roman_reasons(mut run: RomanRun) -> u64
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { RomanFailure }
+{
+    let min_points = run.field.frames.len() / 2
+    let levels = run.field.levels(min_points)
+    let stars: Vec<(u64, u64, roman.Missing)> = []
+    for (ra, dec, frame, why) in ROMAN_MISSING {
+        if run.field.nearest(ra, dec, 50.0, min_points, 14.0, 23.0) is .Some(c) { stars.push((c, frame, why)) }
+    }
+    let wanted = [w.clone() for w in run.field.unexplained([c for (c, _, _) in stars], levels) if stars.any { s => s.1 == w.0 }]
+    // A file that could not be read is no wrong answer.
+    let troubles = roman_closer(mut run, wanted, true)
+    if !troubles.is_empty() { fail RomanFailure { what: "cannot say why stars are missing in an exposure: ${troubles[0]}" } }
+    let told: u64 = 0
+    for (c, frame, why) in stars { if run.field.missing(c, levels).contains((frame, why)) { told += 1 } }
+    told
 }
