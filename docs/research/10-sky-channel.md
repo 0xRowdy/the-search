@@ -2,7 +2,8 @@
 
 The sky channel looks for stars that dim, fade or vanish in ways ordinary stars do not. Its known
 answer is [Tzanidakis et al. 2025](https://arxiv.org/abs/2508.03964), "the paper" below: 81 dipping stars in
-ZTF. All numbers here were measured on 2026-12-27 with this repository's code unless said otherwise.
+ZTF. All numbers here were measured on 2026-12-27 with this repository's code unless said otherwise, and those about
+the brightness of Rubin's stars, its two strips, replaced images and what is missed there on 2026-12-28.
 ["How to get these numbers again"](#how-to-get-these-numbers-again) says which of them you can repeat.
 
 ## What it does
@@ -19,10 +20,11 @@ ZTF. All numbers here were measured on 2026-12-27 with this repository's code un
    measures a place whether or not anything is seen there. ZTF data releases list detections only, so on ZTF
    the answer is "cannot tell".
 
-Every change found goes through 16 checks. Seeing can never be checked on the data we fetch, so today
-nothing gets past `Unvetted`. That is on purpose. ZTF data also have no positions, alignment flags or
-difference images. Three checks can only clear a change or not run: "too few points", "gap in the data" and
-"moving object" ask whether there are enough nights to rule something out.
+Every change found goes through 16 checks. Nothing gets past `Unvetted` today, because this channel gives no chance
+that a change is noise (below). ZTF's data have no seeing, positions, alignment flags or difference images, so the
+checks that need those never run on them. Four checks can only clear a change or not run: "too few points", "gap in
+the data" and "moving object" ask whether there are enough nights to rule something out, and "off-centre" whether a
+star that moved would look the same.
 
 **The checks count nights, not exposures, and look at each band by itself.** Measurements less than half a day
 apart are one night, and rows that measured nothing are left out before anything is counted. A night is faint
@@ -35,7 +37,7 @@ No change is given a chance of being noise. Ordinary stars drift for months, so 
 independent, and a chance worked out as if they were is absurdly small. The upside-down control cannot give
 one either: with as many control stars as stars searched, it can never show that a false alarm somewhere
 is unlikely. It also turns every fault that only takes light away into a brightening, which the search does
-not look for. Rubin's data allow [a second control](#what-the-first-night-found) that does show those.
+not look for.
 
 ## All 81 published stars
 
@@ -158,17 +160,18 @@ Lopsided dips cost little when wide. When 80% deep and 10 days wide, about a thi
   bell-shaped. We made up a steady star with forced photometry every four days for 640 days and errors of 2%. A
   spell of 30 days without 80% or 100% of its light is not reported, and neither is one of 90 days without 60%,
   80% or 100%. Only a star that stays away to the end of the data counts as vanished.
-- **A third band.** Only the two bands with most nights are searched. A star that is gone in those and steady
-  in a third is still reported as gone, and nothing in the report says so.
+- **A third band.** Fades and stars that vanish are looked for only in the two bands with most nights. A star that is
+  gone in those and steady in a third is still reported as gone, and nothing in the report says so. On Rubin's data dips
+  are looked for in every two bands with ten nights, but the report does not say what the other bands show.
 
 ## Rubin
 
 `the-search sky` searches recent public alerts in Rubin's deep drilling fields, another part of them each night.
 `the-search sky RA DEC ARCSEC [MOST]` searches around one place instead.
 
-[A workflow](../../.github/workflows/search.yml) runs it every day and keeps the report. It opens an issue only for
-a star that reaches `FollowUp`. Today none can, for two reasons: the check for seeing never runs, and this channel
-gives no chance that a change is noise, without which nothing gets beyond `Unvetted`.
+[A workflow](../../.github/workflows/search.yml) runs it every day and keeps the report. It opens an issue only for a
+star that reaches `FollowUp`. Today none can, because this channel gives no chance that a change is noise, without which
+nothing gets beyond `Unvetted`.
 
 ### Where it looks
 
@@ -235,132 +238,260 @@ If a broker fails, the report names the stars that were not searched and says wh
 error, so the workflow turns red. It does the same when no star at all could be searched. Without ALeRCE's list there
 is no report.
 
-### What the first night found
+### How bright a star is
 
-On 2026-12-27 it searched strip 10 of 16. ALeRCE listed 1980 certain stars there, 285 of them with ten nights in two
-bands: 142 in the Euclid Deep Field South, 131 in COSMOS and 12 in ELAIS-S1. Fink sent all 285 light curves, and
-267 were searched. The others do not have ten nights in two bands at Fink, or not after unusable measurements are
-left out.
+An alert or a forced measurement gives the star itself on the image of the exposure (`scienceFlux`) and its change on
+the difference image (`psfFlux`). Until 2026-12-28 we searched the first. Now we search
 
-**18 changes passed the cuts, all of them dips, and none is on the difference images.** Rubin subtracts a reference image
-from each exposure. On the nights of the dips the measured brightness was 3 to 92% lower, depending on star and band, and
-the difference images show at most 10%. All 18 are `Rejected`, each by the check called "no change on the difference
-image", and 13 of them also by the check for off-centre measurements.
+> the light of the star in the reference image + the change on the difference image.
 
-All are deepest in February 2026 (MJD 61091 to 61098). Five of them were also faint between 24 December and 18 January.
-Only alerts say so, because Rubin's forced photometry of these stars begins in February. On their faint nights all 18 were
-measured 0.25 to 1.4 arcsec from where Rubin has them now.
+The rule was written down [before it was tried on the
+dips](https://github.com/0xRowdy/the-search/issues/93#issuecomment-8146481865).
 
-**The same cuts find 21 dips in a picture that cannot change.** That is a control: we take the light of the reference image,
-measured at the same places on the same nights, and search it in the same way. Until Rubin replaces that image nothing in
-it can dim, so all 21 are faults of the measurement. It cannot show faults that are only in the nightly images, such as a
-satellite or bad weather. 17 of the 18 stars found dip there too, so passing the cuts
-means little on this data.
+**Because the survey does not always measure at the star.** Forced photometry is measured where Rubin thought at the
+time that the object is ([its
+schema](https://github.com/lsst/sdm_schemas/blob/main/python/lsst/sdm/schemas/apdb.yaml), `DiaForcedSource`: "at the
+position of the DiaObject"), and that place moves. Beside the star there is less light. But the reference image is as
+faint at the same place, so the difference does not have this fault. The table has 159,000 forced measurements of the
+285 stars of strip 10, and shows for the star the light that the reference image loses, so that no real change is in
+it. Both are shares of the light of the star:
 
-**Upside down nothing passes**, neither a dip nor a fade. That control turns every light curve over, so that only
-brightenings can pass. It cannot see a fault that only takes light away, and measuring beside the star is one, so it said
-nothing about the dips above.
-
-### What measuring beside a star costs
-
-Forced photometry is measured where Rubin thought at the time that the object is, and that place moves. An alert is
-measured where the change was brightest, which can be farther off still. The table compares about 162,000 forced measurements
-of the 285 stars with the same star's light when measured within 0.2 arcsec of where Rubin has it now. It uses the reference
-image alone, so that no real change of a star is in it.
-
-| Off by | Measurements | Light lost, middle | 95% lose less than | The most our check allows |
+| Off by | Measurements | The star looks fainter by, middle | 95% less than | The difference image changes by, middle |
 |---|---|---|---|---|
-| 0.1 to 0.2" | 24,065 | 1% | 6% | 3 to 11% |
-| 0.2 to 0.3" | 6855 | 6% | 15% | 11 to 24% |
-| 0.3 to 0.4" | 2313 | 11% | 20% | 24 to 38% |
-| 0.5 to 0.6" | 2310 | 27% | 43% | 53 to 66% |
-| 0.7 to 0.8" | 1732 | 46% | 65% | 77 to 85% |
-| 1.0 to 1.1" | 150 | 72% | 84% | 95 to 97% |
-| 1.4 to 1.5" | 147 | 92% | 95% | 100% |
+| 0.1 to 0.2" | 23,044 | 1% | 6% | +1.2% |
+| 0.2 to 0.3" | 6826 | 6% | 15% | +1.1% |
+| 0.3 to 0.4" | 2230 | 11% | 20% | +0.9% |
+| 0.5 to 0.6" | 2424 | 27% | 43% | -1.3% |
+| 0.6 to 0.8" | 5203 | 41% | 62% | -1.0% |
+| 0.8 to 1.0" | 1634 | 59% | 77% | +0.8% |
+| 1.0" and more | 737 | 79% | 94% | +0.3% |
 
-The last column is worked out: a Gaussian star fitted by the same Gaussian beside it, for images of 0.68 arcsec, the
-sharpest of the median seeings that [Rubin expects](https://arxiv.org/abs/0805.2366) (Table 2). From 0.1 arcsec on, at
-least 96% of the measurements at every distance lost no more than that. "Off-centre" explains a
-change only if that can cost at least half of the light that was lost. The check on the difference image uses the estimate
-only to notice a new reference image: at a wrong place the star and the reference image lose the same share.
+- **The light in the reference image** is one number for each band and each reference image: the middle of
+  `scienceFlux` minus `psfFlux` over the forced measurements within 0.2 arcsec of where Rubin has the star now, at
+  least three of them. 0.2 arcsec is one pixel.
+- **The place still costs a little.** A dimming is measured beside the star too, and looks shallower there: by 12% of
+  itself 0.3 arcsec off in seeing of 1 arcsec. We leave out measurements more than 0.48 arcsec off, where images of
+  0.68 arcsec would hide half of it. That is the sharpest of the median seeings that [Rubin
+  expects](https://arxiv.org/abs/0805.2366) (Table 2). Nothing is corrected for the rest. The made-up signals lose the
+  same share, so completeness has it in it.
+- **An exposure that only sent an alert is left out.** There is one only if something changed, so these nights say
+  nothing about how the star usually is. Forced photometry is there either way: 70% of its changes are below the 5
+  errors that an alert takes.
+- **A band has no brightness** if it has no difference image or fewer than three measurements on the star. The report
+  says how many there are. A star without two bands of ten nights is not searched, and does not count as quiet.
+
+**Seeing.** An alert says how blurred its exposure is: `ixxPSF` and `iyyPSF` are the second moments of the image of a
+star, in arcsec². For a Gaussian the full width at half maximum is 2.355 times the root of their mean, here 0.84 to
+1.47 arcsec for nine in ten. Forced photometry does not say it. So an exposure gets the middle over all alerts of that
+exposure, of whatever star in the search: 98% of the forced measurements get one that way, and the alerts of one
+exposure differ by 2.5%. An earlier version of this page said that the data do not have the seeing. They do, and we
+had not asked for it.
+
+The check takes the nights outside the change whose seeing is within 10% of that on its faint nights. If the star lost
+at least half as much on those, seeing explains the change. With fewer than three such nights on either side it is not
+run. That is most of the time: in [the review](https://github.com/0xRowdy/the-search/pull/107) it did not run for two in
+three made-up signals, and explained none of 442.
+
+### Which bands it takes
+
+**A dip can show in any two bands with ten nights,** and the pair in which it scores highest counts. Until 2026-12-28
+the search took only the two bands with most nights. A dip that lasts days can fall between the nights of one of those
+and still be there in two others. In the two strips below this makes the number of tests six times as large, 25,298 and
+23,265 and not 4076 and 3898: a test is one night of the first band of a pair, and 340 of the 415 stars searched have
+more than one pair. The dips found are the same two, but more tests also mean [more false
+dips](#how-many-false-dips-to-expect). Of made-up dips of 40% over 50 days it finds 34 and 40% more
+([below](#what-is-missed-on-rubin)).
+
+Fades and vanished stars are still looked for in the two bands with most nights.
+
+### What two strips hold
+
+On 2026-12-27 and 28 the search took strips 10 and 11 of 16. ALeRCE listed 285 and 275 certain stars there with ten
+nights in two bands. We ran the old rule and the new one, in every two bands, on the same answers of Fink:
+
+| | Strip 10, old | Strip 10, new | Strip 11, old | Strip 11, new |
+|---|---|---|---|---|
+| Stars searched | 267 | 214 | 247 | 201 |
+| Nights, counted by band | 20,270 | 16,792 | 18,881 | 16,232 |
+| Dips that pass the cuts | 18 | 0 | 18 | 2 |
+| of those not `Rejected` | 0 | 0 | 1 | 1 |
+| Fades and vanished stars | 0 | 0 | 0 | 0 |
+| Dips and fades upside down | 0 | 0 | 0 | 0 |
+| Dips within a night | | 0 | | 0 |
+| False dips to expect, from shuffled nights | | 0.31 | | 0.74 |
+
+**Dips within a night is a control that can catch a bad exposure.** It takes the first exposure of each night, which is
+the one that the search looks at, against the middle of the others of that night in the same band. Nothing slower than
+hours can show there. 85 and 76 of the stars have ten such nights in two bands. To see that it can fail we took half of
+the light off the first exposure on three nights in a row, in a third of the stars: 16 dips pass in either strip. On
+five nights it is 11 in either. The search itself then reports 34 to 40 dips and rejects only 3 to 11 of them, so this
+control is the one to look at first. **It misses** nights that are bad as a whole, the third of the nights that have a
+single exposure (32 and 34%, says the review), and measuring beside the star, because the place hardly moves within a
+night. The review took half of the light off all exposures of three nights: 1 and 0 dips pass in the control, and the
+search reports 38 and 39. This control takes the place of the search in the light of the reference image, which can find
+nothing now that this light is one number.
+
+#### How many false dips to expect
+
+**Often none in one strip, and some in every round of 16.** We gave every night of a star the date of another one, 400
+times. A night keeps all it measured, in all bands. So a change that lasts falls apart, and what passes is scatter and
+bad nights that fall together:
+
+| False dips in one search of a strip | Strip 10 | Strip 11 |
+|---|---|---|
+| Every two bands | 0.31 | 0.74 |
+| of those not `Rejected` | 0.17 | 0.32 |
+| The review, every two bands | 0.29 | 0.58 |
+| of those not `Rejected` | 0.14 | 0.21 |
+| The review, the two bands with most nights | 0.11 | 0.26 |
+
+- **For strip 11 we left out the two stars in which a dip was found.** Both have eclipses, which come and go in a night
+  and pass however the nights are ordered. With them it is 1.72 and 0.83. The review left out two known binaries.
+- **By our numbers a round of 16 strips gives about 8 false dips, 4 of them `Unvetted`.** By the review's it is 4 to 7,
+  and 2 or 3. So an `Unvetted` dip alone is no news.
+- **A few restless stars make most of them:** in strip 11 five of 199 stars give nine in ten. A higher limit for the
+  score would not help much. The review tried 3.5 in place of 3.0, and only a quarter of them went.
+- **Every report says how many to expect,** since 2026-12-28, from 50 rounds. That takes two seconds.
+
+#### What became of the 36 dips
+
+**35 of the 36 dips are gone, and one stays. 34 of them were faults of the measurement, and two were not.** On their
+faint nights the 34 were measured beside the star. For 32 the difference images had shown no such loss in the old
+report. The 33rd, LSST 170019716881973333, is steady within 2% in both bands now, and the 34th is the open star below.
+26 of the 36 stars can still be searched and ten cannot, so for those ten "gone" means that nobody looked again.
+
+**One of the two is in no catalogue that we asked, and we had said that it was a fault.** LSST 313893021760356431 (RA
+150.97955, Dec +3.07979, Gaia DR3 3836415490599735296, magnitude 19.6) gets fainter by a quarter in five bands together,
+within hours, on nights when it is measured at its place. The old report called it `Rejected` for two reasons: the
+difference images showed too little of the dip in one band, and it was measured beside its place. Both went by the
+middle of all nights between the dates of the dip, and on most of those the star is not faint.
+
+- **It repeats every 0.96977 days.** That was checked by hand, twice and apart, in [ZTF's release 24 from
+  SNAD](https://db.ztf.snad.space/api/v3/data/dr24/circle/full/json?ra=150.97955&dec=3.07979&radius_arcsec=2): 1140
+  measurements over seven years. The review of this work tried 88,000 periods, and we tried 393,270 from 3 hours to 3.3
+  days. In both that period comes first and half of it second.
+- **What it looks like.** Folded on that period, Rubin's data show the star up to 0.39 magnitudes fainter for about an
+  hour and a half of each turn, on ten nights. Half a turn later it is about 0.06 fainter, on three of the four nights
+  that have that part. ZTF shows the first, 0.2 to 0.3 deep, and is too noisy for the second. A star that another one
+  passes in front of does that.
+- **Where we looked for it:** within 5 arcsec there is nothing in SIMBAD, VSX, Gaia DR3's variables, the periodic
+  variables of [ZTF](https://arxiv.org/abs/2005.08662) and of [Catalina](https://arxiv.org/abs/1405.4290), or the
+  variables of [ASAS-SN](https://arxiv.org/abs/1809.07329) and [ATLAS](https://arxiv.org/abs/1804.02132), all asked at
+  the VizieR and SIMBAD mirrors of the CfA on 2026-12-28. The last three did not answer at first and did later. Each of
+  the six tables at VizieR does return a star of its own when asked the same way. ASAS-SN and ATLAS hardly reach a star
+  this faint, so their silence says little. The review found no entry in the Transient Name Server and no ZTF alert at
+  ALeRCE. For the review the servers of CDS did not answer. Somebody may still have listed it where we did not look.
+
+The report has it as `Unvetted`: the check for eclipses needs eleven separate times in the 300 days of these data, and
+the search saw three.
+
+**The other is a known eclipsing binary, and the new search does not find it.** LSST 313963359332466708 has a period of
+6.6 days in VSX, and the old report rejected it for that too. Its eclipse is there. On MJD 61095, within two hours, the
+difference images show it going into one at the end of i, and well inside in three other bands:
+
+| Band | Exposures | Change | Errors, each exposure |
+|---|---|---|---|
+| i, MJD 61095.023 to 61095.050 | 13 | +7 to -9% | 10 to 38 |
+| g, 61095.053 to 61095.065 | 12 | -14 to -24% | 27 to 50 |
+| z, 61095.067 to 61095.080 | 13 | -26 to -31% | 110 to 131 |
+| r, 61095.083 to 61095.094 | 12 | -28 to -33% | 108 to 131 |
+
+The two bands with most nights are i and g, and i was measured just before the eclipse. So with those two alone it could
+not be found. In every two bands it is not found either: that is one night, so any two bands have at most two faint
+nights together, and we ask for three. One more exposure, in i on MJD 61101, shows 12% less. The old dip had enough
+faint nights because on some the star was also measured beside its place. So **an eclipse that Rubin saw on a single
+night is lost, however clear it is.** That is the price of asking for three nights, which keeps out bad exposures.
+
+**The other dip is a known eclipsing binary, and its own eclipses are enough to find it.** LSST 313761042215206924 has a
+period of 0.300 days in VSX and is 0.29 magnitudes deep there. On MJD 61107.031 it is 35% fainter in i than usual, and 8
+minutes later 36% fainter in g. On five nights from MJD 61090 to 61098 the exposures show it going into or out of an
+eclipse step by step. With i and r, and with i and z, that dip passes with a log score of 3.54.
+
+The report names another one, because it scores 5.10 with g and i: a single exposure in g that shows 84% less light, on
+MJD 61349.089. The next one, 1.2 minutes later, shows no loss at all, so that exposure is bad. Without it the star is
+found all the same. The check for variable stars rejects it, as it should, and nothing else does.
+
+**One measurement in 250 shows half of the star or more gone, and most of those are faults that we still let in.** That
+is 1144 of 282,542, in both strips. In 882 of them the star had lost less than a fifth in the other exposures of the
+same night in the same band. 614 show nine tenths or more gone, and Rubin sent an alert for none of these, though the
+change is far above 5 errors. That alone does not make them faults, because the 37 exposures of the eclipse above sent
+none either. We do not know why; Fink's answer carries no flag for it. The old brightness has the same fault. A night
+with ten exposures hardly notices, and one with a single exposure looks faint. The check "too few points" keeps such a
+dip from being more than `Unvetted`.
+
+**The star that was open was a fault of the measurement.** LSST 170028510466803872 was `Unvetted` in strip 11. On MJD
+61091 it was measured beside its place. In i the star had 31,000 to 45,000 nJy there, the reference image 30,000 to
+45,000, and the difference image a change of -2 to +4%. In z there is no difference image, so nothing could tell. That
+leaves it without two bands of ten nights, and it is not searched now.
+
+**A fifth of the stars can no longer be searched,** 53 of 267 and 46 of 247. 100 stars dropped out and one came in.
+For 35 the nights beside the star are the only reason, for 30 the nights that only had an alert, for 10 the missing
+difference image, and for 25 too few measurements on the star or several of these. A script in Python that applies the
+rule to the same answers, written apart from this code, gets the same number of stars and of nights in both strips.
+
+**Known eclipsing binaries look the same or better.** 15 of the 560 stars are eclipsing binaries in VSX, and eight
+have enough measurements to fold on the published period, in 21 bands together. In 18 of those bands the depth is the
+same within 0.04 magnitudes, and in three it is 0.06, 0.10 and 0.20 smaller now (of 0.36, 0.27 and 1.40). The scatter
+around the folded curve is 0.025 magnitudes in the middle for both, and smaller now in 14 of the 21. So the new
+brightness does not flatten stars that really vary, but for one of the eight it may.
 
 ### When Rubin replaces its reference images
 
 Rubin plans to use a reference image "exclusively until it can be updated in the next Data Release"
-([RTN-011](https://rtn-011.lsst.io/RTN-011.pdf), section 4.1). If that happens during a fade, the new image shows the faint
-star and the difference image shows nothing. The check "no change on the difference image" then rejected the fade
-([issue 29](https://github.com/0xRowdy/the-search/issues/29)).
+([RTN-011](https://rtn-011.lsst.io/RTN-011.pdf), section 4.1). If that happens during a fade, the new image shows the
+faint star and the difference image shows nothing ([issue 29](https://github.com/0xRowdy/the-search/issues/29)).
 
-Now it is not run if the reference image may have been another one:
+Since December 2026 an alert has the date of the newest exposure in its reference image (`templateMjdMax`). Each
+reference image gets its own light on the star, and the change is added to that one. So a fade goes on being a fade.
+How we tell the images apart:
 
-- **With three nights on either side, the light in the reference image before and after the change decides.** A new image
-  stays. So if the light is the same, it is the same image, and if not, it counts as another one.
-- **Without them, it counts the nights of the change** on which the reference image shows another light than at other times.
-  Three, or half of them, are too many. Half can move the middle night, which the check goes by. So can three, because the
-  dates of a change often take in nights on which the star was not faint: with half alone, and the image replaced halfway, 13
-  of 933 made-up fades were called explained again. A fade has no nights after it, so it is always decided this way.
+- **By the light of the star in it.** A star that has faded and stays that way changes no more once the new image
+  shows it, so it sends no alert that would tell. But forced photometry goes on, and shows the reference image at the
+  star with less light. A step of 20% that is also 5 times the noise, with three nights on either side, is another
+  image. In 2191 bands with enough nights on the star no step is that large: 17% at most, but for stars in u that are
+  as faint as the noise. We set the 20% after seeing those steps and before we tried it on made-up signals.
+- **By the dates, for smaller steps.** Exposures between the last alert with one image and the first with the next are
+  left out, because nobody knows which one they were compared with. Alerts from before the dates count as compared
+  with the first dated image: the light of the reference image on the star is the same before and after the first
+  dated alert, within 3% for nine in ten stars.
 
-"Another light" is a difference of at least half of what the star lost plus what the distance between the two places can
-cost. Half, because the check says "explained" if the difference image shows less than half of the loss. At one place, a new
-image can only cause that if it differs by more than half of the loss.
+In 14 of the 646 bands whose alerts tell, 22 alerts are older than the end of that image, so an earlier one was in use
+then. No forced measurement is that old, so **on real data none of this has been tested.**
 
-What is still lost by this:
+For what slips through there is a check, "another reference image". It asks how much more light the reference image
+shows on the faint nights of the change than on the others. If that is at least half of what the star lost, it explains
+the change. Two things have to be ruled out first, or else the check is not run:
 
-- **Some faults that dim both images at the star's own place** are no longer explained. Without three nights on either side
-  such a fault looks like a new image. We let the star and the reference image lose 5, 10 or 40% for 20 or 60 days, each forty
-  times in each of the 237 quiet light curves. These passed the cuts:
+- **Noise.** The extra light has to be three times what that light scatters by on other nights.
+- **The place.** Beside the star the same image shows less. Rubin has moved the place of some stars by 0.3 arcsec, and
+  on the nights before that their reference image shows 10 to 15% less light. So the check allows for what the distance
+  can hide, on the faint nights and on the others.
 
-  | Nights with a reference image | Faults | Not rejected before | Not rejected now |
-  |---|---|---|---|
-  | Three or more on either side, in one band or both | 2378 | 18 | 30 |
-  | Fewer than three before, in both bands | 1091 | 3 | 438 |
-  | Fewer than three after, in both bands | 1298 | 4 | 987 |
+The light that we added cannot stand for the other nights. It is the middle over all exposures, so it may be that of the
+new image. Two trials in strips 10 and 11:
 
-  So at the end of the data, where a nightly search meets a change, three in four such faults are let off.
-- **The real data hardly test the light before and after.** With the data cut off on 100 earlier days, all 364 changes that
-  pass the cuts are still rejected. But only four of them have three nights on either side, all of one star and in one band. How
-  many changes there are depends on the days: the review counted 403 when it cut on every third day and 300 on every fourth,
-  and came to the same conclusion. Of
-  136 real stretches of 20 or 60 days in which the reference image has at least 4% less light in both bands, 18 are no longer
-  rejected.
-- **Beside the star it cannot tell when it counts nights.** Once the distance can cost half of what the star lost, the check
-  can blame the place, as before: from 0.13 arcsec for a fade of 10%, 0.19 for 20% and 0.27 for 40%. With three nights on
-  either side the same holds if the star's measured place moved between before and after.
-- **Two replacements during one dip look like none.** If the second one shows the bright star again, the light before and
-  after is the same, and the dip is called explained. That takes a dip from one data release to the next, about a year, or an
-  image that Rubin takes back.
-- **A few fades are still called explained if the image is replaced near their end:** after 90% of the fade 12 of 1061, all of
-  two stars. The search dates these from nights on which one band was not faint yet or was measured beside the star.
-  With the few nights of the new image that is just over half.
-- **Some dips are not cleared that could be.** If only the last nights of a dip have the new image, the difference image still
-  shows the dip. With the image replaced after 90% of a dip, 253 of 889 pass this check, and 709 did before. That
-  is a mix of short and long dips: of its own, the review counted 17% for 10 days, 25% for 50 and 57% for 150.
+- **Nothing changes but the image.** We made it 12, 16 or 19% brighter for the last 20 or 60 days, with no alert that
+  tells. Of 1749 changes that came up the check explains 1446, is not run for 303 and clears none.
+- **The image stays.** Of 6984 changes in made-up dips and fades of 10 to 40% it explains none.
 
-With the image replaced after 10, 50 or 90% of a signal, this check alone still rejects at most 4 of 948 signals of a kind.
+We hid one signal in each of 267 stars of strip 10, in the brokers' own rows, a sixth of the stars at a time. Then we
+replaced the image halfway through the signal by one that shows the star as it is on that day, and dropped the alerts
+that would not have been sent. This is how many came back and were not rejected ("dates alone" is an earlier version of
+the rule, which searched two bands):
 
-We saw no replacement in the first night's data. We compared the light of the reference image before and after MJD 61300, in
-all six bands, where a star has three nights on either side within 0.2 arcsec of its present place and a difference image. In
-these 856 bands it changed by 1.1% in the middle, by less than 4.2% in 95 of 100, and by 18% at most.
+| Made-up signal, of 267 stars | Same image, old | Same image, new | New image, old | New image, dates alone | New image, new |
+|---|---|---|---|---|---|
+| Lasting fade of 40%, 150 days | 99 | 111 | 94 | 14 | 122 |
+| Lasting fade of 20%, 150 days | 65 | 87 | 61 | 14 | 41 |
+| Dip, 40% deep, 50 days | 48 | 76 | 48 | 15 | 72 |
+| Dip, 40% deep, 150 days | 39 | 56 | 37 | 11 | 51 |
 
-This is what the rule brings. We hid 948 signals of each kind, four in each of the 237 quiet light curves, and replaced the image
-halfway through the signal by one that shows the star as it is on that day. The report hides only 100 of each, so its
-numbers differ a little.
+**So a fade of 20% or less is found less often than before if the image is replaced while it lasts,** because its step
+is too small to be told from noise. Going by the dates alone lost most of the others too. Dips of 20% over 50 days
+suffer too: 51 come back with the same image and 28 with the new one. The check "another reference image" explains some
+of those, because the image did change.
 
-| Made-up signal | Found, same image | New image, before | New image, now |
-|---|---|---|---|
-| Lasting fade of 10% | 8% | 0% | 7% |
-| Lasting fade of 20% | 34% | 0% | 28% |
-| Lasting fade of 40% | 49% | 0% | 39% |
-| Dip, 40% deep, 10 days | 10% | 6% | 10% |
-| Dip, 40% deep, 50 days | 16% | 11% | 16% |
-| Dip, 40% deep, 150 days | 16% | 8% | 14% |
-| Star gone for 60 days | 65% | 49% | 49% |
-
-The first column is the same with and without the new rule. The fades that are still lost with a new image never pass the
-cuts: if most measurements come after the replacement, the new image gives the star's usual brightness, and a star as faint as
-that did not fade.
-
-### Mistakes that the first night showed
+### Mistakes that the first nights showed
 
 We found the first two ourselves. [The review of the first nightly
 search](https://github.com/0xRowdy/the-search/pull/25#issuecomment-8120072790) found the others.
@@ -371,7 +502,8 @@ search](https://github.com/0xRowdy/the-search/pull/25#issuecomment-8120072790) f
   above 0.5 for 80% of the 285 certain stars, and for only 23% of 22 objects with colours unlike a star's. So the
   check for galaxies "explained" any change in four out of five real stars. It no longer uses that value. An earlier
   version of this page called 11 objects galaxies for that reason alone, and that was wrong.
-- **We ignored where forced photometry was measured.** Fink sends the place, and the checks now read it.
+- **We ignored where forced photometry was measured.** Fink sends the place. First only the checks read it, and since
+  2026-12-28 the search does.
 - **We took the usual brightness of a star from all its alerts.** `templateFlux` is the reference image at the place of
   the alert. Over all alerts of a star that is too faint by more than 10% in 27% of the bands, and by 40% in the worst 5%.
   So stars seemed brighter now than in the reference image, and eight passed as fades upside down. Now it is read from
@@ -384,6 +516,22 @@ search](https://github.com/0xRowdy/the-search/pull/25#issuecomment-8120072790) f
 - **A difference image with nothing in it counted as "no change".** In four of the 267 stars that rejected every made-up
   dimming in one band ([the recheck](https://github.com/0xRowdy/the-search/pull/25#issuecomment-8120887241) found it). It
   touched none of the 18 changes.
+- **We searched the light of the star itself, and not its change.** Beside the star both images are faint, and that
+  looked like a dip. A check on the difference image found out most of them, but the scatter that this adds also hid
+  real dips: see [what is missed](#what-is-missed-on-rubin).
+- **We said that Rubin's data do not have the seeing.** Its alerts do, for the exposure they are in.
+- **We counted nights that only had an alert.** The alert was sent because something changed, so they made a star look
+  less steady than it is.
+- **We said that 35 of the 36 dips have a cause in the measurement.** It is 34: two of these stars really get fainter
+  ([above](#what-two-strips-hold)). The check on the difference image went by one of the two bands, and by all dates of
+  the dip, on most of which the star is not faint. Every check on the light that was lost now goes by the faint nights.
+- **We counted vanished stars that a real search would skip.** A star that is gone for the last 60 days often has fewer
+  than ten nights left, and is then not searched. Our made-up ones were searched all the same, so both published reports
+  give 64% for them. With the rule of that time it is 18 and 14%. [The review of the new
+  brightness](https://github.com/0xRowdy/the-search/pull/107) found this, the noise in the check for another reference
+  image, and that a missing alert proves nothing about an exposure.
+- **We said that we saw no replaced reference image.** In 14 of the 646 bands whose alerts tell, some alerts are older
+  than the end of today's image. They had been compared with an earlier one.
 - **"Off-centre" explained a change of any size.** A distance of 0.21 arcsec, which costs 12% at most, "explained" a loss of
   43%. And an earlier version of this page said that 0.5 to 1.4 arcsec costs a third to half of the light. It is a quarter
   to nine tenths.
@@ -391,28 +539,57 @@ search](https://github.com/0xRowdy/the-search/pull/25#issuecomment-8120072790) f
 Before the review the report had 16 changes, 12 `Rejected` and four `Unvetted`. The four were `Unvetted` only because
 the checks could not see what the difference images show.
 
-### What is missed
+### What is missed on Rubin
 
-Made-up signals were hidden in the 237 light curves in which nothing was found and that no catalogue calls a galaxy. A
-made-up dip is deepest on any day between the first and the last measurement of its light curve, whether the star was
-measured on that day or not. It counts as found if it passes the cuts and no check explains it away. The range is what
-one try on each of 100 light curves would tell. "Before" is the first version, with dips only on nights with data.
+Made-up signals were hidden in the light curves in which nothing was found and that no catalogue calls a galaxy: 237
+of them with the old rule and 206 with the new one in strip 10, and 227 and 197 in strip 11. There were 1000 of each
+kind. A made-up dip is deepest on any day between the first and the last measurement of its light curve, whether the
+star was measured on that day or not. It counts as found if it passes the cuts and no check explains it away. Where
+the star was measured beside its place, the signal is as much shallower as the star is fainter there. A star that the
+signal leaves with too few nights to be searched counts as missed.
 
-| Made-up signal | Found | Range | Before |
-|---|---|---|---|
-| Dip, 40% deep, 10 days | 12% | 7 to 20% | 38% |
-| Dip, 40% deep, 50 days | 18% | 12 to 27% | 17% |
-| Dip, 40% deep, 150 days | 19% | 13 to 28% | 23% |
-| Lasting fade of 40% | 55% | 45 to 64% | 37% |
-| Star gone for 60 days | 64% | 54 to 73% | 59% |
+| Made-up signal | Strip 10, old | Strip 10, new | Strip 11, old | Strip 11, new |
+|---|---|---|---|---|
+| Dip, 40% deep, 3 days | 3.6% | 7.7% | 3.9% | 7.6% |
+| Dip, 40% deep, 10 days | 11% | 22% | 11% | 24% |
+| Dip, 10% deep, 50 days | 0.9% | 8.5% | 1.1% | 9.8% |
+| Dip, 20% deep, 50 days | 8.3% | 23% | 6.5% | 24% |
+| Dip, 40% deep, 50 days | 18% | 35% | 18% | 39% |
+| Dip, 80% deep, 50 days | 27% | 44% | 28% | 49% |
+| Dip, 40% deep, 150 days | 17% | 28% | 17% | 33% |
+| Dip, 40% deep, 50 days, falls fast and recovers slowly | 17% | 33% | 16% | 33% |
+| Lasting fade of 10% | 8.1% | 21% | 4.3% | 26% |
+| Lasting fade of 20% | 35% | 50% | 31% | 54% |
+| Lasting fade of 40% | 50% | 65% | 47% | 68% |
+| Star gone for 60 days | 18% | 28% | 14% | 30% |
 
-So most dips are missed. Finding nothing in a strip rules out little, and only for stars that Gaia sees and that
-sent an alert. Fades are found more often than before because the usual brightness is no longer read too faint.
+With answers of Fink from some hours later all of these are the same within 1 in 100, for the review too. One try on
+each light curve leaves about 7 in 100 to either side of a middling number, and the reports give that range. All 36
+kinds of the report are found more often now, in both strips.
 
-**The checks explain away many of the made-up signals too.** Without any check 16 of 100 dips of 40% over 10 days would come
-back, 31 over 50 days and 29 over 150. "Bad subtraction" alone costs 5 of the 100 over 50 days. It asks for alerts
-that look like a bright spot next to a dark one, and 43% of the alerts of these stars do. That says little about the
-brightness, which is not measured on the difference image, so this check is stricter than it has to be.
+**These columns are not about the same stars,** because the new rule leaves out the fifth that is measured worst. On the
+191 and 186 light curves in which both hide signals the gain is as large. Here the two steps are apart, first the new
+brightness and then every two bands:
+
+| On the same stars | Strip 10, old | brightness | all bands | Strip 11, old | brightness | all bands |
+|---|---|---|---|---|---|---|
+| Dip, 20% deep, 50 days | 9.0% | 13% | 23% | 8.6% | 16% | 25% |
+| Dip, 40% deep, 50 days | 20% | 26% | 35% | 23% | 31% | 41% |
+| Lasting fade of 20% | 40% | 48% | 52% | 37% | 49% | 55% |
+| Star gone for 60 days | 22% | 28% | 29% | 18% | 28% | 29% |
+
+The review measured the first step with signals of its own, one in each of the 215 stars of strip 10 that both can
+search: 24% and then 30% of dips of 40% over 50 days. Leaving out the other stars costs little. In the 46 and 40 light
+curves that only the old rule searches it found 1.7 and 1.8% of those dips.
+
+**Most dips are still missed.** Finding nothing in a strip rules out little, and only for stars that Gaia sees and
+that sent an alert. Searched stars times the share found, for dips of 40% over 50 days, is 49 before and 74 now in strip
+10, and 43 and 79 in strip 11.
+
+**The checks explain away some of the made-up signals too.** On 2026-12-27, with the old rule, 31 of 100 dips of 40%
+over 50 days came back without any check and 18 with them. "Bad subtraction" alone cost 5. It asks for alerts that
+look like a bright spot next to a dark one, and 43% of the alerts of these stars do. Now that the brightness comes
+from the difference image, that check asks about the right image.
 
 ### Things to know about these data
 
@@ -436,12 +613,15 @@ brightness, which is not measured on the difference image, so this check is stri
 - **Only things that changed are in it.** Rubin sends alerts only for differences from the reference image, so these
   are not typical stars.
 - `scienceFlux` is the star itself, `psfFlux` the difference image, and the first minus the second the reference image,
-  all at the same place. Where an alert is within 0.05 arcsec of the forced measurement, its `templateFlux` agrees with that
-  to 0.7% for nine in ten.
+  all at the same place. In an alert that is the place of the change. Where an alert is within 0.05 arcsec of the forced
+  measurement, its `templateFlux` agrees with that to 0.7% for nine in ten.
+- **The two are not quite on one scale.** `psfFlux` is corrected for the light outside the aperture and `scienceFlux` is
+  not, says the schema. In the 11,569 alerts of these stars with a change of more than 20 errors, `scienceFlux` minus
+  `templateFlux` is 1.3% larger than `psfFlux` in the middle, and within -2 and +4% for nine in ten. So a change comes
+  out about 1% of itself too small, which changes nothing here.
 - **Where Rubin has no difference image, the change is 0 and not missing.** That holds for 61 of the 1392 bands of these
-  stars: more than 3 in 10 of the changes there are smaller than a tenth of the error, and most are exactly 0. In the other
-  bands 3 of 100 are that small, never more than 2 in 10, and none is 0. We leave the reference image out for such a band. Else it would be the star
-  itself, and would dim with it.
+  stars: more than 3 in 10 of the changes there are smaller than a tenth of the error, and most are exactly 0. In the
+  other bands 3 of 100 are that small, never more than 2 in 10, and none is 0. Such a band is not searched.
 - **Alerts of these objects never name an asteroid.** `ssObjectId` is empty when an alert belongs to an object, so the
   check for moving objects uses only whether the star was seen at its place before.
 - **The warnings are about the whole patch of sky that changed**, and not only its centre. Rubin also has a streak and a
@@ -472,9 +652,18 @@ brightness, which is not measured on the difference image, so this check is stri
   whether neighbours lost half as much, and is not run if the star itself lost less than 3.7%: half of that can be
   ZTF's calibration alone. To call something a star and not an outburst, it has to be at its usual brightness for
   365 days and on more than half of the nights outside the change.
-- **Half:** neighbours, a wrong place and the difference image are all asked about half of the light that was lost. More
-  than that is an explanation, and less is not.
-- **Rubin:** ten nights, and what counts as a certain star.
+- **Half:** neighbours, nights as blurred and the reference image are all asked about half of the light that was lost.
+  More than that is an explanation, and less is not. A wrong place that can cost half is no explanation, but the check
+  for it cannot be run then.
+- **False dips to expect:** nights are shuffled whole and in all bands together, because clouds and faults come with the
+  night. The review also shuffled each band by itself, and found fewer: 0.15 and 0.35.
+- **Rubin:** ten nights, and what counts as a certain star. For the brightness: 0.2 arcsec, three measurements, and
+  0.48 arcsec. For the seeing: 10%. All four were set before we saw what they do to the dips.
+- **Another reference image:** a step of 20% in its light, 5 times the noise, with three nights on either side. **The
+  20% was set after seeing the data:** the largest step without a new image was 17%. For the check, three times the
+  scatter. That was set before it was tried on real stars.
+- **Every two bands** with ten nights for dips. We chose that after the review showed what two bands lose, and before we
+  saw what it finds.
 
 ## How to get these numbers again
 
@@ -482,7 +671,7 @@ brightness, which is not measured on the difference image, so this check is stri
 |---|---|
 | The seven stars, and "What is missed" but for "faint nights kept" and the dark spells | `the-search verify sky` |
 | "Ours, release 24" for all 81 stars, and the 11 we lose | `blood run dippers.main` (in `tools/check/dippers`) |
-| Rubin: found, controls and "Found" | `the-search sky`, on the strip of that night and whatever alerts are public by then |
+| Rubin: found, controls and "Found" | `the-search sky`, on the strip of that night and whatever alerts are public by then. It hides 100 signals of a kind, and the table has 1000 |
 
 **The rest cannot be repeated with what is in this repository.** We made them once, outside it:
 
@@ -494,6 +683,10 @@ brightness, which is not measured on the difference image, so this check is stri
   The stars that go dark at once were made up in a test that is not kept.
 - *At 4* and *at 3*, and *without any check*, came from this code with `MIN_SURE` in `sky/fade.blood` or the last lines of
   `comes_back` in `sky/report.blood` changed.
+- *Old* and *new* on the same answers, on the same stars and in two bands, the Python script, the folded curves, the
+  replaced images, the bad exposures that we planted and the 400 rounds of shuffled nights were made once for [issue
+  93](https://github.com/0xRowdy/the-search/issues/93), from Fink's answers of 2026-12-28. *Old* has one line more than
+  the code of that time: a vanished star that would not be searched counts as missed there too.
 - Rubin's fields, neighbours, shapes and places were counted from the brokers' answers of that day, with scripts
   that are not kept here. The 22 objects with colours unlike a star's are from our first search, of 100 objects
   around RA 62, Dec -48 (commit b63105b).
