@@ -1,6 +1,7 @@
 """What did others find in the scans of the release results-2? (docs/research/12-what-others-found-in-the-same-scans.md)
 
     python3 -I published_hits.py lists FOLDER RADIO.json...      40 MB. The hits of Enriquez et al. 2017, the events of Price et al. 2020, the windows of Ma et al. 2023
+    python3 -I published_hits.py archive FOLDER RADIO.json...    2.67 GB, once, 40 minutes. Every hit of Price et al. 2020. 62 MB stay in FOLDER, those of `lists` among them
     python3 -I published_hits.py flashes FOLDER RADIO.json...    75 MB, some minutes. The flash search doi:10.5281/zenodo.25506374
     python3 -I published_hits.py again FOLDER                    105 MB. The published hits of a crowded channel, made again from two scans
 
@@ -13,7 +14,7 @@ FOLDER keeps what was fetched. RADIO.json are radio-gj406.json, radio-gj411.json
 of https://github.com/0xRowdy/the-search/releases/tag/results-2. It shares no code with the program.
 
 Of the 10.8 GB of hits it asks for the parts with our scans only. A web server sends a part of a file if asked for its bytes."""
-import bisect, collections, csv, hashlib, importlib.util, io, json, math, os, re, statistics, struct, sys, time, urllib.request, zipfile, zlib
+import bisect, collections, csv, hashlib, http.client, importlib.util, io, json, math, os, re, statistics, struct, sys, tarfile, time, urllib.request, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
 
 ALL_HITS = "http://blpd0.ssl.berkeley.edu/lband2017/All_hits_turbo_seti.csv"  # 10,774,706,331 bytes, of 2017 April 19
@@ -27,6 +28,10 @@ WINDOWS = {"57532_01166_GJ406_0003": ("result_BLPC0/GJ406-93.csv", "f04a06e85249
            "57542_84369_GJ411_0003": ("result_BLPC0/GJ411-142.csv", "0b09fe500e0ce01ae544831407352bc092330d6e272fd0e4a058ead4df79506e"),
            "57532_03272_GJ447_0009": ("result_BLPC0/GJ447-94.csv", "4c714a4b704a6ac0798d865998c7bb2495e06db83c4ba1438d5a85a7209316e4"),
            "57457_48006_GJ699_0003": ("result_BLPC2/GJ699-1625.csv", "37b610cde6ca438f4898e4a3006a01e5af05597032013990c7d2897020101a8c")}
+HITS_2020 = "https://zenodo.org/api/records/7600403/files/sband2019.tar.gz/content"  # it holds L band too, whatever its name says
+HITS_2020_SIZE, HITS_2020_MD5 = 2667735955, "4f6bc082ca294ec4e3fb06a8bc3b0b45"  # as the archive gives them
+HITS_2020_SHA = "6a7b1754356b922ee5927999483e7e1b953572fb1a137722382c18190f288486"  # as we read it
+HIDDEN_2020 = 575  # channels, as HIDDEN below: no two hits of a coarse channel are nearer than 1630 Hz
 FLASHES = "https://zenodo.org/api/records/25506374/files/freeze-t3.10e2e7.m2.6b01.zip/content"
 FLASHES_SIZE = 497605060
 
@@ -43,14 +48,14 @@ FAR = [-.101, -.083, -.067, -.053, -.037, -.023, .023, .037, .053, .067, .083, .
 
 def ask(url, a=None, b=None):
     """The bytes a to b, b not included, or all."""
-    for wait in (1, 3, 9, 0):
+    for wait in (1, 3, 9, 30, 60, 60, 0):
         try:
             head = {"User-Agent": "curl/8"} | ({} if a is None else {"Range": f"bytes={a}-{b - 1}"})
             with urllib.request.urlopen(urllib.request.Request(url, headers=head), timeout=90) as r:
                 got = r.read()
-                assert a is None or r.status == 206 and len(got) == b - a, (r.status, len(got))
+                if a is not None and (r.status != 206 or len(got) != b - a): raise OSError(f"asked for {b - a} bytes, got {len(got)} with status {r.status}")
                 return got
-        except OSError as e:
+        except (OSError, http.client.HTTPException) as e:
             if not wait: raise e
             time.sleep(wait)
 
@@ -69,10 +74,10 @@ def kept(folder, name, sha, fetch):
     return data.decode()
 
 
-def slope(listed):
+def slope(listed, width=WIDTH, tsamp=TSAMP):
     """Hz/s. The old turboSETI took a line that moves by 15 b + j channels, 0 <= j < 16, for one that moves by 16 b + j."""
-    b, j = divmod(round(abs(listed) / LISTED), ROWS)
-    return math.copysign(((ROWS - 1) * b + j) * STEP, listed)
+    b, j = divmod(round(abs(listed) / (width / (ROWS * tsamp))), ROWS)
+    return math.copysign(((ROWS - 1) * b + j) * width / ((ROWS - 1) * tsamp), listed)
 
 
 def scan_of(file): return file.split("_guppi_")[1].split(".")[0]
@@ -125,14 +130,48 @@ def nearest(found, mhz, far=NEAR): return min(near(found, mhz, far), key=lambda 
 def later(tone, scans, i): return tone[0] + tone[1] * (seconds(scans[i]) - seconds(scans[0])) * 1e-6
 
 
-def alone(hits, on, off):
-    """The hits of the first scan with S/N 25 that drift, are in the other scans of `on` too, and in none of `off`"""
+def alone(hits, on, off, bar=25, by=0):
+    """The hits of the first scan with this S/N that drift, are in the other scans of `on` too, and in none of `off`. Moved by some kHz, what is left is chance."""
     out = []
     for h in hits[on[0]]:
-        at = lambda z: h[0] + h[1] * (seconds(z) - seconds(on[0])) * 1e-6
-        if h[3] == 0 or h[2] < 25 or not all(near(hits[z], at(z), max(abs(h[1]) * ROWS * TSAMP, 12) * 1e-6) for z in on[1:]): continue
+        at = lambda z: h[0] + h[1] * (seconds(z) - seconds(on[0])) * 1e-6 + by
+        if h[3] == 0 or h[2] < bar or not all(near(hits[z], at(z), max(abs(h[1]) * ROWS * TSAMP, 12) * 1e-6) for z in on[1:]): continue
         if not any(near(hits[z], at(z), 600e-6) for z in off): out.append(h)
     return out
+
+
+def against(star, scans, tones, theirs, fastest, hidden, bar):
+    """Our tones of one star in a list of all hits, which goes up to `fastest` Hz/s and keeps no weaker hit within `hidden` channels of a hit. Returns our S/N over theirs."""
+    print(f"\n== {star}: published hits in the scans of the star", [len(theirs[s]) for s in scans[::2]], "and elsewhere", [len(theirs[s]) for s in scans[1::2]])
+    first, ratios = theirs[scans[0]], []
+    loud = [t for t in tones if t.elsewhere]
+    pairs = [(t, nearest(first, t.mhz)) for t in loud]
+    both = [(t, h) for t, h in pairs if h]
+    chance = [sum(nearest(first, t.mhz + s) is not None for t in loud) for s in SHIFTS]
+    steps = collections.Counter(round((t.drift - h[1]) / STEP) for t, h in both)
+    print(f"our {len(loud)} loudest: {len(both)} have a hit within 30 Hz in the first scan, by chance {statistics.mean(chance):.1f}. Drift, ours less theirs, in steps:", sorted(steps.items()))
+    beside = lambda t, times=1: near(first, t.mhz, times * hidden * WIDTH * 1e-6)
+    left = [t for t, h in pairs if not h and not beside(t)]
+    print(f"  {len(loud) - len(both) - len(left)} of the other {len(loud) - len(both)} lie within {hidden} channels of a hit, {sum(bool(beside(t, 2)) for t in left)} of the rest within twice that. The rest:", [t[:3] for t in left], f"(their first hit is at {first[0][0]:.1f} MHz)")
+    for t, h in both:
+        s = [h[2]] + [max((x[2] for x in near(theirs[scans[i]], later(h, scans, i), 2 * NEAR)), default=0) for i in (2, 4)]
+        if min(s) > 0 and abs(t.drift) < 1: ratios.append(t.snr / (sum(s) / 3 ** 0.5))
+    quiet = [t for t in tones if not t.elsewhere]
+    same = lambda t, by, those: any((h := nearest(theirs[scans[i]], later(t, scans, i) + by)) and abs(h[1] - t.drift) <= 3 * STEP for i in those)
+    print(f"our {len(quiet)} not shown to be heard elsewhere: " + ", ".join(f"{sum(same(t, 0, those) for t in quiet)} have a hit with the same drift in any scan {name}, by chance {statistics.mean(sum(same(t, s, those) for t in quiet) for s in SHIFTS):.1f}" for name, those in (("of the star", (0, 2, 4)), ("elsewhere", (1, 3, 5)))) + ".",
+          f"{sum(abs(t.drift) > fastest for t in quiet)} drift faster than their {fastest} Hz/s; {sum(abs(t.drift) <= fastest and bool(beside(t)) for t in quiet)} of the others lie within {hidden} channels of a hit in the first scan")
+    for t in quiet:
+        found = [[(round((h[0] - later(t, scans, i)) * 1e6), round(h[1], 2), round(h[2], 1)) for h in near(theirs[scans[i]], later(t, scans, i), 100e-6)] for i in range(6)]
+        if any(found[1::2]) or any(abs(h[1] - t.drift) <= 3 * STEP and abs(h[0]) <= 30 for f in found for h in f): print("  hits within 100 Hz of the track of", t[:3], "in the six scans, Hz from it, Hz/s, S/N:", found)
+    for role, name in ((0, "the star"), (1, "elsewhere")):
+        only, chance = alone(theirs, scans[role::2], scans[1 - role::2], bar), statistics.mean(len(alone(theirs, scans[role::2], scans[1 - role::2], bar, s)) for s in SHIFTS)
+        print(f"  their hits with S/N {bar} and a drift, in all three scans of {name} and in none of the others: {len(only)}, by chance {chance:.1f}.", *(f"{h[0]:.6f} ({h[1]:.3f}, {h[2]:.1f}, {kilohertz(h[0])} Hz)" for h in only))
+    return ratios
+
+
+def say_ratios(ratios):
+    r = statistics.quantiles(ratios, n=20)
+    print(f"\nour S/N over theirs, {len(ratios)} tones: median {statistics.median(ratios):.1f}, 9 in 10 from {r[0]:.1f} to {r[-1]:.1f}")
 
 
 def lists(folder, paths):
@@ -140,33 +179,8 @@ def lists(folder, paths):
     ratios = []
     for star, scans, tones in reports(paths):
         ours[star, scans[0]] = tones, scans
-        if scans[0] not in theirs: continue
-        print(f"\n== {star}: published hits in the scans of the star", [len(theirs[s]) for s in scans[::2]], "and elsewhere", [len(theirs[s]) for s in scans[1::2]])
-        first = theirs[scans[0]]
-        loud = [t for t in tones if t.elsewhere]
-        pairs = [(t, nearest(first, t.mhz)) for t in loud]
-        both = [(t, h) for t, h in pairs if h]
-        chance = [sum(nearest(first, t.mhz + s) is not None for t in loud) for s in SHIFTS]
-        steps = collections.Counter(round((t.drift - h[1]) / STEP) for t, h in both)
-        print(f"our {len(loud)} loudest: {len(both)} have a hit within 30 Hz in the first scan, by chance {statistics.mean(chance):.1f}. Drift, ours less theirs, in steps:", sorted(steps.items()))
-        lost = [t for t, h in pairs if not h]
-        hidden = [t for t in lost if near(first, t.mhz, HIDDEN * WIDTH * 1e-6)]
-        print(f"  {len(hidden)} of the other {len(lost)} lie within {HIDDEN} channels of a hit. Left:", [t[:3] for t in lost if t not in hidden], f"(their first hit is at {first[0][0]:.1f} MHz)")
-        for t, h in both:
-            s = [h[2]] + [max((x[2] for x in near(theirs[scans[i]], later(h, scans, i), 2 * NEAR)), default=0) for i in (2, 4)]
-            if min(s) > 0 and abs(t.drift) < 1: ratios.append(t.snr / (sum(s) / 3 ** 0.5))
-        quiet = [t for t in tones if not t.elsewhere]
-        same = lambda t, by, those: any((h := nearest(theirs[scans[i]], later(t, scans, i) + by)) and abs(h[1] - t.drift) <= 3 * STEP for i in those)
-        beside = [t for t in quiet if any(near(theirs[scans[i]], later(t, scans, i), 100e-6) for i in (1, 3, 5))]
-        print(f"our {len(quiet)} not shown to be heard elsewhere: " + ", ".join(f"{sum(same(t, 0, those) for t in quiet)} have a hit with the same drift in any scan {name}, by chance {statistics.mean(sum(same(t, s, those) for t in quiet) for s in SHIFTS):.1f}" for name, those in (("of the star", (0, 2, 4)), ("elsewhere", (1, 3, 5)))) + ".",
-              f"{sum(abs(t.drift) > 2 for t in quiet)} drift faster than their 2 Hz/s; {sum(abs(t.drift) <= 2 and bool(near(first, t.mhz, HIDDEN * WIDTH * 1e-6)) for t in quiet)} of the others lie within {HIDDEN} channels of a hit in the first scan")
-        for t in beside: print("  a hit elsewhere within 100 Hz of the track of", t[:3], [[(round((h[0] - later(t, scans, i)) * 1e6), round(h[2], 1)) for h in near(theirs[scans[i]], later(t, scans, i), 100e-6)] for i in (1, 3, 5)])
-        for role, name in ((0, "the star"), (1, "elsewhere")):
-            on, off = scans[role::2], scans[1 - role::2]
-            only = alone(theirs, on, off)
-            print(f"  their hits with S/N 25 and a drift, in all three scans of {name} and in none of the others: {len(only)}.", *(f"{h[0]:.6f} ({h[1]:.3f}, {kilohertz(h[0])} Hz)" for h in only))
-    r = statistics.quantiles(ratios, n=20)
-    print(f"\nour S/N over theirs, {len(ratios)} tones: median {statistics.median(ratios):.1f}, 9 in 10 from {r[0]:.1f} to {r[-1]:.1f}")
+        if scans[0] in theirs: ratios += against(star, scans, tones, theirs, 2, HIDDEN, 25)
+    say_ratios(ratios)
     print("\n== The events of Price et al. 2020")
     for star, scan, f, d, s in events(folder):
         if (star, scan) not in ours:
@@ -221,6 +235,108 @@ def orbits(folder):
             if height > 0: up.append((round(shift % 1000), round((later_shift - shift) / 270, 3), round(height), name.strip()))
         print(f"{scan}: Hz above a whole kHz from 1575.42 MHz, Hz/s, degrees up")
         for u in sorted(up): print("  ", *u)
+
+
+class Once(io.RawIOBase):
+    """A large file from a web server, read once from start to end and never stored. Four parts are fetched at a time."""
+    def __init__(self, url, size, each=16_000_000):
+        self.pool, self.parts = ThreadPoolExecutor(4), collections.deque()
+        self.starts, self.fetch = iter(range(0, size, each)), lambda a: ask(url, a, min(a + each, size))
+        self.rest, self.done, self.sha, self.md5 = b"", 0, hashlib.sha256(), hashlib.md5()
+
+    def readable(self): return True
+
+    def read(self, n):
+        while len(self.parts) < 5 and (a := next(self.starts, None)) is not None: self.parts.append(self.pool.submit(self.fetch, a))
+        if not self.rest and self.parts:
+            self.rest = memoryview(self.parts.popleft().result())
+            self.sha.update(self.rest); self.md5.update(self.rest)
+        got, self.rest = bytes(self.rest[:n]), self.rest[n:]
+        self.done += len(got)
+        return got
+
+
+def dat_rows(body):
+    """The hits of a file of turboSETI: MHz, Hz/s as listed, S/N. The files have the drift with the wrong sign: for the same hits the table of events has the other one,
+    and so has every loud tone of ours that drifts."""
+    rows = (line.split(b"\t") for line in body.splitlines() if line[:1] not in (b"#", b""))
+    return [(float(r[3]), -float(r[1]), float(r[2])) for r in rows]
+
+
+def read_once(folder, paths):
+    """Reads the 2.67 GB once, in 40 minutes. Keeps the names of all files in it, the files of our own scans, and of the other scans only how many have a hit
+    within 150 Hz of each of our tones that were not shown to be heard elsewhere, day by day, and how many when the tone is moved."""
+    ours = [(star, {"_".join(s.split("_")[:2]) for s in scans}, t) for star, scans, tones in reports(paths) for t in tones if not t.elsewhere]
+    mine = set().union(*({"_".join(s.split("_")[:2]) for s in scans} for _, scans, _ in reports(paths)))
+    os.makedirs(os.path.join(folder, "dat"), exist_ok=True)
+    count = [[collections.defaultdict(lambda: [0, 0]) for _ in [0] + SHIFTS] for _ in ours]
+    web, begun, n = Once(HITS_2020, HITS_2020_SIZE), time.time(), 0
+    with open(os.path.join(folder, "names.tsv"), "w") as names, tarfile.open(fileobj=web, mode="r|gz", bufsize=1 << 20) as tar:
+        for m in tar:
+            names.write(f"{m.size}\t{m.name}\n")
+            n += 1
+            if n % 1000 == 0: print(f"{n} files, {web.done / 1e6:.0f} MB, {time.time() - begun:.0f} s", file=sys.stderr, flush=True)
+            if not m.isfile() or not m.name.endswith(".dat"): continue
+            body, base = tar.extractfile(m).read(), m.name.split("/")[-1]
+            found = re.search(r"_(\d{5})_(\d{5})?_?", base)
+            scan = found and f"{found[1]}_{found[2]}"
+            if scan in mine:
+                with open(os.path.join(folder, "dat", base), "wb") as f: f.write(body)
+            try: f = sorted(r[0] for r in dat_rows(body))
+            except (ValueError, IndexError) as e:
+                print("cannot be read:", base, repr(e), file=sys.stderr, flush=True)
+                continue
+            for i, (_, own, t) in enumerate(ours):
+                if not f or scan in own or not f[0] < t.mhz < f[-1]: continue
+                for k, by in enumerate([0] + SHIFTS):
+                    at = bisect.bisect_left(f, t.mhz + by - 150e-6)
+                    there = at < len(f) and f[at] <= t.mhz + by + 150e-6
+                    day = count[i][k][found[1] if found else base]
+                    day[0] += there; day[1] += 1
+        while web.read(1 << 20): pass
+    assert web.done == HITS_2020_SIZE and web.md5.hexdigest() == HITS_2020_MD5 and web.sha.hexdigest() == HITS_2020_SHA, (web.done, web.md5.hexdigest(), web.sha.hexdigest())
+    with open(os.path.join(folder, "other-scans.json"), "w") as f:
+        json.dump({"sha256": web.sha.hexdigest(), "files": n, "tones": [{"star": s, "mhz": t.mhz, "drift": t.drift, "days": c} for (s, _, t), c in zip(ours, count)]}, f)
+
+
+def archive(folder, paths):
+    if not os.path.exists(os.path.join(folder, "other-scans.json")): read_once(folder, paths)
+    with open(os.path.join(folder, "other-scans.json")) as f: others = json.load(f)
+    print(f"{others['files']} files, SHA-256 {others['sha256']}")
+    theirs, listed, ratios = {}, collections.defaultdict(set), []
+    for name in os.listdir(os.path.join(folder, "dat")):
+        with open(os.path.join(folder, "dat", name), "rb") as f: body = f.read()
+        tsamp, width = map(float, re.search(rb"DELTAT: +([\d.]+)\s+DELTAF\(Hz\): +-([\d.]+)", body).groups())
+        theirs[scan_of(name)] = sorted((mhz, slope(d, width, tsamp), snr, d) for mhz, d, snr in dat_rows(body))
+    for _, scan, mhz, _, _ in events(folder): listed[scan].add(mhz)
+    older = hits(folder)
+    for star, scans, tones in reports(paths):
+        if any(z not in theirs for z in scans):
+            print(f"\n== {star}: not in it", [z for z in scans if z not in theirs])
+            continue
+        ratios += against(star, scans, tones, theirs, 4, HIDDEN_2020, 10)
+        for role, name in ((0, "the star"), (1, "elsewhere")):
+            on, off, joined = scans[role::2], scans[1 - role::2], {}
+            place = lambda h, z: h[0] + h[1] * (seconds(z) - seconds(on[0])) * 1e-6
+            if on[0] in older:
+                only = alone(theirs, on, off, 10)
+                print(f"  of the {len(only)} on {name} only {sum(any(near(older[z], place(h, z)) for z in off) for h in only)} have a hit of 2017 on their track in the other three scans")
+            chance = 0
+            for h in theirs[on[0]]:  # the rule of the paper: hits within twice the drift in five minutes, and none within 600 Hz of the first
+                wide = 2 * abs(h[3]) * 300e-6
+                event = lambda by: h[3] and all(near(theirs[z], place(h, z) + by, wide) for z in on[1:]) and not any(near(theirs[z], h[0] + by, 600e-6) for z in off)
+                chance += sum(bool(event(s)) for s in SHIFTS) / len(SHIFTS)
+                if event(0):
+                    joined[h[0]] = [h[:3]] + [min(near(theirs[z], place(h, z), wide), key=lambda x: abs(x[0] - place(h, z))) for z in on[1:]]
+            print(f"  events on {name} by the rule of the paper: {len(joined)}, by chance {chance:.1f}." + (f" {len(listed[on[0]] & joined.keys())} of the {len(listed[on[0]])} published ones are among them. Their hits in the three scans, Hz/s and S/N:" if role == 0 else ""))
+            for f in sorted(joined.keys() & listed[on[0]]): print(f"    {f:.6f}", [(round(x[1], 2), round(x[2], 1)) for x in joined[f]])
+    say_ratios(ratios)
+    print("\n== Files of other scans with a hit within 150 Hz of our tones that hardly drift and are not shown to be heard elsewhere, of those that cover the place. Nearly every scan is in the archive twice")
+    for t in others["tones"]:
+        if abs(t["drift"]) >= 0.15: continue
+        total = [[sum(x) for x in zip(*c.values())] for c in t["days"]]
+        days = [sum(a > 0 for a, _ in c.values()) for c in t["days"]]
+        if total[0]: print(f"{t['star']} {t['mhz']:.6f}: {total[0][0]} of {total[0][1]} files, on {days[0]} of {len(t['days'][0])} days; moved by some kHz {[a for a, _ in total[1:]]}, on {days[1:]} days")
 
 
 class Tail(io.RawIOBase):
@@ -405,4 +521,4 @@ def crowd(folder):
 
 if __name__ == "__main__":
     os.makedirs(sys.argv[2], exist_ok=True)
-    {"lists": lists, "flashes": flashes, "again": lambda folder, _: again(folder), "crowd": lambda folder, _: crowd(folder), "orbits": lambda folder, _: orbits(folder)}[sys.argv[1]](sys.argv[2], sys.argv[3:])
+    {"lists": lists, "archive": archive, "flashes": flashes, "again": lambda folder, _: again(folder), "crowd": lambda folder, _: crowd(folder), "orbits": lambda folder, _: orbits(folder)}[sys.argv[1]](sys.argv[2], sys.argv[3:])
