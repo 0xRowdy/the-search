@@ -66,6 +66,10 @@ noise differently, so S/N values from two tools are not comparable (docs/adr/000
 **Log score**: how far a star's dips stand out from its usual flicker, from Tzanidakis et al. 2025 (arXiv:2508.03964, Eq. 2). It grows with
 how deep and how long they are and with how many nights show them. It is not the chance that they are real.
 
+**Failed exposure**: one in which the telescope lost a star's light, such as at the edge of a chip. The sky search takes a measurement for
+one if over half of the light is gone and minutes away it is not. A short eclipse can look the same, so not every measurement that is left
+out has failed.
+
 **Known answer**: a published result from real data that a channel must reproduce.
 _Avoid_: smoke test, demo.
 
