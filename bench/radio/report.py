@@ -3,6 +3,7 @@
     report.py thresholds <out/completeness>            lowest threshold per tool with <= 1 false alarm per quiet coarse channel
     report.py tables     <out/completeness> <tag>...   CSV of recovered/total for the runs in each tag, and the matching checks
     report.py paired     <out/completeness> tool=tag... CSV of the quiet-channel injections that only the first tool, or only another, recovered
+    report.py sensitivity <out/completeness> tool=tag... the same count with other sets of quiet channels and other limits on false alarms
 
 False alarm: a hit in the control scan (no injections) inside a quiet coarse channel (quiet.csv).
 Recovered:   a hit in the injected scan within TOL_F of the injection at mid-track and TOL_D in drift, that is not also in
@@ -91,6 +92,11 @@ def recovered(root, tag, tool, tr):
     return match(h[~in_control(h, c)], f_mid, tr["drift_hz_s"]) >= 0
 
 
+def sign_test(x, y):
+    n = x + y
+    return min(1.0, 2 * sum(math.comb(n, i) for i in range(min(x, y) + 1)) / 2 ** n)
+
+
 def paired(root, runs):
     """Every tool saw the same injections, so two tools are compared injection by injection. p: exact two-sided sign test
     (McNemar) on those that only one of the two recovered."""
@@ -102,9 +108,41 @@ def paired(root, runs):
     first, tag, a = got[0]
     for other, other_tag, b in got[1:]:
         x, y = int((a & ~b).sum()), int((b & ~a).sum())
-        n = x + y
-        p = min(1.0, 2 * sum(math.comb(n, i) for i in range(min(x, y) + 1)) / 2 ** n)
-        w.writerow([first, tag, other, other_tag, int((a & b).sum()), x, y, int((~a & ~b).sum()), f"{p:.2g}"])
+        w.writerow([first, tag, other, other_tag, int((a & b).sum()), x, y, int((~a & ~b).sum()), f"{sign_test(x, y):.2g}"])
+
+
+# (name, coarse channels left out, false alarms allowed, share of each channel left out on either side). Chosen after the scores
+# were known: they show how much the matched numbers depend on the rule, and are no better rule.
+VARIANTS = [("rule set beforehand", [], 14, 0), ("up to 20 false alarms", [], 20, 0), ("up to 28 false alarms", [], 28, 0),
+            ("without channel 34", [34], 13, 0), ("without channels 27 and 34", [27, 34], 12, 0), ("without the outer 5% of each channel", [], 14, 0.05)]
+
+
+def sensitivity(root, runs):
+    """One run per tool at a low threshold, cut afterwards at the lowest S/N that keeps to the limit. A fresh run at that threshold
+    can differ by 1 or 2 injections, because tools join or drop hits near brighter ones. The last columns compare with the first tool."""
+    tr, q = table(f"{root}/truth.csv"), quiet(root)
+    f_mid = tr["f_start_mhz"] + tr["drift_hz_s"] * hits.NT * hits.DT / 2 / 1e6
+    chan = (f_mid - hits.FCH1) / hits.FOFF % hits.NF
+    w = csv.writer(sys.stdout, lineterminator="\n")
+    w.writerow("variant,tool,tag,allowed,limit_reached,threshold,false_alarms,recovered,total,fraction,only_first_tool,only_this_tool,p_sign_test".split(","))
+    loaded = []
+    for run in runs:
+        tool, tag = run.split("=")
+        h, c = find(root, tag, tool, "inj"), find(root, tag, tool, "ctl")
+        loaded.append((tool, tag, h[~in_control(h, c)], c))
+    for name, out, allowed, edge in VARIANTS:
+        keep = [c for c in q if c not in out]
+        inside = lambda coarse, ch: np.isin(coarse, keep) & (ch >= edge * hits.NF) & (ch < (1 - edge) * hits.NF)
+        sel = inside(tr["coarse"], chan)
+        first = None
+        for tool, tag, h, c in loaded:
+            s = np.sort(c["snr"][inside(c["coarse"], c["chan"])])[::-1]
+            reached = len(s) > allowed
+            cut = s[allowed] + 1e-6 if reached else min(h["snr"].min(), c["snr"].min())
+            got = (match(h[h["snr"] >= cut], f_mid, tr["drift_hz_s"]) >= 0)[sel]
+            first = got if first is None else first
+            x, y = int((first & ~got).sum()), int((got & ~first).sum())
+            w.writerow([name, tool, tag, allowed, int(reached), f"{cut:.2f}", int((s >= cut).sum()), int(got.sum()), int(sel.sum()), f"{got.mean():.4f}", x, y, f"{sign_test(x, y):.2g}"])
 
 
 def tables(root, tags):
@@ -155,4 +193,4 @@ def tables(root, tags):
 
 if __name__ == "__main__":
     {"thresholds": lambda: thresholds(*sys.argv[2:]), "tables": lambda: tables(sys.argv[2], sys.argv[3:]),
-     "paired": lambda: paired(sys.argv[2], sys.argv[3:])}[sys.argv[1]]()
+     "paired": lambda: paired(sys.argv[2], sys.argv[3:]), "sensitivity": lambda: sensitivity(sys.argv[2], sys.argv[3:])}[sys.argv[1]]()
