@@ -84,11 +84,13 @@ test "with every archive down, verify still prints the answers that need none, a
         assert verify(true) == 1
         let out = std.sys.Fs.read_text("out")?
         assert out.contains("ok   ESM of GJ 1132 b")
-        for part in ["radio", "air", "air-gases", "roman", "heat", "heat-offsets", "heat-radio", "heat-galaxy"] { assert out.contains("failed: verify $part\n") }
+        for part in ["radio", "air", "air-gases", "roman", "heat", "heat-offsets", "heat-radio", "heat-galaxy", "heat-dust"] { assert out.contains("failed: verify $part\n") }
         assert !out.contains("failed: verify targets") && !out.contains("not run")
-        // Two parts have no recorded answers, and are left out by name.
+        // The part that needs nothing but IRSA's answer gets as far as its question.
+        assert out.contains("FAIL Sanders et al. 2007")
+        // Three parts have no recorded answers, and are left out by name.
         assert verify(false) == 1
-        for part in ["heat-radio", "heat-galaxy"] { assert std.sys.Fs.read_text("out")?.contains("not run: $part,") }
+        for part in ["heat-radio", "heat-galaxy", "heat-dust"] { assert std.sys.Fs.read_text("out")?.contains("not run: $part,") }
     }
 }
 
@@ -402,6 +404,9 @@ test "a star's surroundings are asked for where it is, in both bands, and with r
                 assert look_around(south, tiles, false).0.haze is .None && ask_lotss(south, false, mut []) == .Some(.TooFarSouth)
             }
         }
+        // In the south too. Near Orion's nebula it matters: IRSA has 2446 MJy/sr there, and 13 as far north of the equator (2026-12-28).
+        let ignored: Vec<evidence.Source> = []
+        provide { std.sys.MemFs, FakeCurl([("nph-dust?locstr=83.633000+-5.375000+equ+j2000", DUST.clone())]) } { assert ask_haze(83.633, -5.375, false, mut ignored) == .Some(1.0) }
     }
 }
 
@@ -733,6 +738,7 @@ test "the parts of verify that ask an archive ask it every time" {
             provide { FakeCurl(pictures) } { assert heat_places(stars, .Some(tiles.clone()))?.detail.split("1.38 +- ").len() == 7 }
             provide { FakeCurl([("vizier", whole.clone())]) } { assert radio_sources(stars).detail.split("no radio source").len() == 8 }
             provide { FakeCurl([("legacysurvey", NOT_COVERED.clone())]) } { assert galaxy_of_d(stars).detail.contains("have no use for this place") }
+            provide { FakeCurl([("nph-dust?locstr=150.119167+%2B2.205833+", DUST.replace("1.0", "0.9037"))]) } { assert dust_of_cosmos().ok }
             let g = stars[6].clone()
             g.ra = 353.88516
             g.dec = -0.073612
@@ -748,12 +754,21 @@ test "the parts of verify that ask an archive ask it every time" {
                 let radio = radio_sources(stars)
                 assert !radio.ok && radio.detail.split("not known, because").len() == 8
                 let galaxy = galaxy_of_d(stars)
-                assert !galaxy.ok && galaxy.detail.contains("did not answer")
+                assert !galaxy.ok && galaxy.detail.contains("gave no usable answer")
+                let glow = dust_of_cosmos()
+                assert !glow.ok && glow.detail.contains("IRSA gave no usable answer")
                 let lotss = lotss_of_g(stars)
-                assert !lotss.ok && lotss.detail.contains("ASTRON did not answer")
+                assert !lotss.ok && lotss.detail.contains("ASTRON gave no usable answer")
             }
         }
     }
+}
+
+// IRSA's answer for that place also has the reddening, 0.0186 mag: asked on 2026-12-28.
+test "the dust in the COSMOS field has to glow as the paper says" {
+    for right in [0.8001f64, 0.9037, 0.9999] { assert cosmos(.Some(right)).ok }
+    for wrong in [0.0186f64, 0.79, 1.01, 9.0] { assert !cosmos(.Some(wrong)).ok }
+    assert !cosmos(.None).ok
 }
 
 /// What the survey lists if its galaxy is some arcseconds east of JWST's place, and the star 0.81 west of that.

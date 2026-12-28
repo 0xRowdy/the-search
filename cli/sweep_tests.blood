@@ -294,6 +294,27 @@ test "sky: around one place it takes the nearest stars, and says how many it lef
     }
 }
 
+test "sky: a strip that is asked for is searched on any night" {
+    // 61401 is 9 more than a multiple of 16, so that is the night of strip 10: from 9 to 10 sixteenths of a turn.
+    for (night, args, strip, from, to, tonights) in [
+        (61401u64, "sky", 10u64, "0.5625", "0.625", true), (61401, "sky --strip 10", 10, "0.5625", "0.625", true), (61407, "sky --strip 10", 10, "0.5625", "0.625", false),
+        (61401, "sky --strip 1", 1, "0.0", "0.0625", false), (61402, "sky --strip 16", 16, "0.9375", "1.0", false),
+    ] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let r = ran(args.split(" "), "good", 9, night)
+            assert r.code == 0 && r.asked[0].contains("BETWEEN%20$from%20AND%20$to%20AND")
+            assert r.out.contains(", in strip $strip of 16 by declination${if tonights { ": each night looks at another" } else { ", which was asked for" }}. Only")
+            assert page.html([evidence.Report { channel: .Sky, searched: r.out.clone(), ..a_report(.Survived, -20.0) }]).contains("strip $strip of 16 of Rubin")
+        }
+    }
+    for args in ["sky --strip 0", "sky --strip 17", "sky --strip x", "sky --strip 1.5", "sky --strip", "sky --strip 1 --strip 2", "sky 62 -48 900 --strip 3", "heat --strip 3", "roman 1018 --strip 3"] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let r = ran(args.split(" "), "good", 9, 61401)
+            assert r.code == 2 && r.asked.is_empty() && r.out.starts_with("the-search: --strip goes with sky and nothing else, and takes a number from 1 to 16\n")
+        }
+    }
+}
+
 test "sky: a place it cannot use is answered with the ranges, and nobody is asked" {
     for args in ["62", "62 -48", "62 -48 0", "62 -48 3601", "360 -48 900", "62 -91 900", "x -48 900", "62 -48 900 0", "62 -48 900 401", "62 -48 900 1.5", "62 -48 900 5 5"] {
         provide { std.sys.MemFs, std.tasks.PoolTasks } {
@@ -343,6 +364,12 @@ test "sky: a star's turn comes even if the number of stars swings" {
 test "sky: stars that wait for their strip's next turn are counted" {
     provide { std.sys.MemFs, std.tasks.PoolTasks } {
         // 61401 / 16 = 3837 is odd, so it is the turn of the second half of 401, which has 201.
-        assert ran(["sky"], "good", 401, 61401).out.contains("200 more in this strip wait for one of its next 1 turn(s), 16 nights apart.")
+        assert ran(["sky"], "good", 401, 61401).out.contains("200 more in this strip wait for one of its next 1 turn(s), 16 nights apart. From 2027-01-03 (UTC) on, `the-search sky --strip 10` takes the next of them.")
+    }
+    // Asked for on another night it is the same half until that day, 61408, and then the other one.
+    for (night, more, day) in [(61407u64, 200u64, "2027-01-03"), (61408, 201, "2027-01-19")] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            assert ran(["sky", "--strip", "10"], "good", 401, night).out.contains(" $more more in this strip wait for one of its next 1 turn(s), 16 nights apart. From $day (UTC) on, ")
+        }
     }
 }
