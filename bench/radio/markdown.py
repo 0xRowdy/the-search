@@ -18,6 +18,7 @@ def md(head, rows):
 
 
 timing = {r["label"]: r for r in read("timing_summary.csv")}
+sens = read("sensitivity.csv")
 again = {r["label"]: r for r in read("timing_summary-kernel-7.3.11.csv")}
 comp = read("completeness.csv")
 checks = {(r["tag"], r["tool"]): r for r in read("checks.csv")}
@@ -92,6 +93,12 @@ T = {
                     checks["snr10", t]["reported_snr_over_snr_1ch_slow"]] for t in ORDER if (mtag(t), t) in checks]),
     "BLISSFA": md(["Threshold of the run", "False alarms, 14 quiet channels", "Recovered, quiet"],
                   [[snr[k], checks[k]["false_alarms_quiet"], frac(total[(*k, "quiet")])] for k in sorted((k for k in checks if k[1] == "bliss-nofilter"), key=lambda k: float(snr[k]))]),
+    "SENS": md(["Tool"] + [v if v.startswith("up to") else f"{v}, {a} allowed" for v, a in dict.fromkeys((r["variant"], r["allowed"]) for r in sens)],
+               [[t] + [f"{r['recovered']}/{r['total']} = {int(r['recovered']) / int(r['total']):.3f}" + ("" if r["limit_reached"] == "1" else " (limit not reached)") for r in sens if r["tool"] == t]
+                for t in sorted({r["tool"] for r in sens}, key=rank)]),
+    "SENSPAIR": md(["Rule", "The Search", "hyperseti", "Only The Search", "Only hyperseti", "p, sign test", "Thresholds, both above"],
+                   [[a["variant"], f"{a['recovered']}/{a['total']}", f"{b['recovered']}/{b['total']}", b["only_first_tool"], b["only_this_tool"], b["p_sign_test"], f"{a['threshold']} and {b['threshold']}"]
+                    for a, b in zip([r for r in sens if r["tool"] == "the-search"], [r for r in sens if r["tool"] == "hyperseti"])]),
     "PAIRED": md(["Other tool", "Both", "Only The Search", "Only the other", "Neither", "p, sign test"],
                  [[r["other"], r["both"], r["only_tool"], r["only_other"], r["neither"], r["p_sign_test"]] for r in read("paired.csv")]),
     "QTOTALS": totals("quiet"), "ATOTALS": totals("all"),

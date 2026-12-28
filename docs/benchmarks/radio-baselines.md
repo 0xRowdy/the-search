@@ -33,6 +33,8 @@ Completeness is on the crowded scan with signals added by the data's authors (re
 
 - "Matched" means each tool's threshold was set to the lowest value that gives at most 14 false alarms in 14 quiet coarse channels
   ([definition](#false-alarms)). The two bliss rows are not at that value: see [bliss](#bliss-and-the-matched-threshold).
+- **The matched column depends on 2 of the 14 quiet channels, 27 and 34.** All false alarms that set the thresholds of turboSETI, seticore and turboSETI-rs lie in 0.12 MHz of channel 34, where the noise level is higher.
+  Without these two channels turboSETI recovers 0.535, seticore 0.538, turboSETI-rs 0.533 and bliss-nofilter 0.636. [The next table](#how-much-the-matched-column-depends-on-the-rule) shows this for every tool. Do not quote the matched column without it.
 - the-search is version 0.2.0 at S/N 10. As released its threshold is 8: then it takes 14.77 s on scan 0014 and 148.06 s on the crowded scan, and recovers 400/512. It uses no GPU. the-search-noinj leaves out its own
   injection test, which no other tool here has, and lists the same signals (compared on the crowded scan at S/N 10: 101,194, all fields equal).
 - **Where the other tools are better than The Search** has [its own section](#where-the-other-tools-are-better-than-the-search).
@@ -43,6 +45,40 @@ Completeness is on the crowded scan with signals added by the data's authors (re
 - 168 of the 512 injections have a best achievable local S/N below 10 after Doppler smearing, so 344/512 (0.672) is the most that a tool with
   a calibrated S/N and a threshold of 10 would recover if noise did not move signals across the threshold.
 
+### How much the matched column depends on the rule
+
+**Made after the scores were known**, in answer to a [review](https://github.com/0xRowdy/the-search/pull/14#issuecomment-8161744329). The rule set beforehand is the first column, and the headline and all other tables use it. The other columns are
+no better rules. They show what other reasonable ones would have given. "Without channel 34" and "without channels 27 and 34" allow one false alarm for each quiet channel that is left.
+
+| Tool | rule set beforehand, 14 allowed | up to 20 false alarms | up to 28 false alarms | without channel 34, 13 allowed | without channels 27 and 34, 12 allowed | without the outer 5% of each channel, 14 allowed |
+|---|---|---|---|---|---|---|
+| seticore | 62/512 = 0.121 | 63/512 = 0.123 | 66/512 = 0.129 | 102/476 = 0.214 | 236/439 = 0.538 | 62/462 = 0.134 |
+| seticore2 | 420/512 = 0.820 | 428/512 = 0.836 | 436/512 = 0.852 | 406/476 = 0.853 | 375/439 = 0.854 | 377/462 = 0.816 |
+| hyperseti | 452/512 = 0.883 | 456/512 = 0.891 | 456/512 = 0.891 | 425/476 = 0.893 | 394/439 = 0.897 | 409/462 = 0.885 |
+| turboseti-rs-gpu | 161/512 = 0.314 | 167/512 = 0.326 | 172/512 = 0.336 | 179/476 = 0.376 | 234/439 = 0.533 | 160/462 = 0.346 |
+| turboseti-rs-compat-gpu | 62/512 = 0.121 | 63/512 = 0.123 | 68/512 = 0.133 | 103/476 = 0.216 | 235/439 = 0.535 | 62/462 = 0.134 |
+| turboseti-gpu | 62/512 = 0.121 | 63/512 = 0.123 | 68/512 = 0.133 | 103/476 = 0.216 | 235/439 = 0.535 | 62/462 = 0.134 |
+| bliss | 45/512 = 0.088 (limit not reached) | 45/512 = 0.088 (limit not reached) | 45/512 = 0.088 (limit not reached) | 42/476 = 0.088 (limit not reached) | 41/439 = 0.093 (limit not reached) | 45/462 = 0.097 (limit not reached) |
+| bliss-nofilter | 43/512 = 0.084 | 74/512 = 0.145 | 104/512 = 0.203 | 261/476 = 0.548 | 279/439 = 0.636 | 43/462 = 0.093 |
+| the-search | 437/512 = 0.854 | 449/512 = 0.877 | 457/512 = 0.893 | 425/476 = 0.893 | 393/439 = 0.895 | 405/462 = 0.877 |
+
+Each cell comes from one run at a low threshold, cut afterwards at the lowest S/N that keeps to the limit. That is why the first column differs by 1 or 2 injections from the headline, which has fresh runs. For bliss-nofilter this
+does not work well: a cut at 39.10 leaves 14 false alarms, but a fresh run at 41 gave 227. Its headline value is a run at 80 for that reason, and its cells here are rough.
+
+- In every column The Search and hyperseti recover the most and lie within 0.03 of each other. seticore2 is third.
+- How far the other tools are behind depends on the rule. From the first rule to the one without channels 27 and 34, turboSETI goes from 0.121 to 0.535, seticore from 0.121 to 0.538, turboSETI-rs from 0.314 to 0.533 and bliss-nofilter from 0.084 to 0.636.
+
+The Search and hyperseti, compared on the same injections:
+
+| Rule | The Search | hyperseti | Only The Search | Only hyperseti | p, sign test | Thresholds, both above |
+|---|---|---|---|---|---|---|
+| rule set beforehand | 437/512 | 452/512 | 1 | 16 | 0.00027 | 6.90 and 6.42 |
+| up to 20 false alarms | 449/512 | 456/512 | 1 | 8 | 0.039 | 6.60 and 6.32 |
+| up to 28 false alarms | 457/512 | 456/512 | 3 | 2 | 1 | 6.20 and 6.18 |
+| without channel 34 | 425/476 | 425/476 | 2 | 2 | 1 | 6.20 and 6.23 |
+| without channels 27 and 34 | 393/439 | 394/439 | 1 | 2 | 1 | 6.20 and 6.23 |
+| without the outer 5% of each channel | 405/462 | 409/462 | 0 | 4 | 0.12 | 6.50 and 6.41 |
+
 ## Where the other tools are better than The Search
 
 1. **They are faster.** On scan 0014 at S/N 10, seticore, turboSETI-rs, hyperseti and seticore2 need 3.06 to 4.28 s on the GPU. The Search needs 13.85 s on 14 of 16 hardware threads, 3.2 to 4.5 times as long. Without its own injection test it is
@@ -50,16 +86,20 @@ Completeness is on the crowded scan with signals added by the data's authors (re
    kernel that The Search ran under. Of the tools here, turboSETI (16.74 s on the GPU, 86.88 s on the CPU) and bliss (26.77 s) are slower.
 2. **They slow down much less where there is much interference.** On the crowded scan seticore needs 3.08 s and seticore2 4.42 s, within 4% of scan 0014, and no other tool timed on both needs more than 2.5 times as long. The Search needs 106.20 s, 7.7 times its time on scan 0014 and 34 times that of seticore. As released,
    with its lower threshold, it needs 148.06 s. It used 5 of 16 threads there on average. Of its 101,194 signals 54% lie in 5 of the 64 coarse channels, which it searches as one piece of work each, so the last few probably keep the rest waiting. That was not tested. turboSETI-rs on the CPU needs 17.81 s.
-3. **hyperseti recovers more weak signals.** At matched thresholds it recovered 453 of 512 and The Search 437. The brackets in the headline overlap, but every tool saw the same 512 injections. 17 of them were recovered by hyperseti only and 1
-   by The Search only (p = 0.00014, below). The 17 have an `snr_box` of 4.7 to 8.6, and 12 of them drift faster than 1 Hz/s.
-4. **All but bliss-nofilter give fewer false alarms at the same nominal threshold.** At S/N 10 The Search gave 5 in the quiet channels, hyperseti and seticore2 1, turboSETI, seticore, turboSETI-rs and bliss 0. What S/N 10 means differs between them, which is why the
+3. **hyperseti recovered more under the rule set beforehand. Under some other rules the two are level.** At matched thresholds it recovered 453 of 512 and The Search 437; 17 injections were recovered by hyperseti only and 1 by The Search
+   only (p = 0.00014, below). That p takes the two thresholds as given, and they hang on 14 false alarms, 8 of which lie in channel 34 for each of the two tools. Without channel 34 both recover 425 of 476. hyperseti stays ahead for every limit from 0 to 27 false alarms, and
+   from 28 to 40, where the count ended, The Search is ahead by 1 to 4. All 17 are in the list of The Search at a threshold of 6.0, with S/N 6.2 to 6.9: it sees them, and the threshold that its false alarms force on it cuts them. This test does not show which of the two recovers more weak signals.
+4. **All but bliss-nofilter give fewer false alarms at the same nominal threshold.** At S/N 10 The Search gave 5 in the quiet channels, hyperseti and seticore2 1, turboSETI, seticore, turboSETI-rs and bliss 0. Four of the 5 are an error of The Search: it reports a
+   step in the noise level at 1609.863 MHz as drifting tones ([below](#what-the-false-alarms-are), [#142](https://github.com/0xRowdy/the-search/issues/142)). hyperseti and seticore2 report nothing there. What S/N 10 means differs between them, which is why the
    matched thresholds exist.
 5. **All but bliss need less main memory.** The Search used 5,013 MiB on scan 0014 and 33,212 MiB for six scans at once. seticore used 435 MiB, plus 906 MiB on the GPU.
 6. **They let the user choose.** Threshold and drift range are options in every other tool. In The Search they are constants.
 
-What The Search does better in these tests: at matched thresholds it recovered more than turboSETI, seticore, turboSETI-rs, bliss and seticore2, and it does so without a GPU. seticore2 is the closest: 420 of 512, 17 injections fewer. Of the 80 simulated chirps up to 10 Hz/s only The Search and seticore2 recovered all ([below](#second-check-simulated-chirps)).
+**What The Search does better in these tests.** It recovered more injections than seticore2, turboSETI, seticore, turboSETI-rs and bliss under every rule in the table above, without a GPU. Against seticore2, the closest, that is 17 injections of 512 under the rule set
+beforehand and 18 to 28 under the others. Against the rest the size of the lead depends on the rule: 0.854 to 0.121 for turboSETI under the first one, 0.895 to 0.535 without channels 27 and 34. Of the 80 simulated chirps up to 10 Hz/s only The Search and seticore2 recovered all
+([below](#second-check-simulated-chirps)).
 
-**The same 512 injections, tool against tool**, matched thresholds:
+**The same 512 injections, tool against tool**, at the matched thresholds of the rule set beforehand. The p values take those thresholds as given, so they say nothing about how much another rule would change:
 
 | Other tool | Both | Only The Search | Only the other | Neither | p, sign test |
 |---|---|---|---|---|---|
@@ -131,7 +171,7 @@ thread per hardware thread (16), and The Search the default pool of its runtime.
 
 ## Inputs
 
-All from `https://bldata.berkeley.edu/seti_benchmarking/`. SHA-256 computed after download; the multichirp value equals the one in research note 01.
+All from `https://bldata.berkeley.edu/seti_benchmarking/`. Breakthrough Listen states no data licence that we could find, so the files are linked and not copied ([research note 01, "Terms"](../research/01-technosignature-landscape.md#terms)). SHA-256 computed after download; the multichirp value equals the one in research note 01.
 
 | File | Kind | Bytes | SHA-256 |
 |---|---|---|---|
@@ -222,7 +262,7 @@ profile lines (turboSETI-rs GPU), or its reported search time minus its reported
 | bliss | 3 | 0.10 | 1.66 | 24.99 | 26.74 | 0.05 |
 | bliss-nofilter | 3 | 0.10 | 1.66 | 25.01 | 26.76 | 0.25 |
 
-The Search was not instrumented like this; [its section](#the-search-020) splits its time another way. turboseti-cpu is missing: its one instrumented run was disturbed (others used 5.5 cores). turboSETI and hyperseti read ahead on other threads while they search. Reading and searching then overlap, and *Rest* is a lower bound on the search time.
+The Search was not instrumented like this; [its section](#the-search-020) splits its time another way. turboseti-cpu is missing: its one instrumented run was disturbed (others used 5.5 cores), and `phases.py` leaves out a tool without an accepted run. turboSETI and hyperseti read ahead on other threads while they search. Reading and searching then overlap, and *Rest* is a lower bound on the search time.
 
 ## Completeness
 
@@ -262,7 +302,8 @@ Frequency conventions, checked by fitting (reported − true start frequency) ag
 | the-search | 0.0 ± 0.1 | start of the scan |
 
 Taking the start of the scan predicts 0 s, the middle of the first spectrum 9.1 s, and the middle of the scan 146.0 s. The matcher treats The Search like the 9.1 s tools, which misplaces it by at most 18 Hz.
-Halving both tolerances changed the recovered count by at most 3 of 2,343 and doubling them by at most 8. Hits from the control scan alone matched at most 12 injections for The Search and at most 3 for every other tool, which is the chance rate.
+Halving both tolerances changed the recovered count by at most 3 of 2,343 and doubling them by at most 8. Hits from the control scan alone matched at most 12 of the 2,343 injections for The Search and at most 3 for every other tool, which is the chance rate. In the quiet channels, at S/N 10 and at the
+matched thresholds, none matched for any tool.
 
 ### False alarms
 
@@ -274,7 +315,7 @@ The band holds satellite and other interference, so most hits are real transmiss
    5, 7, 8, 12, 14, 15, 17, 18, 25, 26, 27, 34, 62, 63. That is 41.0 MHz for 292 s.
 
 **A false alarm is a hit in the control scan inside a quiet coarse channel.** It can be noise, an artefact of the tool, or interference too weak, too fast-drifting or too wide for the
-criterion. One is known to be the last kind: a zero-drift line at S/N 16 near a channel edge, reported by seticore2 and hyperseti.
+criterion.
 
 **Matched threshold:** the lowest at which a tool gives at most 14 false alarms, one per quiet coarse channel. This rule was fixed before any completeness was read. It was found from one run
 at a low threshold and confirmed by a rerun at the value shown. For The Search it is 6.95. Its report rounds S/N to 0.1, so that value lies between two steps of its list. A run at 7.0 gave 13.
@@ -290,6 +331,16 @@ at a low threshold and confirmed by a rerun at the value shown. For The Search i
 | bliss | 4 (lowest run, limit not reached) | 0 | 0 | 0.992 |
 | bliss-nofilter | 80 (lowest run under the limit) | 0 | 1229 | 0.965 |
 | the-search | 6.95 | 14 | 5 | 1.035 |
+
+#### What the false alarms are
+
+- **A broad rise of the noise level in channel 34.** All 12 false alarms of turboSETI and of seticore and all 14 of turboSETI-rs at their matched thresholds lie between 1588.918 and 1589.032 MHz, at drifts from -4.0 to +3.3 Hz/s. The noise level is highest there, 1.46 times the median of
+  the channel. turboSETI takes one noise figure for a whole coarse channel ([ADR 0004](../adr/0004-radio-noise-is-local.md)), so its S/N rises with the level. The quiet test cannot see this, because it compares each channel with its own block of 1,024.
+- **Channel 27** has its rise next to the wideband signal in channel 28: 1.13 times its median. Together with channel 34 it holds all false alarms of bliss-nofilter at S/N 10 and 41.
+- **A step of the noise level, reported by The Search as tones.** Four of its five false alarms at S/N 10 have S/N 24.5, 22.5, 10.4 and 25.8 and lie within 250 fine channels of the border between coarse channels 26 and 27, at 1609.863 MHz. The noise level jumps by 26% there, 10 times the noise
+  of a fine channel. At 6.95 two are left there, and three more lie at the border of 4 and 5, where the step is 6%. This is an error of the program ([#142](https://github.com/0xRowdy/the-search/issues/142)).
+- **A line at 1610.000 MHz without drift**, S/N 15.1 to 16.2, 49,000 channels from the edge of channel 26. The Search, hyperseti and seticore2 all report it. It is the fifth false alarm of The Search at S/N 10.
+- **Perhaps one weak transmitter.** 6 of the 14 of The Search, 6 of the 13 of hyperseti and 8 of the 14 of seticore2 lie between 1587.075 and 1587.315 MHz in channel 34, all with a drift of -0.25 to -0.35 Hz/s. UNCERTAIN: what sends there was not looked up.
 
 #### bliss and the matched threshold
 
@@ -458,8 +509,9 @@ dropping zero drift) would produce this, but it was not tested.
 
 ### Second check: simulated chirps
 
-`gbt-chirp80-…-45.81sec-….h5` (**simulated**): 80 signals of equal strength, −10 to +10 Hz/s, ideal S/N 103.9, 8 spectra of 5.7 s. Searched at ±10 Hz/s, S/N 10. Truth is not in the file. It was taken from
-the server's README (80 equal steps) and the start-of-scan convention was inferred from the tools' own hits, so this table is weaker evidence than the one above. The Search has no option for the drift range and searched ±27.3 Hz/s here, because its limit is a number of steps. Of its 89 signals 80 match a chirp.
+`gbt-chirp80-…-45.81sec-….h5` (**simulated**): 80 signals of equal strength, −10 to +10 Hz/s, ideal S/N 103.9, 8 spectra of 5.7 s. Searched at ±10 Hz/s, S/N 10. Its README on the
+server speaks of branches "sc2" and "sc3" and gives K. M. Houston's 2025 paper as the baseline of "sc2", and Houston is the author of seticore2. So the file seems to come from the work on seticore2, which should be kept in mind beside its 80 of 80. Truth is not in the file. It was taken from
+the README (80 equal steps) and the start-of-scan convention was inferred from the tools' own hits, so this table is weaker evidence than the one above. The Search has no option for the drift range and searched ±27.3 Hz/s here, because its limit is a number of steps. Of its 89 signals 80 match a chirp.
 
 | Tool | Hits | Recovered of 80 | of 8 at up to 1 Hz/s | of 40 above 5 Hz/s | Median S/N, up to 1 Hz/s | Median S/N, above 5 Hz/s |
 |---|---|---|---|---|---|---|
@@ -513,7 +565,8 @@ scan 0014's cadence with these checks. turboSETI, turboSETI-rs and hyperseti hav
 - **Only one kind of signal.** Constant drift, constant brightness, 1 to 3 channels wide. Pulsed, wide, curved or intermittent signals were not tested.
 - **False alarms are counted in 41 MHz of one scan.** 14 events carry a Poisson uncertainty of about 27%, and the quiet-channel rule cannot see weak or fast-drifting interference. The matched thresholds are for
   this scan and should not be reused elsewhere.
-- **The quiet channels were chosen by our own statistic.** A tool that reacts to wideband structure is charged with false alarms there, as happened to bliss.
+- **The quiet channels were chosen by our own statistic, and it cannot see broad structure.** A tool whose noise figure covers a whole coarse channel is charged with false alarms where the level rises, as happened to turboSETI, seticore, turboSETI-rs and bliss-nofilter in channels 27 and 34. The
+  Search measures noise in blocks of 1,024 channels, as the quiet test does, so the test suits it. [The table](#how-much-the-matched-column-depends-on-the-rule) shows how much hangs on this.
 - **Defaults, not best settings.** Each tool ran as shipped apart from drift range and threshold. Its authors might configure it differently.
 - **Speed on one input shape, one GPU and cached files.** Disk speed, longer scans, other GPUs and many files per process were not measured. One process start is charged to every scan; a survey that keeps the
   process alive would pay it once.
@@ -540,7 +593,7 @@ in_container bash -c 'gcc -O2 -shared -fPIC $(pkg-config --cflags hdf5) -o scrip
 PY=envs/turboseti/bin/python
 S=blc44_guppi_59103_03070_DIAG_TIC159107668_0014.rawspec.0000; mkdir -p derived; $PY -I scripts/fil2h5.py data/$S.fil derived/$S.h5
 
-scripts/install/the-search.sh v0.2.0 9f1ae72f71512f649d2490f25d9d78d3ef25a797508eb3b94535cbf0dd03393a 10 6.0 6.95
+scripts/install/the-search.sh v0.2.0 9f1ae72f71512f649d2490f25d9d78d3ef25a797508eb3b94535cbf0dd03393a 10 6.0 6.95 7.0
 
 # speed
 WAIT=60 scripts/timing.sh out/timing.csv        # 5 runs of each. With RUNS=3 and labels: only these, 3 runs of each
@@ -555,10 +608,12 @@ scripts/completeness_runs.sh shipped the-search=8.0
 scripts/completeness_runs.sh low seticore=1.5 seticore2=6 turboseti-gpu=1.5 turboseti-rs-gpu=6 turboseti-rs-compat-gpu=1.5 hyperseti=6 the-search=6.0
 $PY scripts/report.py thresholds out/completeness low
 scripts/completeness_runs.sh matched seticore=4.30 seticore2=6.21 turboseti-gpu=4.30 turboseti-rs-gpu=6.53 turboseti-rs-compat-gpu=4.30 hyperseti=6.43 bliss-nofilter=41 the-search=6.95
+scripts/completeness_runs.sh matched7 the-search=7.0; scripts/completeness_runs.sh lower seticore2=5 turboseti-rs-gpu=3.5
 scripts/completeness_runs.sh low4 bliss=4; scripts/completeness_runs.sh matched12 bliss-nofilter=8.0
 scripts/completeness_runs.sh matched80 bliss-nofilter=80; scripts/completeness_runs.sh matched160 bliss-nofilter=160
 $PY scripts/report.py tables out/completeness snr10 shipped matched matched12 low4 matched80 matched160
 $PY scripts/report.py paired out/completeness the-search=matched hyperseti=matched seticore2=matched turboseti-rs-gpu=matched turboseti-rs-compat-gpu=matched turboseti-gpu=matched seticore=matched bliss=low4 bliss-nofilter=matched80
+$PY scripts/report.py sensitivity out/completeness the-search=low hyperseti=low seticore2=lower turboseti-rs-gpu=lower turboseti-rs-compat-gpu=low turboseti-gpu=low seticore=low bliss=low4 bliss-nofilter=low
 scripts/multichirp.sh
 ```
 

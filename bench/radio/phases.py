@@ -29,14 +29,19 @@ def one(path):
     return None, read, total, "tool log"
 
 
-load = {}
+load, accepted = {}, {}
 for r in csv.DictReader(open(sys.argv[1] + "/runs.csv")):
     if r["kind"] == "timed":
         load[r["label"]] = max(load.get(r["label"], 0), float(r["other_cpu_cores"]))
+        accepted[r["label"]] = accepted.get(r["label"], 0) + 1
 w = csv.writer(sys.stdout, lineterminator="\n")
 w.writerow("tool,runs,startup_s,read_s,rest_s,total_s,read_thread,max_other_cpu_cores".split(","))
 for tool in sorted({os.path.basename(p).split(".")[0] for p in glob.glob(sys.argv[1] + "/*.log")}):
-    r = [one(p) for p in sorted(glob.glob(f"{sys.argv[1]}/{tool}.*.log"))]
+    logs = sorted(glob.glob(f"{sys.argv[1]}/{tool}.*.log"))
+    if accepted.get(tool, 0) < len(logs):        # a disturbed run that was not repeated leaves its log behind
+        print(f"{tool}: left out, {len(logs)} logs but {accepted.get(tool, 0)} accepted runs", file=sys.stderr)
+        continue
+    r = [one(p) for p in logs]
     s = None if r[0][0] is None else st.median(x[0] for x in r)
     rd, tot = st.median(x[1] for x in r), st.median(x[2] for x in r)
     w.writerow([tool, len(r), "" if s is None else f"{s:.2f}", f"{rd:.2f}", f"{tot - rd - (s or 0):.2f}", f"{tot:.2f}", r[0][3], load[tool]])
