@@ -28,7 +28,20 @@ pub const MAX_FILE: u64 = 20_000_000
 /// a wrong result. Bins come back in wavelength order.
 pub fn read_spectrum(file: [u8]) -> Vec<Bin> fails { Bad } {
     if file.is_empty() || file.len() > MAX_FILE { fail Bad.Format("${file.len()} bytes") }
-    let bins = if file[0] == 0x5c || file[0] == PIPE { read_ipac(file)? } else { read_csv(file)? }
+    ordered(if file[0] == 0x5c || file[0] == PIPE { read_ipac(file)? } else { read_csv(file)? })?
+}
+
+/// Reads one of the files that Hu et al. 2025 averaged over visits (doi:10.17605/OSF.IO/HPU8G), as it is compressed in their zip.
+/// Its columns have no names, so nothing but the catalogue, which knows the digest, may say that a file is one of these:
+/// both edges and the centre of a bin (µm), then the share of the light that is blocked and its error. That it is the share, and
+/// not the radius ratio, was checked against table 2 of the paper: 0.0545 is a ratio, and the file has its square, 0.0030.
+pub fn read_zipped(compressed: [u8]) -> Vec<Bin> fails { Bad } {
+    let file = try { std.compress.deflate.inflate_raw(compressed, MAX_FILE)? } catch { _ => fail Bad.Format("cannot be unpacked") }
+    let layout = Layout { header: "", wave: 2, depth: 3, errs: (4, 4), scale: 1.0e6, edges: .Some((0, 1)) }
+    ordered(read_rows(lines(file), 0, 0x20, layout)?)?
+}
+
+priv fn ordered(move bins: Vec<Bin>) -> Vec<Bin> fails { Bad } {
     if bins.len() < 2 { fail Bad.Format("only ${bins.len()} usable points") }
     bins.sort_by { (a: Bin, b: Bin) -> Ordering => if a.wave < b.wave { .Less } else if a.wave > b.wave { .Greater } else { .Equal } }
     // The same point twice would count its light twice and make a bump look surer than it is.
@@ -174,11 +187,15 @@ priv fn read_csv(file: [u8]) -> Vec<Bin> fails { Bad } {
     let known = layouts()
     let at = std.slice.find_index(known) { l => std.bytes.eq(rows[0], l.header) }
     let .Some(k) = at else { fail Bad.Format("unknown columns") }
-    let l = known[k]
+    read_rows(rows, 1, COMMA, known[k])?
+}
+
+/// The rows from `first` on, with `between` between two cells.
+priv fn read_rows(rows: Vec<[u8]>, first: u64, between: u8, l: Layout) -> Vec<Bin> fails { Bad } {
     let bins: Vec<Bin> = []
-    for n in 1..rows.len() {
+    for n in first..rows.len() {
         if rows[n].is_empty() { continue }
-        let c = cells(rows[n], n + 1)?
+        let c = cells(rows[n], between, n + 1)?
         let err = both(at_cell(c, l.errs.1, n + 1)?, at_cell(c, l.errs.0, n + 1)?, n + 1)?
         let value = at_cell(c, l.depth, n + 1)?
         let width = if l.half is .Some(h) { 2.0 * at_cell(c, h, n + 1)? }
@@ -195,11 +212,11 @@ priv fn read_csv(file: [u8]) -> Vec<Bin> fails { Bad } {
     bins
 }
 
-priv fn cells(row: [u8], line: u64) -> Vec<f64> fails { Bad } {
+priv fn cells(row: [u8], between: u8, line: u64) -> Vec<f64> fails { Bad } {
     let out: Vec<f64> = []
     let from: u64 = 0
     while from <= row.len() {
-        let to = std.bytes.find_byte(row, from, row.len(), COMMA)
+        let to = std.bytes.find_byte(row, from, row.len(), between)
         out.push(number(row[from..to], line)?)
         from = to + 1
     }

@@ -118,3 +118,34 @@ test "a point given twice is refused, because it would count twice" {
     let good = "wavelength,bin_width,dppm,dppm_err\n5.1,0.1,2800,40\n5.3,0.1,2810,40\n"
     assert trouble("${good}5.1,0.1,2801,40\n") == "5.1 µm is there twice"
 }
+
+/// Three made-up bins in the layout of `K2_G395H_NRS1_ave3_shifted.dat` of Hu et al. 2025, printed and compressed by Python 3.15:
+/// 2.870 to 2.882 µm in steps of 0.004, depths 0.00296, 0.00293 and 0.00295, errors 0.000065, 0.0000625 and 0.00007.
+const ZIPPED: str = "7d90490e80300c03efbc823ba24ad3cd7910ffff028bda5257021f3d8a468e3a1419e3a51c9bc8aa178804bc74e06d08902bb06494846397b06617b98fc15f202dbf0e30881d9004d62e4cc9816255ae890706e9f22f0794c1fb12765868f269e133f096dbd4a33cf213"
+
+priv fn unhex(s: str) -> Vec<u8> fails { std.Malformed } {
+    let out = Vec.filled(s.len() / 2, 0u8)
+    let _ = std.enc.hex_decode(s, mut out)?
+    out
+}
+
+test "a compressed spectrum without column names: a share of the light becomes ppm" {
+    let bins = read_zipped(unhex(ZIPPED)?)?
+    assert bins.len() == 3
+    let want: Vec<(f64, f64, f64)> = [(2.872, 2960.0, 65.0), (2.876, 2930.0, 62.5), (2.88, 2950.0, 70.0)]
+    for i in 0..3 {
+        assert_near(bins[i].wave, want[i].0, 1.0e-12)
+        assert_near(bins[i].width, 0.004, 1.0e-12)
+        assert_near(bins[i].depth, want[i].1, 1.0e-6)
+        assert_near(bins[i].err, want[i].2, 1.0e-6)
+    }
+    // Cut short, and no compressed file at all.
+    for bad in [ZIPPED[0..100].clone(), "ffff", ""] {
+        let said = try { let _ = read_zipped(unhex(bad)?)?; "" } catch { Bad.Format { detail } => detail.clone(), _ => ? }
+        assert said == "cannot be unpacked"
+    }
+}
+
+test "a file without column names is refused when a user gives it" {
+    assert trouble("2.87 2.874 2.872 0.00296 0.000065\n2.874 2.878 2.876 0.00293 0.0000625\n") == "unknown columns"
+}
