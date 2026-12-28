@@ -42,6 +42,19 @@ what a tone from the target does. So the target has to be seen, left and seen ag
 enough to be heard elsewhere even without the scans of any one turn away. Scans that overlap in time are refused: two
 recordings of one moment are one sighting.
 
+**Where the receiver is not known to hear, a tone stays open.** Green Bank's L-band receiver hears 1.10 to 1.90 GHz, but for a filter from
+1.20 to 1.34 GHz, and its files hold 1.02 to 1.93. A tone in the rest may have come in behind the receiver, and then it is not from the target.
+Such a tone is followed and listed as any other, and the check `through-the-receiver` is `NotRun`, so it cannot reach `FollowUp`.
+
+It is not `Explained`, because a filter weakens and does not shut out, and nobody has measured how much S/N a signal loses in it. The power
+recorded there does not tell. In the first spectrum of Ross 128 it is 185 times less at 1270 MHz than at 1350, but the noise that comes in
+before the filter is weakened together with the signal, and S/N is their ratio. The loss depends on how much of the noise recorded there was
+added behind the filter. It can be anything from nothing upwards. So a signal from the star could be in there, and `Explained` would hide it.
+
+Nor can we say what is missed there: no simulated tones are added, and the completeness and the powers beside it are for the rest. Where the
+receiver hears there is no such check. That a tone lies there does not show that it came through the receiver, so `Survived` would say too
+much. If the receiver is not in our table, or the band could be from two, the report says that it is not known.
+
 **Copies elsewhere in the band.** Electronics put copies of a tone at other frequencies, and that is what
 unmasked blc1 ([Sheikh et al. 2021](https://arxiv.org/abs/2111.06350)). We look for signals that move as the
 tone does, by as many hertz, in proportion to their frequency, or mirrored, and that are also there when

@@ -9,7 +9,7 @@ priv fn text_of(r: evidence.Report) -> str {
     s.push(if r.origin is .Simulated { ", SIMULATED data" } else { ", real data" })
     s.push("\n\n${flat(r.searched)}\n\nTargets searched: ${r.targets}\n")
     if r.targets == 0 { s.push("Nothing was searched, so this says nothing about any target.\n") }
-    else if r.detections.is_empty() { s.push("\nNothing found.\n") }
+    else if r.detections.is_empty() { s.push("\nNothing found. ${page.worth(r.recovered)}\n") }
     let order: Vec<evidence.Status> = [.FollowUp, .Unvetted, .Noise, .Rejected]
     for status in order {
         let some = r.detections.filter { d => r.status(d) == status }
@@ -146,19 +146,27 @@ priv fn word(o: evidence.Outcome) -> str {
 }
 
 /// What `--json` prints. Statuses are computed, not stored, so they are listed beside the report: one for each
-/// of its detections, in the same order. A channel may add fields of its own after these.
+/// of its detections, in the same order. `made` came later: a report without it does not say when it was made. A channel may add fields
+/// of its own after these.
 @derive(std.Json)
 priv struct Judged {
     report: evidence.Report
     statuses: Vec<evidence.Status>
+    made: Option<page.Made> = .None
 }
+
+/// To be asked for when a search is done.
+priv fn made_now() -> page.Made needs { std.sys.Clock } { page.Made { on: day_of(tonight().to_f64()), version: VERSION.clone() } }
+
+priv fn made_text(m: page.Made) -> str { "Run on ${m.on} (UTC) with version ${m.version} of the program.\n" }
 
 priv fn statuses_of(r: evidence.Report) -> Vec<evidence.Status> { [r.status(d) for d in r.detections] }
 
 /// How a command ends: with 1 if there was nothing to search, so that nobody takes it for a search that found nothing.
 priv fn ended(r: evidence.Report) -> u8 { if r.targets == 0 { 1 } else { 0 } }
 
-priv fn show(r: evidence.Report, json: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(if json { "${std.json.encode(Judged { report: r.clone(), statuses: statuses_of(r) })}\n" } else { text_of(r) })?
+priv fn show(r: evidence.Report, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let made = made_now()
+    std.sys.Stdio.write_out(if json { "${std.json.encode(Judged { report: r.clone(), statuses: statuses_of(r), made: .Some(made) })}\n" } else { "${text_of(r)}${made_text(made)}" })?
     ended(r)
 }
