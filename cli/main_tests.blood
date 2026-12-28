@@ -44,24 +44,63 @@ test "aimed: files that start together are one scan" {
     assert aimed([(1.0, "a"), (1.0, "a"), (1.0, "a")]) == [true]
 }
 
-test "wrong arguments: the last line says which, and nothing is searched" {
+test "wrong arguments: the first line says which, the second where the commands are listed, and nothing is searched" {
     let cases: Vec<(Vec<str>, str)> = [
         (["heat", "500"], "heat takes one number, the parsecs to search: more than 0 and at most 300. It cannot use \"500\""),
-        (["sky", "--nope"], "sky takes nothing, or RA DEC ARCSEC [MOST] in the ranges above. It cannot use \"--nope\""),
-        (["verify", "nope"], "verify takes nothing, or one of the parts above. It cannot use \"nope\""),
+        (["sky", "nope"], "sky takes nothing, or RA DEC ARCSEC [MOST]: a place in degrees (RA from 0 to below 360, Dec from -90 to 90), up to 3600 arcsec around it, and up to 400 stars. It cannot use \"nope\""),
+        (["verify", "nope"], "verify takes nothing, or the name of one part. It cannot use \"nope\""),
         (["radio"], "radio needs the files of one scan or more"),
         (["seach"], "there is no command \"seach\""),
+        (["air", "a", "b"], "air takes nothing, or one file with a spectrum. It cannot use \"a b\""),
+        (["version", "2"], "version takes nothing more"), (["--version", "2"], "version takes nothing more"),
+        (["fetch", "notaurl"], "fetch takes one address, which starts with https://"),
+        (["about", "Ross 128", "--jsn"], "there is no option --jsn"), (["air", "--jsn"], "there is no option --jsn"), (["--jsn", "radio", "a.h5"], "there is no option --jsn"),
+        (["radio", "a.h5", "--from"], "--from takes the address of one web folder"),
+        (["--from", "https://example.org"], "there is no command, only options"), (["--json"], "there is no command, only options"),
     ]
     for (args, why) in cases {
         provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
             assert guarded(args) == 2
-            let out = std.sys.Fs.read_text("out")?
-            assert out.starts_with("usage: the-search COMMAND\n") && out.ends_with("\nthe-search: $why\n")
+            assert std.sys.Fs.read_text("out")? == "the-search: $why\n`the-search help` lists the commands, their parts and their options.\n"
         }
     }
     provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
-        assert guarded(["--help"]) == 0
-        assert std.sys.Fs.read_text("out")? == "$USAGE\n"
+        let ways: Vec<Vec<str>> = [["--help"], ["help"], ["-h"], ["help", "radio"], ["--help", "radio"], ["radio", "--help"]]
+        for args in ways {
+            assert guarded(args) == 0 && std.sys.Fs.read_text("out")? == "$USAGE\n"
+            std.sys.Fs.remove("out")?
+        }
+        std.sys.write_text("out", "")?
+        for word in ["version", "--version"] {
+            std.sys.Fs.remove("out")?
+            assert guarded([word.clone()]) == 0 && std.sys.Fs.read_text("out")? == "$VERSION\n"
+        }
+        // Without any word there is nothing wrong to name.
+        std.sys.Fs.remove("out")?
+        assert guarded([]) == 2 && std.sys.Fs.read_text("out")? == "$USAGE\n"
+    }
+}
+
+/// A computer where the file at `path` cannot be written.
+layer Locked(move path: str, kind: std.sys.IoKind): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } { fail std.sys.IoError { kind, path: path.clone() } }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+test "a folder that may not be written to is told together with what to do" {
+    let what_to_do = ". What is downloaded goes into the folder data, where the program is started. Start it in a folder that you may write to"
+    for (path, kind, more) in [("data/part", std.sys.IoKind.Denied, what_to_do.clone()), ("data", .Denied, what_to_do.clone()), ("data/part", .NotPermitted, what_to_do.clone()), ("data/part", .Other { code: std.os.EROFS }, what_to_do), ("data.csv", .Denied, ""), ("data/part", .NotFound, "")] {
+        provide { std.sys.MemFs, KeepOutput, Locked(path.clone(), kind), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+            assert guarded(["fetch", "https://example.org/a"]) == 1
+            assert std.sys.Fs.read_text("out")?.contains("the-search: $path: $kind$more\n")
+            // Not for a file that the user named: that one was to be read.
+            std.sys.Fs.remove("out")?
+            assert guarded(["targets", path.clone()]) == 1 && std.sys.Fs.read_text("out")?.contains("the-search: $path: $kind\n")
+        }
     }
 }
 
@@ -75,7 +114,7 @@ test "--parsecs is refused before anything is read if it holds no distance, or i
     for args in cases {
         provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
             assert guarded(args) == 2
-            assert std.sys.Fs.read_text("out")?.ends_with("\nthe-search: --parsecs goes with radio and its files, and takes a number from 1e-6 to 1e11\n")
+            assert std.sys.Fs.read_text("out")?.starts_with("the-search: --parsecs goes with radio and its files, and takes a number from 1e-6 to 1e11\n")
         }
     }
 }
@@ -87,6 +126,13 @@ test "a file that is no scan is named, and a long question is left out of what w
             _ => ?
         }
         assert said.starts_with("README.md, ")
+        let folder = try { let _ = radio_files(["radio/testdata"], .None, .Simulated)?; "" } catch { std.sys.IoError { path, .. } => path.clone(), _ => ? }
+        assert folder == "radio/testdata"
+    }
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.write_text("short.csv", "wavelength,depth\n1.0,0.001\n")?
+        assert guarded(["radio", "short.csv"]) == 1
+        assert std.sys.Fs.read_text("out")?.contains("the-search: not a radio scan that can be read, which is a filterbank (.fil) or an HDF5 (.h5) file: short.csv, ")
     }
     assert briefly("https://example.org/a?b=c") == "https://example.org/a?b=c"
     assert briefly("https://example.org/a?${std.text.repeat("b", 200)}") == "https://example.org/a?..."
