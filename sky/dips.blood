@@ -7,7 +7,8 @@ pub struct Limits {
     pub min_nights: u64
     /// Of two peaks closer than this many nights, only the higher is kept.
     pub apart: u64
-    /// The band searched and the band that must confirm. `.None` takes the two with most nights.
+    /// The band searched and the band that must confirm. `.None` looks for dips in every two bands with enough nights,
+    /// and for fades and stars that vanish in the two with most.
     pub bands: Option<(Band, Band)>
 }
 
@@ -24,6 +25,18 @@ pub fn Limits.pick(l: Limits, s: Star) -> (Band, Band) {
     let counts = [(b, s.nights(b).mjd.len()) for b in BANDS]
     counts.sort_by { a, b => b.1.cmp(a.1) }
     (counts[0].0, counts[1].0)
+}
+
+/// Every two bands with enough nights, the one with more nights first: a dip that falls between the nights of one band
+/// can show in others. If the bands are set it is those two.
+pub fn Limits.pairs(l: Limits, s: Star) -> Vec<(Band, Band)> {
+    if l.bands is .Some(b) { return [b] }
+    let counts = [(b, s.nights(b).mjd.len()) for b in BANDS]
+    counts.sort_by { a, b => b.1.cmp(a.1) }
+    let enough = [c.0 for c in counts if c.1 >= l.min_nights]
+    let out: Vec<(Band, Band)> = []
+    for i in 0..enough.len() { for j in i + 1..enough.len() { out.push((enough[i], enough[j])) } }
+    out
 }
 
 /// Deviation a night must reach to start a dip (same section).
@@ -92,9 +105,12 @@ pub fn Search.strongest(s: Search) -> Option<Dip> {
     best
 }
 
-/// Looks for dips in one band that the other confirms. `.None` if either has too few nights.
-pub fn search(s: Star, limits: Limits) -> Option<Search> {
-    let (first, second) = limits.pick(s)
+/// Looks for dips in the two bands with most nights, or the two that are set. `.None` if either has too few.
+pub fn search(s: Star, limits: Limits) -> Option<Search> { search_in(s, limits.pick(s), limits) }
+
+/// Looks for dips in the first band that the second confirms.
+priv fn search_in(s: Star, bands: (Band, Band), limits: Limits) -> Option<Search> {
+    let (first, second) = bands
     let a = s.nights(first)
     let b = s.nights(second)
     if a.mjd.len() < limits.min_nights || b.mjd.len() < limits.min_nights { return .None }

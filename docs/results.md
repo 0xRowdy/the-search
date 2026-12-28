@@ -9,10 +9,12 @@ Four things to know before reading any number:
 
 - **Explained** means that an ordinary cause fits, not that it is proven.
 - **Not fully checked** means that a check could not run. It does not mean that anything passed.
-- **The zeros** under "A person should look" say how far the checks go, not that nothing is there. In heat, air and
-  sky one check can never run on these data, so nothing could have got there. In radio hardly any tone could, however
-  strong. One check looks for copies of a tone at other frequencies: it let none of the 538 tones listed pass. Another
-  asks whether known transmitters use that frequency: outside a few protected bands it never lets one pass.
+- **The zeros** under "A person should look" say how far the checks go, not that nothing is there. In heat and air one
+  check can never run on these data, so nothing could have got there. In sky nothing could either: the program gives no
+  chance that a dip is noise, and in these reports it did not read how blurred the images were. In radio hardly any tone
+  could, however strong. One check looks for copies of a tone at other frequencies: it let none of the 538 tones listed
+  pass. Another asks whether known transmitters use that frequency: outside a few protected bands it never lets one
+  pass.
 - **S/N** is how many times stronger a signal is than the noise. The [glossary](../GLOSSARY.md) has the other words.
 
 ## Radio: narrow tones that drift
@@ -118,8 +120,13 @@ one in the five fields that Rubin watches most closely, and looks for dips, slow
 - **Searched:** 514 stars, in the alerts of 35 days. They are not typical stars, for a star that does not change gets
   no alert. The program cuts the fields in 16 parts and takes another one each night. These are two of the 16, with
   stars in three of the five fields.
-- **Found:** 36 dips. 35 have a cause in the measurement. For the last one too little was measured on those nights to
-  tell.
+- **Found:** 36 dips. 34 have a cause in the measurement. One of those is the dip that the table lists as not fully
+  checked: the star was measured beside its place, as we saw when we looked at it again.
+- **Two are stars that really get fainter**, though the reports explain them by the measurement too. One is a known pair
+  of stars that pass in front of each other. The other, LSST 313893021760356431, gets fainter every 0.96977 days, as
+  such a pair does. We found it in [none of the catalogues that we
+  asked](research/10-sky-channel.md#what-two-strips-hold). The table still counts both as explained, as the program
+  does.
 - **How many come up where nothing can be?** In one fixed picture, measured at the same places, nothing can change. It
   gives 39 dips.
 - **What would have been missed:** of made-up dips in which a star loses 40% of its light for 50 days, 18% were found
@@ -135,6 +142,11 @@ the radio numbers were wrong:
 - It put five tones down to [satellites](research/07-satellites-overhead.md) by a check that took the noise too large.
   The new report lists none of those five.
 
-**Still wrong:** that check explains too easily where bursts fill the whole band ([issue
-76](https://github.com/0xRowdy/the-search/issues/76)). Six tones in the table count as explained by it alone, five of
-Wolf 359 and one of Lalande 21185. Take them as open.
+**Still wrong:**
+
+- That check explains too easily where bursts fill the whole band ([issue
+  76](https://github.com/0xRowdy/the-search/issues/76)). Six tones in the table count as explained by it alone, five of
+  Wolf 359 and one of Lalande 21185. Take them as open.
+- The two sky reports say that 64% of the stars that vanish for good would be found. They count made-up ones that a real
+  search would have skipped, because too few nights are left. Without those [it is 18% and
+  14%](research/10-sky-channel.md#what-is-missed-on-rubin).

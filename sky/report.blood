@@ -26,7 +26,7 @@ priv fn found(stars: Vec<Star>, limits: Limits, about: About) -> (evidence.Repor
     let searched = [s.clone() for s in stars if limits.can_search(s)]
     // A dip can start on any night of any star.
     let trials: f64 = 0.0
-    for s in searched { trials += s.nights(limits.pick(s).0).mjd.len().to_f64() }
+    for s in searched { for (first, _) in limits.pairs(s) { trials += s.nights(first).mjd.len().to_f64() } }
     trials = std.f64.max(trials, 1.0)
     let events = std.tasks.par_map_dynamic(searched, 1) { s => look(s, limits) }
     let detections: Vec<evidence.Detection> = []
@@ -106,13 +106,57 @@ priv fn not_shown(searched: Vec<Star>, limits: Limits) -> str {
     out
 }
 
-/// The same search where nothing can have dimmed, before any check, one count for each kind of change.
+/// The same search where nothing can have dimmed, before any check. The last one is left out if no star has enough
+/// nights for it.
 priv fn controls(searched: Vec<Star>, limits: Limits) -> Vec<evidence.Control> needs { std.tasks.Tasks } {
     let upside_down = std.tasks.par_map_dynamic(searched, 1) { s => look(s.flipped(), limits) }
-    [evidence.Control {
+    let out = [evidence.Control {
         what: "${kind.plural()} upside down. The same light curves mirrored, so that only a brightening can pass. A fault that only takes light away cannot show here",
         passed: number_of(upside_down, kind),
     } for kind in [Kind.Dip, .Fade]]
+    let steady: Vec<Star> = []
+    for s in searched {
+        let c = s.within_nights()
+        if limits.can_search(c) { steady.push(c) }
+    }
+    if !steady.is_empty() {
+        let within = std.tasks.par_map_dynamic(steady, 1) { s => look(s, limits) }
+        out.push(evidence.Control {
+            what: "dips within a night. The first exposure of each night against the others of that night in the same band, so that nothing slower than hours can pass, and a bad exposure can. ${steady.len()} of the ${searched.len()} light curves have enough nights with two exposures",
+            passed: number_of(within, .Dip),
+        })
+    }
+    out
+}
+
+/// The variance of the median of many measurements over that of their mean: pi / 2.
+const MEDIAN_VARIANCE: f64 = 1.5707963267948966
+
+/// The star as if it never changed from night to night: of each night the exposure that the search looks at, as a share
+/// of the middle of the later ones of that night in the same band, times the star's usual light.
+pub fn Star.within_nights(s: Star) -> Star {
+    let points: Vec<Point> = []
+    for band in BANDS {
+        let good = [p for p in s.measured(band) if p.flux >= USABLE * p.err]
+        if good.is_empty() { continue }
+        let usual = median([p.flux for p in good])
+        let i: u64 = 0
+        while i < good.len() {
+            let next = i + 1
+            while next < good.len() && good[next].mjd - good[next - 1].mjd < NIGHT_DAYS { next += 1 }
+            let n = (next - i - 1).to_f64()
+            if next - i >= 2 {
+                let rest = median([p.flux for p in good.slice(i + 1, next)])
+                let variance: f64 = 0.0
+                for p in good.slice(i + 1, next) { variance += p.err * p.err / n }
+                let p = good[i]
+                let err = std.f64.sqrt(p.err * p.err + MEDIAN_VARIANCE * variance / n) * usual / rest
+                points.push(Point { mjd: p.mjd, band, flux: usual * p.flux / rest, err })
+            }
+            i = next
+        }
+    }
+    Star { id: s.id.clone(), ra: s.ra, dec: s.dec, points: move points, forced: s.forced, catalogue: s.catalogue.clone() }
 }
 
 /// How many events of one kind there are over all stars.
@@ -282,6 +326,8 @@ priv fn comes_back(s: Star, signal: Signal, field: [Star], limits: Limits, deepe
         .MeasuredNight => nights[r.below(nights.len())]
     }
     let star = inject(s, signal, mid, mut r)
+    // A star that is gone may be left with too few nights to be searched.
+    if !limits.can_search(star) { return false }
     for e in look(star, limits) {
         // Something else in the same light curve does not count.
         let (from, to) = if signal.kind is .Dip { (mid - signal.days, mid + signal.days) } else { (s.last() - signal.days, s.last()) }
