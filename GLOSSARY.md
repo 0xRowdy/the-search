@@ -60,6 +60,9 @@ _Avoid_: smoke test, demo.
 
 **Limit**: what a null result rules out, such as the weakest transmitter that would have been seen.
 
+**EIRP**: the power of a transmitter that sends equally in all directions and is as loud here as the one in question. One that aims
+at us needs less. It is what limits from radio searches are given in.
+
 **Light curve**: the brightness of one star or other point of light over time, one point for each exposure
 that saw it.
 
