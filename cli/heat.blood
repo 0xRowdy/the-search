@@ -244,7 +244,7 @@ const CHECKED: u64 = 300
 
 /// Completeness through the cuts and then the checks, for one kind of swarm. A true swarm behind bright dust
 /// or beside a neighbour is explained away like any other excess. Stars about which an archive did not answer
-/// are not counted at all.
+/// are not counted at all, and if they are too many nothing is measured.
 priv fn through_checks(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, tiles: Vec<heat.Tile>) -> evidence.Recovery
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
 {
@@ -257,19 +257,30 @@ priv fn through_checks(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
         .Some(!(std.slice.any(heat.checks(c, around, usual, searched)) { k => k.outcome is .Explained }))
     }
     let silent = back.count { b => b is .None }
-    let unsure = if silent == 0 { "" } else { ". Not counted: $silent that the cuts found but an archive gave no answer about" }
+    let fair = silent == 0 || enough(back, random, tools, usual)
+    let unsure = if silent == 0 { "" } else { "${if fair { ". The true share is probably higher" } else { "" }}. Not counted: $silent that the cuts found but an archive gave no answer about" }
     let hits: u64 = 0
     let asked: u64 = 0
     for b in back { if b is .Some(through) { asked += 1; if through { hits += 1 } } }
-    evidence.Recovery { signal: "swarm at 200 K taking 50% of the light, through the checks too (except the pictures)$unsure", rate: evidence.Rate.of(hits, asked) }
+    evidence.Recovery { signal: "swarm at 200 K taking 50% of the light, through the checks too (except the pictures)$unsure", rate: if fair { evidence.Rate.of(hits, asked) } else { evidence.Rate.of(0, 0) } }
 }
 
-/// What the report says instead of `how_rare` if the archives gave no answer about most of the stars with a made-up swarm.
-/// Those left are no fair sample: a star that the cuts miss or that lies behind bright dust needs fewer answers to be
-/// counted, and is always missed.
-priv fn too_few(tried: u64, counted: u64) -> str {
-    if 2 * counted >= tried { return "" }
-    " Too few stars are left to measure how many swarms come through the checks: an archive gave no answer about ${tried - counted} of $tried. So this search does not say how rare swarms are. Run it again when the archives answer."
+/// Whether half of the stars in `through_checks` that need an archive's answer to come `back` with a result had it. The others need none:
+/// the cuts miss their swarm, or they lie behind bright dust. All of those count as missed, so too many of them make a false share.
+priv fn enough(back: Vec<Option<bool>>, random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+{
+    let need: u64 = 0
+    let had: u64 = 0
+    for i in 0..back.len() {
+        if back[i] is .Some(false) {
+            let s = random[i * random.len() / back.len()].clone()
+            if heat.found(s, tools.templates, tools.coarse, usual, 0.5, 200.0, 2024) is .None || heat.too_hazy(ask_haze(s, false, mut [])) { continue }
+        }
+        need += 1
+        if back[i] is .Some(_) { had += 1 }
+    }
+    2 * had >= need
 }
 
 /// Around how many places we ask for everything WISE sees, to put it beside stars, and how many pairs we try.
@@ -433,7 +444,6 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
 
     let through = through_checks(random, tools, usual, searched, tiles)
     recovered.push(through.clone())
-    let gap = too_few(std.num.min(CHECKED, random.len()), through.rate.n)
     let n = last.kept.len()
     let looks = std.tasks.for_n_bounded(n, 5) { i =>
         let c = last.kept[i]
@@ -458,7 +468,7 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
     evidence.Report {
         channel: .Heat,
         origin: .Real,
-        searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. $stars_searched. Of these $steps. $gaps rows of Gaia's answers lack a value we need and were left out.${as_a_group(looks)}${if by_chance is .None { " There was nothing to measure chance alignments with." } else { "" }}${if gap.is_empty() { how_rare(detections.count { d => !(d.status() is .Rejected) }, searched, through.rate) } else { gap }}",
+        searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. $stars_searched. Of these $steps. $gaps rows of Gaia's answers lack a value we need and were left out.${as_a_group(looks)}${if by_chance is .None { " There was nothing to measure chance alignments with." } else { "" }}${how_rare(detections.count { d => !(d.status() is .Rejected) }, searched, through.rate)}",
         targets: searched.to_u64(),
         detections: move detections,
         controls: move controls,
@@ -470,6 +480,7 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
 
 /// What the search says about how rare swarms are, if it can say anything: the `left` stars that no check explains all count as real.
 priv fn how_rare(left: u64, searched: f64, through: evidence.Rate) -> str {
+    if through.n == 0 { return " This search does not say how rare swarms are, because too few made-up ones could be sent through the checks. If an archive did not answer, run it again when it does." }
     let share = heat.at_most(searched.to_u64(), left, through)
     // One in two or more is no news.
     if share > 0.5 { return "" }

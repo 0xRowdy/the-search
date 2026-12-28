@@ -3,12 +3,13 @@ namespace archive
 /// How often curl was run for an address with certain words in it.
 service Asked { fn times(words: str) -> u64 }
 
-/// Stands in for curl. The file `says` holds what curl prints as errors, or nothing if the server answers with "abc", and
+/// Stands in for curl, in made-up time. The file `says` holds what curl prints as errors, or nothing if the server answers with "abc", and
 /// the file `status` the status it writes.
-layer Curl(): std.sys.Process, Asked needs { std.sys.Fs } {
+layer Curl(): std.sys.Process, Asked needs { std.sys.Fs, std.sys.Clock } {
     let asked: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         std.sync.Shared.with_mutex<Vec<str>, ()>(asked) { v => v.push(cmd.args[cmd.args.len() - 1].clone()) }
+        std.sys.Clock.sleep(std.time.seconds(5))
         let stderr = std.sys.Fs.read_text("says") ?? ""
         if !stderr.is_empty() { return std.sys.Output { status: .Code(28), stdout: std.sys.Fs.read_text("status") ?? "", stderr } }
         for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], "abc")? } }
@@ -35,36 +36,98 @@ priv fn asking(url: str, seconds: u64 = 100) -> str needs { std.sys.Fs, std.sys.
 // As curl said it on 2026-12-28, in https://github.com/0xRowdy/the-search/actions/runs/52285040417.
 const SILENT: str = "curl: (28) Failed to connect to a.example port 443 after 20002 ms: Timeout was reached\n"
 
-test "an archive that cannot be reached is named once and left alone for five minutes, and others are not" {
-    provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Test, SkipUnreachable("") } {
+/// Stands in for curl and the network, in made-up time. a.example is away from one second to another, for each pair in `away`; every
+/// other server answers in five seconds. A try takes `wait` seconds to fail, and curl waits longer before each new one, five tries in all.
+layer Outage(move away: Vec<(u64, u64)>, wait: i64, start: u64): std.sys.Process, Asked needs { std.sys.Fs, std.sys.Clock } {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let url = cmd.args[cmd.args.len() - 1].clone()
+        std.sync.Shared.with_mutex<Vec<str>, ()>(asked) { v => v.push(url.clone()) }
+        let stderr = ""
+        for pause in [0i64, 1, 2, 4, 8] {
+            std.sys.Clock.sleep(std.time.seconds(pause))
+            let at = (std.sys.Clock.now() - start) / SECOND
+            if !(host_of(url) == "a.example" && away.any({ w => at >= w.0 && at < w.1 })) {
+                std.sys.Clock.sleep(std.time.seconds(5))
+                for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], "abc")? } }
+                return std.sys.Output { status: .Code(0), stdout: "200", stderr }
+            }
+            std.sys.Clock.sleep(std.time.seconds(wait))
+            stderr.push(SILENT)
+        }
+        std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr }
+    }
+    fn times(words: str) -> u64 { std.sync.Shared.with_mutex<Vec<str>, u64>(asked) { v => v.count { a => a.contains(words) } } }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+const FOR_GOOD: u64 = 1_000_000
+
+// Worked out by hand. 200 answers from each of two servers, five seconds each, take 33 minutes, and an outage that starts after a
+// minute meets the seventh question to a.example, at 65 seconds. Five silent tries take 115 seconds.
+test "an outage of minutes costs a search no answer, and one for good costs it minutes" {
+    // When a.example is away, how long a try takes, and the patience. Then how many of the 200 questions to it get no answer, how
+    // often it is asked, how many minutes all takes, and how many lines are said.
+    let cases: Vec<(Vec<(u64, u64)>, i64, u64, (u64, u64, u64, u64))> = [
+        // One question more, two minutes more, and two lines: it waits, and a.example is back. If it says at once that nobody
+        // is there, a question takes 15 seconds, and so does the wait for the next.
+        ([(60, 180)], 20, 10, (0, 201, 35, 2)),
+        ([(60, 180)], 0, 10, (0, 204, 35, 2)),
+        // Three minutes in every ten: 33 / 0.7 minutes.
+        ([(600 * i + 60, 600 * i + 240) for i in 0u64..10], 20, 10, (0, 205, 48, 10)),
+        // The fifth question ends after 635 seconds, at 700. Then one takes 115 seconds of every 460, until b.example has answered.
+        ([(60, FOR_GOOD)], 20, 10, (194, 13, 31, 2)),
+        // Back at 960, and noticed at 1045: 345 seconds after 700, in which 69 questions were not put.
+        ([(60, 960)], 20, 10, (69, 136, 38, 3)),
+        // Nobody waits: 180 seconds are over when the first question ends, and 345 more until the next.
+        ([(60, 180)], 20, 0, (69, 132, 29, 1)),
+        ([(60, FOR_GOOD)], 20, 0, (194, 9, 22, 1)),
+    ]
+    for (away, wait, patience, cost) in cases {
+        provide { std.sys.MemFs, std.sys.Clock.Test } {
+            let start = std.sys.Clock.now()
+            let lost: u64 = 0
+            provide { Outage(away.clone(), wait, start), Heard, SkipUnreachable("", patience) } {
+                for i in 0..200 {
+                    assert asking("https://b.example/$i") == ""
+                    if asking("https://a.example/$i") != "" { lost += 1 }
+                }
+                let out = std.sys.Fs.read_text("out")?
+                assert (lost, Asked.times("a.example"), (std.sys.Clock.now() - start) / (60 * SECOND), out.split("\n").len() - 1) == cost
+                assert out.starts_with("a.example cannot be reached: ${SILENT.trim()}${if patience > 0 { ". Waiting for it, for up to 10 minutes" } else { "" }}\n")
+                assert out.contains("\na.example answers again\n") == (patience > 0 && lost < 100)
+                assert out.contains("\na.example is still out of reach. What needs it goes without an answer") == (patience > 0 && lost > 0)
+            }
+        }
+    }
+}
+
+test "an archive that cannot be reached is told apart by its name and port, and what was not asked says so" {
+    provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Test, SkipUnreachable("", 0) } {
         std.sys.write_text("status", "000\n\n")?
         std.sys.write_text("says", SILENT.repeat(5))?
         assert asking("https://a.example/1") == SILENT.trim() && !left_alone(SILENT)
-        for i in 2..50 {
-            let why = asking("https://a.example/$i?at=https://b.example/")
-            assert left_alone(why) && why.ends_with(": a.example")
-        }
-        assert Asked.times("a.example") == 1
-        // The same name with another port is another server.
+        let why = asking("https://a.example/2?at=https://b.example/")
+        assert left_alone(why) && why.ends_with(": a.example") && Asked.times("a.example") == 1
         std.sys.write_text("says", "")?
         assert asking("https://b.example/1") == "" && asking("https://a.example:8443/") == ""
-
-        std.sys.Clock.TestControl.advance(std.time.seconds(299))
-        assert left_alone(asking("https://a.example/1"))
-        // Then one more question is put. Still nothing: another five minutes, and no second message.
-        std.sys.Clock.TestControl.advance(std.time.seconds(1))
-        std.sys.write_text("says", SILENT.repeat(5))?
-        assert !left_alone(asking("https://a.example/1")) && left_alone(asking("https://a.example/2")) && Asked.times("a.example/") == 2
-        assert std.sys.Fs.read_text("out")? == "a.example cannot be reached: ${SILENT.trim()}. Until it can, it is asked only every 5 minutes, and what needs it goes without an answer\n"
-
-        // It is back, and every question is put. When it goes away again, that is news.
-        std.sys.Clock.TestControl.advance(std.time.seconds(300))
-        std.sys.write_text("says", "")?
-        for i in 1..4 { assert asking("https://a.example/$i") == "" }
-        std.sys.write_text("says", SILENT.repeat(5))?
-        let _ = asking("https://a.example/1")
-        assert std.sys.Fs.read_text("out")?.split("cannot be reached").len() == 3
     }
+}
+
+test "one task at a time asks for all the others, and an older failure does not undo an answer" {
+    let hosts: std.Map<str, Host> = std.Map.new()
+    // Two questions were under way, and one had an answer. The other began before that, so it is put again and says nothing.
+    assert note(mut hosts, "a", "", 0, 50 * SECOND, 10) == "" && note(mut hosts, "a", "why", 0, 115 * SECOND, 10) == ""
+    assert turn(mut hosts, "a", 115 * SECOND) is .Ask && turn(mut hosts, "a", 115 * SECOND) is .Ask
+    assert note(mut hosts, "a", "why", 115 * SECOND, 230 * SECOND, 10).starts_with("cannot be reached: why. Waiting")
+    assert turn(mut hosts, "a", 231 * SECOND) is .Wait
+    // It is asked after 15 seconds, and if that task never comes back, by another five minutes later.
+    assert turn(mut hosts, "a", 245 * SECOND) is .Ask && turn(mut hosts, "a", 245 * SECOND) is .Wait && turn(mut hosts, "a", 544 * SECOND) is .Wait
+    assert turn(mut hosts, "a", 545 * SECOND) is .Ask && turn(mut hosts, "b", 545 * SECOND) is .Ask
 }
 
 test "an archive that answers, if only with an error, is asked the next question too" {
@@ -87,7 +150,7 @@ test "an archive that answers, if only with an error, is asked the next question
         cases.push((says.clone(), "302", "", true))
     }
     for (says, status, always, again) in cases {
-        provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Fixed, SkipUnreachable(always.clone()) } {
+        provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Test, SkipUnreachable(always.clone(), 0) } {
             std.sys.write_text("says", says)?
             std.sys.write_text("status", "$status\n\n")?
             let _ = asking("https://a.example/1")
@@ -100,7 +163,7 @@ test "an archive that answers, if only with an error, is asked the next question
 test "what the real curl says about a port where nothing listens is understood" {
     provide { std.sys.Host } {
         let whys = std.test.with_temp_dir("the-search") { dir =>
-            provide { std.sys.Clock.Fixed, std.sys.MemFs, Heard, SkipUnreachable("") } {
+            provide { std.sys.MemFs, Heard, SkipUnreachable("", 0) } {
                 // One second is enough for two tries.
                 let v: Vec<str> = []
                 for i in 0..2 {
