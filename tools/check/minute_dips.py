@@ -5,13 +5,14 @@
     python3 -I tools/check/minute_dips.py plan   ANSWERS       # what a search for such stars would find
     python3 -I tools/check/minute_dips.py places ANSWERS DIR   # where on the camera's chips the stars were
     python3 -I tools/check/minute_dips.py older  ANSWERS DIR   # star 1 in the older pictures of DECam
+    python3 -I tools/check/minute_dips.py spectra DIR          # the infrared spectra of Euclid beside those of known red dwarfs
 
-Each takes less than a minute, but for `older`, which waits for its archive. It needs numpy. ANSWERS is the folder in which the search
-kept the answers of Fink (data/rubin-61402). `places` asks ALeRCE, and `older` NOIRLab. A good answer is kept in DIR, so a second run
-asks nothing. The light curves are made here and not by the program. From rubin_dips.py come only the places on the chips, the
+Each takes less than a minute, but for the last three if they still have to ask. It needs numpy. ANSWERS is the folder in which the
+search kept the answers of Fink (data/rubin-61402). `places` asks ALeRCE, `older` NOIRLab, and `spectra` ESA and the IRTF. A good
+answer is kept in DIR, so a second run asks nothing. The SHA-256 of every answer is compared with that of the note. The light curves are made here and not by the program. From rubin_dips.py come only the places on the chips, the
 fetching, and the magnitude that fills a pixel.
 """
-import csv, json, math, subprocess, sys, time, urllib.parse
+import csv, hashlib, json, math, subprocess, sys, time, urllib.parse
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -37,6 +38,20 @@ CUT = {
 }
 WIDEST = 20 / 1440  # no eclipse longer than this, in days
 MINUTE = 1 / 1440
+# The SHA-256 of the answers behind the note. For Fink's it is that of the sorted names of the 366 files, one on each line. The name
+# of each file is its own SHA-256, and the search's file url-... beside it has the address.
+SUMS = {
+    "Fink": "d589511efd3551e8199ec3e1a05331e048a60be97289e84385840f7d58ea92ed",
+    "minutes-0.json": "37ec07b48360ad6a41374da4f68eb98526db8750be174d4a87434b94e3eba1c4",
+    "minutes-30.json": "49a2dcc0fd6cd1cb5e2414d7acbd229fc3424410192e5e9fb6686e97d80eb335",
+    "decam-1.csv": "6cf6a91ce6d7eb9009d0e9cd3277ff017f76722c543cc16c47196f02678b2886",
+}
+
+
+def same(name, data, want=None):
+    """Says so if an answer is not the one behind the note. An archive may put rows in another order, so this is no error."""
+    if hashlib.sha256(data).hexdigest() != (want or SUMS[name]):
+        print(f"NOTE: {name} is not the answer behind the note, so numbers may differ")
 
 
 # ---- the light curves
@@ -46,8 +61,11 @@ def load(folder):
     """{star: {band: arrays}} from the raw rows of forced photometry, as docs/research/10 has it: the star's light in the reference
     image, one number for each band, plus the change on the difference image. Also how blurred each exposure was, and VSX's types."""
     rows, blur, known = defaultdict(dict), defaultdict(list), {}
-    for path in sorted(Path(folder).iterdir()):
-        data = path.read_bytes() if path.is_file() else b""
+    paths = sorted(p for p in Path(folder).glob("*") if len(p.name) == 64)
+    for path in paths:
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != path.name:
+            sys.exit(f"{path} is damaged: its SHA-256 is not its name")
         answer = json.loads(data) if data[:1] == b"[" else []
         if answer and "r:scienceFlux" in answer[0]:
             for r in answer:
@@ -59,6 +77,9 @@ def load(folder):
                     blur[r["r:visit"]].append(2.3548 * math.sqrt((x + y) / 2))
                 if r.get("f:xm_vsx_Type") not in (None, "", "nan", "Unknown", "Fail"):
                     known[r["r:diaObjectId"]] = r["f:xm_vsx_Type"]
+    if not {ONE, TWO, THREE} <= set(rows):
+        sys.exit(f"{folder} does not hold the answers of Fink with the three stars. It should be the search's folder data/rubin-61402")
+    same("Fink", "".join(p.name + "\n" for p in paths).encode())
     stars = {i: curve([x for x in r.values() if None not in x and x[1] < hand.LAST]) for i, r in rows.items()}
     return stars, {v: float(np.median(x)) for v, x in blur.items()}, known
 
@@ -91,10 +112,11 @@ def curve(rows):
 
 def to_sun(t, ra, dec):
     """Days to add to a time on Earth so that it is the time at the Sun. The Sun's place is from the low-precision formula of the
-    Astronomical Almanac (section C), good to 0.01 degree, so to a tenth of a second of light time."""
+    Astronomical Almanac (section C), good to 0.01 degree, so to a tenth of a second of light time. It counts from the equinox of the
+    day, which moves by 50.3 arcsec a year, and the stars' places are for that of 2000."""
     n = np.asarray(t) - 51544.5
     g = np.radians(357.528 + 0.9856003 * n)
-    lon = np.radians(280.460 + 0.9856474 * n + 1.915 * np.sin(g) + 0.020 * np.sin(2 * g))
+    lon = np.radians(280.460 + 0.9856474 * n + 1.915 * np.sin(g) + 0.020 * np.sin(2 * g) - 3.825e-5 * n)
     far, tilt = 1.00014 - 0.01671 * np.cos(g) - 0.00014 * np.cos(2 * g), np.radians(23.439 - 4e-7 * n)
     a, d = math.radians(ra), math.radians(dec)
     along = np.cos(lon) * math.cos(d) * math.cos(a) + np.cos(tilt) * np.sin(lon) * math.cos(d) * math.sin(a) + np.sin(tilt) * np.sin(lon) * math.sin(d)
@@ -150,15 +172,15 @@ def wave(light, periods, cut, skip):
         beside = d["off"][ok] > 0.2
         levels = [x.astype(float) for x in (~beside, beside) if x.sum() > 5]
         keep = sum(levels) > 0
-        levels, t, y = [x[keep] for x in levels], d["sun"][ok][keep], d["change"][ok][keep]
-        flat = np.stack(levels, 1)
-        y = y - flat @ np.linalg.lstsq(flat, y, rcond=None)[0]
+        t, y, q = d["sun"][ok][keep], d["change"][ok][keep], np.linalg.qr(np.stack([x[keep] for x in levels], 1))[0]
+        y = y - q @ (q.T @ y)
         whole += y @ y
-        for n, p in enumerate(periods):
-            w = 2 * math.pi * (t - 61200) / p
-            m = np.column_stack([flat, np.cos(w), np.sin(w), np.cos(2 * w), np.sin(2 * w)])
-            rest = y - m @ np.linalg.lstsq(m, y, rcond=None)[0]
-            left[n] += rest @ rest
+        for a in range(0, len(periods), 1000):
+            w = 2 * math.pi * (t - 61200) / periods[a : a + 1000, None]
+            m = np.stack([np.cos(w), np.sin(w), np.cos(2 * w), np.sin(2 * w)], 1)
+            m -= (m @ q) @ q.T
+            both = m @ y
+            left[a : a + 1000] += y @ y - (both * np.linalg.solve(m @ m.transpose(0, 2, 1), both[..., None])[..., 0]).sum(1)
     return left / whole
 
 
@@ -220,13 +242,13 @@ def split(light, period, middle, floor, edge, skip, cut):
         cover = np.linalg.pinv(m.T @ m) * spread**2
         level = np.array([1, 0, 1, 0, 1, 0])
         stays = level + np.array([0, 1, 0, 0, 0, 0])
-        out[band] = (level @ s, -s[1], math.sqrt(cover[1, 1]), stays @ s, math.sqrt(stays @ cover @ stays), int((deep & ok).sum()), np.hypot(s[2], s[3]), np.hypot(s[4], s[5]))
+        out[band] = (level @ s, -s[1], math.sqrt(cover[1, 1]), stays @ s, math.sqrt(stays @ cover @ stays), int((deep & ok).sum()), np.hypot(s[2], s[3]), np.hypot(s[4], s[5]), s[4], math.sqrt(cover[4, 4]))
     return out
 
 
 def two_stars(i, light, parts):
     blue, red = {}, {}
-    for band, (level, goes, e1, stays, e2, n, once, twice) in parts.items():
+    for band, (level, goes, e1, stays, e2, n, once, twice, *_) in parts.items():
         blue[band], red[band] = (mag(goes, light[band]["mag"]), 1.086 * e1 / goes), (mag(max(stays, 1e-3), light[band]["mag"]), 1.086 * e2 / max(stays, 1e-3))
         print(f"   {band}: {n} at the floor; {100 * goes / level:.1f}% of the light goes; the star that is hidden has {blue[band][0]:.2f} ± {blue[band][1]:.2f}, the other {red[band][0]:.2f} ± {red[band][1]:.2f};"
               f" outside, a wave of {100 * once:.1f}% once a turn and {100 * twice:.1f}% twice")
@@ -250,6 +272,45 @@ def compare(i, blue, red):
     print(f"   nearest white dwarf (log g 8): {t:.0f} K,", ", ".join(f"{k} {model[k]:.2f}" for k, v in seen.items() if v is not None), f"; absolute g {m:.1f}")
     print("   other star:", ", ".join(f"{k} {v:.2f}" for k, v in colours(red, ("ri", "iz")).items()), ", ".join(f"absolute {b} {red[b][0] - away:.1f}" for b in "riz" if b in red))
     print("   red dwarfs:", "; ".join(f"{k} r-i {r - j:.2f}, i-z {j - z:.2f}, absolute i {j:.1f}, z {z:.1f}" for k, (_, r, j, z) in RED.items()))
+
+
+def pulled(q, fill, darker, limb, n=24):
+    """Half the height of the wave twice a turn of a star that its companion pulls out of shape, as a share of its own light when it
+    stands in front. q: its mass over the other one's. fill: its size, as a share of the size from which it loses gas. Its light goes as
+    gravity to the power `darker`, and falls by `limb` toward its rim. The orbit is seen from 85 degrees."""
+    pot = lambda x, y, z: q / np.sqrt(x * x + y * y + z * z) + 1 / np.sqrt((x - 1) ** 2 + y * y + z * z) + (1 + q) / 2 * ((x - 1 / (1 + q)) ** 2 + y * y)
+    line = np.linspace(0.05, 0.95, 90001)
+    neck = line[pot(line, 0, 0).argmin()]
+    up, round_ = np.meshgrid((np.arange(n) + 0.5) * math.pi / n, (np.arange(2 * n) + 0.5) * math.pi / n, indexing="ij")
+    a, b, c, w = np.sin(up) * np.cos(round_), np.sin(up) * np.sin(round_), np.cos(up), np.sin(up)
+
+    def surface(level):
+        low, high = np.full(a.shape, 1e-3), np.full(a.shape, neck)
+        for _ in range(40):
+            mid = (low + high) / 2
+            inside = pot(mid * a, mid * b, mid * c) > level
+            low, high = np.where(inside, mid, low), np.where(inside, high, mid)
+        return low
+
+    size = lambda r: ((r**3 * w).sum() / w.sum()) ** (1 / 3)
+    low, high = pot(neck, 0, 0), 20 * pot(neck, 0, 0)
+    r = surface(low)
+    want = fill * size(r)
+    for _ in range(30 if fill < 1 else 0):
+        r = surface((low + high) / 2)
+        low, high = ((low + high) / 2, high) if size(r) > want else (low, (low + high) / 2)
+    x, y, z = r * a, r * b, r * c
+    far = ((x - 1) ** 2 + y * y + z * z) ** 1.5
+    pull = np.array([-q * x / r**3 - (x - 1) / far + (1 + q) * (x - 1 / (1 + q)), -q * y / r**3 - y / far + (1 + q) * y, -q * z / r**3 - z / far])
+    g = np.sqrt((pull**2).sum(0))
+    out = -pull / g
+    bright = g**darker * r * r * w / (out[0] * a + out[1] * b + out[2] * c)
+    turn, tilt = 2 * math.pi * np.arange(40) / 40, math.radians(85)
+    seen = []
+    for p in turn:
+        mu = -out[0] * math.sin(tilt) * math.cos(p) + out[1] * math.sin(tilt) * math.sin(p) + out[2] * math.cos(tilt)
+        seen.append(np.where(mu > 0, bright * mu * (1 - limb + limb * mu), 0).sum())
+    return -2 * (np.cos(2 * turn) @ seen) / 40 / seen[0]
 
 
 def list_faint(light, skip, cut):
@@ -287,10 +348,12 @@ def stars(folder):
             print("   without the one in g on MJD 61349.08:", "; ".join("%.6f d" % x[0] for x in scan(fewer, normal)), f"; shuffled, some period fits in {sum(n > 0 for n in rounds)} of {len(rounds)}")
         period = found[0][0]
         own = wave(mine, period * (1 + np.arange(-6, 7) * 4e-6), cut, skip).min()
-        random = np.exp(rng.uniform(math.log(0.055), math.log(1.5), 6000))
-        others = random[np.min([np.abs(random / (period * k) - 1) for k in (0.5, 1, 2)], 0) > 0.005]  # neighbours, half and twice are no other periods
-        left = wave(mine, others, cut, skip)
-        print(f"   the light outside the eclipses: a wave with that period leaves {own:.3f} of the scatter, the best of {len(others)} random periods {left.min():.3f}, a usual one {np.median(left):.2f}")
+        # Every period from 0.055 to 2 days, so close together that the overtone moves by less than a quarter of a turn in 312 days.
+        grid = 1 / np.arange(0.5, 1 / 0.055, 1 / (8.0 * 312))
+        left = wave(mine, grid, cut, skip)
+        others = np.min([np.abs(grid / (period * k) - 1) for k in (0.5, 1, 2)], 0) > 0.005  # neighbours, half and twice are no other periods
+        print(f"   the light outside the eclipses: a wave with that period leaves {own:.3f} of the scatter; of {len(grid)} periods without a gap the best is {grid[left.argmin()]:.5f} d,"
+              f" the best that is not its half or twice {grid[others][left[others].argmin()]:.5f} d with {left[others].min():.4f}, a usual one leaves {np.median(left):.2f}")
         if i == THREE:
             shares = [math.exp(-(0.48**2) / (4 * (blur[v] / 2.3548) ** 2)) for v in mine["g"]["visit"] if v in blur and 2026022400450 <= v <= 2026022400460]
             print(f"   on MJD 61096 it was measured 0.48 arcsec beside its place, where {100 * np.median(shares):.0f}% of a change is seen")
@@ -304,12 +367,20 @@ def stars(folder):
         q = (red / white) ** (1 / 3)
         lobe = 0.49 * q**2 / (0.6 * q**2 + math.log(1 + q))  # Eggleton 1983, ApJ 268, 368, Eq. 2
         print(f"   the two are {wide:.2f} radii of the Sun apart; to last so long, the radius of the star in front is at least {wide * share(best[2]):.2f} ({wide * share(low[2]):.2f} to {wide * share(high[2]):.2f}); from {wide * lobe:.2f} it loses gas to the other")
-        two_stars(i, mine, split(mine, best[0], best[1], floor, edge, skip, 0.3))
+        parts = split(mine, best[0], best[1], floor, edge, skip, 0.3)
+        two_stars(i, mine, parts)
         if i == THREE:
+            # Light goes as temperature to the power 10.6 in i and 6.5 in z: M4 against M5 in RED, with the radii and temperatures of
+            # Pecaut & Mamajek (0.274 and 0.196 Suns, 3210 and 3060 K). Temperature goes as gravity to the power 0.08 in stars that boil
+            # all through (Lucy 1967, ZA 65, 89), and at most 0.25 (von Zeipel 1924). The rim's darkening of 0.6 and 0.5 is assumed.
+            for b, power, limb in ("i", 10.6, 0.6), ("z", 6.5, 0.5):
+                stays, e2, wave2, error = parts[b][3], parts[b][4], parts[b][8], parts[b][9]
+                print(f"   {b}: the wave twice a turn is {-100 * wave2 / stays:.1f} ± {100 * math.hypot(error, wave2 * e2 / stays) / stays:.1f}% of the red star's light, faintest at the eclipse. A star pulled out of shape gives, if it fills",
+                      "; ".join(f"{100 * f:.0f}% of the size from which it loses gas, {100 * pulled(red / white, f, 0.08 * power, limb):.1f}% (at most {100 * pulled(red / white, f, 0.25 * power, limb):.1f}%)" for f in (1, 0.95, 0.9, 0.8)))
             for b, d in mine.items():
                 away = from_middle(d["sun"], best[0], best[1]) / MINUTE
                 print(f"   {b}, minutes from the middle:", " ".join(f"{away[k]:+.1f}:{100 * d['change'][k]:+.0f}%" for k in np.argsort(away) if abs(away[k]) < 6))
-    star_two(light[TWO])
+    star_two(light[TWO], light)
 
 
 # ---- star 2, of which only two eclipses were seen
@@ -321,7 +392,7 @@ def hidden(s):
     return 0.5 + (s * np.sqrt(1 - s * s) + np.arcsin(s)) / math.pi
 
 
-def star_two(light):
+def star_two(light, every):
     print(f"\nLSST {TWO}:", ", ".join(f"{b} {d['mag']:.2f} ({len(d['t'])})" for b, d in light.items()))
     list_faint(light, FAILED[TWO], 0.05)
     g = light["g"]
@@ -334,14 +405,18 @@ def star_two(light):
     apart, middle, floor = late - at, 61096.07296, 0.145
     third = light["i"]["sun"][light["i"]["visit"] == 2026122600136][0]  # 23% faint in i, alone on its night
     print(f"   the two eclipses are {apart:.5f} days apart; the exposure in i comes {(third - middle) / apart:.4f} times that after the second")
+    spread = lambda d: 148.26 * np.median(np.abs(d["change"] - np.median(d["change"])))
+    alike = [spread(c["g"]) for i, c in every.items() if i != TWO and "g" in c and abs(c["g"]["mag"] - light["g"]["mag"]) < 0.25]
+    print(f"   in g it scatters by {spread(light['g']):.1f}%, and {len(alike)} stars within 0.25 magnitudes of it by {np.median(alike):.1f}%, the middle one. The survey states an error of {100 * np.median(light['g']['error']):.1f}%")
     near = np.minimum(np.abs(t - middle), np.abs(t - middle + apart)) < 0.012
     t, y = t[near], y[near]
     big, sun, radius = 6.674e-11, 1.989e30, 6.957e8
     parts = np.linspace(-15, 15, 5) / 86400  # an exposure lasts 30 seconds
+    SURE = 3e-4  # days, how well the time between the two eclipses is known at worst
     for turns in range(1, 40):
         clear = []
         for period in (third + np.arange(-5, 5.1, 0.25) * MINUTE - middle) / (61 * turns):  # that exposure is at most 5 minutes from a middle
-            if abs(period * turns - apart) > 3e-4:
+            if abs(period * turns - apart) > SURE:
                 continue
             wrong = 0
             for band, share in dict(g=0.86, r=0.62, i=0.28, z=0.14).items():  # a quarter of the loss expected in each band would show
@@ -363,17 +438,18 @@ def star_two(light):
                                 far = np.hypot(wide * np.sin(angle), low * np.cos(angle))
                                 r = 1 - (1 - floor) * hidden((red - far) / white).mean(1) - y
                                 tries.append((math.sqrt(np.mean(r * r)), white, red, low / red))
-        pulled = []  # the wave of a red star that is stretched, faint at the eclipses
+        waves = []  # the wave of a red star that is stretched, faint at the eclipses
         for band in "riz":
             d = light[band]
             k = np.abs(d["change"]) < 0.06
             w = 2 * math.pi * (d["sun"][k] - middle) / period
             m = np.column_stack([np.ones(k.sum()), np.cos(2 * w), np.sin(2 * w), np.cos(w), np.sin(w)])
-            pulled.append(-100 * np.linalg.lstsq(m, d["change"][k], rcond=None)[0][1])
+            waves.append(-100 * np.linalg.lstsq(m, d["change"][k], rcond=None)[0][1])
         wide = (big * 0.9 * sun * (period * 86400) ** 2 / 4 / math.pi**2) ** (1 / 3) / radius
         misfit, white, red, low = min(tries)
         print(f"   {turns:2} turns, {min(clear):.5f} to {max(clear):.5f} d: best shape is off by {100 * misfit:.1f}% of the light (white dwarf {white} and red dwarf {red} of the Sun's radius, passing at {low:.2f});"
-              f" wave twice a turn in r, i, z {' '.join('%+.1f%%' % x for x in pulled)}, expected about {100 * 1.4 * 2 * (0.3 / wide) ** 3:.1f}%")
+              f" wave twice a turn in r, i, z {' '.join('%+.1f%%' % x for x in waves)}, expected about {100 * 1.4 * 2 * (0.3 / wide) ** 3:.1f}%;"
+              f" any other moment fits the exposure in i as well in {100 * 2 * (5 * MINUTE + 61 * SURE) / period:.0f} of 100 cases")
     rows = [tuple(map(float, x.split())) for x in WHITE.replace("\n", ";").split(";")]
     blue = mag(1 - floor, light["g"]["mag"])
     row = min(rows, key=lambda x: (OTHER[TWO][0] - blue - x[2]) ** 2 + (OTHER[TWO][1] - blue - x[3]) ** 2)
@@ -445,6 +521,18 @@ def alike(folder):
                 for i, r in found.items():
                     b, t, n, x = max(r, key=lambda q: q[2])
                     print(f"      {i} {'(star ' + names[i] + ')' if i in names else ''} {known.get(i, 'not in VSX')}, {b} {light[i][b]['mag']:.1f}, MJD {t:.3f}, {n} in a row: {' '.join(f'{100 * y:.0f}' for y in x[:9])}")
+    print("\nThe rule of the plan: rows over all bands together in which no pixel can be full")
+    together = defaultdict(list)
+    for i, b, t, x, e, *_ in series(light, True):
+        together[i].append(np.stack([t, x, e]))
+    curves = []
+    for i, x in together.items():
+        t, x, e = (x := np.concatenate(x, 1))[:, np.argsort(x[0])]
+        curves.append((i, "all", t, x, e, np.cumsum(np.r_[0, np.diff(t) > 15 * MINUTE]), np.floor(t - 0.5)))
+    for need in 3, 4:
+        found, mixed = runs(curves, 0.5, need, True), [runs(curves, 0.5, need, True, rng) for _ in range(100)]
+        print(f"   {need} or more in a row over 50%, normal within an hour: {len(found)} stars, {', '.join(names.get(i) and 'star ' + names[i] or f'{i} {known.get(i, chr(63))}' for i in found)};"
+              f" nights shuffled {np.mean([len(m) for m in mixed]):.2f}, without the three and VSX's {np.mean([len(set(m) - set(names) - set(known)) for m in mixed]):.2f}")
     print("\nStars with the colours of a white dwarf and a red dwarf together (g-r < 0.4, r-i > 0.2, i-z > 0.25)")
     for i, c in light.items():
         m = {b: c[b]["mag"] for b in "griz" if b in c}
@@ -539,6 +627,7 @@ def places(answers, folder):
     seen, spots = {}, {ONE: (62.64799, -46.77290), TWO: (63.31832, -47.00188), THREE: (62.92880, -48.58745)}
     for n in range(0, len(want), 30):
         rows = hand.fetch(folder, f"minutes-{n}.json", hand.TAP, lambda a: 100 < len(a["data"]) < 200000, REQUEST="doQuery", LANG="ADQL", FORMAT="json", MAXREC=200000, QUERY=query.format(", ".join(map(str, want[n : n + 30]))))["data"]
+        same(f"minutes-{n}.json", (Path(folder) / f"minutes-{n}.json").read_bytes())
         seen.update(hand.places(rows))
     where = {i: (d["ra"], d["dec"]) for i, c in light.items() for d in c.values()}
     for i, (ra, dec) in spots.items():
@@ -577,6 +666,7 @@ def older(answers, folder):
         if not data.startswith(b"objectid,mjd"):
             sys.exit(f"not the answer that was asked for: {data[:200]!r}")
         path.write_bytes(data)
+    same("decam-1.csv", path.read_bytes())
     late = (45 + 37) / 86400  # half of the exposure, and from UTC, which DECam uses, to TAI, which Rubin uses
     rows = [(float(r["mjd"]) + late, r["filter"], float(r["mag_auto"]), r["exposure"]) for r in csv.DictReader(path.open())]
     usual = {b: np.median([m for _, f, m, _ in rows if f == b]) for b in {r[1] for r in rows}}
@@ -584,7 +674,7 @@ def older(answers, folder):
     faint = [r for r in sorted(rows) if r[2] - usual[r[1]] > 0.3]
     for t, b, m, name in faint:
         print(f"   {t:.5f} {b}: {m - usual[b]:+.2f} mag, {100 * (1 - 10 ** (-0.4 * (m - usual[b]))):.0f}% lost ({name})")
-    period, middle, low, high = 0.1368376, 61114.41877, 0.1368357, 0.1368380  # from `stars`
+    period, middle, low, high = 0.1368377, 61114.41881, 0.1368357, 0.1368380  # from `stars`
     first = faint[0][0] + to_sun(faint[0][0], 62.64799, -46.7729) + 6.7 * MINUTE  # it is half way down, so the middle comes half a width later
     print(f"   turns until the eclipses in Rubin's data: {(middle - first) / high:.2f} to {(middle - first) / low:.2f}")
     for turns in range(math.ceil((middle - first) / high), math.floor((middle - first) / low) + 1):
@@ -593,8 +683,106 @@ def older(answers, folder):
         print(f"   {turns} turns: {p:.8f} d, give or take {1.5 * MINUTE / turns:.0e}; the nearest normal exposure is {rest[0][0]:.0f} minutes from the middle of an eclipse")
 
 
+# ---- spectra
+
+# Euclid's combined spectra, 1.21 to 1.89 micrometres: star, release, source_id, SHA-256. Found by place in ESA's archive, in the tables
+# q1.spectra_source, dr1.spectra_source_deep and dr1.spectra_source_wide.
+EUCLID = """1 dr1 -626479903467729571 924536c6e35e29d58d9e04dd3451abd2a19e47f739a0bac7b65321a3303b80af
+1 q1 -626479906467729577 2659bd9b7e79c9505163224091d379ad5fc0b298237672610740fc1431924ca5
+2 dr1 -633183042470018826 186d00ccd43c35b9093697a4581a422c72182a3c44676d61b8d1be7c207d91f5
+2 dr1 -633183058470018809 8254d159804e3d7b2fc0052b404c9bf3497773f01dc4a4e54d7f92f5ac01caaf
+2 q1 -633183044470018857 3f2be763b09c8de8c66eaaafc2a15a0688b4a80f79311f81e4a36f53fe59d264
+3 dr1 -629288042485874443 1c7d3a5a5fc60ceebb75e322950115007baf93adb2c41f605a4298564ae3a0ea
+3 dr1 -629288082485874423 1f2364a0f9d8ea88650e4478107b9162cd68df663ccd882e170f4d0216b48863
+3 q1 -629288092485874476 636bea65d653f03c267dfde0c42b6db9c98c91a3afe829738a8f1fec09bc4964"""
+# Known dwarfs from the IRTF Spectral Library (Rayner et al. 2009, ApJS 185, 289), and the SHA-256 of each.
+KNOWN = """M0V_HD19305 74d774f373117932f8b5add62d6e1d01516b1865004c3e3239a441546c2d400c
+M2V_Gl806 e1eb8cbe38b8031f785400a461e3d4a8d5564d79daf40f05777e467ade9f617c
+M3V_Gl388 0c01a2ad23ee0a631ac1b3b9f4c2ba219a638b0d27003c012d3d86c6841c7151
+M3.5V_Gl273 82e5135b7d535ad8f7b570223316023a0d62f9751280e8916d9ef2a72acb4015
+M4V_Gl213 5b93655e387d950181aa902f12bd642a82f8c4e825599cec3cb1fa10d5c55cb9
+M4V_Gl299 2f4183e25bd16ec7bbca187e46d12359c6d657b51d699059cb6ed18720651d62
+M4.5V_Gl268AB f18dc97d3ba49b0edef24f78d438a4446c6cf233ba78ffd41585a46718c6df4a
+M5V_Gl51 81e4d00fcaf543c8f6a8291584d948db7824f36064e3e98aa059267e48183c53
+M5V_Gl866ABC efb25e9b36811e5b679d09e1b4f7b15c4b114d2b9845cfa1a57e34b3e9023d05
+M6V_Gl406 be2c4a731e02cf93033948d298d5a10efcc568f27b1ae974409332a4572cb1f9
+M6.5V_GJ1111 d5cd21bbbe4224cf10e59ee69cad2b149e28ba9998e63b88cd0a2a55de139986
+M7V_Gl644C fa5c93d3ba61cb4ec7a316c3e3d5ce94987cb6522e658cd03970e4cb3cd0da8b"""
+
+
+def get(folder, name, url, want):
+    path = Path(folder) / name
+    if not path.exists():
+        data = subprocess.run(["curl", "--disable", "-fsSL", "--max-time", "100", url], check=True, capture_output=True).stdout
+        path.write_bytes(data)
+        time.sleep(1)
+    data = path.read_bytes()
+    same(name, data, want)
+    return data
+
+
+def table(data):
+    """The first table of a FITS file (standard 4.0, sections 4 and 7.3) and its header."""
+    at = 0
+    for _ in range(2):  # an empty first part, then the table
+        head = {}
+        while "END" not in head:
+            for k in range(at, at + 2880, 80):
+                card = data[k : k + 80].decode("ascii")
+                head[card[:8].strip()] = card[10:].split("/")[0].strip(" '")
+            at += 2880
+    kind = {"E": ">f4", "D": ">f8", "J": ">i4", "K": ">i8", "I": ">i2", "B": "u1"}
+    columns = [(head[f"TTYPE{k}"], kind[head[f"TFORM{k}"][-1]]) for k in range(1, int(head["TFIELDS"]) + 1)]
+    return np.frombuffer(data, np.dtype(columns), int(head["NAXIS2"]), at), head
+
+
+def dip(w, f):
+    """How far the light at 1.40 to 1.46 micrometres, where water takes it, lies under a line from 1.31 to 1.54."""
+    left, right, low = (f[(w >= a) & (w <= b)].mean() for a, b in ((12950, 13250), (15200, 15600), (14000, 14600)))
+    return 100 * (1 - low / (left + (right - left) * 1200 / 2300))
+
+
+def line(w, f, middle):
+    """The width in Angstrom of a line there, less than 0 if it adds light."""
+    side, core = (np.abs(w - middle) > 60) & (np.abs(w - middle) < 240), np.abs(w - middle) < 47
+    return 13.4 * (1 - f / np.polyval(np.polyfit(w[side] - middle, f[side], 1), w - middle))[core].sum()
+
+
+def spectra(folder):
+    grid, known = np.arange(12100, 18000, 13.4), {}
+    for name, want in (x.split() for x in KNOWN.split("\n")):
+        x = [q.split()[:2] for q in get(folder, name + ".txt", f"http://irtfweb.ifa.hawaii.edu/~spex/IRTF_Spectral_Library/Data/{name}.txt", want).decode().split("\n") if q.strip() and q[0] != "#"]
+        x = np.array(x, float)
+        x = x[(x[:, 1] > 0) & (x[:, 0] > 1.18) & (x[:, 0] < 1.82)]
+        blur = lambda at, x=x: (k := np.exp(-0.5 * ((x[:, 0] * 1e4 - at[:, None]) / 15) ** 2)) @ x[:, 1] / k.sum(1)
+        known[name] = blur
+        print(f"{name:14} water {dip(grid, blur(grid)):5.1f}%, hydrogen {line(grid, blur(grid), 12822):+.1f} Angstrom")
+    # The white dwarf's light there: a black body with the temperature and the i of `stars`.
+    hot = {"1": (20000, 20.16), "2": (16000, 19.95), "3": (10000, 20.72)}
+    body = lambda w, t: w**-5.0 / (np.exp(1.43878e8 / w / t) - 1)
+    for star, release, source, want in (x.split() for x in EUCLID.split("\n")):
+        url = "https://eas.esac.esa.int/sas-dd/data?" + urllib.parse.urlencode(dict(ID=f"{release} {source}", SCHEMA=release, RETRIEVAL_TYPE="SPECTRA_RGS"))
+        x, head = table(get(folder, f"{release}{source}.fits", url, want))
+        w, f, var, mask = (x[k].astype(float) for k in ("WAVELENGTH", "SIGNAL", "VAR", "MASK"))
+        ok = (var > 0) & (mask % 2 == 0) & (mask < 64) & (w > 12100) & (w < 18000)  # marked as not to be used, or without a true level
+        w, f, error = w[ok], f[ok] * 1e-16, np.sqrt(var[ok]) * 1e-16
+        t, i = hot[star]
+        white = 10 ** (-0.4 * (i + 48.6)) * 2.998e18 / 7540**2 * body(w, t) / body(7540.0, t)
+        off = {}
+        for name, blur in known.items():  # the known dwarf times a straight line, plus the white dwarf
+            m = np.stack([blur(w), blur(w) * (w - 15000)], 1)
+            off[name] = 100 * np.sqrt(np.mean(((f - white - m @ np.linalg.lstsq(m / error[:, None], (f - white) / error, rcond=None)[0]) / f) ** 2))
+        there, places = line(w, f, 12822), [line(w, f, x) for x in np.arange(12500, 17800, 97) if abs(x - 12822) > 150]
+        print(f"star {star}, {release} {source}, {float(head['EXPTIME']):.0f} s, light over error {np.median(f / error):.0f}: white dwarf {100 * np.median((white / f)[w < 13200]):.0f}% of the light at 1.3 and {100 * np.median((white / f)[w > 16000]):.0f}% at 1.7 micrometres;"
+              f" water {dip(w, f):.1f}%; hydrogen at 1.282: {there:+.1f} Angstrom, other places scatter by {np.std(places):.1f}")
+        print("   off by", ", ".join(f"{k.split('_')[0]} {v:.1f}%" for k, v in off.items()))
+
+
 if __name__ == "__main__":
-    todo = {"stars": (stars, 1), "alike": (alike, 1), "plan": (plan, 1), "places": (places, 2), "older": (older, 2)}
+    todo = {"stars": (stars, 1), "alike": (alike, 1), "plan": (plan, 1), "places": (places, 2), "older": (older, 2), "spectra": (spectra, 1)}
     if sys.argv[1:2] == [] or sys.argv[1] not in todo or len(sys.argv) != 2 + todo[sys.argv[1]][1]:
         sys.exit(__doc__)
+    for folder in sys.argv[2:]:
+        if not Path(folder).is_dir():
+            sys.exit(f"{folder} is no folder")
     todo[sys.argv[1]][0](*sys.argv[2:])
