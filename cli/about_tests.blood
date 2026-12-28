@@ -58,6 +58,9 @@ test "about: Ross 128, from what the archives said on 2026-12-27" {
         assert section(page, "Vera Rubin").contains("public none: Fink lists no alert within 6.4 arcsec of the star.") && section(page, "Vera Rubin").contains("DP1 and DP2 are only for people with Rubin data rights")
         assert section(page, "ZTF").contains("public none: SNAD has no measurement in ZTF's data release 24 within 2 arcsec of where the star was on that day light curves made by TESS (sector 46) and K2 (campaign 1), at MAST")
         let radio = section(page, "Breakthrough Listen")
+        // The project's own reports may hold this star, so their address stands before a download of 93 GB.
+        let (known, download) = (radio.find("searched not that this page knows: it was given no report of it. The project's own reports are at https://github.com/0xRowdy/the-search/releases?q=results,")?, radio.find("Download these")?)
+        assert known < download
         assert radio.contains("2016-05-24, GBT, around 1475 MHz: 9 files, 3 of them with fine frequencies, 46.4 GB")
         // The files of both kinds of question are the same 18, and are counted once.
         assert radio.contains("public 18 files of 2 nights that the radio channel can read, listed as GJ447 (18). A file that is listed can be gone 2016-11-03") && !radio.contains("not all") && radio.contains(" scanned in turn with other places, as the search needs, on 2016-05-24 searched ")
@@ -500,7 +503,7 @@ test "about: a saved report says what was found and missed, if it is about this 
         assert idle.contains("searched not that r.json says: it had nothing to search") && idle.contains("nothing was searched") && !idle.contains("above the threshold")
         // The same file searched with nothing found.
         let quiet = with_report(all, evidence.Report { detections: [], ..saved_report(.Radio, "", "file:${scan.split("/")[6]}") }, "Breakthrough")?
-        assert quiet.contains("searched yes, says r.json") && quiet.contains("found nothing above the threshold")
+        assert quiet.contains("searched yes, says r.json") && quiet.contains("found nothing above the threshold. Of the simulated signals put in, the kind hardest to find came back ")
         let blind = with_report(all, evidence.Report { recovered: [], ..saved_report(.Radio, "GJ 447", scan) }, "Breakthrough")?
         assert blind.contains("missed Completeness was not measured, so finding nothing means nothing")
         assert with_report(all, evidence.Report { origin: .Simulated, ..saved_report(.Radio, "GJ 447", scan) }, "Breakthrough")?.contains("yes, says r.json, on SIMULATED data")
@@ -516,7 +519,7 @@ test "about: with several searches of a star it is said which found and which mi
         let other = saved_report(.Radio, "HIP 99427", "https://x/HIP99427.h5")
         for (file, r) in [("a.json", ours), ("b.json", quiet), ("c.json", other)] { std.sys.write_text(file, std.json.encode(Judged { report: r.clone(), statuses: [] }))? }
         let both = section(said(["about", "Ross 128", "a.json", "b.json", "c.json"], all)?.1, "Breakthrough")
-        assert both.contains("found in a.json: Unvetted: ") && both.contains(" in b.json: nothing above the threshold ")
+        assert both.contains("found in a.json: Unvetted: ") && both.contains(" in b.json: nothing above the threshold. Nobody measured what would have been missed, so that means nothing. ")
         assert both.contains("missed in a.json: Completeness: ") && both.contains(" in b.json: Completeness was not measured") && !both.contains("in c.json:")
         // One search of the star needs no such line, and neither does one beside a report of another star.
         let one = section(said(["about", "Ross 128", "a.json", "c.json"], all)?.1, "Breakthrough")
@@ -573,7 +576,7 @@ test "about: reports of the other channels go to their telescopes" {
         assert air.contains("Ross 128 b is odd.") && air.contains("CO2 band of Ross 128 b") && air.contains("H2O on Ross 128 b") && !air.contains("GJ 1214 b")
         // A heat report does not say which stars it searched, so finding nothing is not said to be a search of this one.
         let heat = with_report(all, saved_report(.Heat, "another star", "x"), "Gaia")?
-        assert heat.contains("searched perhaps: r.json does not name the stars it searched to search ") && heat.contains(" found r.json lists nothing at this star") && !heat.contains("odd")
+        assert heat.contains("searched perhaps: r.json does not name the stars it searched to search ") && heat.contains(" found r.json lists nothing at this star. Of the simulated signals put in, the kind hardest to find came back 3 of 10 times and the easiest 10 of 10.") && !heat.contains("odd")
         for (name, line) in [("another star", "perhaps: r.json does not name the stars it searched, on SIMULATED data"), ("GJ 447", "yes, says r.json, on SIMULATED data")] {
             assert with_report(all, evidence.Report { origin: .Simulated, targets: 9, ..saved_report(.Heat, name, "x") }, "Gaia")?.contains("searched $line to search ")
         }
@@ -674,19 +677,19 @@ test "about: what nobody has explained is never cut, and stands first" {
     for (n, status) in [(12u64, evidence.Status.Rejected), (12, evidence.Status.Unvetted), (1, evidence.Status.FollowUp)] {
         for i in 0..n { all.push(evidence.Detection { summary: "${statuses.len()}.", ..one.clone() }); statuses.push(status) }
     }
-    let lines = found_lines(all, statuses)
+    let lines = found_lines(all, statuses, [])
     assert lines[0] == "FollowUp: survived every check, so a person should look. 24. No check was made."
     assert lines.count({ l => l.starts_with("Unvetted: ") }) == 12 && lines.count({ l => l.starts_with("Rejected: ") }) == 10
     assert lines[lines.len() - 1] == "2 more like these are in the JSON (--json)"
     // What is left to do about it: the checks that could not run, and what would refute it.
     let missing = evidence.Check { name: "c", outcome: .NotRun("no data"), detail: "" }
     let open = evidence.Detection { checks: [evidence.Check { outcome: .Survived, ..missing.clone() }, missing.clone(), missing], refute: "a second look", ..one.clone() }
-    assert found_lines([open.clone()], [.Unvetted]) == ["Unvetted: not explained, but not fully checked. a is odd. 2 of 3 checks could not run. Would refute it: a second look"]
+    assert found_lines([open.clone()], [.Unvetted], []) == ["Unvetted: not explained, but not fully checked. a is odd. 2 of 3 checks could not run. Would refute it: a second look"]
     // A radio tone's summary ends without a full stop.
     let tone = evidence.Detection { summary: "A tone at 1928.503200 MHz, S/N 47.4", ..open }
-    assert found_lines([tone.clone()], [.Unvetted])[0].contains("S/N 47.4. 2 of 3 checks") && found_lines([tone], [.Rejected])[0].ends_with("S/N 47.4.")
+    assert found_lines([tone.clone()], [.Unvetted], [])[0].contains("S/N 47.4. 2 of 3 checks") && found_lines([tone], [.Rejected], [])[0].ends_with("S/N 47.4.")
     let made_up = evidence.Detection { origin: .Simulated, ..one }
-    assert found_lines([made_up], [.Unvetted])[0].starts_with("SIMULATED. ")
+    assert found_lines([made_up], [.Unvetted], [])[0].starts_with("SIMULATED. ")
 }
 
 test "about: no text from an archive or a report steers the terminal, starts a line, or gets into a command" {

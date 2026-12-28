@@ -51,6 +51,9 @@ well then says nothing.
 **S/N**: how far a signal stands above the noise, in standard deviations of that noise. Tools measure the
 noise differently, so S/N values from two tools are not comparable (docs/adr/0004).
 
+**Log score**: how far a star's dips stand out from its usual flicker, from Tzanidakis et al. 2025 (arXiv:2508.03964, Eq. 2). It grows with
+how deep and how long they are and with how many nights show them. It is not the chance that they are real.
+
 **Known answer**: a published result from real data that a channel must reproduce.
 _Avoid_: smoke test, demo.
 
