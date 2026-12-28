@@ -178,6 +178,7 @@ if __name__ == "__main__":
         expected("no gap in any of these 13", 11, [1.6] * 13, scatter(2))
         expected("all 13 lifted by 1.5%, on four channels, with ten times the samples", 4, [1.015] * 13, scatter(20))
         expected("a line of S/N 20 over ten of eleven channels, with a hundred times the samples", 11, [1] * 16, scatter(200), 20)
+        expected("the same if the level is taken 0.4% too high", 11, [1 / 1.004] * 16, scatter(200), 20)
         expected("the same if a receiver that is 7% higher in 8 of 16 spectra were taken for bursts", 11, [1] * 8 + [1.07] * 8, scatter(200), 20)
         sys.exit()
     print(f"{'':52s}above the quiet band{'':52s}   above what is beside it")

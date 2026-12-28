@@ -545,6 +545,33 @@ test "where fewer than an eighth of the spectra agree on the level of the noise,
     }
 }
 
+test "spectra agree on the level of the noise if they differ by 0.6%" {
+    provide { std.tasks.PoolTasks } {
+        // The receiver's response at one place differs by 0.25% from scan to scan, and by chance a level strays by 0.3%.
+        let m = hardly_free(6)
+        for i in 13..16 { m.level[1][i] = 1.006 }
+        assert why(m, [list(IRIDIUM_98)])? == "explained"
+    }
+}
+
+test "the level of the noise is taken around the place that the line has in each spectrum" {
+    provide { std.tasks.PoolTasks } {
+        // The line moves by 100 channels a spectrum. The band is full of bursts but for 45 bins of 64 channels, which move with it at the upper end of the 421
+        // around it. The quietest tenth are 43. At the place that the line has in the first spectrum, 22 of the 45 would be left in the last one.
+        let rng = std.rand.seeded(4)
+        let v: Vec<f32> = []
+        for row in 0..16u64 {
+            let end = 15_000 + 100 * row + 210 * 64 + 32
+            for c in 0..34_000u64 { v.push(((if c + 45 * 64 >= end && c < end { 1.0f64 } else { 1.6 }) * (1000.0 + 133.0 * rng.normal())).to_f32()) }
+        }
+        let bytes = recorded(Made {}, 0, 1622.0, v)
+        let f = File.open(bytes.view_of())?
+        let line = Hit { chan: 15_000, steps: 1500, wide: 101, snr: 20.0 }
+        let .Some(p) = look_at(f, f.header(), line, [.Some(1.0) for _ in 0..16u64], 15)? else { assert false; return }
+        for x in p.noise { assert x is .Some((_, own, _)) && (own / 1000.0 - 1.0).abs() < 0.02 }
+    }
+}
+
 test "a spectrum without data agrees with nobody on the level of the noise" {
     provide { std.tasks.PoolTasks } {
         let w = why(Made { dead_line: [0, CHANNELS], ..hardly_free(5) }, [list(IRIDIUM_98)])?
@@ -571,8 +598,18 @@ test "a receiver that drifts by 7% within a scan changes nothing" {
         // A hundred times as many samples as the files of Breakthrough Listen have, so that 7% is much: taken for bursts it
         // would be S/N 54 over eleven channels.
         // `tools/check/empty_lines.py tests`: the steady line of S/N 20 over ten of them has 19.1 ± 1.0.
-        let w = why(Made { slope: 10, lit: [[], [], []], steady: 20.0, polarisations: 200.0, gain: [higher_later(), [], higher_later()] }, [list(IRIDIUM_98)])?
+        let w = why(Made { slope: 10, lit: [[], [], []], steady: 20.0, polarisations: 200.0, gain: [higher_later(), higher_later(), higher_later()] }, [list(IRIDIUM_98)])?
         assert (number_after(w, "the power on its line has S/N ") - 19.1).abs() < 3.0
+    }
+}
+
+test "the level of the noise is the mean of the spectra that agree, and not the lowest" {
+    provide { std.tasks.PoolTasks } {
+        // The other two scans have 0.6% more noise, so the level is 0.4% above that of the first. `tools/check/empty_lines.py tests`: the same line has 15.1 ± 1.0
+        // then, and not 19.1.
+        let more = lifted(Vec.from_fn(16) { i => i }, 1.006)
+        let w = why(Made { slope: 10, lit: [[], [], []], steady: 20.0, polarisations: 200.0, level: [[], more.clone(), more] }, [list(IRIDIUM_98)])?
+        assert (number_after(w, "the power on its line has S/N ") - 15.1).abs() < 2.0
     }
 }
 
