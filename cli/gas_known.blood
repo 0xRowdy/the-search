@@ -22,8 +22,9 @@ priv fn gases_known() -> Vec<Known>
         ("K2-18 b", cool.clone(), ["DMDS"]), ("K2-18 b", again.clone(), ["DMDS"]), ("K2-18 b", again.clone(), ["CH4", "DMDS"]),
     ]
     let ln_z = std.tasks.par_map_dynamic(fits, 1) { f => ln_evidence(f, false, subjects, lib) }
-    // The gases of Hu et al. 2025 without CH3SH, which our library lacks. Each fit leaves one out, or none. The first four trust the
-    // published error bars, as that paper does.
+    // The gases of Hu et al. 2025 without CH3SH, which our library lacks. Each fit leaves one out, or none. The last four
+    // were run first. They have the extra noise that the search gives every spectrum, and CH4 missed the margin of
+    // `as_printed`, which was set before. Only then the published error bars were trusted, as in that paper: the first four.
     let theirs: Vec<str> = ["H2O", "CH4", "NH3", "HCN", "CO", "CO2", "DMS", "N2O"]
     let six: Vec<str> = ["G395H, three transits, Hu 2025", "G235H, two transits, Hu 2025", "NIRISS, Madhusudhan 2023"]
     let left_out: Vec<(str, bool)> = [("", true), ("CH4", true), ("CO2", true), ("DMS", true), ("", false), ("CH4", false), ("CO2", false), ("DMS", false)]
@@ -41,8 +42,11 @@ priv fn gases_known() -> Vec<Known>
         // Lowest and highest of the four columns in the paper's table 4: three programs, one of them with two models.
         as_printed("K2-18 b in six transits: CH4 and CO2 needed, DMS not (arXiv:2507.12622, table 4)",
             [("CH4", hu[0] - hu[1], 26.60, 34.35), ("CO2", hu[0] - hu[2], 4.89, 7.33), ("DMS", hu[0] - hu[3], -0.11, 0.68)]),
-        judged("The same with noise that the error bars may miss, as the search fits every spectrum: CH4 needed, DMS not",
-            [("CH4", hu[4] - hu[5], 20.7), ("CO2", hu[4] - hu[6], 3.6), ("DMS", hu[4] - hu[7], -0.2)]),
+        Known {
+            detail: beside_paper([("CH4", hu[4] - hu[5], 26.60, 34.35), ("CO2", hu[4] - hu[6], 4.89, 7.33), ("DMS", hu[4] - hu[7], -0.11, 0.68)]),
+            ..judged("The same with noise that the error bars may miss, as the search fits every spectrum: CH4 needed and DMS not, but CH4 weaker than in the paper",
+                [("CH4", hu[4] - hu[5], 20.7), ("CO2", hu[4] - hu[6], 3.6), ("DMS", hu[4] - hu[7], -0.2)])
+        },
     ]
     let (report, fitted) = provide { air.Quiet } { air.name_gases([subjects[3].clone()], lib) }
     // Three looks at 20 gases, and for up to three looks 19 more beside the best: ln(100 * 60), 79, 98 or 117.
@@ -109,11 +113,16 @@ priv fn judged(name: str, gases: Vec<(str, f64, f64)>) -> Known {
 /// Each gas with its ln B and the lowest and highest that a paper prints. Both samplers leave an error of up to 0.5 in each fit, and the
 /// papers' own programs differ by more than that, so an answer up to 2 outside still agrees.
 priv fn as_printed(name: str, gases: Vec<(str, f64, f64, f64)>) -> Known {
-    let ok = true
-    let detail = "\n   "
+    let ok = gases.all { g => g.1 > g.2 - 2.0 && g.1 < g.3 + 2.0 }
+    Known { name: name.clone(), ok, detail: beside_paper(gases) }
+}
+
+/// Each gas with its ln B, and whether that is in the range from the lowest to the highest that a paper prints.
+priv fn beside_paper(gases: Vec<(str, f64, f64, f64)>) -> str {
+    let out = "\n   "
     for (gas, ln_b, low, high) in gases {
-        if !(ln_b > low - 2.0 && ln_b < high + 2.0) { ok = false }
-        detail.push(" $gas: ln B ${one_decimal(ln_b)} (${one_decimal(low)} to ${one_decimal(high)} in the paper).")
+        let place = if ln_b < low { "below" } else if ln_b > high { "above" } else { "in" }
+        out.push(" $gas: ln B ${one_decimal(ln_b)}, $place the paper's range of ${one_decimal(low)} to ${one_decimal(high)}.")
     }
-    Known { name: name.clone(), ok, detail }
+    out
 }
