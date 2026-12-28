@@ -51,7 +51,8 @@ One full run of `the-search heat`:
   for 252 of the last 282, also 89%.
 - All seven candidates are among our 1,808. The checks explain B, C, D, E and G. F is one of the 16 left. In results-2
   the radio source 3.6″ from A explained it too. It does not any more: its place is too blurred to say that it is not
-  the star ([note 15](15-radio-beside-heat-stars.md)). The literature calls it suggestive and not settled.
+  the star ([note 15](15-radio-beside-heat-stars.md)). Sharper radio pictures exist and did not settle it. The literature calls it
+  suggestive.
 
 ### The 16 that no check explains
 

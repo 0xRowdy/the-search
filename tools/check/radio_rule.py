@@ -16,8 +16,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import heat_by_hand as hand
 
-# The rule: within so many arcsec, at so many times its error, so many errors from the star, and what LoTSS adds to the errors of its places
-NEAR, STRONG, ERRORS, FLOOR = 5, 5, 3, 0.24
+# The rule: within so many arcsec, at so many times its error, so many errors from the star
+NEAR, STRONG, ERRORS = 5, 5, 3
 LIMITS = (4.6, 6, 9, 11.8, 16, math.inf)
 SOUTH = -4.6
 BEAM = hand.BEAM[3] / 2.3548
@@ -45,6 +45,12 @@ def many(folder, name, places, what, reach, rest=""):
 
 
 COLUMNS = "l.ra,l.dec,l.e_ra,l.e_dec,l.peak_flux,l.e_peak_flux"
+
+
+def place_errors(r):
+    """East and north, arcsec: the error of the fit, and what LoTSS adds to every place (equation 4 of its paper)."""
+    survey = 1.0e-4 * (r["dec"] - 42.14) ** 2 + 0.2448
+    return math.hypot(r["e_ra"], survey), math.hypot(r["e_dec"], survey)
 
 
 def misfit(seen, east, north, errors):
@@ -81,7 +87,7 @@ def beside(heat, folder):
         far = math.hypot(east, north)
         ring += 20 < far < 60
         if far < 10:
-            near.append((far, name, misfit(seen, east - moved[0], north - moved[1], (math.hypot(r["e_ra"], FLOOR), math.hypot(r["e_dec"], FLOOR))), shown))
+            near.append((far, name, misfit(seen, east - moved[0], north - moved[1], place_errors(r)), shown))
     print(f"{len(stars)} stars have heat that is explained, but not by dust; for {sum(s[5] for s in stars)} WISE shows it beside them. "
           f"LoTSS sources of S/N {STRONG} within 10\" of the {len(stars)}: {len(near)}, by chance {ring * 100 / (60**2 - 20**2):.1f}")
     for far, name, chi2, shown in sorted(near):
@@ -124,7 +130,7 @@ def ordinary(folder, heats):
     for _ in range(tries):
         r, (_, _, own, sigma, part, snr) = draw.choice(ring), draw.choice(heats)
         far, turn = NEAR * math.sqrt(draw.random()), 2 * math.pi * draw.random()
-        east, north, errors = far * math.cos(turn), far * math.sin(turn), (math.hypot(r["e_ra"], FLOOR), math.hypot(r["e_dec"], FLOOR))
+        east, north, errors = far * math.cos(turn), far * math.sin(turn), place_errors(r)
         if math.hypot(east / errors[0], north / errors[1]) <= ERRORS:
             at_star += 1
             continue

@@ -31,14 +31,17 @@ priv fn looked(catalogue: str) -> (f64, f64) {
     (2019.9, 0.3)
 }
 
-/// What a survey's catalogue leaves out of the errors of its places, arcseconds along each axis. NVSS leaves out nothing. LoTSS 0.24
-/// (section 4.2). RACS lies up to 0.8 from other surveys (Hale et al. 2021, section 5.2.4). VLASS is good to 0.5, and south of -20
-/// degrees to 1 (Gordon et al. 2021, section 3.3). VizieR does not show its errors of the fit: for its beam of 2.5 at S/N 5, the
-/// weakest it lists, that is 0.2 more.
+/// What a survey's catalogue leaves out of the errors of its places, arcseconds along each axis. NVSS leaves out nothing. LoTSS 0.24 at
+/// declination 42 and more away from it, 0.42 at the equator (equation 4). RACS lies up to 0.8 from other surveys (Hale et al. 2021,
+/// section 5.2.4). VLASS is good to 0.5, and south of -20 degrees to 1 (Gordon et al. 2021, section 3.3).
+///
+/// VizieR shows the errors of VLASS's fit only if asked, and for a quarter of the list it has none. So 0.2 stands for them, what its beam
+/// of 2.5 gives at S/N 5. That is too little for some: a star that VLASS sees itself is taken for a neighbour in 1.6% of cases and not in
+/// 1.1%. See docs/research/15-radio-beside-heat-stars.md.
 priv fn unlisted(catalogue: str, dec: f64) -> f64 {
     if catalogue == NVSS { return 0.0 }
     if catalogue == VLASS { return std.f64.hypot(0.2, if dec > -20.0 { 0.5 } else { 1.0 }) }
-    if catalogue == LOTSS { 0.24 } else { 0.8 }
+    if catalogue == LOTSS { 1.0e-4 * (dec - 42.14) * (dec - 42.14) + 0.2448 } else { 0.8 }
 }
 
 /// Arcseconds east and north of a place, for one close by.
@@ -86,8 +89,10 @@ priv fn parts(cell: str) -> Option<f64> {
 /// What LoTSS DR3 (Shimwell et al. 2026), the deepest radio survey of the northern sky, says about a star's place.
 @derive(Eq, Show)
 pub enum Lotss {
-    /// It lists nothing at all around there, so it did not look.
-    NotCovered
+    /// It did not look so far south.
+    TooFarSouth
+    /// It lists nothing at all within `LOTSS_FIELD`, so it may not have looked. Nobody can say from the list alone.
+    NothingAround
     /// What it lists within `NEAR_ARCSEC` of the star that stands out from the noise, and its usual noise there, mJy a beam.
     Seen { near: Vec<Radio>, noise: f64 }
 }
@@ -100,8 +105,8 @@ const LOTSS_SOUTH: f64 = -4.6
 const LOTSS_ARCSEC: f64 = 5.0
 const LOTSS_SNR: f64 = 5.0
 
-/// LoTSS looked at a place if it lists something this close, arcseconds. Of 654 random stars with 1 to 30 sources within 10 arcminutes,
-/// 59 lie at the edge of the survey, and 27 of those have none within 5. Only 17 inside it have none.
+/// We take it that LoTSS looked at a place if it lists something this close, arcseconds. Of 654 random stars with 1 to 30 sources within 10
+/// arcminutes, 59 lie at the edge of the survey, and 27 of those have none within 5. Only 17 inside it have none.
 const LOTSS_FIELD: f64 = 300.0
 
 const LOTSS_COLUMNS: str = "ra,dec,e_ra,e_dec,peak_flux,e_peak_flux,isl_rms"
@@ -119,7 +124,7 @@ pub fn query_lotss(s: Star) -> Option<str> {
 pub fn read_lotss(csv: str, s: Star) -> Lotss fails { Bad } {
     let rows = body(csv, LOTSS_COLUMNS)?
     if rows.len() >= LOTSS_ROWS { fail Bad.Row { line: rows.len(), why: "too many rows" } }
-    if rows.is_empty() { return .NotCovered }
+    if rows.is_empty() { return .NothingAround }
     let near: Vec<Radio> = []
     let noise: Vec<f64> = []
     for r in rows {
@@ -196,7 +201,7 @@ priv fn radio(s: Star, templates: [Star], around: Surroundings) -> evidence.Chec
         if off <= SHIFTED { at_star.push("$said, only ${show(off, 1)} of its errors from the star. "); continue }
         let .Some(m) = misfit(r, s, templates, around) else { unknown.push("$said. "); continue }
         let by = "chi-square ${show(m, 1)} for 2 numbers; the limit is ${show(SHIFTED * SHIFTED, 0)}"
-        if m <= SHIFTED * SHIFTED { fits.push("$said, and the light at 12 micrometres is centred where a source there would put it ($by). ") }
+        if m <= SHIFTED * SHIFTED { fits.push("$said, and the light at 12 micrometres can be centred where a source there would put it ($by). ") }
         else { elsewhere.push("$said, but the light at 12 micrometres is not centred where a source there would put it ($by), so it explains nothing. ") }
     }
     if !at_star.is_empty() { return check(name, .NotRun { why: "${at_star}The star itself may be the radio source, so a person has to look" }, "$fits$unknown$elsewhere".trim()) }
@@ -215,7 +220,8 @@ priv fn radio(s: Star, templates: [Star], around: Surroundings) -> evidence.Chec
     let shallow = "$nothing within ${show(NEAR_ARCSEC, 0)} arcseconds in $surveys, which see sources above 1 to 3 mJy"
     let .Some(lotss) = around.lotss else { return check(name, .NotRun { why: "ASTRON did not answer about LoTSS DR3, which sees fainter sources" }, shallow) }
     match lotss {
-        .NotCovered => check(name, .NotRun { why: "LoTSS DR3, which sees fainter sources, did not look here, only $surveys did" }, shallow)
+        .TooFarSouth => check(name, .NotRun { why: "LoTSS DR3, which sees fainter sources, did not look so far south, only $surveys did" }, shallow)
+        .NothingAround => check(name, .NotRun { why: "LoTSS DR3, which sees fainter sources, lists nothing within ${show(LOTSS_FIELD / 60.0, 0)} arcminutes, so it may not have looked here" }, shallow)
         .Seen { noise, .. } => check(name, .Survived,
             "$shallow. LoTSS DR3 lists nothing of S/N ${show(LOTSS_SNR, 0)} or more within ${show(LOTSS_ARCSEC, 0)} arcseconds, which here takes ${show(LOTSS_SNR * noise, 1)} mJy a beam at 144 MHz. That rules out little: of 144 stars whose heat WISE shows beside them it has such a source for only 8")
     }
