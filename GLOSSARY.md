@@ -65,7 +65,13 @@ that saw it.
 
 **Missing point**: an exposure in which a light curve has no measurement. The star was _seen, not measured_ (its row has
 no usable fit), or something was _measured off its place_, which is nearly always the star itself, or it was _not
-covered_, or it was _not listed_, or the exposure cannot tell (_not known_). None of these says that the star is gone. _Avoid_: vanished.
+covered_, or it was _not listed_, or the exposure cannot tell (_not known_). Not listed also says whether the star's pixel was
+given to a _neighbour's_ row or to none. None of these says that the star is gone. _Avoid_: vanished.
+
+**Neighbour**: a source whose light curve has a point in some exposure in which the star has one too. A row that is never
+seen beside the star can be the star itself, measured off its place.
+
+**Segmentation map**: the file that says which row of a catalogue each pixel of an exposure belongs to, if any.
 
 **Habitable zone**: the range of starlight in which a rocky planet with the right air could have liquid water
 on its surface. The _narrow_ limits come from climate models, the _wide_ ones from what Venus and Mars were once
