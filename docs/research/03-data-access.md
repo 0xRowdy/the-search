@@ -237,7 +237,8 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
 `the-search roman`)
 
 - 1018 has 865 exposures in two runs, of 7 and 21 hours, with 12 days between them. Each lists about 100,000
-  sources. Light curves need 6 of each file's 44 MB.
+  sources. Light curves need 3.4 of each file's 44 MB. An exposure in which a star that is shown has no point needs
+  up to 7.7 MB more. Half of that is the segmentation map, which is read only if its rows do not say why.
 - 70 of the 865 are on none of STScI's [visit lists](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets).
   STScI [says](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/commissioning-data-considerations)
   that such data "are not recommended for use, as the observatory configuration or data characteristics may
@@ -279,9 +280,38 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
   | nothing: the place is outside the detector or at its edge | 21,962 | 59,939 |
   | nothing: not listed | 6,951 | 192,828 |
 
-  Of 608 of those not listed and brighter than AB 21, 557 lie in the bounding box of a listed source, where 19% of the
-  detector lies in one. So a neighbour's row probably took their light. `tools/check/roman_missing.py` says for any place
-  what a catalogue has there, and checks the reasons that the command gives.
+  `tools/check/roman_missing.py` says for any place what a catalogue has there, and checks the reasons that the command
+  gives.
+- **Whose light it became.** The segmentation map (`_segm.asdf`, "L4 segmentation" above) says for each pixel which row of
+  the catalogue has it, or none. In 1018 its labels are the rows of the catalogue one for one. In the exposure where this
+  was counted, 99.4% of the rows have the pixel at their own middle. For the points of the last line of the table, on the
+  same 36 exposures (2026-12-28; counted again there are 199,754 of them, 25 fewer than above):
+
+  | The star's pixel belongs to | Brighter than AB 18 | 18 to 21 | 21 to 22 | Fainter |
+  |---|---|---|---|---|
+  | a neighbour's row: its light curve and the star's share an exposure | 31 | 4,255 | 15,826 | 7,146 |
+  | a row that is never seen beside the star | 46 | 989 | 2,061 | 2,163 |
+  | no row | 338 | 1,279 | 23,627 | 141,993 |
+
+  - **The neighbour's row mostly has the star's light as well.** Its `segment_flux` is higher than when both are listed, by
+    1.00 times the star's own in the middle case for stars of AB 18 to 21 (0.90 to 1.08 for half of the 1,361 that share
+    five exposures or more), and by 0.62 to 0.81 times at AB 21 to 23.5. But for 6 in 100 of the first, and 13 to 20 of the
+    second, it is less than a quarter. So the command says whose the pixel is, and not where the light went. One shared
+    exposure is enough to call it a neighbour: the 74 of AB 18 to 21 that have only one get 0.94.
+  - **The row that is never seen beside the star** can be the star itself. Of those with their middle within 0.2″ of
+    stars of AB 22 to 23.5 57% are never seen beside them, and they are as bright as the star, only fitted
+    further than 0.2″ off. So neither is said.
+  - **No row does not mean no light.** Of three bright cases looked at in the image, two have light of the star in the pixel,
+    up to 43,000 nJy, and the third lies in a gap of 8 by 8 pixels without data. A [review](https://github.com/0xRowdy/the-search/pull/99#pullrequestreview-6529074360)
+    looked at the pixels of 613 fainter ones in three exposures. At AB 21 to 22 they hold 0.08 to 0.10 of the star's usual
+    light in the middle case, as those of listed stars do, and 87% are brighter than the brightest pixel of the faintest
+    tenth of the rows. So being too faint does not explain them. At AB 22 to 23.5 only 40% are.
+  - **Bounding boxes would have misled.** 97% of the missing stars brighter than AB 18 lie in the box of a listed row,
+    but only 19% on a pixel that belongs to one. Between AB 18 and 21 it is 91% and 80%.
+  - The pixel comes from the rows around the star, which say where they are on the sky and on the detector. Twelve
+    nearest rows fit a plane to 0.003 pixels.
+  - 43 programmes had a map for each catalogue of a single exposure on 2026-12-28. One of each was opened: the
+    labels are packed with LZ4, 0.4 to 5 MB, and are the second block of data, but the first in programme 1008.
 
   The second row of the table is hardly ever a neighbour. A [review](https://github.com/0xRowdy/the-search/pull/67#issuecomment-8130723354)
   counted all 47,505 such points: in 99.4% of them the light curve of what was measured never has a point in the same
