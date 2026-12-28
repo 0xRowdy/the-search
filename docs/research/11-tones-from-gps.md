@@ -29,11 +29,11 @@ them by 59 Hz, or by 59 Hz and some whole kilohertz.
 
 ## Four tests
 
-All are in [`tools/check/gps_lines.py`](../../tools/check/gps_lines.py), which shares no code with the program. Tests 2 and 4
-follow the track that test 1 gives. Test 3 needs no orbit.
+All are in [`tools/check/gps_lines.py`](../../tools/check/gps_lines.py), which shares no code with the program. Tests 2
+and 4 follow the track that test 1 gives. Test 3 needs no orbit.
 
-**1. The orbit.** From two-line elements five days older than the scans, for the middle of the first spectrum (a line is about 40 Hz
-wide, a channel of the data 3 Hz):
+**1. The orbit.** From two-line elements five days older than the scans, for the middle of the first spectrum (a line is
+about 40 Hz wide, a channel of the data 3 Hz):
 
 | | Above a whole kHz from 1575.42 MHz | Hz/s |
 |---|---:|---:|
@@ -45,9 +45,9 @@ Alone this proves little. With ten satellites up, one of them is as near as 4 Hz
 
 **2. The code in the scans.** Each satellite has its own code, so its own pattern of strong and weak lines. We took the
 power of the 6,999 lines from 2.2 to 9.2 MHz below 1575.42 MHz along the track of the satellite, left out the two tones'
-own lines, and asked how well their ranks follow the pattern of its code. The control is the same code turned: every line
-gets the strength of the line 1 to 1022 places further. The numbers are standard deviations above those 1022 wrong turns. In
-brackets: how many of them fit as well.
+own lines, and asked how well their ranks follow the pattern of its code. The control is the same code turned: every
+line gets the strength of the line 1 to 1022 places further. The numbers are standard deviations above those 1022 wrong
+turns. In brackets: how many of them fit as well.
 
 | | Star | Elsewhere | Star | Elsewhere | Star | Elsewhere |
 |---|---:|---:|---:|---:|---:|---:|
@@ -55,9 +55,9 @@ brackets: how many of them fit as well.
 
 So this satellite is in every scan, whatever the telescope points at. Another one, PRN 6, is in all six as well.
 
-**3. The spacing.** Around 1569.8 MHz lies a lobe of the code's spectrum with 1023 lines. A code of plus and minus ones has
-equally strong lines at k and 1023 - k, so the brightest line of a lobe has a twin. The brightest two of PRN 19 in that
-lobe are 237 kHz apart. That is so for none of the other 31 codes. With the Doppler shift from test 1 the tones are
+**3. The spacing.** Around 1569.8 MHz lies a lobe of the code's spectrum with 1023 lines. A code of plus and minus ones
+has equally strong lines at k and 1023 - k, so the brightest line of a lobe has a twin. The brightest two of PRN 19 in
+that lobe are 237 kHz apart. That is so for none of the other 31 codes. With the Doppler shift from test 1 the tones are
 exactly these two lines, -5508 and -5745 kHz from 1575.42 MHz.
 
 **4. The strength.** The 305 strong lines nearest to each tone say how strong the tone should be if it belongs to the
