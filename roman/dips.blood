@@ -1,0 +1,87 @@
+namespace roman
+
+/// The longest stretch of one run of exposures in which a star was faint each time it was measured.
+@derive(Copy)
+pub struct Dip {
+    /// The first and the last faint exposure, by their place in the run.
+    pub from: u64
+    pub to: u64
+    /// How often it was measured from the one to the other.
+    pub points: u64
+    /// The share of its light that it lost: in the middle case, and at its faintest.
+    pub depth: f64
+    pub deepest: f64
+    /// Natural log of the chance that a star like this has a stretch as long if its exposures came in any other order.
+    pub ln_p: f64
+}
+
+/// Fewest measurements in a run that say anything.
+const MIN_RUN: u64 = 10
+
+/// Searches one run. `light` is the star's brightness in each exposure, in any unit, and NaN where it was not
+/// measured. `noise` is the scatter of stars as bright as this, as a share of their light. A point is faint if it
+/// lies `sky.PEAK` times the noise below the star's median, or as many times its own scatter if that is larger.
+///
+/// How deep the stretch is does not count, only how long. Some stars of programme 1018 jump between two levels from
+/// exposure to exposure, so a few faint points say nothing. Many in a row do. `.None` without a faint point,
+/// or with fewer than ten measurements.
+pub fn dip(light: Vec<f64>, noise: f64) -> Option<Dip> {
+    let there = [x for x in light if !x.is_nan()]
+    if there.len() < MIN_RUN { return .None }
+    let usual = median(there.clone())
+    let limit = usual - sky.PEAK * std.num.max(noise * usual, spread(there.clone()))
+    let (from, to, points, faint): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    let (start, held): (u64, u64) = (0, 0)
+    for i in 0..light.len() {
+        if light[i].is_nan() { continue }
+        if light[i] > limit || limit >= usual { held = 0; continue }
+        if held == 0 { start = i }
+        held += 1
+        faint += 1
+        if held > points { from = start; to = i; points = held }
+    }
+    if points == 0 { return .None }
+    let during = [light[i] for i in from..to + 1 if !light[i].is_nan()]
+    let least = during[0]
+    for x in during { least = std.num.min(least, x) }
+    .Some(Dip { from, to, points, depth: 1.0 - median(during) / usual, deepest: 1.0 - least / usual, ln_p: ln_in_a_row(points, faint, there.len()) })
+}
+
+/// Natural log of how many stretches of `row` faint points or more there are on average if `faint` of `n` points
+/// are faint and any order is as likely as any other, at most 0. A longer stretch counts more than once, so the
+/// chance of one or more is never larger than this.
+pub fn ln_in_a_row(row: u64, faint: u64, n: u64) -> f64 requires row > 0 && row <= faint && faint <= n {
+    // One stretch can begin at n - row + 1 places. There the first point is faint in faint / n of all orders, the next
+    // in (faint - 1) / (n - 1) of those, and so on.
+    let ln = std.f64.ln((n - row + 1).to_f64())
+    for i in 0..row { ln += std.f64.ln((faint - i).to_f64() / (n - i).to_f64()) }
+    std.num.min(ln, 0.0)
+}
+
+/// With a longer wait than this between two exposures, a star's brightness is not compared. Between the two runs of
+/// programme 1018, 12 days apart, one star in 13 changed by more than 5% for no reason of its own
+/// (docs/research/12-roman-dips.md).
+const WAIT_DAYS: f64 = 0.25
+
+/// The exposures of a field in time order, as places in `Field.frames`: those that follow each other without a long wait are one run.
+pub fn Field.runs(f: Field, levels: Vec<Option<f64>>) -> Vec<Vec<u64>> requires levels.len() == f.frames.len() {
+    let order = [i for i in 0..f.frames.len() if levels[i].is_some()]
+    let frames = f.frames.view_of()
+    order.sort_by { a, b => frames[a].at.cmp(frames[b].at) }
+    let out: Vec<Vec<u64>> = []
+    for i in order {
+        let last = out.len()
+        if last > 0 && f.frames[i].at - f.frames[out[last - 1][out[last - 1].len() - 1]].at <= WAIT_DAYS { out[last - 1].push(i) } else { out.push([i]) }
+    }
+    out
+}
+
+/// A star's levelled brightness in the exposures of a run, NaN where it has no point.
+pub fn Field.light(f: Field, curve: u64, levels: Vec<Option<f64>>, run: Vec<u64>) -> Vec<f64> {
+    let all = Vec.filled(f.frames.len(), std.f64.NAN)
+    for p in f.curves[curve].points {
+        let i = p.frame.to_u64()
+        if levels[i] is .Some(level) { all[i] = p.flux.to_f64() / level }
+    }
+    [all[i] for i in run]
+}

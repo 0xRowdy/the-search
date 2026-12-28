@@ -14,6 +14,8 @@ const ROMAN_WANDER_MAS: f64 = 15.0
 struct RomanRun {
     field: roman.Field
     sources: Vec<evidence.Source>
+    /// What was read of each exposure in `field.frames`.
+    parts: Vec<Vec<evidence.Source>> = []
     skipped: Vec<str>
 }
 
@@ -23,6 +25,14 @@ priv fn roman_join(files: Vec<archive.Remote>, filter: str) -> RomanRun
     fails { RomanFailure }
 {
     let run = RomanRun { field: roman.Field.new(filter, ROMAN_RADIUS_MAS), sources: [], skipped: [] }
+    roman_add(mut run, files)?
+    run
+}
+
+priv fn roman_add(mut run: RomanRun, files: Vec<archive.Remote>)
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { RomanFailure }
+{
     let from: u64 = 0
     while from < files.len() {
         let batch = files.slice(from, std.num.min(from + 16, files.len()))
@@ -32,7 +42,10 @@ priv fn roman_join(files: Vec<archive.Remote>, filter: str) -> RomanRun
                 .Ok((e, sources)) => {
                     for s in sources { run.sources.push(s.clone()) }
                     match e {
-                        .Ok(e) => run.field.add(e) catch { roman.Bad.Catalogue { detail } => fail RomanFailure { what: detail.clone() } }
+                        .Ok(e) => {
+                            run.field.add(e) catch { roman.Bad.Catalogue { detail } => fail RomanFailure { what: detail.clone() } }
+                            run.parts.push(sources.clone())
+                        }
                         .Err(why) => run.skipped.push(why.clone())
                     }
                 }
@@ -41,7 +54,6 @@ priv fn roman_join(files: Vec<archive.Remote>, filter: str) -> RomanRun
         }
         from += batch.len()
     }
-    run
 }
 
 /// One catalogue, or why it cannot be used, and the parts that were read.
@@ -86,8 +98,9 @@ priv fn roman_part(of: archive.Remote, at: u64, len: u64, mut sources: Vec<evide
 const ROMAN_USAGE: str = """
     usage: the-search roman PROGRAMME [--detector N] [--filter NAME] [--exposures N] [--json]
 
-      Joins the catalogues of one Roman detector (1 to 18, default 1) into light curves. Reads N
-      exposures (default 100), spread evenly over those STScI recommends: 1 to 6 MB each, kept in data/.
+      Joins the catalogues of one Roman detector (1 to 18, default 1) into light curves and searches
+      them for stars that dim for hours. Reads N exposures (default 100), spread evenly over those
+      STScI recommends: 1 to 6 MB each, kept in data/.
     """
 
 /// What `the-search roman` found out, as printed by --json.
@@ -128,6 +141,9 @@ struct RomanSummary {
     most_steady: Vec<RomanCurve>
     citation: str
     read: Vec<evidence.Source>
+    /// The search of these light curves for stars that dim, and the status of each of its detections in the same order.
+    report: Option<evidence.Report> = .None
+    statuses: Vec<evidence.Status> = []
 }
 
 /// What the catalogue of one exposure holds. The rows without a usable fit of a point source are in no light curve.
@@ -284,13 +300,87 @@ priv fn roman_command(args: Vec<str>, json: bool) -> u8
     let run = roman_join(picked, std.text.ascii_upper_str(ask.filter))?
     if run.field.frames.is_empty() { fail RomanFailure { what: "none of the $n catalogues can be used. The first: ${run.skipped[0]}" } }
     run.sources.append_cloned(lists)
-    let summary = roman_summary(run, ask.programme, ask.detector, listed, recommended)
+    let report = roman_report(run, ask, recommended)?
+    let summary = RomanSummary { report: .Some(report.clone()), statuses: statuses_of(report), ..roman_summary(run, ask.programme, ask.detector, listed, recommended) }
     if json {
         std.sys.Stdio.write_out("${std.json.encode(summary)}\n")?
     } else {
-        std.sys.Stdio.write_out(roman_text(summary))?
+        std.sys.Stdio.write_out("${roman_text(summary)}\n\nThese light curves searched for stars that dim for hours\n\n${text_of(report)}")?
     }
-    0
+    ended(report)
+}
+
+/// The stars that are ranked and searched, with the level of each exposure and how many points a star needs.
+priv fn roman_ranked(f: roman.Field) -> (u64, Vec<Option<f64>>, Vec<roman.Steadiness>) {
+    // Programme 1055 looked at two fields in turn, so a source is in half of its exposures at most.
+    let min_points = std.num.max(10, (f.frames.len() * 2 + 4) / 5)
+    let levels = f.levels(min_points)
+    let ranked = f.steadiness(levels, min_points, ROMAN_WANDER_MAS)
+    (min_points, levels, ranked)
+}
+
+/// Searches the light curves for stars that dim.
+priv fn roman_report(run: RomanRun, ask: RomanAsk, recommended: Option<u64>) -> evidence.Report
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { std.sys.IoError }
+{
+    let (_, levels, ranked) = roman_ranked(run.field)
+    let sources = run.sources.clone()
+    let variables: Option<Vec<roman.Variable>> = .None
+    let terms: Vec<str> = [roman_citation(ask.programme)]
+    if run.field.curves.len() > 0 && in_lmc(run.field.curves[0].ra, run.field.curves[0].dec) {
+        match roman_variables()? {
+            .Ok((v, s)) => { variables = .Some(v.clone()); sources.append_cloned(s); terms.push(OGLE_TERMS.clone()) }
+            .Err(why) => std.sys.Stdio.eprintln(harmless(flat("cannot read OGLE's lists of variable stars: $why")))
+        }
+    }
+    run.field.dimming(levels, ranked, roman.Context {
+        about: sky.About { searched: "Light curves of stars from ${run.field.frames.len()} exposures of programme ${ask.programme} of the Roman Space Telescope, detector ${ask.detector}, filter ${run.field.filter}, searched for stars that dim for hours.", terms, sources }
+        parts: run.parts.clone(), variables, advised: roman_advised(recommended)
+    })
+}
+
+/// STScI lists the visits it recommends, and only those are read if there are any.
+priv fn roman_advised(recommended: Option<u64>) -> evidence.Check {
+    let name = "exposures STScI advises against"
+    match recommended {
+        .None => sky.check(name, sky.not_run("its lists of recommended visits could not be read"), "")
+        .Some(0) => sky.check(name, sky.not_run("none of the exposures is on its lists of recommended visits"), "")
+        .Some(_) => sky.check(name, .Survived, "every exposure read is on its lists of recommended visits")
+    }
+}
+
+/// The OGLE Collection of Variable Stars of the Large Magellanic Cloud, one folder for each kind of star.
+const OGLE_LMC: str = "https://www.astrouw.edu.pl/ogle/ogle4/OCVS/lmc/"
+/// Those that change within a day: pairs that eclipse, and stars that pulsate.
+const OGLE_KINDS: [str; 6] = ["ecl", "rrlyr", "cep", "dsct", "t2cep", "acep"]
+/// The papers its files ask to be cited.
+const OGLE_TERMS: str = "OGLE Collection of Variable Stars, Large Magellanic Cloud: cite Glowacki et al. 2024, Acta Astron. 74, 241 (pairs of stars that eclipse), Soszynski et al. 2015, Acta Astron. 65, 297 and 2017, 67, 103 (Cepheids), 2015, 65, 233 (anomalous Cepheids), 2016, 66, 131 (RR Lyrae stars), 2018, 68, 89 (type II Cepheids) and 2023, 73, 105 (delta Scuti stars)"
+
+/// Whether a place lies well within the part of the sky that OGLE's lists cover.
+priv fn in_lmc(ra: f64, dec: f64) -> bool { ra > 72.0 && ra < 88.0 && dec > -72.0 && dec < -66.0 }
+
+/// OGLE's variable stars and the files that list them, 13 MB, or why they could not be read.
+priv fn roman_variables() -> Result<(Vec<roman.Variable>, Vec<evidence.Source>), str>
+    needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError }
+{
+    try {
+        let all: Vec<roman.Variable> = []
+        let sources: Vec<evidence.Source> = []
+        for kind in OGLE_KINDS {
+            let got = archive.fetch_live(CACHE, "$OGLE_LMC$kind/ident.dat", 30_000_000, true)?
+            all.append_cloned(roman.variables(std.sys.Fs.read_text(got.path) ?? "")?)
+            sources.push(got.source.clone())
+        }
+        .Ok((all, sources))
+    } catch {
+        roman.Bad.Catalogue { detail } => .Err(detail.clone())
+        archive.Error.Transfer { url, detail } => .Err("$url: $detail")
+        archive.Error.Digest { url, .. } => .Err("$url changed")
+        archive.Error.Changed { url, .. } => .Err("$url changed")
+        _ => ?
+    }
 }
 
 /// Every catalogue of a programme. The list is asked for anew each time, since the archive adds to it.
@@ -321,10 +411,7 @@ const ROMAN_SHOWN: u64 = 10
 priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64, recommended: Option<u64>) -> RomanSummary {
     let f = run.field
     let used = f.frames.len()
-    // Programme 1055 looked at two fields in turn, so a source is in half of its exposures at most.
-    let min_points = std.num.max(10, (used * 2 + 4) / 5)
-    let levels = f.levels(min_points)
-    let ranked = f.steadiness(levels, min_points, ROMAN_WANDER_MAS)
+    let (min_points, levels, ranked) = roman_ranked(f)
     let measurements: u64 = 0
     for c in f.curves { measurements += c.points.len() }
     let crowded: u64 = 0
