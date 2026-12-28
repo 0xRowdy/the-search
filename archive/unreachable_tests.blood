@@ -159,6 +159,163 @@ test "one task at a time asks for all the others, and an older failure does not 
     assert note(mut hosts, "a", "why", 545 * SECOND, 660 * SECOND, 10) == "" && turn(mut hosts, "a", 674 * SECOND) is .Wait && turn(mut hosts, "a", 675 * SECOND) is .Ask
 }
 
+/// Lets two tasks meet in one certain order.
+shareable service Stage {
+    /// Notes that something has happened.
+    fn mark(what: str)
+    /// Waits until something has happened whose note starts with this.
+    fn wait_for(what: str)
+    /// What was waited for in vain. If there is anything, the order that a test is about did not come about, and it has shown nothing.
+    fn missed() -> Vec<str>
+    /// What the user was told, in order.
+    fn told() -> Vec<str>
+}
+
+/// The made-up time, in nanoseconds, and all that `Stage` says.
+priv struct Scene { time: u64, marks: Vec<str>, missed: Vec<str>, told: Vec<str> }
+
+priv fn mark_on(scene: std.sync.Shared<std.sync.Mutex<Scene>>, what: str) { std.sync.Shared.with_mutex<Scene, ()>(scene) { s => s.marks.push(what.clone()) } }
+
+/// In real time, and for ten seconds at most.
+priv fn wait_on(scene: std.sync.Shared<std.sync.Mutex<Scene>>, what: str) needs { std.sys.Clock } {
+    for i in 0..10_000 {
+        if (std.sync.Shared.with_mutex<Scene, bool>(scene) { s => s.marks.any { m => m.starts_with(what) } }) { return }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    std.sync.Shared.with_mutex<Scene, ()>(scene) { s => s.missed.push(what.clone()) }
+}
+
+/// Curl, the user and a clock with made-up time, for two tasks at once. The first question to a host fails after 115 seconds, and every other
+/// one is answered after five, but
+/// "a.example/first" fails only once "/late" is under way, and "/late" is answered while the user is being told of that failure,
+/// "loud.example" fails, and the user needs a quarter of an hour to read it, in which "quiet.example" is asked, and
+/// "mute.example" does not answer until nobody waits for it any more.
+layer Staged(): std.sys.Process, std.sys.Clock, Notice, Stage needs { std.sys.Fs, std.sys.Clock } {
+    let scene: std.sync.Shared<std.sync.Mutex<Scene>> = std.sync.Shared.new_mutex<Scene>(Scene { time: 0, marks: [], missed: [], told: [] })
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let url = cmd.args[cmd.args.len() - 1].clone()
+        let host = host_of(url)
+        let first = std.sync.Shared.with_mutex<Scene, bool>(scene) { s => let first = !url.ends_with("/late") && !s.marks.contains("failed $host"); if first { s.marks.push("failed $host") }; first }
+        mark_on(scene, "asked $url")
+        if url.ends_with("/first") && first { wait_on(scene, "asked https://a.example/late") }
+        if url.ends_with("/late") { wait_on(scene, "telling a.example cannot be reached") }
+        if host == "mute.example" && !first { wait_on(scene, "telling mute.example is still out of reach") }
+        std.sync.Shared.with_mutex<Scene, ()>(scene) { s => s.time += (if first { 115 } else { 5 }) * SECOND }
+        if first { return std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr: SILENT.repeat(5) } }
+        for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], "abc")? } }
+        mark_on(scene, "answered $url")
+        std.sys.Output { status: .Code(0), stdout: "200", stderr: "" }
+    }
+    fn say(what: str) {
+        mark_on(scene, "telling $what")
+        let other = if what.starts_with("a.example cannot") { "answered https://a.example/late" } else if what.starts_with("loud.example cannot") { "quiet.example is next" } else { "" }
+        if !other.is_empty() {
+            wait_on(scene, other)
+            // The other task now gets as far as it can.
+            std.sys.Clock.sleep(std.time.millis(50))
+        }
+        std.sync.Shared.with_mutex<Scene, ()>(scene) { s => if what.starts_with("loud.example cannot") { s.time += 900 * SECOND }; s.told.push(what.clone()) }
+    }
+    fn mark(what: str) { mark_on(scene, what) }
+    fn wait_for(what: str) { wait_on(scene, what) }
+    fn missed() -> Vec<str> { std.sync.Shared.with_mutex<Scene, Vec<str>>(scene) { s => s.missed.clone() } }
+    fn told() -> Vec<str> { std.sync.Shared.with_mutex<Scene, Vec<str>>(scene) { s => s.told.clone() } }
+    fn now() -> u64 { std.sync.Shared.with_mutex<Scene, u64>(scene) { s => s.time } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { std.sync.Shared.with_mutex<Scene, ()>(scene) { s => s.time += d.ns.to_u64() } }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+test "what happens to an archive is told in the order in which it happens, also if tasks overtake each other" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        provide { std.sys.MemFs, Staged } {
+            provide { SkipUnreachable("", 10) } {
+                let whys = std.tasks.for_n_bounded(2, 2) { i => asking(if i == 0 { "https://a.example/first" } else { "https://a.example/late" }) }
+                assert Stage.missed().is_empty()
+                assert whys == ["", ""]
+                assert Stage.told() == ["a.example cannot be reached: ${SILENT.trim()}. Waiting for it, for up to 10 minutes", "a.example answers again"]
+            }
+        }
+    }
+}
+
+test "the time in which the user is told of one archive does not count for another" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        provide { std.sys.MemFs, Staged } {
+            provide { SkipUnreachable("", 10) } {
+                let whys = std.tasks.for_n_bounded(2, 2) { i =>
+                    if i == 1 { Stage.wait_for("telling loud.example cannot be reached"); Stage.mark("quiet.example is next") }
+                    asking(if i == 0 { "https://loud.example/" } else { "https://quiet.example/" })
+                }
+                assert Stage.missed().is_empty()
+                assert whys == ["", ""]
+                assert [l.clone() for l in Stage.told() if l.starts_with("quiet")] == ["quiet.example cannot be reached: ${SILENT.trim()}. Waiting for it, for up to 10 minutes", "quiet.example answers again"]
+            }
+        }
+    }
+}
+
+test "nobody waits longer than was said if the question that is put for all hangs" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        provide { std.sys.MemFs, Staged } {
+            provide { SkipUnreachable("", 5) } {
+                let whys = std.tasks.for_n_bounded(2, 2) { i =>
+                    if i == 1 { Stage.wait_for("telling mute.example cannot be reached") }
+                    asking("https://mute.example/$i")
+                }
+                assert Stage.missed().is_empty()
+                assert whys.count { w => left_alone(w) } == 1 && whys.count { w => w == "" } == 1
+                // Five minutes, and the five seconds of the answer that came at last.
+                assert std.sys.Clock.now() == 305 * SECOND
+                assert Stage.told() == [
+                    "mute.example cannot be reached: ${SILENT.trim()}. Waiting for it, for up to 5 minutes",
+                    "mute.example is still out of reach. What needs it goes without an answer, and it is asked now and then whether it is back",
+                    "mute.example answers again",
+                ]
+            }
+        }
+    }
+    // Ten minutes are over at 600 seconds, and the task that has asked since 500 has two minutes for it.
+    let hosts: std.Map<str, Host> = std.Map.new()
+    assert note(mut hosts, "a", "why", 0, 115 * SECOND, 10).starts_with("cannot be reached") && !gave_up(mut hosts, "a", 129 * SECOND, 10)
+    assert turn(mut hosts, "a", 500 * SECOND) is .Ask && !gave_up(mut hosts, "a", 619 * SECOND, 10) && turn(mut hosts, "a", 619 * SECOND) is .Wait
+    assert gave_up(mut hosts, "a", 620 * SECOND, 10) && turn(mut hosts, "a", 621 * SECOND) is .Skip
+    // Its failure is no news then.
+    assert note(mut hosts, "a", "why", 500 * SECOND, 700 * SECOND, 10) == ""
+}
+
+test "nobody is told that the search waits if it has given up already" {
+    let hosts: std.Map<str, Host> = std.Map.new()
+    // Someone stopped the program for a quarter of an hour. It goes on at once, and says what that means.
+    assert note(mut hosts, "a", "why", 0, 900 * SECOND, 10) == "cannot be reached: why. What needs it goes without an answer, and it is asked now and then whether it is back"
+    // Curl cannot have taken longer than two minutes of it, so it is asked again after three times that.
+    assert turn(mut hosts, "a", 901 * SECOND) is .Skip && turn(mut hosts, "a", 1259 * SECOND) is .Skip
+    // A question that others put in the meantime has nothing to add.
+    assert note(mut hosts, "a", "why", 800 * SECOND, 902 * SECOND, 10) == "" && turn(mut hosts, "a", 1260 * SECOND) is .Ask
+    // Without patience nobody waited in the first place, and the command itself says what is missing.
+    assert note(mut hosts, "b", "why", 0, 115 * SECOND, 0) == "cannot be reached: why"
+}
+
+test "that nobody waits any more is said once, also if an older failure is noted after it" {
+    let hosts: std.Map<str, Host> = std.Map.new()
+    assert note(mut hosts, "a", "why", 0, 100 * SECOND, 10) == "cannot be reached: why. Waiting for it, for up to 10 minutes"
+    assert turn(mut hosts, "a", 500 * SECOND) is .Ask && note(mut hosts, "a", "why", 500 * SECOND, 601 * SECOND, 10).starts_with("is still out of reach")
+    // This one ended two seconds earlier, when the ten minutes were not over yet.
+    assert note(mut hosts, "a", "why", 95 * SECOND, 599 * SECOND, 10) == "" && turn(mut hosts, "a", 602 * SECOND) is .Skip
+    assert note(mut hosts, "a", "why", 96 * SECOND, 603 * SECOND, 10) == ""
+    // An answer does undo it: the next time it is waited for again.
+    assert note(mut hosts, "a", "", 604 * SECOND, 605 * SECOND, 10) == "answers again"
+    assert note(mut hosts, "a", "why", 700 * SECOND, 800 * SECOND, 10) == "cannot be reached: why. Waiting for it, for up to 10 minutes"
+    // A failure and an answer that ended before that one began, and are noted after it, are no news.
+    assert note(mut hosts, "a", "why", 610 * SECOND, 699 * SECOND, 10) == "" && note(mut hosts, "a", "", 690 * SECOND, 699 * SECOND, 10) == ""
+    assert turn(mut hosts, "a", 801 * SECOND) is .Wait
+}
+
 test "an archive that answers, if only with an error, is asked the next question too" {
     let refused = "curl: (7) Failed to connect to a.example port 443 after 1 ms: Couldn't connect to server\n"
     let slow = "curl: (28) Operation timed out after 100001 milliseconds with 0 bytes received\n"
