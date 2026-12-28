@@ -102,11 +102,17 @@ was worked out from time and width, as if the files held one polarisation. They 
 spectrum was asked by itself, so where bursts fill the band around the tone, their power passed for noise
 ([issue 76](https://github.com/0xRowdy/the-search/issues/76)). The first and the last made tones too easy to explain, the second too hard.
 
-**So the spectra of a scan are compared, and a check that cannot tell does not explain.** No spectrum may have a level more than 2% above that of
-the quietest one in its scan, which is as much as the receiver drifts. A quarter of them, and at least four, have to agree on it. If fewer do,
-nobody can tell noise from bursts there, and the check is `NotRun`. Of the six tones that satellites alone explained in the reports we
-published, none still is. What this cannot see is a scan in which bursts lift every spectrum by the same. We could have measured the receiver's gain above the band
-instead, where it is quiet. That was our reference to judge the rule by, but it takes a quiet band near by, and other scans, which not every file has.
+**So the spectra of all scans of the target are compared, and a check that cannot tell does not explain.** The receiver's gain drifts by up to
+8.7% within a scan, but by the same everywhere from 1610 to 1632 MHz. So the check measures it just above Iridium's band, where hardly
+anybody sends, and takes it out. Then the noise at one place is the same in all scans, and bursts can only add to it. The lowest spectra and
+those up to 1% above them are noise, and an eighth of all, at least four, have to be. If fewer are, nobody can tell noise from bursts there,
+and the check is `NotRun`. The same goes for files that do not hold that quiet band. Of the six tones that satellites alone explained in the
+reports we published, one still is, at 1622.140830 MHz.
+
+A first version of this rule compared only the spectra of one scan, and took up to 2% for drift. We had measured the drift in three
+scans of one star, where it is 1.7% at most, and wrote it as if it held for all. The review of
+[pull request 95](https://github.com/0xRowdy/the-search/pull/95) found up to 8.7% in others. There the rule took the receiver for bursts. The new one
+needs a quiet band near by, which not every file has. What it cannot see is bursts that lift nearly all spectra of all scans by the same.
 
 Where channels are too wide to tell a line from a burst, the check is `NotRun` too.
 [Research note 07](../research/07-satellites-overhead.md) has the measurements and what the check gets wrong.
