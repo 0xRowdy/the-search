@@ -1,0 +1,125 @@
+namespace cli
+
+// Two tones near 1569.8 MHz that Green Bank heard in its three scans of Lalande 21185 (GJ 411) on 2016 June 3 and 4, and not when it pointed
+// elsewhere. They were lines of the code of a GPS satellite: docs/research/11-tones-from-gps.md, found with tools/check/gps_lines.py, which shares no
+// code with this program.
+
+const GJ411: str = "https://bldata.berkeley.edu/pipeline/AGBT16A_999_213/holding/spliced_blc0001020304050607_guppi_57542_"
+/// The files pack 2048 channels at a time, each in 4 bytes. The cut has 92 of these blocks of each spectrum.
+const PACKED: u32 = 8192
+const GJ411_CHANNELS: u64 = 92 * 2048
+/// The first channel of the cut in the whole files: block 412 of chunk 119. The tones are 148 kHz and more from its ends.
+const GJ411_FIRST: u64 = 119 * 1_048_576 + 412 * 2048
+
+/// One of the scans: its name, its start (MJD), the first byte and the length of the cut in each spectrum, and the SHA-256 of all of them.
+/// `tools/cut_gj411.py` finds these again.
+priv struct Gj411Scan { name: str, start: f64, pieces: Vec<(u64, u64)>, sha256: str }
+
+priv fn gj411_scans() -> Vec<Gj411Scan> {
+    [
+        Gj411Scan {
+            name: "84369_GJ411_0003", start: 57542.976493055554, sha256: "06dfcdd72ccb3c47cce45f6cc342dd584449658a897c47233e2621360f197fe2",
+            pieces: [
+                (374_406_875, 569_728), (1_330_685_556, 569_926), (2_286_929_921, 572_832), (3_243_358_434, 573_765),
+                (4_199_826_877, 575_382), (5_156_164_657, 574_848), (6_112_402_417, 573_644), (7_068_679_078, 572_844),
+                (8_024_637_397, 571_776), (8_980_727_097, 573_096), (9_936_731_928, 571_267), (10_892_783_541, 572_095),
+                (11_848_836_634, 572_844), (12_804_895_160, 572_797), (13_761_096_536, 572_917), (14_717_575_837, 573_588),
+            ],
+        },
+        Gj411Scan {
+            name: "85092_GJ411_0005", start: 57542.98486111111, sha256: "a168fafd269cb791aa2715a55e5161860608641e1c111a94786f938052fc5eaa",
+            pieces: [
+                (374_302_721, 572_429), (1_330_049_494, 572_371), (2_285_700_894, 573_099), (3_241_607_028, 569_182),
+                (4_197_301_611, 569_379), (5_153_225_090, 569_499), (6_109_092_005, 569_905), (7_065_045_258, 568_870),
+                (8_021_152_697, 567_570), (8_977_251_052, 566_906), (9_933_176_889, 567_981), (10_889_056_827, 569_538),
+                (11_844_796_404, 568_642), (12_800_562_349, 569_854), (13_756_289_897, 569_712), (14_712_004_736, 569_275),
+            ],
+        },
+        Gj411Scan {
+            name: "85812_GJ411_0007", start: 57542.99319444445, sha256: "8a6122d212e50bd3a5aa5064501bfb73b0a60220ebf60da1f6f9598395cb8d36",
+            pieces: [
+                (374_185_078, 565_518), (1_329_718_622, 562_915), (2_285_126_440, 563_626), (3_240_644_013, 563_666),
+                (4_196_184_712, 563_397), (5_151_887_420, 564_091), (6_107_624_181, 564_249), (7_063_462_672, 563_545),
+                (8_019_260_923, 563_774), (8_975_083_799, 565_915), (9_930_981_810, 564_192), (10_886_909_489, 565_765),
+                (11_842_751_606, 564_649), (12_798_650_416, 564_275), (13_754_570_269, 566_598), (14_710_526_526, 565_820),
+            ],
+        },
+    ]
+}
+
+/// The satellite's orbit on 2016 May 28, from CelesTrak's list as the Internet Archive kept it. `kept_lists` has the address and SHA-256 of the
+/// whole. As with Iridium 39, only the lines that are needed are here, so that this asks one archive less.
+const PRN_19: str = "GPS BIIR-11 (PRN 19)
+1 28190U 04009A   16149.49106057 -.00000042  00000-0  00000+0 0  9992
+2 28190  55.7791  61.1787 0106245  43.6006  52.0679  2.00570180 89338
+"
+
+/// The cut of one scan, unpacked, with a header that says what that of the whole file says: 9 of 15,000 MB.
+priv fn gj411_cut(s: Gj411Scan) -> (Vec<u8>, evidence.Source) needs { std.sys.Fs, std.sys.Process } fails { archive.Error, std.sys.IoError, radio.Bad } {
+    let got = archive.fetch_pieces(CACHE, "$GJ411${s.name}.gpuspec.0000.h5", s.pieces, s.sha256)?
+    let packed = std.sys.Fs.read(got.path)?
+    let out = std.bytes.Bytes.new()
+    put_word(mut out, "HEADER_START")
+    put_word(mut out, "source_name")
+    put_word(mut out, "GJ411")
+    put_count(mut out, "telescope_id", 6)
+    put_count(mut out, "nbits", 32)
+    put_count(mut out, "nchans", GJ411_CHANNELS.to_u32())
+    put_float(mut out, "tstart", s.start)
+    put_float(mut out, "tsamp", 17.986224128)
+    let step = -2.835503418452676e-6
+    put_float(mut out, "fch1", 1926.26953125 + step * GJ411_FIRST.to_f64())
+    put_float(mut out, "foff", step)
+    // As digits: 11h 03m 19.4s and 35 degrees 56 minutes 55.0 seconds.
+    put_float(mut out, "src_raj", 110319.4)
+    put_float(mut out, "src_dej", 355655.0)
+    put_word(mut out, "HEADER_END")
+    let at: u64 = 0
+    for (_, len) in s.pieces {
+        // What the filter writes before the blocks: how many bytes they hold, and how many are in each.
+        let chunk = std.bytes.Bytes.new()
+        chunk.push_u64_be(GJ411_CHANNELS * 4)
+        chunk.push_u32_be(PACKED)
+        chunk.push_bytes(packed.view_of()[at..at + len])
+        at += len
+        let power: Vec<f32> = Vec.filled(GJ411_CHANNELS, 0.0)
+        if radio.unpack(chunk.view_of(), GJ411_CHANNELS, 0, mut power.items.slice_mut(0, GJ411_CHANNELS)) is .None { fail radio.Bad.Truncated }
+        for x in power { out.push_u32_le(x.to_bits()) }
+    }
+    (out.into_vec(), got.source)
+}
+
+/// Words of a filterbank header. A string comes after its length.
+priv fn put_word(mut b: std.bytes.Bytes, s: str) { b.push_u32_le(s.len().to_u32()); b.push_str(s) }
+priv fn put_float(mut b: std.bytes.Bytes, key: str, x: f64) { put_word(mut b, key); b.push_u64_le(x.to_bits()) }
+priv fn put_count(mut b: std.bytes.Bytes, key: str, n: u32) { put_word(mut b, key); b.push_u32_le(n) }
+
+/// The two tones that passed the test of pointing elsewhere, and what they were: MHz when the first scan began, and the line of the satellite's code.
+/// Lines 393 and 630 of a code are equally strong, because 393 + 630 = 1023, and these are 393 - 6 * 1023 and 630 - 6 * 1023. So the strength of the
+/// second says little that that of the first does not.
+const GPS_TONES: [(f64, i64); 2] = [(1569.912059, -5508), (1569.675059, -5745)]
+
+/// A real satellite's lines in public radio data. Each tone has to be found where the note has it, and to be explained by that line of that
+/// satellite and by no other check.
+priv fn gps_lines() -> Known needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { archive.Error, std.sys.IoError, radio.Bad } {
+    let cuts = [gj411_cut(s)? for s in gj411_scans()]
+    let list = radio.Orbits { what: "CelesTrak's list of GPS satellites of 2016 May 29", system: .Gps, got: .Some(("$PRN_19", cuts[0].1.clone())) }
+    let r = cadence(Vec.from_fn(cuts.len()) { i => cuts[i].0.view_of() }, [cuts[i].1.clone() for i in 0..cuts.len()], .Real, [list])?
+    let detail = ""
+    let ok = true
+    for (mhz, line) in GPS_TONES {
+        let .Some(d) = tone_near(r, mhz) else { detail.push("\n    DIFFERENT: no tone at $mhz MHz"); ok = false; continue }
+        detail.push("\n    ${d.summary}")
+        // One step of drift is 0.0105 Hz/s.
+        if !told(mut detail, "the note has -0.315 Hz/s", (drift_of(d) + 0.315).abs() < 0.011) { ok = false }
+        let why = ""
+        for c in d.checks { if c.name == "known-transmitters" { why = c.detail.clone() } }
+        let off = if why.contains("brightest part is ") { why.split("brightest part is ")[1].split(" Hz higher")[0] } else { "" }
+        // tools/check/gps_lines.py finds them at most 2 Hz from there in these three scans, and a channel is 2.8 Hz wide. One spectrum later or earlier
+        // the satellite's line is 5.7 Hz away.
+        if !told(mut detail, "tools/check/gps_lines.py finds its brightest part at most 2 Hz from the line of the satellite. Here it is $off Hz", off != "" && off.split(", ").all({ x => (std.num.parse_f64(x) ?? 99.0).abs() < 4.8 })) { ok = false }
+        let strength = if why.contains("By them ") { why.split("By them ")[1].split(". A signal of its own")[0] } else { "" }
+        if !told(mut detail, "line $line of GPS BIIR-11 (PRN 19), and nothing else explains it. By the lines beside it $strength", explained_by(d) == ["known-transmitters"] && why.contains("It lies where line $line of the civil code of GPS BIIR-11 (PRN 19) was in every scan")) { ok = false }
+    }
+    Known { name: "two lines of a GPS satellite heard by Green Bank (2016)", ok, detail }
+}

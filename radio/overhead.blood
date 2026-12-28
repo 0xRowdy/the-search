@@ -1,11 +1,15 @@
 namespace radio
 
+/// Satellites that send alike.
+@derive(Copy, Eq, Show)
+pub enum System { Iridium, Gps, Geostationary }
+
 /// A public list of satellites' orbits.
 pub struct Orbits {
     /// Whose list it is and from when, for the report.
     pub what: str
-    /// Whether it lists Iridium's satellites. If not, it lists geostationary ones.
-    pub iridium: bool
+    /// Whose satellites it lists.
+    pub system: System
     /// Two-line elements with a name above each pair, and where they are from. `None` if the list could not be fetched.
     pub got: Option<(str, evidence.Source)>
 }
@@ -16,20 +20,21 @@ priv struct Fleet {
     lo: f64
     hi: f64
     names: Vec<str>
-    /// Whether they are Iridium's, and not geostationary. Where each of the others sends is not known well enough to test.
-    iridium: bool
+    system: System
 }
 
 /// The bands in which tones stayed unexplained, MHz.
 ///
 /// - Geostationary phones: 1525 to 1559, FCC table (see `bands`).
+/// - GPS: 1559 to 1610, the same.
 /// - Iridium: from 1617.775 (ECC Report 171, section 4.2) to 1626.5.
 /// - GOES: 1675 to 1695, NTIA Federal Spectrum Use Summary 1675-1695 MHz (December 2015), section 4a.
 priv fn fleets() -> Vec<Fleet> {
     [
-        Fleet { who: "geostationary phone satellites", lo: 1525.0, hi: 1559.0, names: ["INMARSAT", "MSAT", "SKYTERRA"], iridium: false },
-        Fleet { who: "Iridium satellites", lo: 1617.775, hi: 1626.5, names: ["IRIDIUM"], iridium: true },
-        Fleet { who: "GOES weather satellites", lo: 1675.0, hi: 1695.0, names: ["GOES"], iridium: false },
+        Fleet { who: "geostationary phone satellites", lo: 1525.0, hi: 1559.0, names: ["INMARSAT", "MSAT", "SKYTERRA"], system: .Geostationary },
+        Fleet { who: "GPS satellites", lo: 1559.0, hi: 1610.0, names: ["GPS "], system: .Gps },
+        Fleet { who: "Iridium satellites", lo: 1617.775, hi: 1626.5, names: ["IRIDIUM"], system: .Iridium },
+        Fleet { who: "GOES weather satellites", lo: 1675.0, hi: 1695.0, names: ["GOES"], system: .Geostationary },
     ]
 }
 
@@ -110,10 +115,10 @@ priv struct BandFiles {
 
 /// Asks of each tone that nobody else explains whether a satellite sent it, and says which were up.
 ///
-/// A satellite explains a tone only if no scan of the target would have shown it without the spectra where it lies in a
-/// burst centred on a channel of a satellite that was up, moved as its motion moves it, only if it is no line too narrow for
-/// a burst in those spectra, and only if satellites at wrong times hardly ever do as well. The answer is never `Survived`: a
-/// satellite that our list lacks must not make a tone look better.
+/// A GPS satellite explains a tone that is a line of its code (see `line_of_gps`). One of Iridium explains a tone only if no scan of the target
+/// would have shown it without the spectra where it lies in a burst centred on a channel of a satellite that was up, moved as its motion moves
+/// it, only if it is no line too narrow for a burst in those spectra, and only if satellites at wrong times hardly ever do as well. The answer
+/// is never `Survived`: a satellite that our list lacks must not make a tone look better.
 ///
 /// Every band has the same scans. The steps of a tone are counted over `last` spectra after the first (see `Hit.steps`).
 priv fn with_satellites(move r: evidence.Report, tracks: Vec<Track>, bands: Vec<BandFiles>, last: u64, min_snr: f64, lists: Vec<Orbits>) -> evidence.Report
@@ -141,9 +146,9 @@ priv fn with_satellites(move r: evidence.Report, tracks: Vec<Track>, bands: Vec<
             } else { open.push(i) }
         }
         if open.is_empty() { continue }
-        let ours = [l.clone() for l in lists if l.iridium == f.iridium]
+        let ours = [l.clone() for l in lists if l.system == f.system]
         let sky = Sky.over(f, heads, ours)
-        let gain: Option<Vec<Vec<Option<f64>>>> = if f.iridium && sky.why == "" { gains(bands)? } else { .None }
+        let gain: Option<Vec<Vec<Option<f64>>>> = if f.system == .Iridium && sky.why == "" { gains(bands)? } else { .None }
         let said = std.tasks.par_map_dynamic(open, 1) { i => try sky.explains(tracks[i], files_around(bands, tracks[i]), gain, last, min_snr) }
         for k in 0..open.len() {
             let (outcome, detail) = match said[k] { .Ok(x) => x.clone(), .Err(e) => { fail e.clone() } }
@@ -182,12 +187,14 @@ priv struct Sky {
     /// Who was up during each spectrum of each scan, and at each wrong time.
     up: Vec<Vec<Vec<Up>>>
     wrong: Vec<Vec<Vec<Vec<Up>>>>
+    /// The powers of the lines of each GPS satellite's code, by its PRN from 1 on.
+    codes: Vec<Vec<f64>>
     /// Who was up, and which lists say so, for the report.
     seen: str
 }
 
 priv fn Sky.over(f: Fleet, heads: Vec<Header>, lists: Vec<Orbits>) -> Sky {
-    let sky = Sky { fleet: f.clone(), why: "", names: [], up: [], wrong: [], seen: "" }
+    let sky = Sky { fleet: f.clone(), why: "", names: [], up: [], wrong: [], codes: [], seen: "" }
     let .Some(place) = satellites.Telescope.numbered(heads[0].telescope) else {
         sky.why = "the file does not say which telescope this is, or we do not know where it stands"
         return sky
@@ -223,7 +230,8 @@ priv fn Sky.over(f: Fleet, heads: Vec<Header>, lists: Vec<Orbits>) -> Sky {
     sky.seen.push(".")
     sky.names = [o.elements.name.clone() for o in orbits]
     sky.up = passes(orbits, place, heads, 0.0)
-    if f.iridium { sky.wrong = [passes(orbits, place, heads, s) for s in wrong_times()] }
+    if f.system == .Iridium { sky.wrong = [passes(orbits, place, heads, s) for s in wrong_times()] }
+    if f.system == .Gps { sky.codes = [line_powers(civil_code(prn)) for prn in 1..TAPS.len() + 1] }
     for i in 0..heads.len() { sky.seen.push(" ${who_was_up(orbits, place, heads[i], "scan ${i + 1} of the target")}") }
     sky
 }
@@ -275,7 +283,8 @@ priv fn Sky.explains(sky: Sky, k: Track, band: BandFiles, gains: Option<Vec<Vec<
     fails { Bad }
 {
     if sky.why != "" { return (.NotRun(sky.why.clone()), "") }
-    if !sky.fleet.iridium {
+    if sky.fleet.system == .Gps { return line_of_gps(sky, k, band, last)? }
+    if sky.fleet.system != .Iridium {
         return (.NotRun("we do not know at which frequencies the ${sky.fleet.who} sent, and that they were up fits any tone here"), sky.seen.clone())
     }
     let width = band.heads[0].foff.abs() * 1.0e6

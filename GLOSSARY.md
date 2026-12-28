@@ -57,6 +57,9 @@ each spectrum where hardly anybody sends.
 **Wrong time**: a control for satellites. They are moved to where they were some minutes before or after a scan. What fits as
 well then says nothing.
 
+**Turned code**: a control for GPS satellites. Each line of a satellite's code gets the strength of the line some places
+further. If the lines in a scan fit that as well, they do not show that the satellite is there.
+
 **S/N**: how far a signal stands above the noise, in standard deviations of that noise. Tools measure the
 noise differently, so S/N values from two tools are not comparable (docs/adr/0004).
 
