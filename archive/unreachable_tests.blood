@@ -159,6 +159,79 @@ test "one task at a time asks for all the others, and an older failure does not 
     assert note(mut hosts, "a", "why", 545 * SECOND, 660 * SECOND, 10) == "" && turn(mut hosts, "a", 674 * SECOND) is .Wait && turn(mut hosts, "a", 675 * SECOND) is .Ask
 }
 
+/// What the user was told, in order.
+service Told { fn lines() -> Vec<str> }
+
+/// How far the two questions below have come.
+priv struct Meeting { late: bool, telling: bool, failed: bool, told: Vec<str> }
+
+/// Curl and the user, with two questions at once. "/first" fails, once "/late" is under way. "/late" is answered while the user is still being
+/// told of the failure, which takes as long as it can: until something else is told, or 50 milliseconds.
+layer Overtaken(): std.sys.Process, Notice, Told needs { std.sys.Fs, std.sys.Clock } {
+    let meeting: std.sync.Shared<std.sync.Mutex<Meeting>> = std.sync.Shared.new_mutex<Meeting>(Meeting { late: false, telling: false, failed: false, told: [] })
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let late = cmd.args[cmd.args.len() - 1].ends_with("/late")
+        if late { std.sync.Shared.with_mutex<Meeting, ()>(meeting) { m => m.late = true } }
+        // A second is only for a machine that cannot run both at once: then nothing overtakes, and nothing is wrong.
+        for i in 0..1000 {
+            if (std.sync.Shared.with_mutex<Meeting, bool>(meeting) { m => if late { m.telling } else { m.late } }) { break }
+            std.sys.Clock.sleep(std.time.millis(1))
+        }
+        let fails_now = std.sync.Shared.with_mutex<Meeting, bool>(meeting) { m => let now = !late && !m.failed; if now { m.failed = true }; now }
+        if fails_now { return std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr: SILENT.repeat(5) } }
+        for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], "abc")? } }
+        std.sys.Output { status: .Code(0), stdout: "200", stderr: "" }
+    }
+    fn say(what: str) {
+        if what.contains("cannot be reached") {
+            std.sync.Shared.with_mutex<Meeting, ()>(meeting) { m => m.telling = true }
+            for i in 0..50 {
+                if (std.sync.Shared.with_mutex<Meeting, bool>(meeting) { m => !m.told.is_empty() }) { break }
+                std.sys.Clock.sleep(std.time.millis(1))
+            }
+        }
+        std.sync.Shared.with_mutex<Meeting, ()>(meeting) { m => m.told.push(what.clone()) }
+    }
+    fn lines() -> Vec<str> { std.sync.Shared.with_mutex<Meeting, Vec<str>>(meeting) { m => m.told.clone() } }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+test "what happens to an archive is told in the order in which it happens, also if tasks overtake each other" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        provide { std.sys.MemFs, Overtaken } {
+            provide { std.sys.Clock.Test, SkipUnreachable("", 10) } {
+                let whys = std.tasks.for_n_bounded(2, 2) { i => asking(if i == 0 { "https://a.example/first" } else { "https://a.example/late" }) }
+                assert whys == ["", ""]
+                assert Told.lines() == ["a.example cannot be reached: ${SILENT.trim()}. Waiting for it, for up to 10 minutes", "a.example answers again"]
+            }
+        }
+    }
+}
+
+test "nobody is told that the search waits if it has given up already" {
+    let hosts: std.Map<str, Host> = std.Map.new()
+    // Someone stopped the program for a quarter of an hour. It goes on at once, and says what that means.
+    assert note(mut hosts, "a", "why", 0, 900 * SECOND, 10) == "cannot be reached: why. What needs it goes without an answer, and it is asked now and then whether it is back"
+    assert turn(mut hosts, "a", 901 * SECOND) is .Skip
+    // A question that others put in the meantime has nothing to add.
+    assert note(mut hosts, "a", "why", 800 * SECOND, 902 * SECOND, 10) == ""
+    // Without patience nobody waited in the first place, and the command itself says what is missing.
+    assert note(mut hosts, "b", "why", 0, 115 * SECOND, 0) == "cannot be reached: why"
+}
+
+test "that nobody waits any more is said once, also if an older failure is noted after it" {
+    let hosts: std.Map<str, Host> = std.Map.new()
+    assert note(mut hosts, "a", "why", 0, 100 * SECOND, 10) == "cannot be reached: why. Waiting for it, for up to 10 minutes"
+    assert turn(mut hosts, "a", 500 * SECOND) is .Ask && note(mut hosts, "a", "why", 500 * SECOND, 601 * SECOND, 10).starts_with("is still out of reach")
+    // This one ended two seconds earlier, when the ten minutes were not over yet.
+    assert note(mut hosts, "a", "why", 95 * SECOND, 599 * SECOND, 10) == "" && turn(mut hosts, "a", 602 * SECOND) is .Skip
+    assert note(mut hosts, "a", "why", 96 * SECOND, 603 * SECOND, 10) == ""
+}
+
 test "an archive that answers, if only with an error, is asked the next question too" {
     let refused = "curl: (7) Failed to connect to a.example port 443 after 1 ms: Couldn't connect to server\n"
     let slow = "curl: (28) Operation timed out after 100001 milliseconds with 0 bytes received\n"

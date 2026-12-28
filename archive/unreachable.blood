@@ -10,6 +10,8 @@ const REST: u64 = 3
 const TURN: u64 = 300
 const NOT_ASKED: str = "not asked, because it could not be reached a short while ago: "
 
+const WITHOUT: str = "What needs it goes without an answer, and it is asked now and then whether it is back"
+
 /// That curl did not even start says nothing about a host. But if it is away, others wait for what comes of this question.
 const NOT_STARTED: str = "curl could not be started"
 
@@ -58,8 +60,11 @@ pub layer SkipUnreachable(move always: str, patience: u64): std.sys.Process need
             let out = try std.sys.Process.run_status(cmd)
             let why = if out is .Ok(o) { unreached(o) } else { NOT_STARTED }
             let ended = std.sys.Clock.now()
-            let news = std.sync.Shared.with_mutex<std.Map<str, Host>, str>(hosts) { m => note(mut m, host, why, began, ended, patience) }
-            if !news.is_empty() { Notice.say("$host $news") }
+            std.sync.Shared.with_mutex<std.Map<str, Host>, ()>(hosts) { m =>
+                let news = note(mut m, host, why, began, ended, patience)
+                // Before another task can note anything, so that news is told in the order in which it came.
+                if !news.is_empty() { Notice.say("$host $news") }
+            }
             // One question waits no longer than that either, should others get through all the while.
             if out is .Err(_) || why.is_empty() || ended - first >= patience * 60 * SECOND { return out? }
         }
@@ -91,13 +96,15 @@ priv fn note(mut hosts: std.Map<str, Host>, host: str, why: str, began: u64, now
     if h.answered is .Some(t) && t >= began { return "" }
     if h.away is .None && why == NOT_STARTED { return "" }
     let away = h.away ?? began
-    let given_up = now - away >= patience * 60 * SECOND
+    // Only an answer undoes that, and not a question that ended earlier and is noted later.
+    let given_up = h.given_up || now - away >= patience * 60 * SECOND
     // A question that was under way before the wait began does not hand out a turn while another task has it.
     let mine = h.away is .None || h.next == began + TURN * SECOND
     let next = if !mine { h.next } else { now + (if given_up { REST * (now - began) } else { PAUSE * SECOND }) }
     hosts.insert(host.clone(), Host { away: .Some(away), next, given_up, ..h })
-    if h.away is .None { return "cannot be reached: $why${if patience > 0 { ". Waiting for it, for up to $patience minutes" } else { "" }}" }
-    if given_up && !h.given_up { "is still out of reach. What needs it goes without an answer, and it is asked now and then whether it is back" } else { "" }
+    // The first question can take longer than the patience, if the program was stopped meanwhile. Then nobody waits.
+    let then = if !given_up { ". Waiting for it, for up to $patience minutes" } else if patience > 0 { ". $WITHOUT" } else { "" }
+    if h.away is .None { "cannot be reached: $why$then" } else if given_up && !h.given_up { "is still out of reach$then" } else { "" }
 }
 
 /// Whether a question was not put at all, from the `detail` of its `Error.Transfer`. The user has been told why.
