@@ -42,6 +42,22 @@ what a tone from the target does. So the target has to be seen, left and seen ag
 enough to be heard elsewhere even without the scans of any one turn away. Scans that overlap in time are refused: two
 recordings of one moment are one sighting.
 
+**Where the receiver hardly hears, a tone stays open.** Green Bank's L-band receiver hears 1.10 to 1.90 GHz, but for a filter from 1.20 to
+1.34 GHz, and its files hold 1.02 to 1.93. A tone in the rest may have come in behind the receiver, and then it is not from the target. Such a
+tone is followed and listed as any other, and the check `through-the-receiver` is `NotRun`, so it cannot reach `FollowUp`. It is not `Explained`,
+because a filter weakens and does not shut out, and nobody has measured how much gets through:
+
+- At its edges it takes next to nothing. In the first spectrum of Ross 128 the power at 1337 MHz is 1.4 times less than at 1350. In S band, where the
+  published range is 2.30 to 2.36 GHz, 2303 and 2357 MHz are as loud as the band beside them.
+- In the middle, at 1270 MHz, it is 88 times less than at 1190 and 185 times less than at 1350. If a signal loses that much, S/N 20 from Ross 128
+  takes 1.7 to 3.5 TW and not 19 GW. That is less than Arecibo's radar, 22 TW ([Margot et al. 2023](https://arxiv.org/abs/2308.02712)). It may lose
+  more, because some of the noise there may be added behind the filter.
+
+So a signal from the star could be in there, and `Explained` would hide it. But nothing is said of what is missed there: no simulated tones are added,
+and the completeness and the limits are for the rest. Where the receiver hears there is no such check. That a tone lies there does not
+show that it came through the receiver, so `Survived` would say too much. If the receiver is not in our table, the report says that this is not
+known.
+
 **Copies elsewhere in the band.** Electronics put copies of a tone at other frequencies, and that is what
 unmasked blc1 ([Sheikh et al. 2021](https://arxiv.org/abs/2111.06350)). We look for signals that move as the
 tone does, by as many hertz, in proportion to their frequency, or mirrored, and that are also there when
