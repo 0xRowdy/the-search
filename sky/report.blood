@@ -8,24 +8,27 @@ pub struct About {
 }
 
 /// Injections per kind of signal.
-const PER_SIGNAL: u64 = 100
+pub const PER_SIGNAL: u64 = 100
 /// Any fixed number: the same stars always give the same report.
-const SEED: u64 = 1987
+pub const SEED: u64 = 1987
 
 /// Searches real light curves, tries to explain what it finds, repeats the search on the same light
 /// curves turned upside down, and measures what it would have missed.
 pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report needs { std.tasks.Tasks } {
-    let (r, quiet) = found(stars, limits, about)
-    r.recovered = completeness(quiet, stars, limits, .AnyDay)
+    let known = with_seeing(stars)
+    let (r, quiet) = found(known, limits, about)
+    if r.targets > 0 { r.controls.push(by_chance(known, r.detections, limits)) }
+    r.recovered = completeness(quiet, known, limits, .AnyDay)
     r
 }
 
-/// The report before its slowest part, what the search would have missed, and the light curves to measure that in.
+/// The report before its slowest parts, the shuffled nights and what the search would have missed, and the light curves
+/// to measure that in.
 priv fn found(stars: Vec<Star>, limits: Limits, about: About) -> (evidence.Report, Vec<Star>) needs { std.tasks.Tasks } {
     let searched = [s.clone() for s in stars if limits.can_search(s)]
     // A dip can start on any night of any star.
     let trials: f64 = 0.0
-    for s in searched { trials += s.nights(limits.pick(s).0).mjd.len().to_f64() }
+    for s in searched { for (first, _) in limits.pairs(s) { trials += s.nights(first).mjd.len().to_f64() } }
     trials = std.f64.max(trials, 1.0)
     let events = std.tasks.par_map_dynamic(searched, 1) { s => look(s, limits) }
     let detections: Vec<evidence.Detection> = []
@@ -44,15 +47,51 @@ priv fn found(stars: Vec<Star>, limits: Limits, about: About) -> (evidence.Repor
     let r = evidence.Report {
         channel: .Sky,
         origin: .Real,
-        searched: "${about.searched} Passed the cuts, before any check: $passed.${not_shown(searched, limits)} $hidden",
+        searched: "${about.searched} Passed the cuts, before any check: $passed.${not_searched(stars, limits)}${not_shown(searched, limits)} $hidden",
         targets: searched.len(),
         detections: move detections,
-        controls: controls(searched, events, limits),
+        controls: controls(searched, limits),
         recovered: [],
         terms: about.terms.clone(),
         sources: about.sources.clone(),
     }
     (move r, move quiet)
+}
+
+/// How many stars were not searched, and why. Empty if all were.
+priv fn not_searched(stars: Vec<Star>, limits: Limits) -> str {
+    let out = ""
+    let n = stars.count { s => !limits.can_search(s) }
+    if n > 0 { out.push(" $n of the ${stars.len()} light curves were not searched: fewer than ${limits.min_nights} nights in two bands.") }
+    let bands: u64 = 0
+    for s in stars { bands += s.unusable.len() }
+    if bands > 0 { out.push(" In $bands band(s) of ${stars.count { s => !s.unusable.is_empty() }} star(s) there are measurements and still no brightness, because Rubin has no difference image or measured fewer than three times on the star. Nothing was looked for in those.") }
+    out
+}
+
+/// Tells every measurement the seeing of its exposure: the median over what the alerts of all these stars say about it.
+/// Forced photometry does not say.
+pub fn with_seeing(stars: Vec<Star>) -> Vec<Star> {
+    let exposures = Map.new<u64, u64>()
+    let said: Vec<Vec<f64>> = []
+    for s in stars {
+        for w in s.seeings {
+            let at = exposures.lookup(w.mjd.to_bits()) ?? said.len()
+            if at == said.len() {
+                exposures.insert(w.mjd.to_bits(), at)
+                said.push([])
+            }
+            said[at].push(w.fwhm)
+        }
+    }
+    let middle = [median(all) for all in said]
+    let out = stars.clone()
+    for i in 0..out.len() {
+        for j in 0..out[i].points.len() {
+            if exposures.lookup(out[i].points[j].mjd.to_bits()) is .Some(at) { out[i].points[j].seeing = .Some(middle[at]) }
+        }
+    }
+    out
 }
 
 /// For how many of these stars the data could not have shown a fade or a vanished star, and why. Empty if it
@@ -69,32 +108,111 @@ priv fn not_shown(searched: Vec<Star>, limits: Limits) -> str {
     out
 }
 
-/// The same search where nothing can have dimmed, before any check, one count for each kind of change. `events`
-/// is what each of these stars really showed.
-priv fn controls(searched: Vec<Star>, events: Vec<Vec<Event>>, limits: Limits) -> Vec<evidence.Control> needs { std.tasks.Tasks } {
+/// How many times the nights of every star are shuffled. One round finds a false dip or none, which says little.
+const SHUFFLES: u64 = 50
+
+/// The same search where nothing can have dimmed, before any check. The last one is left out if no star has enough
+/// nights for it.
+priv fn controls(searched: Vec<Star>, limits: Limits) -> Vec<evidence.Control> needs { std.tasks.Tasks } {
     let upside_down = std.tasks.par_map_dynamic(searched, 1) { s => look(s.flipped(), limits) }
     let out = [evidence.Control {
-        what: "${kind.plural()} upside down. The same light curves mirrored, so that only a brightening can pass. A fault that only takes light away, such as measuring beside the star, cannot show here",
+        what: "${kind.plural()} upside down. The same light curves mirrored, so that only a brightening can pass. A fault that only takes light away cannot show here",
         passed: number_of(upside_down, kind),
     } for kind in [Kind.Dip, .Fade]]
-    let still = [s.in_reference() for s in searched]
-    let used = still.count { s => limits.can_search(s) }
-    if used == 0 { return out }
-    let seen = std.tasks.par_map_dynamic(still, 1) { s => if limits.can_search(s) { look(s, limits) } else { [] } }
-    for kind in [Kind.Dip, .Fade, .Vanished] {
-        let (found, here): (u64, u64) = (0, 0)
-        for i in 0..searched.len() {
-            if !limits.can_search(still[i]) || !events[i].any({ e => e.kind == kind }) { continue }
-            found += 1
-            if seen[i].any({ e => e.kind == kind }) { here += 1 }
-        }
-        let same = if found == 0 { "" } else { ". Of the stars where one was found, $found are in this control, and the same shows here for $here" }
+    let steady: Vec<Star> = []
+    for s in searched {
+        let c = s.within_nights()
+        if limits.can_search(c) { steady.push(c) }
+    }
+    if !steady.is_empty() {
+        let within = std.tasks.par_map_dynamic(steady, 1) { s => look(s, limits) }
         out.push(evidence.Control {
-            what: "${kind.plural()} in the reference image. The light of one fixed picture, measured at the places and on the nights of $used of the light curves. Nothing in it can dim unless the survey replaces it, so these are faults of the measurement. Faults of the nightly images cannot show here$same",
-            passed: number_of(seen, kind),
+            what: "dips within a night. The first exposure of each night against the others of that night in the same band, so that nothing slower than hours can pass, and a bad exposure can. A night that is bad as a whole cannot show here, nor one with a single exposure, nor measuring beside the star. ${steady.len()} of the ${searched.len()} light curves have enough nights with two exposures",
+            passed: number_of(within, .Dip),
         })
     }
     out
+}
+
+/// How many dips come up when the nights are in no order. What is left are dips that ordinary scatter and bad nights make
+/// by falling together. `detections` is what the search found in these stars.
+priv fn by_chance(field: Vec<Star>, detections: Vec<evidence.Detection>, limits: Limits) -> evidence.Control needs { std.tasks.Tasks } {
+    let searched = [s.clone() for s in field if limits.can_search(s)]
+    // For each star, the dips in all rounds, and those that no check explains.
+    let each = std.tasks.par_map_dynamic(Vec.from_fn(searched.len()) { i => i }, 1) { i =>
+        let r = std.rand.seeded(SEED + i)
+        let (dips, open): (u64, u64) = (0, 0)
+        for _ in 0..SHUFFLES {
+            let s = searched[i].shuffled(mut r)
+            for e in look(s, limits) {
+                if !(e.kind is .Dip) { continue }
+                dips += 1
+                if !(detection(s, e, field, 1.0, []).status() is .Rejected) { open += 1 }
+            }
+        }
+        (dips, open)
+    }
+    let all: (u64, u64) = (0, 0)
+    let rest: (u64, u64) = (0, 0)
+    let dippers: u64 = 0
+    for i in 0..each.len() {
+        all = (all.0 + each[i].0, all.1 + each[i].1)
+        if detections.any({ d => d.id == "${searched[i].id} ${Kind.Dip.name()}" }) { dippers += 1 } else { rest = (rest.0 + each[i].0, rest.1 + each[i].1) }
+    }
+    let without = if dippers == 0 { "" } else { ", and ${in_one(rest.0)} and ${in_one(rest.1)} without the $dippers star(s) in which the search found a dip. Real dips that come and go in a night, as eclipses do, pass here too" }
+    evidence.Control {
+        what: "dips with the nights shuffled, in $SHUFFLES rounds together. In one search like this that is ${in_one(all.0)}, of which no check explains ${in_one(all.1)}$without. Every night keeps all it measured and gets the date of another, so what passes is scatter and bad nights that fall together",
+        passed: all.0,
+    }
+}
+
+/// How many that is in one round.
+priv fn in_one(rounds: u64) -> str { places(rounds.to_f64() / SHUFFLES.to_f64(), 2) }
+
+/// The star with its nights in another order: each night has the date of another one, and all bands move with it.
+pub fn Star.shuffled(s: Star, mut r: std.rand.Rng) -> Star {
+    let nights: Vec<Vec<Point>> = []
+    let sorted = [p for p in s.points if p.usable()]
+    sorted.sort_by { a, b => a.mjd.cmp(b.mjd) }
+    for i in 0..sorted.len() {
+        if i == 0 || sorted[i].mjd - sorted[i - 1].mjd >= DAYLIGHT { nights.push([]) }
+        nights[nights.len() - 1].push(sorted[i])
+    }
+    let dates = [n[0].mjd for n in nights]
+    r.shuffle(mut dates)
+    let points: Vec<Point> = []
+    for i in 0..nights.len() { for p in nights[i] { points.push(Point { mjd: dates[i] + (p.mjd - nights[i][0].mjd), ..p }) } }
+    Star { points: move points, ..s.clone() }
+}
+
+/// The variance of the median of many measurements over that of their mean: pi / 2.
+const MEDIAN_VARIANCE: f64 = 1.5707963267948966
+
+/// The star as if it never changed from night to night: of each night the exposure that the search looks at, as a share
+/// of the middle of the later ones of that night in the same band, times the star's usual light.
+pub fn Star.within_nights(s: Star) -> Star {
+    let points: Vec<Point> = []
+    for band in BANDS {
+        let good = [p for p in s.measured(band) if p.flux >= USABLE * p.err]
+        if good.is_empty() { continue }
+        let usual = median([p.flux for p in good])
+        let i: u64 = 0
+        while i < good.len() {
+            let next = i + 1
+            while next < good.len() && good[next].mjd - good[next - 1].mjd < NIGHT_DAYS { next += 1 }
+            let n = (next - i - 1).to_f64()
+            if next - i >= 2 {
+                let rest = median([p.flux for p in good.slice(i + 1, next)])
+                let variance: f64 = 0.0
+                for p in good.slice(i + 1, next) { variance += p.err * p.err / n }
+                let p = good[i]
+                let err = std.f64.sqrt(p.err * p.err + MEDIAN_VARIANCE * variance / n) * usual / rest
+                points.push(Point { mjd: p.mjd, band, flux: usual * p.flux / rest, err })
+            }
+            i = next
+        }
+    }
+    Star { id: s.id.clone(), ra: s.ra, dec: s.dec, points: move points, forced: s.forced, catalogue: s.catalogue.clone() }
 }
 
 /// How many events of one kind there are over all stars.
@@ -146,6 +264,7 @@ pub fn Star.flipped(s: Star) -> Star {
             let turned = p
             turned.flux = usual * usual / p.flux
             turned.err = p.err * turned.flux / p.flux
+            turned.visit = .None
             turned.reference = .None
             points.push(turned)
         }
@@ -154,14 +273,6 @@ pub fn Star.flipped(s: Star) -> Star {
         }
     }
     Star { id: s.id.clone(), ra: s.ra, dec: s.dec, points: move points, references: move references, forced: s.forced, catalogue: s.catalogue.clone() }
-}
-
-/// The light curve that the survey's reference image gives at the same places.
-pub fn Star.in_reference(s: Star) -> Star {
-    let out = s.clone()
-    out.points = []
-    for p in s.points { if p.reference is .Some(flux) { out.points.push(Point { flux, ..p }) } }
-    out
 }
 
 /// A made-up dimming, the same in every band.
@@ -178,7 +289,8 @@ pub struct Signal {
 
 /// Adds a signal to a real light curve. The star's light is scaled down, and fresh noise makes up for
 /// the noise scaled away with it: most of it comes from the sky, which does not dim. Where the survey
-/// lists only detections, points that fall below its limit go, as they would have.
+/// lists only detections, points that fall below its limit go, as they would have. Beside the star an exposure
+/// sees less of its light, and so less of the dimming.
 pub fn inject(s: Star, signal: Signal, mid: f64, mut noise: std.rand.Rng) -> Star {
     let end = s.last()
     let out = s.clone()
@@ -186,14 +298,19 @@ pub fn inject(s: Star, signal: Signal, mid: f64, mut noise: std.rand.Rng) -> Sta
     for p in s.points {
         let left = 1.0 - signal.depth * shape(signal, p.mjd, mid, end)
         let dimmed = p
-        dimmed.flux = p.flux * left + noise.normal() * p.err * std.f64.sqrt(1.0 - left * left)
+        let fresh = noise.normal() * p.err * std.f64.sqrt(1.0 - left * left)
+        dimmed.flux = p.flux * left + fresh
+        if p.visit is .Some(light) {
+            dimmed.flux = p.flux - light * (1.0 - left) + fresh
+            dimmed.visit = .Some(light * left + fresh)
+        }
         if !s.forced && dimmed.flux < DETECTED * dimmed.err { continue }
         out.points.push(dimmed)
     }
     out
 }
 
-priv fn shape(signal: Signal, t: f64, mid: f64, end: f64) -> f64 {
+pub fn shape(signal: Signal, t: f64, mid: f64, end: f64) -> f64 {
     if signal.kind is .Dip {
         let side = if t < mid { signal.before } else { 1.0 - signal.before }
         let u = (t - mid) / (2.0 * side * signal.days / FWHM_PER_SIGMA)
@@ -225,7 +342,7 @@ pub fn completeness(quiet: Vec<Star>, field: Vec<Star>, limits: Limits, deepest:
 
 /// `hits` of `PER_SIGNAL` tries came back. Tries on one light curve are not independent, so the interval
 /// is that of one try on each, rounded outwards.
-priv fn recovery_rate(hits: u64, curves: u64) -> evidence.Rate {
+pub fn recovery_rate(hits: u64, curves: u64) -> evidence.Rate {
     let n = std.num.min(curves, PER_SIGNAL)
     let low = hits * n / PER_SIGNAL
     let high = (hits * n + PER_SIGNAL - 1) / PER_SIGNAL
@@ -265,6 +382,8 @@ priv fn comes_back(s: Star, signal: Signal, field: [Star], limits: Limits, deepe
         .MeasuredNight => nights[r.below(nights.len())]
     }
     let star = inject(s, signal, mid, mut r)
+    // A star that is gone may be left with too few nights to be searched.
+    if !limits.can_search(star) { return false }
     for e in look(star, limits) {
         // Something else in the same light curve does not count.
         let (from, to) = if signal.kind is .Dip { (mid - signal.days, mid + signal.days) } else { (s.last() - signal.days, s.last()) }

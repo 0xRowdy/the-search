@@ -48,6 +48,9 @@ through several of them can look like a **track**.
 **Wrong time**: a control for satellites. They are moved to where they were some minutes before or after a scan. What fits as
 well then says nothing.
 
+**Turned code**: a control for GPS satellites. Each line of a satellite's code gets the strength of the line some places
+further. If the lines in a scan fit that as well, they do not show that the satellite is there.
+
 **S/N**: how far a signal stands above the noise, in standard deviations of that noise. Tools measure the
 noise differently, so S/N values from two tools are not comparable (docs/adr/0004).
 
@@ -68,6 +71,10 @@ at us needs less. It is what limits from radio searches are given in.
 
 **Light curve**: the brightness of one star or other point of light over time, one point for each exposure
 that saw it.
+
+**Run**: exposures of one field that follow each other without a wait of more than six hours. The search of Roman's light
+curves compares a star with itself only within a run, and leaves out a run with too few measurements for a dip to stand out from
+chance.
 
 **Missing point**: an exposure in which a light curve has no measurement. The star was _seen, not measured_ (its row has
 no usable fit), or something was _measured off its place_, which is nearly always the star itself, or it was _not
