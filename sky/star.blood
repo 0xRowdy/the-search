@@ -1,0 +1,295 @@
+namespace sky
+
+/// Which colour of light. ZTF and Rubin filters of one name are close, not identical.
+@derive(Copy, Eq, Show)
+pub enum Band { U, G, R, I, Z, Y }
+
+/// Every band, bluest first.
+pub const BANDS: [Band; 6] = [Band.U, Band.G, Band.R, Band.I, Band.Z, Band.Y]
+
+/// One brightness measurement of a star itself, not of its change.
+@derive(Copy, Eq, Show)
+pub struct Point {
+    /// Modified Julian Date in days. ZTF's data releases give the time at the Sun and Rubin gives TAI at
+    /// the telescope. They differ by up to nine minutes, which no search here can tell.
+    pub mjd: f64
+    pub band: Band
+    /// In any linear unit, the same for the whole star. Zero or negative is a valid measurement of
+    /// a star that is not there.
+    pub flux: f64
+    pub err: f64
+    /// The survey's own warnings, or `.None` where it does not say: crossed by a satellite, badly
+    /// aligned subtraction, too bright for the camera.
+    pub streak: Option<bool> = .None
+    pub dipole: Option<bool> = .None
+    pub saturated: Option<bool> = .None
+    /// RA and Dec where this exposure was measured, if the survey says.
+    pub place: Option<(f64, f64)> = .None
+    /// The light at that same place on the image of this exposure and on the survey's reference image, where
+    /// `flux` comes from the difference of the two. Beside the star both are fainter than the star is.
+    pub visit: Option<f64> = .None
+    pub reference: Option<f64> = .None
+    /// How blurred the images of this exposure are: the full width at half maximum of a star, in arcsec.
+    pub seeing: Option<f64> = .None
+}
+
+/// What one alert says about the seeing of the exposure at this time. It holds for every star in the exposure.
+@derive(Copy, Eq, Show)
+pub struct Seeing {
+    pub mjd: f64
+    pub fwhm: f64
+}
+
+/// How bright a star was in a survey's reference image, taken before the measurements.
+@derive(Copy, Eq, Show)
+pub struct Reference {
+    pub band: Band
+    pub flux: f64
+}
+
+/// What catalogues answer to one question about a star.
+@derive(Eq, Show)
+pub enum Listing {
+    /// Nobody could be asked, or nothing says whether anybody was.
+    NoAnswer
+    /// It was looked up and is not listed as such. `found` is what the catalogue does say.
+    NotListed { found: str }
+    Listed { what: str }
+}
+
+/// What catalogues say about the star at this position.
+@derive(Eq, Show)
+pub struct Catalogue {
+    pub variable: Listing = .NoAnswer
+    pub young: Listing = .NoAnswer
+    pub galaxy: Listing = .NoAnswer
+    /// A supernova, nova or other outburst reported here.
+    pub transient: Listing = .NoAnswer
+}
+
+/// One star and everything measured of it.
+@derive(Eq, Show)
+pub struct Star {
+    pub id: str
+    pub ra: f64
+    pub dec: f64
+    pub points: Vec<Point>
+    pub references: Vec<Reference> = []
+    /// Whether it was measured on every image of its place, seen or not. A list of detections, such as
+    /// a ZTF data release, is not, and cannot show an absence.
+    pub forced: bool = false
+    pub catalogue: Catalogue = Catalogue {}
+    /// Bands in which it was measured and that still say nothing about its brightness: they have no difference
+    /// image, or too few of the measurements are on the star.
+    pub unusable: Vec<Band> = []
+    pub seeings: Vec<Seeing> = []
+}
+
+/// How bright the reference image shows it in one band.
+pub fn Star.reference(s: Star, band: Band) -> Option<f64> {
+    for r in s.references { if r.band == band { return .Some(r.flux) } }
+    .None
+}
+
+/// The time of the last measurement.
+pub fn Star.last(s: Star) -> f64 {
+    let last: f64 = 0.0
+    for p in s.points { if p.usable() { last = std.f64.max(last, p.mjd) } }
+    last
+}
+
+/// Whether it is a measurement at all.
+pub fn Point.usable(p: Point) -> bool { p.err > 0.0 && p.err.is_finite() && p.flux.is_finite() && is_date(p.mjd) }
+
+/// Dates outside 1995 to 2105 are mistakes, or stand for "none", as 99999 does. One of them would make
+/// the searches that step through time run for hours.
+priv fn is_date(mjd: f64) -> bool { mjd > 50000.0 && mjd < 90000.0 }
+
+/// The measurements in one band, in time order.
+pub fn Star.measured(s: Star, band: Band) -> Vec<Point> {
+    let out = [p for p in s.points if p.band == band && p.usable()]
+    out.sort_by { a, b => a.mjd.cmp(b.mjd) }
+    out
+}
+
+/// One night in one band: what its measurements say together.
+@derive(Copy, Eq, Show)
+pub struct Night {
+    /// Its first and last measurement.
+    pub from: f64
+    pub to: f64
+    /// The mean brightness, weighted by 1 / err^2, and its error.
+    pub flux: f64
+    pub err: f64
+    /// What most measurements with this warning say, or `.None` if none carries it.
+    pub streak: Option<bool>
+    pub dipole: Option<bool>
+    pub saturated: Option<bool>
+    /// The middle of the places where it was measured.
+    pub place: Option<(f64, f64)>
+    /// The means of `visit` and `reference`, weighted like `flux`, or `.None` if one is missing.
+    pub visit: Option<f64>
+    pub reference: Option<f64>
+    /// The middle seeing of the exposures that have one.
+    pub seeing: Option<f64>
+}
+
+/// This long without a measurement and the Sun was up in between.
+const DAYLIGHT: f64 = 0.5
+
+/// One band night by night. Every check works from this and never from single rows: rows that measured
+/// nothing are not in it, and ten exposures of one night count once.
+pub fn Star.table(s: Star, band: Band) -> Vec<Night> {
+    let out: Vec<Night> = []
+    let same: Vec<Point> = []
+    for p in s.measured(band) {
+        if !same.is_empty() && p.mjd - same[same.len() - 1].mjd >= DAYLIGHT {
+            out.push(night_of(same))
+            same = []
+        }
+        same.push(p)
+    }
+    if !same.is_empty() { out.push(night_of(same)) }
+    out
+}
+
+priv fn night_of(ps: Vec<Point>) -> Night {
+    let weight: f64 = 0.0
+    let sum: f64 = 0.0
+    for p in ps {
+        weight += 1.0 / (p.err * p.err)
+        sum += p.flux / (p.err * p.err)
+    }
+    let ra: Vec<f64> = []
+    let dec: Vec<f64> = []
+    let seeing: Vec<f64> = []
+    for p in ps {
+        if p.place is .Some(at) { ra.push(at.0); dec.push(at.1) }
+        if p.seeing is .Some(w) { seeing.push(w) }
+    }
+    Night {
+        from: ps[0].mjd,
+        to: ps[ps.len() - 1].mjd,
+        flux: sum / weight,
+        err: 1.0 / std.f64.sqrt(weight),
+        streak: most([p.streak for p in ps]),
+        dipole: most([p.dipole for p in ps]),
+        saturated: most([p.saturated for p in ps]),
+        place: if ra.is_empty() { .None } else { .Some((median(ra), median(dec))) },
+        visit: mean_light(ps, weight) { p => p.visit },
+        reference: mean_light(ps, weight) { p => p.reference },
+        seeing: if seeing.is_empty() { .None } else { .Some(median(seeing)) },
+    }
+}
+
+/// `.None` if one of them is missing: the mean would be that of other exposures.
+priv fn mean_light(ps: Vec<Point>, weight: f64, light: Point -> Option<f64>) -> Option<f64> {
+    let sum: f64 = 0.0
+    for p in ps { sum += (light(p) ?? return .None) / (p.err * p.err) }
+    .Some(sum / weight)
+}
+
+/// Whether at least half of those that say anything say yes.
+priv fn most(said: Vec<Option<bool>>) -> Option<bool> {
+    let yes = said.count { x => x == .Some(true) }
+    let no = said.count { x => x == .Some(false) }
+    if yes + no == 0 { .None } else { .Some(yes >= no) }
+}
+
+/// Whether the star is clearly there. Survey limits are quoted at the same 5 errors.
+pub fn Night.seen(n: Night) -> bool { n.flux >= DETECTED * n.err }
+
+/// Whether the night was good enough to show the star at half this brightness.
+pub fn Night.deep(n: Night, usual: f64) -> bool { DETECTED * n.err <= 0.5 * usual }
+
+/// Of the nights with one of these dates, those that are faint as a whole. The searches look at the first
+/// exposure of each night, and one bad exposure among forty does not make a faint night.
+pub fn Star.faint_nights(s: Star, band: Band, dates: Vec<f64>, faint: Night -> bool) -> Vec<f64> {
+    [n.from for n in s.table(band) if dates.any({ d => d >= n.from && d <= n.to }) && faint(n)]
+}
+
+/// Its magnitude and the error of that. No light at all counts as light of one error.
+pub fn Night.mag(n: Night) -> (f64, f64) {
+    let flux = std.f64.max(n.flux, n.err)
+    (magnitude(flux), MAG_PER_LN * n.err / flux)
+}
+
+/// How many different nights these dates of two bands fall on.
+priv fn count_nights(first: Vec<f64>, second: Vec<f64>) -> u64 {
+    let sorted = first.clone()
+    sorted.append_copy(second)
+    std.slice.sort_f64(mut sorted)
+    let n: u64 = 0
+    for i in 0..sorted.len() { if i == 0 || sorted[i] - sorted[i - 1] >= DAYLIGHT { n += 1 } }
+    n
+}
+
+/// One band as the published search sees it: at most one measurement a night, faint is up, in units of its own scatter.
+pub struct Nights {
+    pub mjd: Vec<f64>
+    pub mag: Vec<f64>
+    pub err: Vec<f64>
+    /// Tzanidakis et al. 2025, Eq. 1: (mag - centre) / sqrt(err^2 + spread^2). Positive is fainter.
+    pub dev: Vec<f64>
+    pub centre: f64
+    pub spread: f64
+}
+
+/// Magnitudes per unit of relative flux: 2.5 / ln 10.
+const MAG_PER_LN: f64 = 1.0857362047581296
+
+/// The search takes two exposures closer than this for one night, as the code of Tzanidakis et al. does.
+const NIGHT_DAYS: f64 = 0.9
+
+/// Measurements below this many errors have no useful magnitude.
+const USABLE: f64 = 3.0
+
+const DETECTED: f64 = 5.0
+
+/// The first usable measurement of each night in one band.
+pub fn Star.nights(s: Star, band: Band) -> Nights {
+    let good = [p for p in s.measured(band) if p.flux >= USABLE * p.err]
+    let mjd: Vec<f64> = []
+    let mag: Vec<f64> = []
+    let err: Vec<f64> = []
+    for i in 0..good.len() {
+        let p = good[i]
+        if i > 0 && p.mjd - good[i - 1].mjd < NIGHT_DAYS { continue }
+        mjd.push(p.mjd)
+        mag.push(magnitude(p.flux))
+        err.push(MAG_PER_LN * p.err / p.flux)
+    }
+    let centre = biweight_centre(mag)
+    let spread = biweight_spread(mag)
+    let dev = Vec.from_fn(mag.len()) { i => (mag[i] - centre) / std.f64.sqrt(err[i] * err[i] + spread * spread) }
+    Nights { mjd: move mjd, mag: move mag, err: move err, dev: move dev, centre, spread }
+}
+
+/// Whether the whole night is as faint as `least` by the same Eq. 1, and at least half as faint as the one
+/// exposure the search looked at.
+pub fn Nights.borne_out(ns: Nights, n: Night, least: f64) -> bool {
+    let (mag, err) = n.mag()
+    if mag - ns.centre < least * std.f64.sqrt(err * err + ns.spread * ns.spread) { return false }
+    for i in 0..ns.mjd.len() {
+        if ns.mjd[i] >= n.from && ns.mjd[i] <= n.to { return mag - ns.centre >= 0.5 * (ns.mag[i] - ns.centre) }
+    }
+    false
+}
+
+/// Magnitude with an arbitrary zero point: only differences are used.
+pub fn magnitude(flux: f64) -> f64 { -2.5 * std.f64.log10(flux) }
+
+/// The share of light lost when a star gets `mag` magnitudes fainter.
+pub fn depth_of(mag: f64) -> f64 { 1.0 - std.f64.pow(10.0, -0.4 * mag) }
+
+/// Angle between two places in arcseconds. Good to 1e-6 of itself below a degree.
+pub fn arcsec_between(ra1: f64, dec1: f64, ra2: f64, dec2: f64) -> f64 {
+    let rad = std.f64.PI / 180.0
+    let sd = std.f64.sin((dec2 - dec1) * rad / 2.0)
+    let sr = std.f64.sin((ra2 - ra1) * rad / 2.0)
+    let h = sd * sd + std.f64.cos(dec1 * rad) * std.f64.cos(dec2 * rad) * sr * sr
+    2.0 * std.f64.asin(std.f64.sqrt(std.f64.min(h, 1.0))) / rad * 3600.0
+}
+
+/// Lowercase for ordinary letters: g, r, i.
+pub fn Band.name(b: Band) -> str { match b { .U => "u", .G => "g", .R => "r", .I => "i", .Z => "z", .Y => "y" } }

@@ -1,0 +1,289 @@
+namespace sky
+
+/// How deep and how sure a dip must be. The published values are in `Limits.published`.
+@derive(Copy)
+pub struct Limits {
+    /// Fewest nights needed in each of the two bands.
+    pub min_nights: u64
+    /// Of two peaks closer than this many nights, only the higher is kept.
+    pub apart: u64
+    /// The band searched and the band that must confirm. `.None` looks for dips in every two bands with enough nights,
+    /// and for fades and stars that vanish in the two with most.
+    pub bands: Option<(Band, Band)>
+}
+
+/// Tzanidakis et al. 2025 (arXiv:2508.03964), "Finding Dips": ZTF, searched in r and confirmed in g.
+pub fn Limits.published() -> Limits { Limits { min_nights: 50, apart: 50, bands: .Some((.R, .G)) } }
+
+/// Rubin has far fewer nights so far, so the published 50 would search nothing. Ours, not published;
+/// what it costs and lets through is measured by injection and by the control.
+pub fn Limits.rubin() -> Limits { Limits { min_nights: 10, apart: 10, bands: .None } }
+
+/// The bands to search this star in.
+pub fn Limits.pick(l: Limits, s: Star) -> (Band, Band) {
+    if l.bands is .Some(b) { return b }
+    let counts = [(b, s.nights(b).mjd.len()) for b in BANDS]
+    counts.sort_by { a, b => b.1.cmp(a.1) }
+    (counts[0].0, counts[1].0)
+}
+
+/// Every two bands with enough nights, the one with more nights first: a dip that falls between the nights of one band
+/// can show in others. If the bands are set it is those two.
+pub fn Limits.pairs(l: Limits, s: Star) -> Vec<(Band, Band)> {
+    if l.bands is .Some(b) { return [b] }
+    let counts = [(b, s.nights(b).mjd.len()) for b in BANDS]
+    counts.sort_by { a, b => b.1.cmp(a.1) }
+    let enough = [c.0 for c in counts if c.1 >= l.min_nights]
+    let out: Vec<(Band, Band)> = []
+    for i in 0..enough.len() { for j in i + 1..enough.len() { out.push((enough[i], enough[j])) } }
+    out
+}
+
+/// Deviation a night must reach to start a dip (same section).
+pub const PEAK: f64 = 3.0
+/// Least log10(score) and skewness of a candidate ("Discovery Process").
+pub const MIN_LOG_SCORE: f64 = 3.0
+pub const MIN_SKEW: f64 = 0.6
+/// Narrower fits are taken for single bad nights. The text says 1.5 days; the authors' code uses
+/// 1.45, and one published star (RA 311.1466) needs it.
+const MIN_FWHM: f64 = 1.45
+/// Full width at half maximum per sigma, as in the authors' code.
+const FWHM_PER_SIGMA: f64 = 2.355
+/// Least sum of squared residuals, in mag^2: a fit to very few nights can look perfect.
+const MIN_RSS: f64 = 1.0e-3
+/// How faint a night in the second band must be to confirm the dip. The text asks for 1 within two
+/// days; that lets noise through, and the authors' code ends with 2.
+const CONFIRM: f64 = 2.0
+/// Fewest faint measurements, one a night in each band. Our reading of "at least three detections": the
+/// authors' code also counts the two ordinary nights on either side.
+const MIN_FAINT: u64 = 3
+
+/// One time a star got fainter and what the search measured of it.
+@derive(Eq, Show)
+pub struct Dip {
+    /// The faintest night, in the first band.
+    pub mjd: f64
+    /// Deviation on that night.
+    pub dev: f64
+    /// Largest share of light lost on any night, in either band.
+    pub depth: f64
+    /// First and last night of the dip: beyond them two nights in a row are back to normal.
+    pub from: f64
+    pub to: f64
+    /// Width of the fitted Gaussian in days. Unreliable when the dip is not a bell shape.
+    pub fwhm: f64
+    /// The nights at least `PEAK` faint in the first band and `CONFIRM` faint in the second.
+    pub faint: (Vec<f64>, Vec<f64>)
+    /// This dip's part of the published score.
+    pub part: f64
+}
+
+/// The published search on one star, in two bands.
+pub struct Search {
+    pub first: Band
+    pub second: Band
+    pub nights: Nights
+    pub skew: f64
+    /// Dips confirmed in both bands, in time order.
+    pub dips: Vec<Dip>
+    /// The published score, Eq. 2. Zero without dips.
+    pub score: f64
+}
+
+/// Whether the star passes the published cuts.
+pub fn Search.passes(s: Search) -> bool {
+    s.score > 0.0 && std.f64.log10(s.score) > MIN_LOG_SCORE && s.skew > MIN_SKEW
+}
+
+/// The dip that stands out most from the star's own scatter.
+pub fn Search.strongest(s: Search) -> Option<Dip> {
+    let best: Option<Dip> = .None
+    for d in s.dips {
+        if best is .Some(b) && b.dev >= d.dev { continue }
+        best = .Some(d.clone())
+    }
+    best
+}
+
+/// Looks for dips in the two bands with most nights, or the two that are set. `.None` if either has too few.
+pub fn search(s: Star, limits: Limits) -> Option<Search> { search_in(s, limits.pick(s), limits) }
+
+/// Looks for dips in the first band that the second confirms.
+priv fn search_in(s: Star, bands: (Band, Band), limits: Limits) -> Option<Search> {
+    let (first, second) = bands
+    let a = s.nights(first)
+    let b = s.nights(second)
+    if a.mjd.len() < limits.min_nights || b.mjd.len() < limits.min_nights { return .None }
+    let edge = mean_of(a.dev) + PEAK * spread_of(a.dev)
+    let dips: Vec<Dip> = []
+    for p in peaks(a.dev, PEAK, limits.apart) {
+        if measure(a, b, p, edge) is .Some(d) { dips.push(d) }
+    }
+    let skew = skewness(a.mag)
+    let score = score_of(dips)
+    .Some(Search { first, second, nights: move a, skew, dips: move dips, score })
+}
+
+/// Eq. 2: the sum over N dips of (dev / 2) * fwhm * nights / chi2, over ln(N + 1)^N.
+///
+/// The paper calls the last term a chi-square. The authors' code (AndyTza/LINCC-dippers-demo,
+/// 625682b) divides by the plain sum of squared residuals in mag^2 near the dip, and only that
+/// reproduces the scores printed in the paper. That code also divides by N ln(N + 1) instead, which
+/// is the same for one dip and 1.8 times lower for two.
+priv fn score_of(dips: Vec<Dip>) -> f64 {
+    let sum: f64 = 0.0
+    for d in dips { sum += d.part }
+    let n = dips.len().to_f64()
+    if dips.is_empty() { 0.0 } else { sum / std.f64.pow(std.f64.ln(n + 1.0), n) }
+}
+
+/// Measures the dip around night `p` of `a`, or `.None` if it is one bad night or `b` disagrees.
+priv fn measure(a: Nights, b: Nights, p: u64, edge: f64) -> Option<Dip> {
+    let (lo, hi) = reach(a.dev, p)
+    let (from, to) = (a.mjd[lo], a.mjd[hi])
+    let faint_a: Vec<f64> = []
+    let deepest = a.mag[p]
+    for i in lo..=hi {
+        if a.dev[i] >= PEAK { faint_a.push(a.mjd[i]) }
+    }
+    let faint_b: Vec<f64> = []
+    let depth = depth_of(deepest - a.centre)
+    for i in 0..b.mjd.len() {
+        // The two bands are rarely taken on the same night, so look two days either side.
+        if b.mjd[i] < from - 2.0 || b.mjd[i] > to + 2.0 { continue }
+        if b.dev[i] >= CONFIRM { faint_b.push(b.mjd[i]) }
+        depth = std.f64.max(depth, depth_of(b.mag[i] - b.centre))
+    }
+    if faint_b.is_empty() || faint_a.len() + faint_b.len() < MIN_FAINT { return .None }
+    let fit = fit_gaussian(a, a.mjd[p])
+    let fwhm = FWHM_PER_SIGMA * fit.sigma
+    if fwhm < MIN_FWHM { return .None }
+    // The published window: out to the first night below `edge`, and one more.
+    let left = p
+    while left > 0 {
+        left -= 1
+        if a.dev[left] < edge { break }
+    }
+    let right = p
+    while right + 1 < a.dev.len() {
+        right += 1
+        if a.dev[right] < edge { break }
+    }
+    let start = a.mjd[if left > 0 { left - 1 } else { 0 }]
+    let end = a.mjd[std.num.min(right + 1, a.mjd.len() - 1)]
+    let count: f64 = 0.0
+    let rss: f64 = 0.0
+    for i in 0..a.mjd.len() {
+        let t = a.mjd[i]
+        if t > start && t < end { count += 1.0 }
+        if t > start + 1.0 - 2.0 * fit.sigma && t < end - 1.0 + 2.0 * fit.sigma {
+            let left_over = a.mag[i] - fit.at(t)
+            rss += left_over * left_over
+        }
+    }
+    let part = a.dev[p] / 2.0 * fwhm * count / std.f64.max(rss, MIN_RSS)
+    .Some(Dip { mjd: a.mjd[p], dev: a.dev[p], depth, from, to, fwhm, faint: (move faint_a, move faint_b), part })
+}
+
+/// The nights around `p` until two in a row are within one deviation of normal.
+priv fn reach(dev: Vec<f64>, p: u64) -> (u64, u64) {
+    let lo = p
+    let i = p
+    while i > 0 && lo - i < 2 {
+        i -= 1
+        if dev[i] >= 1.0 { lo = i }
+    }
+    let hi = p
+    i = p
+    while i + 1 < dev.len() && i - hi < 2 {
+        i += 1
+        if dev[i] >= 1.0 { hi = i }
+    }
+    (lo, hi)
+}
+
+priv fn spread_of(xs: [f64]) -> f64 {
+    let mean = mean_of(xs)
+    let sum: f64 = 0.0
+    for x in xs { sum += (x - mean) * (x - mean) }
+    std.f64.sqrt(sum / xs.len().to_f64())
+}
+
+/// A bell-shaped dimming on top of a constant magnitude.
+@derive(Copy)
+priv struct Bell { amp: f64, mid: f64, sigma: f64, base: f64, rss: f64 }
+
+priv fn Bell.at(b: Bell, t: f64) -> f64 {
+    let u = (t - b.mid) / b.sigma
+    b.amp * std.f64.exp(-0.5 * u * u) + b.base
+}
+
+/// The best bell for a middle and width. Height and base follow exactly, since the sum is linear in
+/// them. The height is at least 0.1 mag, the authors' bound.
+priv fn bell(a: Nights, mid: f64, sigma: f64) -> Bell {
+    let n = a.mjd.len().to_f64()
+    let g = Vec.from_fn(a.mjd.len()) { i =>
+        let u = (a.mjd[i] - mid) / sigma
+        // Past 8 sigma it is below 1e-14, and most nights are.
+        if u.abs() > 8.0 { 0.0 } else { std.f64.exp(-0.5 * u * u) }
+    }
+    let sg: f64 = 0.0
+    let sgg: f64 = 0.0
+    let sm: f64 = 0.0
+    let sgm: f64 = 0.0
+    for i in 0..g.len() {
+        // Magnitudes relative to the centre keep the sums small.
+        let m = a.mag[i] - a.centre
+        sg += g[i]
+        sgg += g[i] * g[i]
+        sm += m
+        sgm += g[i] * m
+    }
+    let det = n * sgg - sg * sg
+    let amp = if det > 1.0e-9 * n * sgg { std.f64.max((n * sgm - sg * sm) / det, 0.1) } else { 0.1 }
+    let base = (sm - amp * sg) / n + a.centre
+    let rss: f64 = 0.0
+    for i in 0..g.len() {
+        let d = a.mag[i] - amp * g[i] - base
+        rss += d * d
+    }
+    Bell { amp, mid, sigma, base, rss }
+}
+
+/// Least squares over the whole light curve, unweighted as in the authors' code, with the middle
+/// within 5 days of `near`. They start one local search at a width of 7 days; trying a grid first
+/// finds the same answer or a better one.
+priv fn fit_gaussian(a: Nights, near: f64) -> Bell {
+    let best = bell(a, near, 7.0)
+    for w in 0..41 {
+        // 0.1 to 1000 days in equal ratios.
+        let sigma = 0.1 * std.f64.pow(10.0, w.to_f64() / 10.0)
+        for d in 0..11 {
+            let b = bell(a, near - 5.0 + d.to_f64(), sigma)
+            if b.rss < best.rss { best = b }
+        }
+    }
+    let days: f64 = 1.0
+    let ratio: f64 = 0.25
+    while days > 1.0e-3 {
+        let better = false
+        for (mid, sigma) in [
+            (best.mid + days, best.sigma),
+            (best.mid - days, best.sigma),
+            (best.mid, best.sigma * std.f64.exp(ratio)),
+            (best.mid, best.sigma * std.f64.exp(-ratio)),
+        ] {
+            if (mid - near).abs() > 5.0 || sigma < 0.1 { continue }
+            let b = bell(a, mid, sigma)
+            if b.rss < best.rss {
+                best = b
+                better = true
+            }
+        }
+        if !better {
+            days /= 2.0
+            ratio /= 2.0
+        }
+    }
+    best
+}

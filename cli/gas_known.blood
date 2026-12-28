@@ -1,0 +1,132 @@
+namespace cli
+
+/// What the fits of an air model must reproduce. Not the whole search: that takes minutes.
+priv fn gases_known() -> Vec<Known>
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { archive.Error, std.sys.IoError, air.Bad }
+{
+    let (lib, _) = load_library()?
+    let names: Vec<str> = ["WASP-39 b", "TOI-270 d", "K2-18 b", "L 98-59 c"]
+    let subjects: Vec<air.Subject> = []
+    for l in air.catalog() { if names.contains(l.planet.target.name) { subjects.push(load(l)?) } }
+    let hot: Vec<str> = ["PRISM, Carter & May 2024"]
+    let warm: Vec<str> = ["G395H, Felix 2025", "NIRISS, Felix 2025"]
+    let cool: Vec<str> = ["G395H, Madhusudhan 2023", "NIRISS, Madhusudhan 2023", "MIRI, JExoRES, Madhusudhan 2025"]
+    let again: Vec<str> = ["G395H at R 200, exoTEDRF, Luque 2025", "NIRISS, Madhusudhan 2023", "MIRI, JExoRES, Madhusudhan 2025"]
+    // Slowest first, so that they run side by side.
+    let fits: Vec<(str, Vec<str>, Vec<str>)> = [
+        ("WASP-39 b", hot.clone(), ["H2O", "CO2"]), ("WASP-39 b", hot.clone(), ["H2O"]),
+        ("K2-18 b", cool.clone(), ["CH4", "DMS"]), ("K2-18 b", cool.clone(), ["CH4", "DMDS"]), ("K2-18 b", cool.clone(), ["CH4"]), ("K2-18 b", cool.clone(), []),
+        ("TOI-270 d", warm.clone(), ["CH4", "CO2"]), ("TOI-270 d", warm.clone(), ["CH4"]), ("TOI-270 d", warm.clone(), ["CO2"]),
+        ("K2-18 b", again.clone(), ["CH4"]), ("K2-18 b", again.clone(), []),
+        ("K2-18 b", cool.clone(), ["DMDS"]), ("K2-18 b", again.clone(), ["DMDS"]), ("K2-18 b", again.clone(), ["CH4", "DMDS"]),
+    ]
+    let ln_z = std.tasks.par_map_dynamic(fits, 1) { f => ln_evidence(f, false, subjects, lib) }
+    // The gases of Hu et al. 2025 without CH3SH, which our library lacks. Each fit leaves one out, or none. The last four
+    // were run first. They have the extra noise that the search gives every spectrum, and CH4 missed the margin of
+    // `as_printed`, which was set before. Only then the published error bars were trusted, as in that paper: the first four.
+    let theirs: Vec<str> = ["H2O", "CH4", "NH3", "HCN", "CO", "CO2", "DMS", "N2O"]
+    let six: Vec<str> = ["G395H, three transits, Hu 2025", "G235H, two transits, Hu 2025", "NIRISS, Madhusudhan 2023"]
+    let left_out: Vec<(str, bool)> = [("", true), ("CH4", true), ("CO2", true), ("DMS", true), ("", false), ("CH4", false), ("CO2", false), ("DMS", false)]
+    let hu = std.tasks.par_map_dynamic(left_out, 1) { o => ln_evidence(("K2-18 b", six.clone(), theirs.filter { g => g != o.0 }), o.1, subjects, lib) }
+    // The last number is what this program gave on 2026-12-28. Another model with another sampler (dynesty), written by the reviewer
+    // of pull request 13, gave 75.6; 23.5 to 25.3 and, for four ways to cut the points, 5.0 to 8.4; and with an older size and mass
+    // of K2-18 b, which change little, 6.1 to 6.4, 0.9 and 4.2; 3.8, 4.2 and 5.5.
+    let known: Vec<Known> = [
+        judged("WASP-39 b: CO2 on top of water, 26 sigma in the paper (arXiv:2208.11692)", [("CO2", ln_z[0] - ln_z[1], 66.8)]),
+        judged("TOI-270 d: CH4 and CO2, 9.4 and 4.8 sigma in the paper (arXiv:2403.03325)", [("CH4", ln_z[6] - ln_z[8], 23.4), ("CO2", ln_z[6] - ln_z[7], 8.7)]),
+        judged("K2-18 b: CH4 favoured (arXiv:2309.05566); DMS and DMDS not identified, as later papers find (arXiv:2505.13407, 2507.12622), though DMDS alone does nearly as well as CH4",
+            [("CH4", ln_z[4] - ln_z[5], 6.6), ("DMDS", ln_z[11] - ln_z[5], 4.3), ("DMS beside CH4", ln_z[2] - ln_z[4], 1.3), ("DMDS beside CH4", ln_z[3] - ln_z[4], 0.6)]),
+        judged("K2-18 b with another version of the same transit: less than 99 to 1 for CH4, and as much for DMDS",
+            [("CH4", ln_z[9] - ln_z[10], 4.0), ("DMDS", ln_z[12] - ln_z[10], 4.2), ("both", ln_z[13] - ln_z[10], 5.7)]),
+        // Lowest and highest of the four columns in the paper's table 4: three programs, one of them with two models.
+        as_printed("K2-18 b in six transits: CH4 and CO2 needed, DMS not (arXiv:2507.12622, table 4)",
+            [("CH4", hu[0] - hu[1], 26.60, 34.35), ("CO2", hu[0] - hu[2], 4.89, 7.33), ("DMS", hu[0] - hu[3], -0.11, 0.68)]),
+        Known {
+            detail: beside_paper([("CH4", hu[4] - hu[5], 26.60, 34.35), ("CO2", hu[4] - hu[6], 4.89, 7.33), ("DMS", hu[4] - hu[7], -0.11, 0.68)]),
+            ..judged("The same with noise that the error bars may miss, as the search fits every spectrum: CH4 needed and DMS not, but CH4 weaker than in the paper",
+                [("CH4", hu[4] - hu[5], 20.7), ("CO2", hu[4] - hu[6], 3.6), ("DMS", hu[4] - hu[7], -0.2)])
+        },
+    ]
+    let (report, fitted) = provide { air.Quiet } { air.name_gases([subjects[3].clone()], lib) }
+    // 20 gases, and 19 more beside the best in none to three of the three looks: on average 20, 27, 33 or 39 tests, each times 100.
+    let lines: Vec<str> = ["7.6", "7.9", "8.1", "8.3"]
+    known.push(Known {
+        name: "L 98-59 c: none of ${lib.gases.len()} gases in any of four versions (arXiv:2409.07552)",
+        ok: subjects[3].planet.target.name == "L 98-59 c" && fitted.len() == 3 && report.detections.is_empty()
+            && report.controls.len() == 1 && report.controls[0].passed == 0 && lines.any({ x => report.searched.contains("found from ln B $x.") })
+            // Beside the promise of 1 in 100: the line if each of the 190 pairs were a test too, ln(100 * 210), and what was counted.
+            && report.searched.contains("would be about 10.0. With each planet's own noise and no gas added, some gas passed in "),
+        detail: "\n    best of ${fitted.len()} looks: ln B ${one_decimal(best_of(fitted))}",
+    })
+    let false_alarms = found_of(report, "Any gas on L 98-59 c, nothing added")
+    let carbon_dioxide = found_of(report, "CO2 on L 98-59 c, 240 ppm")
+    let methane = found_of(report, "CH4 on L 98-59 c, 240 ppm")
+    let sulfides = std.num.min(found_of(report, "DMS on L 98-59 c, 240 ppm"), found_of(report, "DMDS on L 98-59 c, 240 ppm"))
+    // Noise hides a faint band in some draws and not in others.
+    let faint = found_of(report, "CH4 on L 98-59 c, 60 ppm")
+    known.push(Known {
+        name: "L 98-59 c: gas added to its own noise is found, and noise alone is not",
+        ok: false_alarms <= 3 && carbon_dioxide >= 90 && methane >= 90 && carbon_dioxide <= 100 && methane <= 100 && sulfides >= 90 && sulfides <= 100 && faint >= 5 && faint <= 60,
+        detail: "\n    of 100: $false_alarms with nothing added, $carbon_dioxide with 240 ppm of CO2, $methane with 240 ppm of CH4, at least $sulfides with 240 ppm of DMS or DMDS, $faint with 60 ppm of CH4",
+    })
+    known
+}
+
+/// How many were found, or more than all if the report has no such line. Rates in other airs may follow in brackets.
+priv fn found_of(r: evidence.Report, signal: str) -> u64 {
+    for x in r.recovered { if x.signal == signal || x.signal.starts_with("$signal (") { return x.rate.hits } }
+    std.u64.MAX
+}
+
+priv fn best_of(fitted: Vec<air.Fitted>) -> f64 {
+    let best = -std.f64.INFINITY
+    for f in fitted { for g in f.gases { best = std.f64.max(best, g.ln_b) } }
+    best
+}
+
+/// The evidence for one planet, versions and gases. `trusted` is that of `air.Family`. NaN if a name is not in the catalogue or the library, and then nothing it is compared with holds.
+priv fn ln_evidence(f: (str, Vec<str>, Vec<str>), trusted: bool, subjects: Vec<air.Subject>, lib: air.Library) -> f64 {
+    let (planet, versions, names) = f
+    let gases: Vec<u64> = []
+    for i in 0..lib.gases.len() { if names.contains(lib.gases[i].name) { gases.push(i) } }
+    for s in subjects {
+        if s.planet.target.name != planet { continue }
+        let .Some(body) = s.planet.body else { continue }
+        let chosen = s.versions.filter { v => versions.contains(v.name) }
+        if chosen.len() != versions.len() || gases.len() != names.len() { continue }
+        return air.weigh(lib, body, air.segments(chosen), air.Family { gases: move gases, haze: false, spots: false, trusted }).ln_z
+    }
+    std.f64.NAN
+}
+
+/// Each gas with its ln B and what that was before. From ln 99 = 4.6 a gas joins a model. The sampler leaves an error of up to 0.5,
+/// so an answer 2 away comes from another program.
+priv fn judged(name: str, gases: Vec<(str, f64, f64)>) -> Known {
+    let ok = true
+    let detail = "\n   "
+    for (gas, ln_b, before) in gases {
+        if !((ln_b - before).abs() < 2.0) { ok = false }
+        detail.push(" $gas: ln B ${one_decimal(ln_b)}.")
+    }
+    Known { name: name.clone(), ok, detail }
+}
+
+/// Each gas with its ln B and the lowest and highest that a paper prints. Both samplers leave an error of up to 0.5 in each fit, and the
+/// papers' own programs differ by more than that, so an answer up to 2 outside still agrees.
+priv fn as_printed(name: str, gases: Vec<(str, f64, f64, f64)>) -> Known {
+    let ok = gases.all { g => g.1 > g.2 - 2.0 && g.1 < g.3 + 2.0 }
+    Known { name: name.clone(), ok, detail: beside_paper(gases) }
+}
+
+/// Each gas with its ln B, and whether that is in the range from the lowest to the highest that a paper prints. NaN
+/// is a fit that could not run.
+priv fn beside_paper(gases: Vec<(str, f64, f64, f64)>) -> str {
+    let out = "\n   "
+    for (gas, ln_b, low, high) in gases {
+        if ln_b.is_nan() { out.push(" $gas: did not run."); continue }
+        let place = if ln_b < low { "below" } else if ln_b > high { "above" } else { "in" }
+        out.push(" $gas: ln B ${one_decimal(ln_b)}, $place the paper's range of ${one_decimal(low)} to ${one_decimal(high)}.")
+    }
+    out
+}

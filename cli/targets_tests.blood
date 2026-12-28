@@ -11,21 +11,33 @@ test "fact: how a value is known is always said, and a guess never shows one num
     assert fact(.None, " K") == "not known"
     assert fact(amount(.Measured), " K") == "1.50 K (1.20 to 2.25)"
     assert fact(amount(.Calculated), " K") == "1.50 K (1.20 to 2.25, worked out)"
-    assert fact(amount(.NoError), " K") == "1.50 K (no error given)"
+    // A value without an error has no range. One that was worked out from such a value has one, from its other parts.
+    assert fact(.Some(targets.Amount { best: 1.5, lo: 1.5, hi: 1.5, how: .NoError }), " K") == "1.50 K (no error given)"
+    assert fact(amount(.NoError), " K") == "1.50 K (1.20 to 2.25 or wider, worked out)"
     assert fact(amount(.Conflict), " K") == "1.50 K (1.20 to 2.25, sources disagree)"
     assert fact(amount(.Estimated), " K") == "1.20 to 2.25 K (estimated)"
+    assert fact(.Some(targets.Amount { best: 1.5, lo: 1.2, hi: 2.25, how: .Estimated, open: true }), " K") == "1.20 to 2.25 K (estimated, or wider)"
     assert fact(amount(.AtMost), "") == "at most 2.25"
     assert fact(amount(.AtLeast), "") == "at least 1.20"
+    assert metric(amount(.Calculated)) == "1.50 (1.20 to 2.25)" && metric(amount(.NoError)) == "1.50 (1.20 to 2.25 or wider)"
+    // An error that is missing further back is said too, whatever else there is to say.
+    for how in [targets.How.Calculated, .Conflict, .Estimated] {
+        assert metric(.Some(targets.Amount { best: 1.5, lo: 1.2, hi: 2.25, how, open: true })) == "1.50 (1.20 to 2.25 or wider)"
+        let open = fact(.Some(targets.Amount { best: 1.5, lo: 1.2, hi: 2.25, how, open: true }), " K")
+        assert open.contains("1.20 to 2.25") && open.contains("or wider")
+        assert !metric(amount(how)).contains("wider") && !fact(amount(how), "").contains("wider")
+    }
 }
 
 test "listing: each planet has its zone, its doubts and its number" {
     let text = listing(pinned()?)
-    assert text.contains("  TRAPPIST-1 d       TSM 22.7 (20.4 to 25.5)    wide zone only; size 0.79 (0.77 to 0.81); starlight 1.11 (1.03 to 1.20)\n")
-    assert text.contains("  TRAPPIST-1 e       TSM 17.7 (15.8 to 19.9)    narrow zone; size 0.92")
-    // Never measured, so never a single number.
-    assert text.contains("  HD 20794 f         226 (223 to 228) mas       narrow zone; size 1.52 to 6.80 (estimated); starlight 0.37 (0.37 to 0.38, worked out)\n")
+    assert text.contains("  TRAPPIST-1 d       TSM 22.7 (20.3 to 25.5)            wide zone only; size 0.79 (0.77 to 0.81); starlight 1.11 (1.03 to 1.20)\n")
+    assert text.contains("  TRAPPIST-1 e       TSM 17.7 (15.8 to 19.9)            narrow zone; size 0.92")
+    // Never measured, so never a single number. Errors count as percentages, so the least mass is 5.82 * exp(-2 * 0.57 / 5.82) =
+    // 4.785 Earths. Of iron that has 1.04 + 0.360 * 0.32 Earth radii (Fortney et al. 2007, Table 1).
+    assert text.contains("  HD 20794 f         226 (223 to 228) mas               narrow zone; size 1.16 to 9.95 (estimated); starlight 0.37 (0.37 to 0.38, worked out)\n")
     assert text.contains("starlight swings from 0.18 to 1.24 along its orbit")
-    assert text.contains("  Gliese 12 b        TSM 11.9 (5.66 to 25.6)    size 0.93")
+    assert text.contains("  Gliese 12 b        TSM 11.9 (5.66 to 25.6)            size 0.93")
     assert text.contains("Where to look first. A high place means only that: it is not evidence of anything.")
 }
 
@@ -54,4 +66,12 @@ test "explain: the value used, the orbit and the reason are all there" {
         assert text.contains(p.reason) && text.contains("Doubts: size never measured")
     }
     if targets.find_planet(known, "GJ 887 d") is .Some(p) { assert explain(p).contains("eccentricity        not known\n") } else { assert false }
+}
+
+test "a planet's name cannot turn the line around" {
+    let all = pinned()?
+    let p = all.groups[0].planets[0].clone()
+    p.name = "b\u{202e}c"
+    all.groups[0].planets[0] = p.clone()
+    assert explain(p).starts_with("b\u{fffd}c: ") && listing(all).contains("\n  b\u{fffd}c ")
 }

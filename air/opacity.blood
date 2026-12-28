@@ -1,0 +1,92 @@
+namespace air
+
+/// How strongly gases absorb is tabled for 248 wavelength bins of equal ratio, R = 100, from 12.02 down to 1.007 µm. Shorter
+/// waves are left out: there the collision tables end and sodium and potassium, which are not in the library, take over.
+/// `air/data/opacity/README.md` says where the numbers come from.
+pub const BINS: u64 = 248
+const LONGEST: f64 = 12.0217129
+/// Pressures 1e-5, 1e-4 ... 10 bar.
+const PRESSURES: u64 = 7
+const TEMPERATURES: [f64; 7] = [200.0, 300.0, 400.0, 600.0, 800.0, 1100.0, 1500.0]
+/// Shares of a bin, from its most transparent to its most opaque part.
+const SHARES: [f32; 8] = [0.15653468, 0.29346532, 0.29346532, 0.15653468, 0.01739274, 0.03260726, 0.03260726, 0.01739274]
+
+/// The long edge of bin `i`, µm. Its short edge is the long edge of bin `i + 1`.
+pub fn bin_edge(i: u64) -> f64 { LONGEST * std.f64.exp(-0.01 * i.to_f64()) }
+
+/// A gas the search can recognise.
+pub struct Gas {
+    pub name: str
+    /// Atomic mass units.
+    pub mass: f64
+    /// Natural log of cm² per molecule, by pressure, temperature, bin and share.
+    ln_k: Vec<f32>
+}
+
+/// Reads one `air/data/opacity/*.k16` file.
+pub fn read_gas(name: str, mass: f64, file: [u8]) -> Gas fails { Bad } {
+    let n = PRESSURES * TEMPERATURES.len() * BINS * 8
+    if file.len() != 2 * n { fail Bad.Format("the opacity table of $name has ${file.len()} bytes, not ${2 * n}") }
+    let ln_k = Vec.from_fn(n) { i => (-105.0 + 0.0012 * std.bytes.load_u16_le(file, 2 * i).to_f64()).to_f32() }
+    Gas { name: name.clone(), mass, ln_k }
+}
+
+/// Absorption by two molecules while they collide: natural log of cm⁵ per molecule², by temperature and bin.
+pub struct Pair { ln_a: Vec<f64> }
+
+/// Temperatures of the collision tables. They change slowly, so four are enough.
+pub const PAIR_TEMPERATURES: [f64; 4] = [200.0, 400.0, 800.0, 1500.0]
+
+/// Reads one block of a HITRAN `.cia` file for each of `PAIR_TEMPERATURES`: a header line, then lines of wavenumber
+/// (cm⁻¹) and coefficient (docs/research/02, section 5.4).
+pub fn read_pair(blocks: Vec<Vec<u8>>) -> Pair fails { Bad } {
+    if blocks.len() != PAIR_TEMPERATURES.len() { fail Bad.Format("${blocks.len()} collision tables, not 4") }
+    let ln_a: Vec<f64> = []
+    for t in 0..blocks.len() {
+        let lines = std.text.from_utf8_lossy(blocks[t]).split("\n")
+        let header = words(lines[0])
+        if header.len() < 5 || plain(header[4]) != PAIR_TEMPERATURES[t] {
+            fail Bad.Format("a collision table is not the one for ${PAIR_TEMPERATURES[t]} K")
+        }
+        let sum = Vec.from_fn(BINS) { _ => 0.0f64 }
+        let count = Vec.from_fn(BINS) { _ => 0.0f64 }
+        for line in lines.slice(1, lines.len()) {
+            let w = words(line)
+            if w.is_empty() { continue }
+            if w.len() != 2 || !(plain(w[0]) * plain(w[1])).is_finite() { fail Bad.Format("collision table line `$line`") }
+            if bin_of(1.0e4 / plain(w[0])) is .Some(i) {
+                sum[i] += plain(w[1])
+                count[i] += 1.0
+            }
+        }
+        for i in 0..BINS {
+            if count[i] == 0.0 { fail Bad.Format("the collision table has nothing near ${bin_edge(i)} µm") }
+            // The fits dip below zero where nothing absorbs.
+            ln_a.push(std.f64.ln(std.f64.max(sum[i] / count[i], 1.0e-60)))
+        }
+    }
+    Pair { ln_a }
+}
+
+/// m⁵ per molecule² in bin `i`, `x` of the way from temperature `t` to the next.
+fn Pair.at(p: Pair, t: u64, x: f64, i: u64) -> f64 {
+    1.0e-10 * std.f64.exp(p.ln_a[t * BINS + i] * (1.0 - x) + p.ln_a[(t + 1) * BINS + i] * x)
+}
+
+priv fn words(line: str) -> Vec<str> { line.split(" ").filter { w => !w.trim().is_empty() } }
+
+priv fn plain(word: str) -> f64 { std.num.parse_f64(word.trim()) ?? std.f64.NAN }
+
+/// The bin that holds a wavelength in µm.
+priv fn bin_of(wave: f64) -> Option<u64> {
+    let i = std.f64.ln(LONGEST / wave) / 0.01
+    if i >= 0.0 && i < BINS.to_f64() { .Some(i.to_u64()) } else { .None }
+}
+
+/// Where `t` lies among `nodes`: the node below, and how far on in 1/T. Outside the table its edge is used.
+priv fn between(nodes: [f64], t: f64) -> (u64, f64) {
+    let i: u64 = 0
+    while i + 2 < nodes.len() && t >= nodes[i + 1] { i += 1 }
+    let x = (1.0 / nodes[i] - 1.0 / t) / (1.0 / nodes[i] - 1.0 / nodes[i + 1])
+    (i, std.f64.clamp(x, 0.0, 1.0))
+}

@@ -1,0 +1,58 @@
+namespace satellites
+
+/// How far this propagator is from places worked out by another program.
+@derive(Copy)
+pub struct Compared {
+    pub satellites: u64
+    /// Element sets that were refused, so their places were not compared.
+    pub refused: u64
+    pub places: u64
+    /// The largest differences along any axis, km and km/s. Infinite if we have no place where the other has one.
+    pub km: f64
+    pub km_s: f64
+}
+
+/// Compares with the published test cases of SGP4, in the two files they come in: elements with `#` before each comment,
+/// and for each satellite a line `number xx` with lines of minutes, x y z and vx vy vz below it.
+pub fn compare(elements: str, places: str) -> Compared fails { Bad } {
+    let out = Compared { satellites: 0, refused: 0, places: 0, km: 0.0, km_s: 0.0 }
+    let orbits: Vec<(u64, Orbit)> = []
+    let first = ""
+    for l in elements.lines() {
+        if l.starts_with("1 ") { first = l.clone() }
+        if !l.starts_with("2 ") { continue }
+        match try read_list("$first\n$l") {
+            .Ok(es) => { for e in es { orbits.push((std.num.parse_u64(e.number) ?? 0, Orbit.new(e))) } }
+            .Err(_) => { out.refused += 1 }
+        }
+    }
+    let at: Option<u64> = .None
+    let n: u64 = 0
+    for l in places.lines() {
+        n += 1
+        if l.starts_with("#") || l.trim().is_empty() { continue }
+        let words = l.split_whitespace()
+        if words.len() == 2 {
+            let id = std.num.parse_u64(words[0]) ?? fail Bad { line: n, why: "no satellite's number" }
+            at = .None
+            for i in 0..orbits.len() { if orbits[i].0 == id { at = .Some(i) } }
+            if at is .Some(_) { out.satellites += 1 }
+            continue
+        }
+        if words.len() < 7 { fail Bad { line: n, why: "not a time, a place and a speed" } }
+        let v: Vec<f64> = []
+        for w in words[0..7] { v.push(std.num.parse_f64(w) ?? fail Bad { line: n, why: "$w is not a number" }) }
+        let .Some(i) = at else { continue }
+        out.places += 1
+        match try orbits[i].1.after(v[0]) {
+            .Err(_) => { out.km = std.f64.INFINITY }
+            .Ok(s) => {
+                for k in 0..3 {
+                    out.km = std.f64.max(out.km, (s.at[k] - v[1 + k]).abs())
+                    out.km_s = std.f64.max(out.km_s, (s.moving[k] - v[4 + k]).abs())
+                }
+            }
+        }
+    }
+    out
+}

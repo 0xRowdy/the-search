@@ -38,10 +38,81 @@ priv fn file_of(nbits: u32, samples: u64) -> std.bytes.Bytes {
 test "a header is read with its units" {
     let h = read_header(file_of(32, 3))?
     assert h.source_name == "Voyager1"
-    assert (h.ra_deg - 258.0416666667).abs() < 1.0e-9
-    assert (h.dec_deg + 12.5125).abs() < 1.0e-9
+    assert h.ra_deg is .Some(ra) && (ra - 258.0416666667).abs() < 1.0e-9
+    assert h.dec_deg is .Some(dec) && (dec + 12.5125).abs() < 1.0e-9
     assert h.nchans == 4 && h.nsamples == 3
     assert h.freq(2) == 8420.0
+}
+
+test "a header that does not say where the telescope pointed gives no place" {
+    let whole = file_of(32, 1)
+    // The two fields follow HEADER_START, source_name and Voyager1. Each is a length, 7 letters and 8 bytes.
+    let at: u64 = 4 + 12 + 4 + 11 + 4 + 8
+    let without = std.bytes.Bytes.new()
+    without.push_bytes(whole.view_of()[0..at])
+    without.push_bytes(whole.view_of()[at + 38..])
+    let h = read_header(without)?
+    assert h.source_name == "Voyager1" && h.ra_deg is .None && h.dec_deg is .None && h.tstart == 57650.78
+    // No number, no angle, and an angle that does not exist.
+    for bad in [std.f64.NAN, std.f64.INFINITY, 1.0e300, 9999999.0, -9999999.0] {
+        for (value_at, ra) in [(at + 11, false), (at + 19 + 11, true)] {
+            let odd = std.bytes.Bytes.new()
+            odd.push_bytes(whole.view_of()[0..value_at])
+            odd.push_u64_le(bad.to_bits())
+            odd.push_bytes(whole.view_of()[value_at + 8..])
+            let read = read_header(odd)?
+            assert read.ra_deg.is_some() == ra && read.dec_deg.is_some() == !ra
+        }
+    }
+}
+
+/// Why the header is refused, or "" if it is read.
+priv fn why_refused(file: [u8]) -> str {
+    try { let _ = read_header(file)?; "" } catch { Bad.Truncated => "truncated", Bad.Header { detail } => detail, Bad.Unsupported { detail } => detail }
+}
+
+test "a header without a time or a name is refused, as an HDF5 file is" {
+    let whole = file_of(32, 1)
+    // Each field is a length, its key and its value.
+    for (key, value_len) in [("source_name", 4u64 + 8), ("tstart", 8)] {
+        let at = find_bytes(whole, std.bytes.of_str(key)) - 4
+        let without = std.bytes.Bytes.new()
+        without.push_bytes(whole.view_of()[0..at])
+        without.push_bytes(whole.view_of()[at + 4 + key.len() + value_len..])
+        assert why_refused(without) == "no $key"
+    }
+    assert why_refused(whole) == ""
+    let name = find_bytes(whole, b"Voyager1")
+    for (text, want) in [("\0\0\0\0\0\0\0\0", "no source_name"), ("        ", "no source_name"), ("\0       ", "no source_name"), ("       1", "")] {
+        let other = std.bytes.Bytes.new()
+        other.push_bytes(whole.view_of()[0..name])
+        other.push_bytes(std.bytes.of_str(text))
+        other.push_bytes(whole.view_of()[name + 8..])
+        assert why_refused(other) == want
+    }
+    // Any other time will do: 1995, 1859, and a start in seconds that somebody took for days.
+    let at = find_bytes(whole, std.bytes.of_str("tstart")) + 6
+    for (mjd, want) in [(49718.0f64, ""), (365.0, ""), (51544.9, ""), (51545.0, "no tstart"), (51545.4, "no tstart"), (51546.0, ""), (-0.0, "no tstart"), (4981046400.0, "tstart 4981046400.0")] {
+        let other = std.bytes.Bytes.new()
+        other.push_bytes(whole.view_of()[0..at])
+        other.push_u64_le(mjd.to_bits())
+        other.push_bytes(whole.view_of()[at + 8..])
+        assert why_refused(other) == want
+    }
+}
+
+test "a place of 0, 0 is one that nobody filled in" {
+    // Where the values are: see the test before the last. SIGPROC's send_coords writes a place it was not told as 0.
+    let whole = file_of(32, 1)
+    let (ra_at, dec_at) = (54u64, 73u64)
+    let zeros = whole.view_of().to_vec()
+    for i in 0..8 { zeros[ra_at + i] = 0; zeros[dec_at + i] = 0 }
+    let h = read_header(zeros)?
+    assert h.ra_deg is .None && h.dec_deg is .None
+    // One of the two can be 0.
+    for i in 0..8 { zeros[dec_at + i] = whole.byte(dec_at + i) }
+    let h = read_header(zeros)?
+    assert h.ra_deg == .Some(0.0) && h.dec_deg is .Some(dec) && (dec + 12.5125).abs() < 1.0e-9
 }
 
 test "a file cut anywhere in its header is refused, never a crash" {
@@ -95,13 +166,22 @@ priv fn changed(file: [u8], key: str, value: [u8]) -> Vec<u8> {
 
 test "axes that cannot be used, and more than one polarisation, are refused" {
     let file = file_of(32, 1)
-    for bad in [0.0f64, -1.0, std.f64.NAN, std.f64.INFINITY] {
+    for bad in [0.0f64, -1.0, std.f64.NAN, std.f64.INFINITY, 1.0e-300, 1.0e300] {
         assert (try read_header(changed(file, "tsamp", float_bytes(bad)))) is .Err(.Header(_))
     }
-    for bad in [0.0f64, std.f64.NAN, std.f64.INFINITY] {
+    for bad in [0.0f64, std.f64.NAN, std.f64.INFINITY, 1.0e-300, 1.0e300] {
         assert (try read_header(changed(file, "foff", float_bytes(bad)))) is .Err(.Header(_))
     }
-    assert (try read_header(changed(file, "fch1", float_bytes(std.f64.NAN)))) is .Err(.Header(_))
+    for bad in [std.f64.NAN, std.f64.INFINITY, -1.0e300, 1.0e300] {
+        assert (try read_header(changed(file, "tstart", float_bytes(bad)))) is .Err(.Header(_))
+    }
+    for bad in [std.f64.NAN, 0.0f64, -1.0e300, 1.0e300] {
+        assert (try read_header(changed(file, "fch1", float_bytes(bad)))) is .Err(.Header(_))
+    }
+    // Four channels, 100 MHz apart and running down: from 301 MHz the last is at 1 MHz, from 299 it is below 0.
+    let coarse = changed(file, "foff", float_bytes(-100.0))
+    assert (try read_header(changed(coarse, "fch1", float_bytes(301.0)))) is .Ok(_)
+    assert (try read_header(changed(coarse, "fch1", float_bytes(299.0)))) is .Err(.Header(_))
     assert (try read_header(changed(file, "nifs", b"\x02"))) is .Err(.Unsupported(_))
 }
 

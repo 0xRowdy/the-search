@@ -1,0 +1,243 @@
+namespace sky
+
+/// `made_up` with magnitudes added to both bands from night `at` on.
+priv fn stepped(n: u64, at: u64, mag: f64) -> Star {
+    let s = made_up(n, [])
+    for i in 0..s.points.len() {
+        if i / 2 >= at {
+            s.points[i].flux *= std.f64.pow(10.0, -0.4 * mag)
+            s.points[i].err *= std.f64.pow(10.0, -0.4 * mag)
+        }
+    }
+    s
+}
+
+test "fade: a lasting drop is found with its start and depth" {
+    let f = fade(stepped(400, 370, 0.5), .R, .G).get()?
+    assert f.from == 58000.0 + 3.0 * 370.0
+    // 0.5 mag is 1 - 10^(-0.2) = 36.9% of the light.
+    assert close(f.depth, 0.369, 0.01)
+    assert f.faint.0.len() == 30 && f.faint.1.len() == 30 && f.faint.0[0] == f.from
+    // `made_up` measures g a tenth of a day after r.
+    assert close(f.faint.1[0], f.from + 0.1, 1.0e-6)
+}
+
+test "fade: one faint exposure of forty is not a faint night" {
+    let s = often(stepped(400, 370, 0.5), made_up(400, []))
+    let f = fade(s, .R, .G).get()?
+    assert f.faint.0.is_empty() && f.faint.1.is_empty()
+}
+
+test "fade: one bright night does not hide when it began" {
+    let s = stepped(400, 370, 0.5)
+    for i in 0..s.points.len() { if i / 2 == 385 { s.points[i].flux = made_up(400, []).points[i].flux } }
+    assert fade(s, .R, .G).get()?.from == 58000.0 + 3.0 * 370.0
+}
+
+test "fade: nothing for a steady star, a star that recovers, or a brightening" {
+    assert fade(made_up(400, []), .R, .G).is_none()
+    assert fade(made_up(400, [(370.0, 0.5, 20.0)]), .R, .G).is_none()
+    assert fade(stepped(400, 370, -0.5), .R, .G).is_none()
+}
+
+test "fade: both bands must fade" {
+    assert fade(two_bands(stepped(400, 370, 0.5), made_up(400, [])), .R, .G).is_none()
+}
+
+test "fade: a reference image stands in for a past the data do not cover" {
+    let s = made_up(30, [])
+    assert fade(s, .R, .G).is_none()
+    // Half a magnitude brighter than the star is now.
+    s.references = [
+        Reference { band: .R, flux: std.f64.pow(10.0, -0.4 * (14.5 - 23.9)) }, Reference { band: .G, flux: std.f64.pow(10.0, -0.4 * (15.3 - 23.9)) },
+    ]
+    assert close(fade(s, .R, .G).get()?.depth, 0.369, 0.01)
+}
+
+test "fade: five nights are enough, four are too few" {
+    assert fade(stepped(400, 395, 0.5), .R, .G).get()?.faint.0.len() == 5
+    assert fade(stepped(400, 396, 0.5), .R, .G).is_none()
+}
+
+/// A star that moves by `wander` magnitudes from one 200-day stretch to the next, then drops by `mag`.
+priv fn wandering(wander: f64, mag: f64) -> Star {
+    let s = stepped(400, 370, mag)
+    for i in 0..s.points.len() {
+        let day = 3.0 * 399.0 - (s.points[i].mjd - 58000.0)
+        if day >= 200.0 && (day / 200.0).to_u64() % 2 == 0 { s.points[i].flux *= std.f64.pow(10.0, -0.4 * wander) }
+    }
+    s
+}
+
+test "fade: five times what the star does anyway, no less" {
+    // The five stretches before the last are 0, 0.1, 0, 0.1 and 0 mag fainter, so it wanders by 0.1.
+    assert fade(wandering(0.1, 0.48), .R, .G).is_none()
+    assert close(fade(wandering(0.1, 0.52), .R, .G).get()?.depth, depth_of(0.52), 0.02)
+}
+
+test "fade: a small one is lost in the 2% that calibration can be off" {
+    assert fade(stepped(400, 370, 0.08), .R, .G).is_none()
+    assert fade(stepped(400, 370, 0.12), .R, .G).is_some()
+}
+
+test "fade: not if the star jumps about since it began" {
+    let s = stepped(400, 370, 0.4)
+    for i in 0..s.points.len() { if i / 2 >= 370 { s.points[i].flux *= std.f64.pow(10.0, -0.12 * (i / 2 % 3).to_f64()) } }
+    assert fade(s, .R, .G).is_none()
+}
+
+test "fade: needs three stretches of 200 days before the last one" {
+    // 220 nights three days apart are 657 days, 190 are 567.
+    assert fade(stepped(220, 200, 0.5), .R, .G).is_some()
+    assert fade(stepped(190, 170, 0.5), .R, .G).is_none()
+}
+
+test "fade: as deep and as sure as the band that changed least" {
+    let s = two_bands(stepped(400, 370, 0.5), stepped(400, 370, 0.2))
+    assert close(fade(s, .R, .G).get()?.depth, depth_of(0.2), 0.01)
+    assert close(fade(s, .G, .R).get()?.depth, depth_of(0.2), 0.01)
+    let unsure = two_bands(stepped(400, 370, 0.5), wandering(0.1, 0.4))
+    assert fade(unsure, .R, .G).is_none() && fade(unsure, .G, .R).is_none()
+}
+
+// One row with a date of 1e18 made an early version step through 200 days at a time for ever.
+test "fade: a wild date is left out" {
+    let s = stepped(400, 370, 0.5)
+    for mjd in [1.0e18f64, -5.0, 49999.0, 100001.0, std.f64.NAN] { s.points.push(Point { mjd, band: .R, flux: 1000.0, err: 1.0 }) }
+    assert fade(s, .R, .G).get()?.to == 58000.0 + 3.0 * 399.0 + 0.1
+    assert s.last() == 58000.0 + 3.0 * 399.0 + 0.1
+}
+
+/// Forced photometry in r and g alike, one night apart: brightness and error of each night.
+priv fn forced(nights: Vec<(f64, f64)>) -> Star {
+    let s = Star { id: "test", ra: 10.0, dec: 20.0, points: [], forced: true }
+    for i in 0..nights.len() {
+        for band in [Band.R, Band.G] { s.points.push(Point { mjd: 61000.0 + i.to_f64(), band, flux: nights[i].0, err: nights[i].1 }) }
+    }
+    s
+}
+
+priv fn is_gone(s: Star) -> bool { vanished(s, .R, .G) is .Yes(_) }
+
+test "vanished: seen, then measured and missing" {
+    let Vanished.Yes(g) = vanished(forced([(100.0, 2.0), (98.0, 2.0), (101.0, 2.0), (1.0, 2.0), (-2.0, 2.0)]), .R, .G) else { assert false; return }
+    assert g.last_seen == 61002.0 && g.missing == 61003.0
+    // Three nights and two nights, each in two bands.
+    assert g.nights_seen == 3 && g.faint.0 == [61003.0, 61004.0] && g.faint.1 == [61003.0, 61004.0]
+    // (1 + 3 x 2) / 100
+    assert close(g.at_most, 0.07, 1.0e-12)
+}
+
+test "vanished: not after one sighting, one absence, a shallow night or a return" {
+    assert !is_gone(forced([(100.0, 2.0), (1.0, 2.0), (1.0, 2.0)]))
+    assert !is_gone(forced([(100.0, 2.0), (100.0, 2.0), (1.0, 2.0)]))
+    assert !is_gone(forced([(100.0, 2.0), (100.0, 2.0), (1.0, 2.0), (1.0, 30.0)]))
+    assert !is_gone(forced([(100.0, 2.0), (100.0, 2.0), (1.0, 2.0), (1.0, 2.0), (90.0, 2.0)]))
+    // Too shallow to miss it, but not to show it: 90 is 3.6 errors.
+    assert !is_gone(forced([(100.0, 2.0), (100.0, 2.0), (1.0, 2.0), (1.0, 2.0), (90.0, 25.0)]))
+    assert !is_gone(forced([]))
+}
+
+test "vanished: each missing night could have shown half the star, and did not show 3 errors" {
+    // Five errors are half of 100 when the error is 10.
+    assert is_gone(forced([(100.0, 2.0), (100.0, 2.0), (1.0, 9.9), (1.0, 9.9)]))
+    assert !is_gone(forced([(100.0, 2.0), (100.0, 2.0), (1.0, 10.1), (1.0, 10.1)]))
+    assert is_gone(forced([(100.0, 2.0), (100.0, 2.0), (5.9, 2.0), (5.9, 2.0)]))
+    assert !is_gone(forced([(100.0, 2.0), (100.0, 2.0), (6.1, 2.0), (6.1, 2.0)]))
+}
+
+test "vanished: a list of detections cannot show an absence" {
+    let s = forced([(100.0, 2.0), (98.0, 2.0), (1.0, 2.0), (1.0, 2.0)])
+    s.forced = false
+    assert vanished(s, .R, .G) == .CannotTell
+}
+
+/// Dark for some nights, bright for some, dark for some.
+priv fn dark_bright_dark(before: u64, bright: u64, after: u64) -> Star {
+    forced(Vec.from_fn(before + bright + after) { i => (if i >= before && i < before + bright { 100.0 } else { 0.0 }, 2.0) })
+}
+
+test "vanished: a supernova is not a star that vanished" {
+    // An early version reported this one.
+    assert !is_gone(dark_bright_dark(20, 3, 12))
+    // One bad night in ten does not make a star a supernova; two in ten do.
+    assert is_gone(dark_bright_dark(1, 9, 12)) && !is_gone(dark_bright_dark(2, 8, 12))
+}
+
+// By hand: a star of 100 is gone, and was measured where the reference image has 70 of its light. The images show
+// nothing there, but 100 - 70 = 30 is its brightness by the difference. That is 15 errors.
+test "vanished: a star that is gone is gone beside its place too" {
+    let s = forced([(100.0, 2.0), (98.0, 2.0), (101.0, 2.0), (30.0, 2.0), (30.0, 2.0)])
+    assert !is_gone(s)
+    for i in 0..s.points.len() {
+        s.points[i].visit = .Some(s.points[i].flux - 30.0)
+        s.points[i].reference = .Some(70.0)
+    }
+    assert is_gone(s)
+    // It is still there if the images show it.
+    for i in 0..s.points.len() { s.points[i].visit = .Some(70.0) }
+    assert !is_gone(s)
+}
+
+test "vanished: the reference image has to show the star" {
+    for (flux, gone) in [(100.0f64, true), (51.0f64, true), (49.0f64, false), (0.0f64, false)] {
+        let s = dark_bright_dark(0, 5, 5)
+        s.references = [Reference { band: .R, flux }]
+        assert is_gone(s) == gone
+        // A reference in another band says nothing about this one.
+        s.references = [Reference { band: .I, flux }]
+        assert is_gone(s)
+    }
+}
+
+// The review of 35abdfd: 40 exposures on each of three bright nights outweighed ten dark nights.
+test "vanished: nights count, not exposures" {
+    let s = dark_bright_dark(10, 3, 5)
+    for i in 0..s.points.len() {
+        if s.points[i].flux > 0.0 { for k in 1..40 { s.points.push(Point { mjd: s.points[i].mjd + 0.001 * k.to_f64(), ..s.points[i] }) } }
+    }
+    assert !is_gone(s)
+    // One of forty exposures at 3.5 errors is noise. The night as a whole shows nothing.
+    let noisy = dark_bright_dark(0, 5, 5)
+    for k in 1..40 { for band in [Band.R, Band.G] { noisy.points.push(Point { mjd: 61007.0 + 0.001 * k.to_f64(), band, flux: if k == 20 { 7.0 } else { 0.0 }, err: 2.0 }) } }
+    assert is_gone(noisy)
+}
+
+test "vanished: nights with clouds say nothing" {
+    // With clouds on two of the twelve nights before, and on two of the five after.
+    for at in [4u64, 13u64] {
+        assert is_gone(forced(Vec.from_fn(17) { i => (if i < 12 { 100.0 } else { 0.0 }, if i == at || i == at + 2 { 60.0 } else { 2.0 }) }))
+    }
+}
+
+test "vanished: the usual brightness is the middle one, not the greatest" {
+    // An error of 15 can show half of 1000 but not half of 100.
+    assert !is_gone(forced([(100.0, 2.0), (1000.0, 2.0), (100.0, 2.0), (100.0, 2.0), (1.0, 15.0), (1.0, 15.0)]))
+}
+
+test "vanished: missing from the day that both bands are gone" {
+    // Seen in one band for 98 nights and in the other for 20. Both are measured on 100.
+    let long = dark_bright_dark(0, 98, 2)
+    let short = dark_bright_dark(0, 20, 80)
+    for i in 0..short.points.len() { short.points[i].err = 4.0 }
+    for (same, last) in [(two_bands(long, short), 61097.0f64), (two_bands(short, long), 61097.25)] {
+        // Six hours later in g.
+        let s = same.clone()
+        for i in 0..s.points.len() { if s.points[i].band == .G { s.points[i].mjd += 0.25 } }
+        let Vanished.Yes(g) = vanished(s, .R, .G) else { assert false; return }
+        assert g.last_seen == last && g.missing == 61098.0 && g.nights_seen == 98
+        assert g.faint.0 == [61098.0, 61099.0] && g.faint.1 == [61098.25, 61099.25]
+        let Vanished.Yes(turned) = vanished(s, .G, .R) else { assert false; return }
+        assert turned.last_seen == last && turned.missing == 61098.0
+        // 3 x 4 / 100, from the band that saw less well.
+        assert close(g.at_most, 0.12, 1.0e-12)
+    }
+}
+
+test "vanished: missing in one band and steady in the other is not gone" {
+    let s = dark_bright_dark(0, 10, 5)
+    for i in 0..s.points.len() { if s.points[i].band == .G { s.points[i].flux = 100.0 } }
+    assert !is_gone(s) && !(vanished(s, .G, .R) is .Yes(_))
+    s.points = [p for p in s.points if p.band == .R]
+    assert !is_gone(s)
+}

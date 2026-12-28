@@ -1,0 +1,458 @@
+namespace sky
+
+/// Stars this close share a detector and mostly its faults.
+const NEAR_ARCSEC: f64 = 600.0
+/// How many of the nearest ones to compare with, and the fewest that say anything.
+pub const NEIGHBOURS: u64 = 30
+pub const MIN_NEIGHBOURS: u64 = 5
+/// Fewest nights that say anything, in each band: as many faint ones as a dip needs.
+const MIN_NIGHTS: u64 = 3
+
+/// Tries every ordinary explanation we know on one event. `field` holds the other stars searched.
+pub fn checks(s: Star, e: Event, field: [Star]) -> Vec<evidence.Check> {
+    let bands = [side(s, e.first, e), side(s, e.second, e)]
+    [
+        in_both("camera or calibration fault", "neighbours that lost at least half as much light on those nights", bands, { b => camera(s, b, e, field) }),
+        in_both("satellite glint or streak", "a satellite crosses in seconds, and this was seen on", bands, { b => satellite(b) }),
+        in_both("bad subtraction", "nights whose difference image looks like a bright spot next to a dark one, of those that say so", bands, { b => subtraction(b) }),
+        in_both("too few points", "clearly faint on", bands, { b => few_points(b) }),
+        in_both("gap in the data", "longest wait for data from just before to just after", bands, { b => gap(b, e) }),
+        in_both("seeing or crowding", "${near(s, field, 5.0).len()} other star(s) in the data within 5 arcsec; seeing on the faint nights, and light lost on other nights like that", bands, { b => seeing(b) }),
+        in_catalogue("known variable star", s.catalogue.variable),
+        in_both("eclipsing binary", "separate times it went faint", bands, { b => eclipses(s.nights(b.band)) }),
+        dust(s, e),
+        in_catalogue("known young star", s.catalogue.young),
+        outburst(s, bands, e),
+        moving(bands),
+        in_both("saturation", "nights too bright for the camera, of those that say so", bands, { b => saturation(b) }),
+        in_both("high proper motion or off-centre measurement", "distance from its place at other times", bands, { b => off_centre(b) }),
+        in_both("another reference image", "light on the reference image on the faint nights, compared with what it shows on the star at other times", bands, { b => new_image(s, b) }),
+        in_catalogue("known galaxy or active nucleus", s.catalogue.galaxy),
+    ]
+}
+
+pub fn check(name: str, outcome: evidence.Outcome, detail: str) -> evidence.Check { evidence.Check { name: name.clone(), outcome: outcome.clone(), detail: detail.clone() } }
+
+pub fn not_run(why: str) -> evidence.Outcome { .NotRun { why: why.clone() } }
+
+/// One of the two bands in which the change was seen, night by night.
+priv struct Side {
+    band: Band
+    before: Vec<Night>
+    during: Vec<Night>
+    after: Vec<Night>
+    /// How bright it usually is: for a fade in the reference image, since a fade may last as long as the
+    /// data, and else on the nights outside the change.
+    usual: Option<f64>
+    /// The nights of `during` on which it was clearly faint or missing. The dates of a change take in others, often most.
+    faint: Vec<Night>
+}
+
+priv fn side(s: Star, band: Band, e: Event) -> Side {
+    let nights = s.table(band)
+    // The change is dated by one band, and the other was measured earlier or later in the same night.
+    let (from, to) = (e.from - DAYLIGHT, e.to + DAYLIGHT)
+    let outside = [n.flux for n in nights if n.to < from || n.from > to]
+    let usual: Option<f64> = if outside.len() < MIN_NIGHTS { .None } else { .Some(median(outside)) }
+    if e.kind is .Fade && s.reference(band) is .Some(flux) && flux > 0.0 { usual = .Some(flux) }
+    if usual is .Some(flux) && flux <= 0.0 { usual = .None }
+    let dates = if band == e.first { e.faint.0.view_of() } else { e.faint.1.view_of() }
+    Side {
+        band,
+        before: [n for n in nights if n.to < from],
+        during: [n for n in nights if n.to >= from && n.from <= to],
+        after: [n for n in nights if n.from > to],
+        usual,
+        // Another star may have been measured at another hour of the night.
+        faint: [n for n in nights if dates.any({ d => d > n.from - DAYLIGHT && d < n.to + DAYLIGHT })],
+    }
+}
+
+/// Runs one test in each of the two bands. Either can explain the change, and both have to clear it.
+/// `what` says what the test counts or measures.
+priv fn in_both(name: str, what: str, bands: [Side; 2], ask: Side -> (evidence.Outcome, str)) -> evidence.Check {
+    let (a, said_a) = ask(bands[0])
+    let (b, said_b) = ask(bands[1])
+    let outcome = if a is .Explained || b is .Explained { evidence.Outcome.Explained } else if a is .NotRun(_) { a } else { b }
+    check(name, outcome, "$what: ${bands[0].band.name()} $said_a, ${bands[1].band.name()} $said_b")
+}
+
+/// The stars within `arcsec` of `s`, nearest first.
+priv fn near(s: Star, field: [Star], arcsec: f64) -> Vec<u64> {
+    let found: Vec<(f64, u64)> = []
+    for i in 0..field.len() {
+        let d = arcsec_between(s.ra, s.dec, field[i].ra, field[i].dec)
+        if d <= arcsec && field[i].id != s.id { found.push((d, i)) }
+    }
+    found.sort_by { a, b => a.0.cmp(b.0) }
+    [f.1 for f in found]
+}
+
+/// The share of its usual light that a star lost on the faint nights of the change.
+priv fn Side.lost(b: Side) -> Option<f64> {
+    let .Some(usual) = b.usual else { return .None }
+    if b.faint.len() < MIN_NIGHTS { return .None }
+    .Some(1.0 - median([n.flux for n in b.faint]) / usual)
+}
+
+/// Why `lost` has no answer.
+priv fn Side.why_not_lost(b: Side) -> str {
+    if b.faint.len() < MIN_NIGHTS { return "too few nights on which the star itself was clearly faint" }
+    if b.before.len() + b.after.len() < MIN_NIGHTS { return "too few nights of the star itself outside the change" }
+    "its usual brightness is not above zero"
+}
+
+priv fn camera(s: Star, b: Side, e: Event, field: [Star]) -> (evidence.Outcome, str) {
+    let .Some(own) = b.lost() else { return (not_run(b.why_not_lost()), "${b.faint.len()} faint night(s) of its own") }
+    let asked: u64 = 0
+    let shared: u64 = 0
+    for i in near(s, field, NEAR_ARCSEC) {
+        if asked == NEIGHBOURS { break }
+        let .Some(theirs) = side(field[i], b.band, e).lost() else { continue }
+        asked += 1
+        if theirs >= 0.5 * own { shared += 1 }
+    }
+    let detail = "$shared of $asked"
+    // Half of a smaller loss is no more than calibration can be off, so steady neighbours could share it.
+    if own < 2.0 * depth_of(FLOOR_MAG) { return (not_run("the star itself lost too little to compare"), if own > 0.0 { "it lost ${places(100.0 * own, 0)}% itself" } else { "it lost nothing itself" }) }
+    if asked < MIN_NEIGHBOURS { return (not_run("fewer than $MIN_NEIGHBOURS neighbours were measured on those nights"), detail) }
+    (if 3 * shared >= asked { .Explained } else { .Survived }, detail)
+}
+
+/// How many nights carry a warning at all, and how many of those say yes.
+priv fn tally(said: Vec<Option<bool>>) -> (u64, u64) { (said.count { x => x.is_some() }, said.count { x => x == .Some(true) }) }
+
+priv fn satellite(b: Side) -> (evidence.Outcome, str) {
+    let (said, crossed) = tally([n.streak for n in b.during])
+    let detail = "${b.faint.len()} night(s), with one crossing on $crossed of the $said that say so"
+    if crossed > 0 && 2 * crossed >= said { return (if said < MIN_NIGHTS { not_run("too few nights say whether a satellite crossed") } else { .Explained }, detail) }
+    (if b.faint.len() < MIN_NIGHTS { not_run("satellites can spoil one or two nights") } else { .Survived }, detail)
+}
+
+priv fn subtraction(b: Side) -> (evidence.Outcome, str) {
+    let (said, bad) = tally([n.dipole for n in b.during])
+    let detail = "$bad of $said"
+    if said < MIN_NIGHTS { return (not_run("too few nights say whether the images were aligned"), detail) }
+    (if 2 * bad >= said { .Explained } else { .Survived }, detail)
+}
+
+priv fn few_points(b: Side) -> (evidence.Outcome, str) {
+    (if b.faint.len() < MIN_NIGHTS { not_run("fewer than $MIN_NIGHTS nights cannot show a shape") } else { .Survived }, "${b.faint.len()} night(s)")
+}
+
+/// Longest wait without data that still shows when a change began and ended.
+const GAP_DAYS: f64 = 60.0
+
+priv fn gap(b: Side, e: Event) -> (evidence.Outcome, str) {
+    // A night too shallow to show the star is a night without data.
+    let usual = b.usual ?? 0.0
+    let before = [n for n in b.before if n.deep(usual)]
+    let after = [n for n in b.after if n.deep(usual)]
+    if before.is_empty() || (e.kind is .Dip && after.is_empty()) {
+        return (not_run("no night before or after the change could have shown the star"), "unknown")
+    }
+    let longest: f64 = 0.0
+    let last = before[before.len() - 1].to
+    for n in b.during {
+        if !n.deep(usual) { continue }
+        longest = std.f64.max(longest, n.from - last)
+        last = n.to
+    }
+    if !after.is_empty() { longest = std.f64.max(longest, after[0].from - last) }
+    (if longest > GAP_DAYS { not_run("the change hides partly in a gap") } else { .Survived }, "${places(longest, 0)} days")
+}
+
+pub fn in_catalogue(name: str, answer: Listing) -> evidence.Check {
+    match answer {
+        .NoAnswer => check(name, not_run("no catalogue gave a clear answer"), "")
+        .NotListed { found } => check(name, .Survived, "$found; catalogues miss many faint ones")
+        .Listed { what } => check(name, .Explained, what)
+    }
+}
+
+/// The sharpest of Rubin's expected median seeings, FWHM: Ivezic et al. 2019 (arXiv:0805.2366), Table 2.
+/// The sharper the image, the more it costs to miss the centre.
+const SEEING_ARCSEC: f64 = 0.68
+
+/// The share of a star's light that is lost by measuring it this far from its centre. Fitting a Gaussian
+/// image of width s to another at distance d gives exp(-d^2 / 4 s^2) of its light, and FWHM^2 = 8 ln(2) s^2.
+priv fn missed(arcsec: f64) -> f64 { 1.0 - std.f64.pow(2.0, -2.0 * (arcsec / SEEING_ARCSEC) * (arcsec / SEEING_ARCSEC)) }
+
+/// Rubin measures brightness at a set place, and each band has its own usual one. A wrong place cannot explain a
+/// loss, because the reference image that is subtracted is as faint there. But a star that has moved away from its
+/// own image in the reference loses light too, and the places cannot tell the two apart.
+priv fn off_centre(b: Side) -> (evidence.Outcome, str) {
+    let during = places_of(b.faint)
+    let other = places_of(b.before)
+    other.append_copy(places_of(b.after))
+    if during.len() < MIN_NIGHTS || other.len() < MIN_NIGHTS {
+        return (not_run("too few nights with a measured place to compare"), "unknown with ${during.len()} faint night(s) and ${other.len()} at other times")
+    }
+    let (now, usual) = (middle(during), middle(other))
+    let moved = arcsec_between(now.0, now.1, usual.0, usual.1)
+    let jumps = std.f64.max(typical_distance(during, now), typical_distance(other, usual))
+    let costs = "${places(moved, 2)} arcsec, which would cost a star that moved so far up to ${places(100.0 * missed(moved), 0)}% of the light"
+    let .Some(own) = b.lost() else { return (not_run(b.why_not_lost()), costs) }
+    let detail = "$costs, and it lost ${places(100.0 * own, 0)}%; the place jumps about by ${places(jumps, 2)}"
+    if own < 2.0 * depth_of(FLOOR_MAG) { return (not_run("the star itself lost too little to compare"), detail) }
+    (if missed(moved + jumps) >= 0.5 * own { not_run("a star that moved as far as the measured place would look the same") } else { .Survived }, detail)
+}
+
+/// Nights are alike if their seeing differs by no more than this share. One value stands for a whole exposure, and
+/// the stars in one differ by 2.5% (standard deviation, the middle of 462 exposures; docs/research/10).
+const ALIKE: f64 = 0.1
+
+/// Whether the star looks as faint on other nights with images as blurred as on the faint ones.
+priv fn seeing(b: Side) -> (evidence.Outcome, str) {
+    let during: Vec<f64> = []
+    for n in b.faint { if n.seeing is .Some(w) { during.push(w) } }
+    if during.len() < MIN_NIGHTS { return (not_run("too few of the faint nights say how blurred the images were"), "unknown") }
+    let usual = median(during)
+    let alike: Vec<f64> = []
+    for nights in [b.before.view_of(), b.after.view_of()] {
+        for n in nights { if n.seeing is .Some(w) && (w - usual).abs() <= ALIKE * usual { alike.push(n.flux) } }
+    }
+    let detail = "${places(usual, 2)} arcsec, as on ${alike.len()} other night(s)"
+    let .Some(own) = b.lost() else { return (not_run(b.why_not_lost()), detail) }
+    if own < 2.0 * depth_of(FLOOR_MAG) { return (not_run("the star itself lost too little to compare"), detail) }
+    if alike.len() < MIN_NIGHTS { return (not_run("too few other nights with images as blurred"), detail) }
+    let theirs = 1.0 - median(alike) / (b.usual ?? 1.0)
+    (if theirs >= 0.5 * own { .Explained } else { .Survived }, "$detail, when it lost ${places(100.0 * theirs, 0)}%, and ${places(100.0 * own, 0)}% on the faint nights")
+}
+
+/// By how much more light the reference image shows than the light that was added to the change in this night, as a
+/// share of that, and the share of the light that the place can hide.
+priv fn Night.extra(n: Night, s: Star) -> Option<(f64, f64)> {
+    let (seen, at) = (n.reference ?? return .None, n.place ?? return .None)
+    let light = n.flux - ((n.visit ?? return .None) - seen)
+    if light <= 0.0 { return .None }
+    .Some((seen / light - 1.0, missed(arcsec_between(at.0, at.1, s.ra, s.dec))))
+}
+
+/// More light in the reference image has to be this many times what it scatters by from night to night. Ours, set
+/// before it was tried on real stars.
+const CLEAR: f64 = 3.0
+
+/// The brightness of a star is the light of one reference image plus the change since. If a night was compared with
+/// another image, in which the star is brighter, the difference looks like a loss. So this asks how much more light the
+/// reference image showed on the faint nights than on the others. The light that was added cannot stand for the others:
+/// it is the middle over all exposures, so it can be that of the other image. Beside the star the image shows less, by up
+/// to what the distance can cost, and that holds for the faint nights and for the others.
+priv fn new_image(s: Star, b: Side) -> (evidence.Outcome, str) {
+    let more: Vec<f64> = []
+    let hidden: Vec<f64> = []
+    for n in b.faint {
+        let (extra, off) = n.extra(s) ?? continue
+        more.push(extra)
+        hidden.push(off)
+    }
+    if more.len() < MIN_NIGHTS { return (not_run("too few of the faint nights have a reference image"), "unknown") }
+    let others: Vec<f64> = []
+    let beside: Vec<f64> = []
+    for nights in [b.before.view_of(), b.after.view_of()] {
+        for n in nights {
+            let (extra, off) = n.extra(s) ?? continue
+            others.push(extra)
+            beside.push(off)
+        }
+    }
+    if others.len() < MIN_NIGHTS { return (not_run("too few other nights show what the reference image usually shows"), "unknown") }
+    let ordinary = 1.0 + median(others)
+    if ordinary <= 0.0 { return (not_run("the reference image usually shows no light there"), "unknown") }
+    let (extra, off) = ((1.0 + median(more)) / ordinary - 1.0, median(hidden))
+    let .Some(own) = b.lost() else { return (not_run(b.why_not_lost()), "${places(100.0 * extra, 0)}%") }
+    let usually_off = median(beside)
+    let detail = "${places(100.0 * extra, 0)}%, where the place can cost ${places(100.0 * off, 0)}% on those and ${places(100.0 * usually_off, 0)}% at other times, and it lost ${places(100.0 * own, 0)}%"
+    if own < 2.0 * depth_of(FLOOR_MAG) { return (not_run("the star itself lost too little to compare"), detail) }
+    // As much is left if the image showed all of the star on the faint nights and as little as it can on the others.
+    if (1.0 + extra) * (1.0 - usually_off) - 1.0 >= 0.5 * own {
+        let scatter = biweight_spread(others) / ordinary
+        if extra < CLEAR * scatter { return (not_run("that light scatters nearly as much on other nights"), "$detail; it scatters by ${places(100.0 * scatter, 0)}%") }
+        return (.Explained, detail)
+    }
+    (if extra + off >= 0.5 * own { not_run("measured too far beside the star to see which reference image it was") } else { .Survived }, detail)
+}
+
+priv fn places_of(nights: Vec<Night>) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for n in nights { if n.place is .Some(p) { out.push(p) } }
+    out
+}
+
+priv fn middle(places: Vec<(f64, f64)>) -> (f64, f64) { (median([p.0 for p in places]), median([p.1 for p in places])) }
+
+priv fn typical_distance(places: Vec<(f64, f64)>, from: (f64, f64)) -> f64 {
+    median([arcsec_between(p.0, p.1, from.0, from.1) for p in places])
+}
+
+/// Supernovae fade within months, and even the slowest outbursts rarely stay bright for a year.
+const OUTBURST_DAYS: f64 = 365.0
+
+/// A supernova or nova in the reference image, or before the change, looks like a star that fades. A
+/// star is at its usual brightness on most nights, for longer than an outburst lasts.
+priv fn outburst(s: Star, bands: [Side; 2], e: Event) -> evidence.Check {
+    let name = "supernova, nova or flare"
+    if s.catalogue.transient is .Listed { what } { return check(name, .Explained, what) }
+    in_both(name, "nights at its usual brightness outside the change", bands, { b =>
+        let usual = b.usual ?? 0.0
+        let outside = [n for n in b.before if n.deep(usual)]
+        outside.append_copy([n for n in b.after if n.deep(usual)])
+        let at = [n for n in outside if n.flux >= (1.0 - e.depth / 2.0) * usual]
+        let days = if at.is_empty() { 0.0 } else { at[at.len() - 1].to - at[0].from }
+        let steady = at.len() >= MIN_NIGHTS && days >= OUTBURST_DAYS && 2 * at.len() > outside.len()
+        (if steady { .Survived } else { not_run("not bright for long enough to tell a star from an outburst") },
+            "${at.len()} of ${outside.len()} over ${places(days, 0)} days")
+    })
+}
+
+/// Nothing can say yes here. An alert that Rubin links to an asteroid belongs to no object and so is
+/// not in this data.
+priv fn moving(bands: [Side; 2]) -> evidence.Check {
+    in_both("moving object", "nights on which it was seen at this place before the change", bands, { b =>
+        let before = b.before.count { n => n.seen() }
+        (if before < MIN_NIGHTS { not_run("too few nights before the change show it at this place") } else { .Survived }, "$before")
+    })
+}
+
+priv fn saturation(b: Side) -> (evidence.Outcome, str) {
+    let (said, bright) = tally([n.saturated for n in b.during])
+    let detail = "$bright of $said"
+    if said < MIN_NIGHTS { return (not_run("too few nights say whether they were too bright"), detail) }
+    (if 10 * bright >= said { .Explained } else { .Survived }, detail)
+}
+
+/// Magnitudes of dimming per magnitude of reddening for u g r i z y: Schlafly & Finkbeiner 2011
+/// (arXiv:1012.4804), Table 6, LSST filters, R_V = 3.1. ZTF's filters are close.
+const REDDENING: [f64; 6] = [4.145, 3.237, 2.273, 1.684, 1.323, 1.088]
+
+priv fn place(b: Band) -> u64 { match b { .U => 0, .G => 1, .R => 2, .I => 3, .Z => 4, .Y => 5 } }
+
+priv fn dust(s: Star, e: Event) -> evidence.Check {
+    let name = "dust"
+    let (blue, red) = if place(e.first) < place(e.second) { (e.first, e.second) } else { (e.second, e.first) }
+    let .Some((ratio, err)) = colour(s, e, blue, red) else {
+        return check(name, not_run("the dimming was not measured in both colours on three nights"), "")
+    }
+    let interstellar = REDDENING[place(blue)] / REDDENING[place(red)]
+    let detail = "${blue.name()} dimmed ${places(ratio, 2)} +- ${places(err, 2)} times as much as ${red.name()}, in magnitudes; dust between the stars gives ${places(interstellar, 2)}, a solid body 1"
+    if ratio - 2.0 * err > 1.0 { return check(name, .Explained, detail) }
+    if ratio + 2.0 * err < interstellar { return check(name, .Survived, "$detail. Large grains also give 1") }
+    check(name, not_run("the colour is not known well enough"), detail)
+}
+
+/// How many times more the blue band dimmed than the red one, on nights with both, and its error:
+/// that of the nights, and `FLOOR_MAG` for the usual brightness of each band, which no number of
+/// nights averages away.
+priv fn colour(s: Star, e: Event, blue: Band, red: Band) -> Option<(f64, f64)> {
+    let b = s.nights(blue)
+    let r = s.nights(red)
+    let base_b = base(s, e, blue, b.centre)
+    let base_r = base(s, e, red, r.centre)
+    let blues = [n for n in side(s, blue, e).during if n.flux >= USABLE * n.err]
+    let reds = [n for n in side(s, red, e).during if n.flux >= USABLE * n.err]
+    let (sum_b, sum_r, var_b, var_r): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+    let pairs: u64 = 0
+    for n in reds {
+        // Each night is used once, with the nearest of the other band.
+        let .Some(m) = nearest(blues, n.from) else { continue }
+        if (m.from - n.from).abs() > 1.0 || nearest(reds, m.from) != .Some(n) { continue }
+        pairs += 1
+        let (mag_b, err_b) = m.mag()
+        let (mag_r, err_r) = n.mag()
+        sum_b += mag_b - base_b
+        sum_r += mag_r - base_r
+        var_b += err_b * err_b + b.spread * b.spread
+        var_r += err_r * err_r + r.spread * r.spread
+    }
+    if pairs < MIN_NIGHTS || sum_r <= 0.0 { return .None }
+    let ratio = sum_b / sum_r
+    let floor = pairs.to_f64() * FLOOR_MAG
+    .Some((ratio, std.f64.sqrt(var_b + floor * floor + ratio * ratio * (var_r + floor * floor)) / sum_r))
+}
+
+/// The night that began nearest to `t`.
+priv fn nearest(nights: Vec<Night>, t: f64) -> Option<Night> {
+    let best: Option<Night> = .None
+    for n in nights { if best is .None || (n.from - t).abs() < ((best ?? n).from - t).abs() { best = .Some(n) } }
+    best
+}
+
+priv fn base(s: Star, e: Event, band: Band, centre: f64) -> f64 {
+    if e.kind is .Fade && s.reference(band) is .Some(flux) && flux > 0.0 { magnitude(flux) } else { centre }
+}
+
+/// Trial periods run from this many days to a third of the data.
+const SHORTEST_PERIOD: f64 = 0.2
+/// Phase is cut into this many parts. An eclipse has to fit in two neighbouring ones.
+const PHASES: u64 = 20
+/// A period must be this unlikely to appear by chance, after all the periods tried.
+const PERIOD_P: f64 = 1.0e-4
+
+priv fn eclipses(n: Nights) -> (evidence.Outcome, str) {
+    let times = faint_times(n)
+    let few = (not_run("too few separate times to show or rule out a period"), "${times.len()}")
+    if times.len() < 3 { return few }
+    let span = n.mjd[n.mjd.len() - 1] - n.mjd[0]
+    // Each faint time falls in the right two parts of phase one time in ten, whatever the period.
+    // The nights of one long dip are not independent, so a time counts once however long it is.
+    let share = 2.0 / PHASES.to_f64()
+    let tried = std.f64.ln(span / SHORTEST_PERIOD * PHASES.to_f64() / share)
+    let needed = std.f64.ln(PERIOD_P) - tried
+    if (times.len().to_f64() - 1.0) * std.f64.ln(share) > needed {
+        return few
+    }
+    // Fine enough that no time moves by more than a third of a part between trials.
+    let step = 1.0 / (3.0 * PHASES.to_f64() * span)
+    let f = 3.0 / span
+    while f < 1.0 / SHORTEST_PERIOD {
+        let (at, held) = fullest([t * f for t in times])
+        if ln_choose(times.len(), held) + (held.to_f64() - 1.0) * std.f64.ln(share) < needed {
+            // Every survey looks at much the same hour each night, so many periods near a day bring
+            // all nights together, bright ones too. An eclipse is faint most of the time.
+            let (all, dim): (u64, u64) = (0, 0)
+            for i in 0..n.mjd.len() {
+                if !in_parts(n.mjd[i] * f, at) { continue }
+                all += 1
+                if n.dev[i] >= PEAK { dim += 1 }
+            }
+            if 2 * dim >= all {
+                return (.Explained, "${times.len()}, and $held of them repeat every ${places(1.0 / f, 4)} days, or a multiple or alias of that")
+            }
+        }
+        f += step
+    }
+    (.Survived, "${times.len()}, with no period from $SHORTEST_PERIOD to ${places(span / 3.0, 0)} days")
+}
+
+/// The first night of each separate time it went faint, with five ordinary nights in between.
+priv fn faint_times(n: Nights) -> Vec<f64> {
+    let times: Vec<f64> = []
+    let ordinary: u64 = 5
+    for i in 0..n.dev.len() {
+        if n.dev[i] >= PEAK {
+            if ordinary >= 5 { times.push(n.mjd[i]) }
+            ordinary = 0
+        } else if n.dev[i] < 1.0 { ordinary += 1 }
+    }
+    times
+}
+
+priv fn part(cycles: f64) -> u64 { std.num.min(((cycles - std.f64.floor(cycles)) * PHASES.to_f64()).to_u64(), PHASES - 1) }
+
+priv fn in_parts(cycles: f64, at: u64) -> bool { part(cycles) == at || part(cycles) == (at + 1) % PHASES }
+
+/// The two neighbouring parts of phase that hold most of the nights, and how many.
+priv fn fullest(cycles: Vec<f64>) -> (u64, u64) {
+    let counts = Vec.from_fn(PHASES) { _ => 0u64 }
+    for c in cycles { counts[part(c)] += 1 }
+    let at: u64 = 0
+    let held: u64 = 0
+    for i in 0..PHASES {
+        let both = counts[i] + counts[(i + 1) % PHASES]
+        if both > held {
+            held = both
+            at = i
+        }
+    }
+    (at, held)
+}

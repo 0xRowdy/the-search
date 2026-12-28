@@ -1,0 +1,349 @@
+# 0005: How a radio tone is explained away
+
+Nearly every tone a telescope records comes from people. Three five-minute scans of the star Ross 128 at 1.0
+to 1.9 GHz hold about 453,000 signals above S/N 8 (Green Bank, 2016; the files are listed below). So the value
+of the radio channel lies in its checks, and in what it says when a check could not run.
+
+**One signal, not many lines.** A transmitter that carries data fills a block of channels with lines. Lines
+are one signal if the areas they fill touch for at least half the scan. Lines that cross at a wide angle stay
+apart, so that interference does not swallow a tone that drifts through it. Lines that cross at a narrow angle
+do not: see the limits below.
+
+**One transmitter, one drift.** In each scan of the target a tone has to be where its drift puts it. A line of a broad signal hardly
+tells that drift, because the brightest one may cross the signal from side to side. In SIMULATED bands of noise, 100 to 1000 Hz wide, in the
+scans of Ross 128, it was wrong by 0.84 of the width per scan in the middle case and by up to 1.1 in nine of ten. But 94% of the signals lay
+inside the band that was put in (1511 scans, from a build that also prints each signal). So the drift of a broad signal is as uncertain as the
+signal is wide, but its place, from edge to edge, is known as well as that of a thin one. And all steps have to fit one drift, so
+each sighting narrows down where to look for the next. Before, every step had room for the breadth twice, in the drift and in the place, and began
+anew. Then bursts that had nothing to do with each other passed for one track. When we listen elsewhere the room is still the wide one: there
+it can only make a copy likelier.
+
+**Elsewhere means on the same track.** For each scan that points away from the target we listen along the
+track of the tone, more weakly than the search itself does. The scans are judged one by one, together by their
+chances (Fisher's method), and added up along one path, because a copy too weak for one scan shows in three.
+Quiet means quiet with everything on the track counted. If the track is loud only because another signal
+crosses it, the check is `NotRun`: it could be a copy or not. A line that disappears without the samples it has on
+the track is no other signal. It is a copy too short to show how it drifts.
+
+**Not heard is not silent.** If dropped data or other signals take a quarter of the track, the check is
+`NotRun`. A stretch of band that lost a quarter of its spectra counts as dropped. If it lost fewer, the others are
+used, as if the lost ones had never been taken: they get the level of the noise, which adds nothing to any sum, and
+the noise is measured on what is left. The report says how much was left out, because what was only there then was
+missed. Data counts as lost where 8 or more samples side by side are equal.
+
+**Nor is a scan that could not have heard it.** A tone of S/N 20 in 30 minutes has 8 in 5 minutes and less than 3 in one.
+So we work out the S/N the tone would have elsewhere, from its S/N on the target and the length, the noise and the lost data
+of each scan. More noise than on the target counts against a scan. Less does not count for it, because the
+receiver may have been turned down, and the tone with it. If that S/N would be missed more than once in 100 times, the check
+is `NotRun` and the report gives the numbers.
+
+**One turn away proves nothing.** A transmitter that stops for good, or for one scan, while the telescope looks elsewhere does
+what a tone from the target does. So the target has to be seen, left and seen again at least twice, and the tone must be loud
+enough to be heard elsewhere even without the scans of any one turn away. Scans that overlap in time are refused: two
+recordings of one moment are one sighting.
+
+**Where the receiver is not known to hear, a tone stays open.** Green Bank's L-band receiver hears 1.10 to 1.90 GHz, but for a filter from
+1.20 to 1.34 GHz, and its files hold 1.02 to 1.93. A tone in the rest may have come in behind the receiver, and then it is not from the target.
+Such a tone is followed and listed as any other, and the check `through-the-receiver` is `NotRun`, so it cannot reach `FollowUp`.
+
+It is not `Explained`, because a filter weakens and does not shut out, and nobody has measured how much S/N a signal loses in it. The power
+recorded there does not tell. In the first spectrum of Ross 128 it is 185 times less at 1270 MHz than at 1350, but the noise that comes in
+before the filter is weakened together with the signal, and S/N is their ratio. The loss depends on how much of the noise recorded there was
+added behind the filter. It can be anything from nothing upwards. So a signal from the star could be in there, and `Explained` would hide it.
+
+Nor can we say what is missed there: no simulated tones are added, and the completeness and the powers beside it are for the rest. Where the
+receiver hears there is no such check. That a tone lies there does not show that it came through the receiver, so `Survived` would say too
+much. If the receiver is not in our table, or the band could be from two, the report says that it is not known.
+
+**Copies elsewhere in the band.** Electronics put copies of a tone at other frequencies, and that is what
+unmasked blc1 ([Sheikh et al. 2021](https://arxiv.org/abs/2111.06350)). We look for signals that move as the
+tone does, by as many hertz, in proportion to their frequency, or mirrored, and that are also there when
+pointing elsewhere. They may be right beside the tone, and broader than it. At least three scans must agree, and
+more of them than if the signal stood still, because most interference does. If the tone moves too little to tell, the
+check is `NotRun`.
+
+**A copy explains a tone only if chance would not.** There are two kinds of chance, and each has to be less than one in a hundred.
+If one of them is not, the check is `NotRun`: something fits, so the tone has not survived, and it could be chance, so it is not explained.
+
+- Signals that come and go agree with a tone by accident. How often follows from how many there are close by in each scan.
+- One line that lasts, or a family of them, may happen to drift as the tone does. Then it agrees in every scan. More scans do not
+  help, nor does counting such lines, because they belong together. What helps is that a tone from far away has a drift of its own, which has
+  nothing to do with the band. So we ask how well the band follows 400 other drifts that the tone could have had, evenly spread in their
+  logarithm, as many slower as faster, and at most as fast as the search goes. The tone is explained only if at most three of them do as
+  well as its own. That is right about 99 times in 100 if the tone could as well have had any of those drifts. If tones and interference
+  keep to the same narrow range of drifts it is wrong more often: for up to 5 tones in 100 in simulated bands where both have 0.05 to 0.15 Hz/s.
+
+Lines that stand still are left out before this, or something would fit every slow tone in a crowded band.
+[Research note 09](../research/09-copies-by-chance.md) has the measurements.
+
+The search has to find a copy by itself in three scans, and in a short scan only a strong one is found. A copy may also be off
+during one turn away, as the tone may. So copies are ruled out only if three scans remain, one of them elsewhere, that each give a
+tone 0.9 of the S/N it has in the longest scan of the target, whichever turn away is left out. That is 0.81 of the spectra, if the noise is
+the same. And in one of the three the track has to be more than five channels, for a thin tone, from its place in the scan elsewhere:
+until then a copy looks like something that stands still. If there are no such scans, the check is `NotRun` and says how strong a copy
+would have to be, if any strength would do.
+
+**Bands clear almost nothing.** Only where all transmission is prohibited, as around the hydrogen line, does a
+frequency count in a tone's favour. In a band used by satellites, aircraft or the ground the check is
+`NotRun`, because we do not know who was there, with the two exceptions that follow. In the bands for deep space a tone is explained by a
+spacecraft: the ON-OFF test cannot tell one from a star.
+
+**An Iridium satellite explains a tone only by its own bursts.** Old public lists of orbits say who was up, and we know
+which channels each of them has. A list can miss a satellite or put it in the wrong place, so it never says that nobody was up. A
+tone is explained if no scan of the target would have shown it without the spectra
+where it lies in a burst that is centred on a channel of a satellite above the horizon, moved as its motion moves it, and
+if satellites at wrong times hardly ever do as well. That a satellite was up is not enough, because one always is. If anything is left,
+or if the tone in those spectra is a line too narrow for a burst of 20 ms, which something else may have sent at the same moments,
+the check stays `NotRun`, never `Survived`: a satellite missing from our list must not make a tone look better.
+What is left is weighed against noise that is measured in the file, where the fewest bursts are: how far it scatters, and its mean. A line with
+nothing on it must get S/N 0 and scatter by 1, however many channels it crosses. That is a test, because we broke it three times. The noise
+was worked out from time and width, as if the files held one polarisation. They add up two, and no header says so
+([issue 64](https://github.com/0xRowdy/the-search/issues/64)). Its level came from the channels that are lowest, which lies below the mean. And each
+spectrum was asked by itself, so where bursts fill the band around the tone, their power passed for noise
+([issue 76](https://github.com/0xRowdy/the-search/issues/76)). The first and the last made tones too easy to explain, the second too hard.
+
+**So the spectra of all scans of the target are compared, and a check that cannot tell does not explain.** The receiver's gain drifts by up to
+8.7% within a scan, but by the same everywhere from 1610 to 1632 MHz. So the check measures it just above Iridium's band, where hardly
+anybody sends, and takes it out. Then the noise at one place is the same in all scans, and bursts can only add to it. The lowest spectra and
+those up to 1% above them are noise, and an eighth of all, at least four, have to be. If fewer are, nobody can tell noise from bursts there,
+and the check is `NotRun`. The same goes for files that do not hold that quiet band. Of the six tones that satellites alone explained in the
+reports we published, one still is, at 1622.140830 MHz.
+
+A first version of this rule compared only the spectra of one scan, and took up to 2% for drift. We had measured the drift in three
+scans of one star, where it is 1.7% at most, and wrote it as if it held for all. The review of
+[pull request 95](https://github.com/0xRowdy/the-search/pull/95) found up to 8.7% in others. There the rule took the receiver for bursts. The new one
+needs a quiet band near by, which not every file has. What it cannot see is bursts that lift nearly all spectra of all scans by the same.
+
+Where channels are too wide to tell a line from a burst, the check is `NotRun` too.
+[Research note 07](../research/07-satellites-overhead.md) has the measurements and what the check gets wrong.
+
+**A GPS satellite explains a tone only by the other lines of its code.** The civil code of each satellite repeats every millisecond, so its power is
+in lines 1 kHz apart, some strong and some weak, in an order that is its own. From 10 to 12 satellites were up in each scan we looked at, so a
+steady tone from anywhere may lie on a line of one of them. That the satellite is there explains nothing yet. A tone is explained if, in every scan
+of the target, three things hold for one satellite that was up:
+
+- *It is where the line is.* The whole signal lies within 100 Hz of the place that the orbit gives. What the search sees of a line of this code is no broader.
+- *The other lines say that this one should be that strong.* We measure the 127 lines on each side as the search measures the tone. By them, the
+  tone's own line has to have at least half of the S/N that the tone was found with. So a signal that is stronger than the line it lies on is not
+  explained. A few loud signals on those lines change little, because we take a weighted median and not a fit.
+- *They are its lines and no others.* Their strengths have to follow the code better than the same code turned by any number of lines, 1 to 1022.
+
+Otherwise the check stays `NotRun` and says what was missing. It never says `Survived`: a list can miss a satellite here too, and GPS sends more than
+this code. Within 1.1 MHz of 1575.42 MHz it does not run. The lines of all satellites are strong there, so a tone that lies on one is too easily put
+down to it.
+
+This is the second version of the rule. A review showed that one loud neighbour, or a signal broader than a line, got past the first. Both were written
+down before they were measured ([first](https://github.com/0xRowdy/the-search/issues/77#issuecomment-8140771468),
+[second](https://github.com/0xRowdy/the-search/issues/77#issuecomment-8144882264)), but the second after the first had met the two tones that the
+check was made for. We put SIMULATED steady tones into cuts of the scans of Ross 128, Wolf 359 and Lalande 21185. The search found 10,790 that no
+other check explains, and this one explains none of them. In no star and no kind of tone is the 95% limit above 0.9%.
+
+Two things bound that number. It holds only with scans that point elsewhere. With one scan of the star alone nothing else catches a tone on a
+satellite's line. And the cut of Lalande 21185 ends 3 MHz below the carrier, though the check runs nearer to it. [The second
+review](https://github.com/0xRowdy/the-search/pull/82#pullrequestreview-6530130184) measured 1.1 to 3 MHz on both sides, and we repeated it: up to
+3.4% of the lines there would explain a star's tone of S/N 10. On at most 0.11% nothing is heard elsewhere either, so that no other check would
+catch the tone.
+[Research note 11](../research/11-tones-from-gps.md) has the measurements.
+
+**Does interference pass the same test here?** With the roles of target and elsewhere swapped, `off-source` can pass nothing that comes
+from the target. So what passes is a false alarm, and `false-alarms-nearby` gives both numbers for the band around each tone. The
+reasons for each choice:
+
+- *What it means.* Take a transmitter that goes on and off by itself, and scans T o T o T o. Run backwards, "on in each T and off in each o"
+  is "on in each o and off in each T". So if it does not care where the telescope points, and neither dies away nor builds up, the one
+  is as likely as the other, however long it stays on. If its odds of being on halve from each scan to the next, it is heard only on the target
+  8 times as often as only elsewhere, and a cadence always begins with the target. This needs as many scans of each, in turn and equally long. T o T o T is not so: a line that is on in a share *p* of
+  the scans is heard only on the target with a chance of p³(1-p)², and only elsewhere with p²(1-p)³. Nor are short scans elsewhere, or
+  two places in a row. There the check is `NotRun`. If it said nothing instead, a tone would gain by the loss of the last scan.
+- *How wide.* The band of the FCC's table that `known-transmitters` uses, or the gap between two of them. That was fixed before any scan was
+  searched, and who may transmit decides what comes and goes there. `FollowUp` can only be reached in a protected band, and a false tone
+  could turn up anywhere in one, so all of it counts. Width matters: within 0.1 MHz of the 14 satellite-phone tones below there is
+  no false alarm at all, and within 1 MHz there is one near each of them.
+- *How many.* One is enough. Where fewer than one in 100 cadences has a false alarm, as `evidence.NOISE_P` asks of noise, seeing one is
+  that rare too. "As many as on the target" would let more interference by in a busy band, as the table shows.
+- *Not `Explained`.* A count says what the band does, not what this tone is, and it would reject every real tone in a
+  busy band. `lookalikes` answers `NotRun` for the same reason when chance does as well as the tone.
+- *`Survived` is weak.* None seen still allows as many as 3 to be expected (95% limit: Particle Data Group, Statistics, Poisson
+  limits), and the report says so. To show that a band is quiet to 1 in 100 takes some 300 cadences without a false alarm. If the check were
+  `NotRun` until then, nothing could ever reach `FollowUp`, and that would tell a reader nothing about any one tone.
+- *A scan that hears less.* A false alarm has to be found by itself in each scan elsewhere. If one as loud as the tone would be too weak for that,
+  the check is `NotRun`. Weaker ones can be missed, and the report says from which S/N on they count. We do not ask for scans that hear equally well: in the
+  cadence of Voyager 1 the levels differ by a factor of two, and that cannot be told from more noise.
+- *Only `off-source` is asked.* A false alarm that another check would explain counts too, which errs on the side of caution. A tone counts on
+  neither side if the scans that should be silent have no data there, or another signal crosses it.
+- *Tones that belong together.* Lines of one broad signal count one by one, so the numbers can be compared with the tones in
+  the report. The outcome does not depend on it, because one is enough.
+
+What each rule costs, by Poisson's distribution, if as many false alarms are expected on the target as elsewhere:
+
+| Expected in the band | Cadences with a false tone on the target | "One is enough": it still survives | and a real tone gets `NotRun` | "As many as on the target": it still survives | and a real tone gets `NotRun` |
+|---:|---:|---:|---:|---:|---:|
+| 0.01 | 1.0% | 1.0% | 1.0% | 1.0% | 1.0% |
+| 0.1 | 9.5% | 8.6% | 9.5% | 8.7% | 8.7% |
+| 0.3 | 26% | 19% | 26% | 20% | 20% |
+| 1 | 63% | 23% | 63% | 35% | 35% |
+| 3 | 95% | 4.7% | 95% | 42% | 42% |
+| 10 | 100% | 0.0% | 100% | 46% | 46% |
+
+So the check says little about a band where interference comes and goes once in ten cadences, and much about one where it does so all the time. A
+real tone loses nothing by it outside the protected bands, because it cannot reach `FollowUp` there anyway.
+
+- *Simulated cadences*, 240 of each kind, with lines that go on and off at random (`tools/check/false_alarms.py`). With 0.3, 1 and 3
+  expected, 64, 160 and 223 cadences had a false tone on the target, and 55, 58 and 11 had one that still survived. Both counts were those put in for 64, 152 and
+  197 of them. In the rest the search missed some of the lines.
+- *Simulated tones in the real scans of Ross 128.* In the protected band, 1400 to 1427 MHz, 161 of 240 with S/N 20 were followed and quiet elsewhere. There is
+  no false alarm in either role, and all 161 survive. Among the satellite phones, 1617.8 to 1626.4 MHz, it was 52 of 240, and with S/N 40 109 of 240. All of them
+  get `NotRun`, and none is rejected by the count.
+- *The real scans, 1024 to 1926 MHz.* From 1610 to 1626.5 MHz, the band of the satellite phones, 14 tones pass only on the target and 21 only
+  elsewhere. That is 8 and 15 if lines closer than 1.5 kHz are one signal. All 14 get `NotRun`. One other tone passes, at 1555.5 MHz, with none elsewhere
+  from 1518 to 1559 MHz. That is no more than chance allows, and satellites transmit there too, so it stays `Unvetted`. No status changes.
+- *Since then* the search no longer makes lines of nothing where it takes a bright one out ([0004](0004-radio-noise-is-local.md)), which it
+  did among those bursts. The tones counted above and below are from before. In the same scans it is now 5 tones and 9, or 4 signals and 7,
+  and none at 1555.5 MHz in either role. All 5 still get `NotRun`. The 5 are one draw: with the noise blocks 256 or 512 channels earlier it
+  is 10 and 9, or 3 and 10, and mostly other tones. The raw samples hold the power of all 5, nearly all of it in one to three of 16 spectra.
+  So none looks like a steady tone. Two that the raw samples support are gone. The lines at 1625.300 MHz are still found, but not on one track.
+  At 1555.5165 MHz another line takes the samples in the third scan.
+- *Then all steps had to fit one drift* (above), and it is 3 tones and 1. Of the 14 between 1617 and 1632 MHz, 2 of 5 on the target and 3 of 9
+  elsewhere were followed only because they were broad. In most of the others each step by itself was near enough for a thin steep line, but the
+  two do not fit one drift. In all, 59,977 tones are followed, not 61,861. Two thirds of those lost are thin lines that hardly drift, nearly
+  all in the bands of satellites, and move by 6 to 14 channels more in one step than in the other. The three that pass get `NotRun`.
+- *This too is one draw.* With the noise blocks 256, 512 or 768 channels earlier it is 7 and 4, 2 and 6, or 5 and 6. Over these four draws for Ross 128 and four for
+  Barnard's star, 62 tones on the target became 34, and 70 elsewhere became 35. So the rule takes away about half.
+- *One tone that should go stays.* The first signal of 1623.798 MHz is 193 channels broad, so its drift may be almost anything. Its places fit
+  only 439 to 487 steps in a scan, and we search at most 392 ([issue 75](https://github.com/0xRowdy/the-search/issues/75)).
+- *A tone also has to keep its frequency.* Of SIMULATED thin tones that are off by 6 Hz from scan to scan, 4 parts in 10⁹, 173 of 240 come back, before 197.
+  Steady ones all do that did before, 203 of 240. So a transmitter whose clock wanders is the real tone that this rule loses. Completeness counts only steady ones.
+- *What the search finds there are bursts, and most at the edge of its range.* 32 of the 42 lines of those 14 tones get stronger in the raw samples if they
+  are steeper than the 392 steps we try. The steeper a line, the more of a short, wide burst it covers.
+- *SIMULATED signals, broad and thin, in the same scans* (`tools/check/broad_signals.py`), 960 in each band, 0 to 1500 Hz wide, S/N 12 to 40: in the protected band
+  610 come back, before 611. Among the satellite phones it is 215 both times, and tones where nobody put one are 16, not 32. Of those
+  1500 Hz wide 33 of 240 come back, before 34: too little of such a band is seen in each scan.
+- *How firm the counts are.* For Voyager 1 in 2020 they are 3 and 0, as with turboSETI. Among the satellite phones it hangs on details which tones a search
+  finds. If ours does not look again behind what it has found, it has 6 and 9. A plain sum along every line, written without our code
+  (`tools/check/on_off_counts.py`), has 35 and 22, and hardly the same ones: 1 of our 14 and none of our 21. Both
+  are too high. It keeps one line for each channel, so a copy beneath a brighter line passes for silence, and a reviewer who summed along the same
+  tracks found 9 and 4 of them loud on the other side. Where the scans are cut matters too: from 1615.7 to 1627.4 MHz ours are 12 and 20.
+  All of these find that the band fools a search in both roles. None confirms a number.
+- *What the count cannot see.* Interference that depends on where the telescope points, and comes in from the side. The target is one place, and the others are
+  often three. A transmitter that never stops and is heard from one place in ten is heard only on the target 81 times as often as only
+  elsewhere (0.1 × 0.9³ against 0.1³ × 0.9). So no false alarm elsewhere does not mean none on the target.
+
+**Scans need not be alike.** The scans of Proxima Centauri with blc1 last 30 minutes and those of other places 5.
+Two other places come in a row, and each band is a file of its own ([Sheikh et al.
+2021](https://arxiv.org/abs/2111.06350)). So:
+
+- Drifts are counted over the same time in every scan of a cadence. How well a scan knows a drift, or a place to
+  look in next, follows from its own length.
+- When scans are added up, each counts by the square root of its length, as if all their spectra were one scan.
+- Which scans point at the target comes from the name of the source in the files, not from every other file. Capitals, spaces
+  and underscores do not count: `HIP 123` and `hip_123` are one star. The report lists the names it took for other places.
+  It does not compare coordinates.
+- A tone is followed inside its band. Copies are looked for in every band given, and the report names the bands.
+- For scans of 16 spectra, all equally long, this changes nothing about how a tone is followed or copies are matched. For
+  other lengths it does: with 18 spectra an independent reviewer saw `lookalikes` go from `NotRun` to `Explained` for 5 tones in 2 cadences.
+
+Consequences:
+
+- `FollowUp` is hard to reach on purpose: three or more scans of the target, two turns away between them, at least
+  100 MHz of band with data in every scan, a protected frequency, nothing else on the track in any scan, and no false alarm in the same
+  band. For that, as many scans elsewhere, in turn and equally long.
+- **Where the scans are not alike, `FollowUp` cannot be reached at all**, because false alarms cannot be counted. blc1 cannot reach it. Its
+  scans elsewhere are also too short for `lookalikes`, because a weaker copy could have been missed. That is so where they are much
+  shorter than the longest of the target, in all turns away or all but one, or where only one scan of the target is long, unless enough
+  scans elsewhere are.
+  Adding up all the short scans along the track of a copy, as is done for the tone itself, would change that. It is not built.
+- `lookalikes` can still say `Survived` though there is a copy, if the copy is weaker elsewhere than we reckon. We go by the noise and
+  the lost data at the tone's own frequency. An independent reviewer simulated six scans of 107 spectra and a copy as strong as its
+  tone, S/N 20. With twice the noise elsewhere in the copy's band, 29 of 40 tones got `FollowUp`; with a copy half as strong
+  elsewhere, 24 of 40.
+- The drift of a tone may change only as fast as the turning Earth changes it. A transmitter on a fast orbit
+  of its own would be missed, and the report says so.
+- Injected tones leak into neighbouring channels and beat against the noise, as real ones do. In
+  Voyager 1's cadence a slow one needs an S/N of about 15 in each of the three scans to be found nine times
+  in ten. `tools/check/recovery.py` simulates the same thing wave by wave, as an independent check.
+- A simulated tone counts as found if it is followed through every scan of the target and not heard elsewhere. What the checks
+  would say of it is not counted, and the report says so. In the cadence of blc1 and simulated noise an independent reviewer got back 96%
+  and more at S/N 30, yet none of those tones can reach `FollowUp`, because `lookalikes` cannot run there.
+- Simulated tones are counted in three kinds, by their drift. The slowest move at most a quarter of a channel per spectrum. In
+  a crowded band they come back least often, because a short scan cannot tell them from the many lines that stand still: in the band and
+  cadence of blc1, 44 of 80 with S/N 30, against 63 of 72 slow ones and 142 of 144 faster ones. blc1 is one of the slowest. A
+  strength is that in the longest scan of the target; in a shorter scan the tone has less.
+- Tones added at one place in the band are found or lost together. So the interval of a rate allows for how much the places
+  differ, by the method of Korn and Graubard (1998), which the [CDC writes
+  out](https://wwwn.cdc.gov/nchs/nhanes/tutorials/reliabilityofestimates.aspx), but with Wilson's interval. The report gives
+  the worst and the best place.
+- A tone has to be there in **every** scan of the target. One that comes and goes is not followed, and the report
+  only says how many signals were heard and how many were followed. blc1 is missing from two of that day's seven
+  scans, so it is followed through the first four but not through the whole day.
+- The search tries 392 steps of drift. That is 4 Hz/s in Green Bank's scans of 5 minutes but 0.7 Hz/s in Parkes'
+  scans of 30. The report gives the number.
+
+- In a band full of interference, copies cannot be told from chance. That errs towards `NotRun`, but it hides copies. Of
+  87,033 tones followed in the 128 MHz around blc1 four are left, blc1 among them, and all four stay `Unvetted`. We
+  chose the four scans because blc1 is in all of them. With cuts from the bands of its lookalikes, made where the paper has them, blc1 is explained
+  ([06](../research/06-blc1.md)).
+
+Limits, all measured on simulated tones by independent reviewers or by us. S/N is that of one scan, if all the power
+fell in one channel. The report gives what the search measures, which is less: 16.5 on average for tones of S/N 25
+that drift by 5 to 14 channels a scan.
+
+- A tone of S/N 40 that crosses a line of S/N 60 in one scan is joined with it, and so lost, in all 45 cases if
+  their drifts differ by 10 or 20 channels a scan and in 24 of 45 if by 40. With a line of S/N 1000 and 40
+  channels it is lost in all 45; with 100 channels, in none.
+- A copy in the scans of other places is missed in 14 of 120 cases if it has S/N 4 in each of three scans, and in
+  55 of 120 if it has 3. In 3 of 120 cases with no copy, noise is taken for one. That holds for slow tones. One
+  that moves 300 channels a scan is spread out: a copy of S/N 12 is missed in 26 of 110 cases, of S/N 8 in 46 of 60.
+- Copies elsewhere in the band are only looked for among signals the search itself found in each scan. A tone of
+  S/N 25 with a copy in all six scans still reaches `FollowUp` in 102 of 120 cases if the copy has S/N 10, in 4 of
+  120 at 12, and in none of 240 at 13 and 15. With 3 of 16 spectra lost in every scan it does so in 7 of 60 at 13.
+  The report gives the threshold. Those are scans of 16 spectra. In long ones a line is spread over more channels, and a
+  copy is missed more often. With six scans of 107 spectra: in 66 of 118 cases at 12, 19 of 118 at 13 and 1 of 118 at 15. With 87
+  spectra elsewhere, the fewest that will do: 79, 35 and 2 of 120. A copy that is off during one turn away is missed more often
+  still: in 8 of 40 cases at 14 and none of 40 at 18. If only three scans are then left that can show it, in 39 of 80 at 14, 10 of
+  80 at 16, 2 of 80 at 18 and none of 80 at 22.
+- **Unrelated lines that drift still explain away about one real tone in a hundred.** They only have to drift alike and be there in every scan.
+  Simulated with 5 to 100 such lines in the band: 0.6 to 1.4% of tones. In real scans: 7 of 1000 made-up tones in those of Ross 128, and 1 of
+  600 in those with blc1. Until the band was asked about other drifts it was 14 to 91% in the same simulated bands.
+  That is an average over drifts, and the mistakes come together. The harmonics of 12.5 MHz in the scans of Ross 128 drift by 102 to 106 parts in
+  10^12 of their frequency each second. Of made-up tones that do so too, 45 of 90 are explained away, and 1 of 130 with 96 to 100 parts.
+  Steady tones of one star in one night all have the same share: that night the turning Earth gave those of Ross 128 about 89.
+- **Copies seldom explain a slow tone, or any tone in a crowded band.** In a quiet simulated band one copy explains 294 of 300 tones that move
+  150 to 300 channels during the scans, 198 of 300 that move 60 to 150, and 4 of 300 that move 8 to 20. In the scans of Ross 128 ten strong copies
+  explain 5 of 60. The rest is `NotRun`. A drift is known to one or two parts in a hundred, so in a band with several families of drifting
+  lines it cannot tell a copy from chance ([09](../research/09-copies-by-chance.md)).
+- A transmitter that is much weaker while the telescope points elsewhere, as one seen through a sidelobe is, can pass for a tone from
+  the target. Simulated by an independent reviewer with six scans of 107 spectra, `FollowUp` in 40 cases each:
+
+  | Strength elsewhere, as a share of that on the target | S/N 20 on the target | S/N 40 |
+  |---|---|---|
+  | 0.3 | 0 | 0 |
+  | 0.2 | 9 | not measured |
+  | 0.1 | 25 | 5 |
+  | 0.05 | 36 | 33 |
+
+- So can a transmitter that goes on and off nearly in step with the pointing. Simulated by the same reviewer with S/N 30: `FollowUp`
+  in 5 of 60 cases if it is on for half of a period within 2% of the time from one scan of the target to the next. With a period of
+  half to two times that, and on for 30, 50 or 70% of it: 3, 1 and 0 of 60.
+- Only straight tones are injected. One that bends as much as the turning Earth can bend it comes back less often: with S/N
+  30 in scans of 30 minutes, in 26 of 29 cases at 982 MHz but in 10 of 29 at 4 GHz. With half that bend all 29 came back.
+- Broad and short copies are harder to see. `FollowUp` with a copy in all six scans: 20 of 50 for a bell-shaped one,
+  100 channels wide, with S/N 12 in each line; 5 of 50 for a flat one, 88 wide, with S/N 9, and none with 30, but 5
+  of 50 for a bell-shaped one 200 wide with 30; 8 of 125 for one of S/N 25 that lasts for 2 of 16 spectra.
+- Lost data that leaves no 8 equal samples side by side is not noticed: a narrower hole, or a spectrum that lost part of
+  its power. If 8 of 16 spectra in the scans of other places have half their power from 100 channels below the track
+  on, a copy of S/N 12 is missed and the tone reaches `FollowUp` in 11 of 28 cases.
+- A line in the scans of other places that runs 10 to 20 channels beside the track is not mentioned. If it has S/N
+  40 and changes sides at random, 191 of 375 tones reach `FollowUp`.
+- One damaged sample can hide tones up to 100,000 channels away, and the report does not say so, if it is so large
+  that a transmitter could still have made it: up to 1e10 times the noise. Larger ones are left out.
+- Noise is taken to be independent from channel to channel. In spectra made with a tapered transform it is not,
+  and chances are then too small.
+
+The three scans: `https://bldata.berkeley.edu/pipeline/AGBT16A_999_200/holding/` followed by
+`spliced_blc0001020304050607_guppi_57532_` and
+
+| File | SHA-256 |
+|---|---|
+| `03272_GJ447_0009.gpuspec.0000.h5` | `79117b302b2303ef245977fd38bb8e40518c238d5c601373016d83475883eb36` |
+| `03953_GJ447_0011.gpuspec.0000.h5` | `98528b49f8757ccd848a2750d8c727c7aa222f540e84ce1e18d7925b1da9022d` |
+| `04637_GJ447_0013.gpuspec.0000.h5` | `fd412d6c29de987893e94456287b332db82f1a19b6fa33152d86498b0b11f0e0` |

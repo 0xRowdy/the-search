@@ -1,0 +1,238 @@
+namespace air
+
+/// The gases a fit can use, and how strongly they absorb.
+pub struct Library {
+    pub gases: Vec<Gas>
+    /// Hydrogen with hydrogen, and hydrogen with helium.
+    pub pairs: (Pair, Pair)
+}
+
+/// A family of explanations. Temperature and cloud top are always free; each entry adds something else that is.
+@derive(Eq, Show)
+pub struct Family {
+    /// Places in `Library.gases`.
+    pub gases: Vec<u64>
+    pub haze: bool
+    /// Spots and bright patches on the star, outside the path of the planet.
+    pub spots: bool
+    /// Takes the published error bars as all the noise there is, as most papers do. The search never does: see `ln_likelihood`.
+    /// This is for comparing with such a paper.
+    pub trusted: bool = false
+}
+
+/// The published points as the model can use them: one segment for each detector on each visit, because those share
+/// one unknown offset; nothing outside the opacity tables; and no point finer than their bins.
+pub fn segments(versions: Vec<Version>) -> Vec<Vec<Bin>> {
+    let out: Vec<Vec<Bin>> = []
+    for v in versions {
+        let seam = if v.detectors is .MeetAt { wave } { wave } else { 0.0 }
+        let inside = v.bins.filter { b => b.wave - b.width / 2.0 >= bin_edge(BINS) && b.wave + b.width / 2.0 <= bin_edge(0) }
+        for part in [inside.filter { b => b.wave < seam }, inside.filter { b => b.wave >= seam }] {
+            // One point says nothing beside a free offset.
+            let points = merged(part, 0.01)
+            if points.len() > 1 { out.push(points) }
+        }
+    }
+    out
+}
+
+/// Averages neighbours until each point is at least `share` of its wavelength wide. Points further apart than that stay
+/// apart.
+priv fn merged(bins: Vec<Bin>, share: f64) -> Vec<Bin> {
+    let out: Vec<Bin> = []
+    let low: f64 = 0.0
+    let high: f64 = 0.0
+    let sum: f64 = 0.0
+    let weight: f64 = 0.0
+    for i in 0..bins.len() {
+        let b = bins[i]
+        let w = 1.0 / (b.err * b.err)
+        if weight == 0.0 { low = b.wave - b.width / 2.0 }
+        high = b.wave + b.width / 2.0
+        sum += w * b.depth
+        weight += w
+        let last = i + 1 == bins.len() || bins[i + 1].wave - bins[i + 1].width / 2.0 - high > share * b.wave
+        if last || high - low >= share * b.wave {
+            out.push(Bin { wave: (low + high) / 2.0, width: high - low, depth: sum / weight, err: 1.0 / std.f64.sqrt(weight) })
+            sum = 0.0
+            weight = 0.0
+        }
+    }
+    out
+}
+
+/// The evidence for one family.
+pub fn weigh(lib: Library, body: Body, data: Vec<Vec<Bin>>, f: Family) -> Evidence { weigh_steps(lib, body, data, f).0 }
+
+/// The same with the guesses on the way: see `nested_steps`.
+priv fn weigh_steps(lib: Library, body: Body, data: Vec<Vec<Bin>>, f: Family) -> (Evidence, Vec<Step>) {
+    let view = sight_of(data)
+    let gases = f.gases.map { i => lib.gases[i].clone() }
+    let errors = data.map { part => errors_with(part, f.trusted) }
+    let depths = data.map { part => part.map { b => b.depth } }
+    let dims = 2 + f.gases.len() + if f.haze { 2 } else { 0 } + if f.spots { 4 } else { 0 }
+    nested_steps(dims, LIVE, 1) { u =>
+        let .Some(model) = predicted(view, data, body, f, u, gases, lib.pairs) else { return -1.0e30 }
+        let sum: f64 = 0.0
+        for p in 0..data.len() { sum += ln_likelihood(errors[p], depths[p], model[p]) }
+        sum
+    }
+}
+
+/// What a point in the unit cube predicts for each published point, ppm. Its places: temperature, cloud, each gas, two for
+/// haze, four for the star.
+priv fn predicted(view: Sight, data: Vec<Vec<Bin>>, body: Body, f: Family, u: [f64], gases: Vec<Gas>, pairs: (Pair, Pair)) -> Option<Vec<Vec<f64>>> {
+    let .Some(model) = seen_by(view, body, guess(body, f, u), gases, pairs) else { return .None }
+    if f.spots {
+        let .Some(star) = spots(u[u.len() - 4..u.len()]) else { return .None }
+        for p in 0..data.len() {
+            for i in 0..data[p].len() { model[p][i] *= contamination(star, body.star_temp, data[p][i].wave) }
+        }
+    }
+    .Some(model)
+}
+
+/// The air that a point in the unit cube stands for. The ranges are our own choice and wide on purpose: half to one and a half
+/// times the planet's temperature, a cloud from the top of the air to 10 bar, a gas from one part in 10¹⁰ to all of it.
+priv fn guess(body: Body, f: Family, u: [f64]) -> Air {
+    let n = f.gases.len()
+    Air {
+        temp: body.temp * (0.5 + u[0]),
+        cloud: log_between(1.0e-6, 10.0, u[1]),
+        shares: Vec.from_fn(n) { i => log_between(1.0e-10, 1.0, u[2 + i]) },
+        haze: if f.haze { .Some(haze(u[2 + n], u[3 + n])) } else { .None },
+    }
+}
+
+/// Which opacity bins the published points cover, and how much of each.
+priv struct Sight {
+    from: u64
+    to: u64
+    shares: Vec<Vec<Vec<(u64, f64)>>>
+}
+
+priv fn sight_of(data: Vec<Vec<Bin>>) -> Sight {
+    let from = BINS
+    let to: u64 = 0
+    for part in data {
+        for b in part {
+            from = std.num.min(from, bin_of(b.wave + b.width / 2.0) ?? 0)
+            to = std.num.max(to, (bin_of(b.wave - b.width / 2.0) ?? BINS - 1) + 1)
+        }
+    }
+    Sight { from, to, shares: data.map { part => part.map { b => covered(b, from, to) } } }
+}
+
+/// What a planet with this air blocks at each published point, ppm.
+priv fn seen_by(s: Sight, body: Body, air: Air, gases: Vec<Gas>, pairs: (Pair, Pair)) -> Option<Vec<Vec<f64>>> {
+    let .Some(fine) = transit(body, air, gases, pairs, s.from, s.to) else { return .None }
+    .Some(s.shares.map { part => part.map { point =>
+        let d: f64 = 0.0
+        for (bin, share) in point { d += share * fine[bin] }
+        d
+    } })
+}
+
+priv fn log_between(low: f64, high: f64, u: f64) -> f64 { low * std.f64.exp(u * std.f64.ln(high / low)) }
+
+/// The ranges MacDonald & Madhusudhan 2017 (arXiv:1701.01113) search: strength 1e-4 to 1e8, slope -20 to 2.
+priv fn haze(u: f64, v: f64) -> Haze { Haze { ln_strength: std.f64.ln(10.0) * (12.0 * u - 4.0), slope: 22.0 * v - 20.0 } }
+
+/// The part of `b` that falls in each opacity bin, counted from `from`. The parts add up to 1.
+priv fn covered(b: Bin, from: u64, to: u64) -> Vec<(u64, f64)> {
+    let low = b.wave - b.width / 2.0
+    let high = b.wave + b.width / 2.0
+    let out: Vec<(u64, f64)> = []
+    for i in from..to {
+        let part = std.f64.min(high, bin_edge(i)) - std.f64.max(low, bin_edge(i + 1))
+        if part > 0.0 { out.push((i - from, part / (high - low))) }
+    }
+    out
+}
+
+/// Extra noise tried for each segment: `EXTRAS` steps of equal ratio from 1 to 1000 ppm.
+const EXTRAS: u64 = 40
+
+/// The error bars of one segment, ready to be used many times.
+priv struct Errors {
+    /// 1 / (error² + extra²): for each point, then for each extra noise.
+    weight: Vec<f64>
+    /// For each extra noise.
+    sum: Vec<f64>
+    ln_norm: Vec<f64>
+}
+
+priv fn errors_of(points: Vec<Bin>) -> Errors { errors_with(points, false) }
+
+priv fn errors_with(points: Vec<Bin>, trusted: bool) -> Errors {
+    let weight: Vec<f64> = []
+    let sum = Vec.from_fn(EXTRAS) { _ => 0.0f64 }
+    let ln_norm = Vec.from_fn(EXTRAS) { _ => 0.0f64 }
+    for b in points {
+        for k in 0..EXTRAS {
+            let extra = if trusted { 0.0 } else { log_between(1.0, 1000.0, k.to_f64() / (EXTRAS - 1).to_f64()) }
+            let w = 1.0 / (b.err * b.err + extra * extra)
+            weight.push(w)
+            sum[k] += w
+            ln_norm[k] += 0.5 * std.f64.ln(w / (2.0 * std.f64.PI))
+        }
+    }
+    for k in 0..EXTRAS { ln_norm[k] -= 0.5 * std.f64.ln(sum[k] / (2.0 * std.f64.PI)) }
+    Errors { weight, sum, ln_norm }
+}
+
+/// Log likelihood of one segment, averaged over every offset and over the noise its error bars miss. Errors are often
+/// underestimated and no model is perfect. Without the extra noise, a poor fit makes any gas that helps a little look certain.
+priv fn ln_likelihood(e: Errors, depths: [f64], model: [f64]) -> f64 {
+    let r = [0.0f64; 40]
+    let rr = [0.0f64; 40]
+    for i in 0..depths.len() {
+        let off = depths[i] - model[i]
+        let weight = e.weight.view_of()[i * EXTRAS..(i + 1) * EXTRAS]
+        for k in 0..EXTRAS {
+            let w = weight[k] * off
+            r[k] += w
+            rr[k] += w * off
+        }
+    }
+    let top = -std.f64.INFINITY
+    for k in 0..EXTRAS {
+        r[k] = e.ln_norm[k] - 0.5 * (rr[k] - r[k] * r[k] / e.sum[k])
+        top = std.f64.max(top, r[k])
+    }
+    let total: f64 = 0.0
+    for k in 0..EXTRAS { if r[k] > top - 40.0 { total += std.f64.exp(r[k] - top) } }
+    top + std.f64.ln(total / EXTRAS.to_f64())
+}
+
+/// Shares of the star's face covered by dark spots and by bright patches, and their temperatures over the star's own.
+@derive(Copy, Eq, Show)
+pub struct Spots {
+    pub dark: f64
+    pub dark_temp: f64
+    pub bright: f64
+    pub bright_temp: f64
+}
+
+/// `None` if the patches cover more than the whole star. Bright ones may cover over half: TRAPPIST-1's may cover 54%
+/// (Rackham et al. 2018, abstract).
+priv fn spots(u: [f64]) -> Option<Spots> {
+    if u[0] + u[2] > 1.0 { return .None }
+    .Some(Spots { dark: u[0], dark_temp: 0.5 + 0.5 * u[1], bright: u[2], bright_temp: 1.0 + 0.5 * u[3] })
+}
+
+/// How much deeper a transit looks when the star has spots the planet does not cross: Rackham et al. 2018
+/// (arXiv:1711.05691), equation 3. Each patch of the star is taken to glow like a black body, so this knows nothing of
+/// the gases in a star's own spots.
+pub fn contamination(s: Spots, star_temp: f64, wave: f64) -> f64 {
+    let dark = glow(star_temp * s.dark_temp, wave) / glow(star_temp, wave)
+    let bright = glow(star_temp * s.bright_temp, wave) / glow(star_temp, wave)
+    deeper(s.dark, dark, s.bright, bright)
+}
+
+priv fn deeper(dark: f64, dark_flux: f64, bright: f64, bright_flux: f64) -> f64 {
+    1.0 / (1.0 - dark * (1.0 - dark_flux) - bright * (1.0 - bright_flux))
+}
+
+/// Planck's law without the factors that cancel. `wave` in µm; 14387.77 µm K is h c / k.
+priv fn glow(temp: f64, wave: f64) -> f64 { 1.0 / std.f64.expm1(14387.77 / (wave * temp)) }

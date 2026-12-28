@@ -1,0 +1,484 @@
+namespace radio
+
+// The tracks and signals here are made up. No telescope recorded them.
+
+/// Six scans in turn on and off the target, 320 s apart, over 40 million channels: 111.8 MHz.
+const TURNS: [bool; 6] = [true, false, true, false, true, false]
+const FAR: u64 = 40_000_000
+
+priv fn starts() -> Vec<f64> { [320.0 * i.to_f64() for i in 0..6] }
+
+/// Spectra in each scan.
+priv fn even() -> Vec<u64> { [16, 16, 16, 16, 16, 16] }
+
+priv fn band(from_mhz: f64) -> Header {
+    Header {
+        source_name: "SIMULATED", ra_deg: .None, dec_deg: .None, tstart: 59000.0, tsamp: 18.253611,
+        fch1: from_mhz, foff: 2.7939677e-6, nchans: FAR, nsamples: 16, data_at: 0,
+    }
+}
+
+priv fn whole(h: Header) -> Axis { Axis { freq: h.freq(FAR / 2) * 1.0e6, width: 2.7939677, tsamp: h.tsamp, channels: FAR.to_f64() } }
+
+priv fn at(chan: f64, steps: f64) -> Signal {
+    let c = std.f64.round(chan).to_u64()
+    let line = Hit { chan: c, steps: std.f64.round(steps).to_i64(), wide: 1, snr: 30.0 }
+    Signal { line, from: c, to: c, low: c, high: c }
+}
+
+/// A tone in scan `i` that starts at `chan` and drifts `steps` in each scan of 15 rows of 18.253611 s.
+priv fn drifting(chan: f64, steps: f64, i: u64) -> Signal { at(chan + steps * 320.0 * i.to_f64() / 273.804165, steps) }
+
+/// A scan as long as those of the target: it would show a third of the power that three of them do.
+priv fn quiet() -> Heard { Heard { snr: 1.0, ln_p: .Some(-0.3), expected: 30.0 } }
+
+/// The track of a tone that starts at channel 5 million.
+priv fn track(steps: f64) -> Track {
+    Track { on: [drifting(5.0e6, steps, i) for i in 0..6 if TURNS[i]], off: [quiet(), quiet(), quiet()], would: [30.0 for _ in 0..6], together: .Some(-0.3), snr: 52.0, shape: 50_000.0, ln_p: -400.0, looks: 1.0e9 }
+}
+
+/// What `lookalikes` says in a search that goes to 392 steps and S/N 8.
+priv fn judged(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, when: Vec<f64>, rows: Vec<u64>, axis: Axis, h: Header) -> evidence.Check {
+    lookalikes(k, heard, without_still(heard), on, when, rows, axis, h, Limits { max_steps: 392, min_snr: 8.0, method: .Full })
+}
+
+/// The verdict on a tone drifting `steps` a scan when `others` are heard too: a start channel, a drift,
+/// and the scans it is in.
+priv fn copied(from_mhz: f64, steps: f64, others: [(f64, f64, [bool; 6])]) -> evidence.Outcome {
+    let heard = [[drifting(chan, drift, i) for (chan, drift, there) in others if there[i]] for i in 0..6]
+    let h = band(from_mhz)
+    judged(track(steps), heard, std.slice.to_vec(TURNS), starts(), even(), whole(h), h).outcome
+}
+
+const ALL: [bool; 6] = [true, true, true, true, true, true]
+
+test "a tone elsewhere that moves the same way and is there in every scan explains the track" {
+    assert copied(1400.0, 30.0, [(12.0e6, 30.0, ALL)]) is .Explained
+    // It ends two channels off after 1600 s.
+    assert copied(1400.0, 30.0, [(12.0e6, 30.4, ALL)]) is .Explained
+    // It fades in one scan of the target, or in two scans of other places.
+    assert copied(1400.0, 30.0, [(12.0e6, 30.0, [true, true, false, true, true, true])]) is .Explained
+    assert copied(1400.0, 30.0, [(12.0e6, 30.0, [true, true, true, false, true, false])]) is .Explained
+}
+
+/// A signal that moves `rate` channels a second, as seen `i` times 2000 s after the first scan. Steps are counted
+/// over 127 spectra of 16.777216 s, and it seems to drift `off` of them too much.
+priv fn moving(chan: f64, rate: f64, i: u64, off: f64) -> Signal { at(chan + rate * 2000.0 * i.to_f64(), rate * 127.0 * 16.777216 + off) }
+
+test "a tone is compared only with drifts that the search could have found" {
+    // Next to the line of 30.4 steps are three other drifts out of 400 if the search goes to 392 steps, and five if it ends at 36 (from the
+    // separate program named at the test of `odds`). Three are few enough.
+    let heard: Vec<Vec<Signal>> = [[drifting(6.0e6, 30.4, i)] for i in 0..6]
+    let h = band(1400.0)
+    for (max_steps, few) in [(392u64, true), (36, false)] {
+        let check = lookalikes(track(30.0), heard, without_still(heard), std.slice.to_vec(TURNS), starts(), even(), whole(h), h, Limits { max_steps, min_snr: 8.0, method: .Full })
+        assert (check.outcome is .Explained) == few && !(check.outcome is .Survived)
+    }
+}
+
+test "a short scan shows a copy too, though its drift is known less well there" {
+    // Scans of 107 spectra on the target and of 18 elsewhere: steps are counted over 127, and one channel at the end
+    // of a short scan is 127 / 17 = 7 of them.
+    let h = Header { tsamp: 16.777216, nsamples: 107, ..band(1400.0) }
+    let when: Vec<f64> = [2000.0 * i.to_f64() for i in 0..6]
+    let axis = whole(h)
+    let k = Track { on: [moving(5.0e6, 0.01, 2 * i, 0.0) for i in 0..3], ..track(9.0) }
+    for (rate, off, copy) in [(0.01f64, 0.0f64, true), (0.01, 14.0, true), (-0.01, -14.0, true), (0.01, 40.0, false), (0.013, 0.0, false)] {
+        let heard: Vec<Vec<Signal>> = [[moving(12.0e6, rate, i, if i % 2 == 1 { off } else { 0.0 })] for i in 0..6]
+        // The first scan of the target may be a short one too.
+        for first in [107u64, 18] {
+            assert (judged(k, heard, std.slice.to_vec(TURNS), when, [first, 18, 107, 18, 107, 18], axis, h).outcome is .Explained) == copy
+        }
+    }
+}
+
+test "copies may drift the other way, or in proportion to their frequency" {
+    // Mixing with a tone above it turns a drift around.
+    assert copied(1400.0, 9.0, [(12.0e6, -9.0, ALL)]) is .Explained
+    // From 100 MHz up, channel 5 million is 113.97 MHz and channel 30 million 183.82 MHz: 1.6129 times
+    // higher. A clock that both tones are multiples of moves the second one by that much more.
+    assert copied(100.0, 30.0, [(30.0e6, 48.4, ALL)]) is .Explained
+    assert copied(100.0, 30.0, [(30.0e6, -48.4, ALL)]) is .Explained
+    // Half as much again is neither.
+    assert copied(100.0, 30.0, [(30.0e6, 39.0, ALL)]) is .Survived
+}
+
+test "what moves another way, or is only there with the target, is no copy" {
+    assert copied(1400.0, 9.0, []) is .Survived
+    assert copied(1400.0, 9.0, [(12.0e6, 20.0, ALL), (13.0e6, 0.0, ALL), (14.0e6, -20.0, ALL)]) is .Survived
+    assert copied(1400.0, 9.0, [(12.0e6, 9.0, TURNS)]) is .Survived
+    // In one scan of another place only, or in that and one more. Two scans always fit some drift.
+    assert copied(1400.0, 9.0, [(12.0e6, 9.0, [false, true, false, false, false, false])]) is .Survived
+    assert copied(1400.0, 9.0, [(12.0e6, 9.0, [false, true, true, false, false, false])]) is .Survived
+}
+
+test "a copy may be close by, up to where the track itself is" {
+    for apart in [20.0f64, 60.0, 80.0, 600.0, 990.0, 1100.0] {
+        assert copied(1400.0, 30.0, [(5.0e6 + apart, 30.0, ALL), (5.0e6, 30.0, TURNS)]) is .Explained
+        assert copied(1400.0, 30.0, [(5.0e6 - apart, 30.0, ALL), (5.0e6, 30.0, TURNS)]) is .Explained
+        assert copied(1400.0, 30.0, [(5.0e6 + apart, 30.0, [true, true, true, false, true, false]), (5.0e6, 30.0, TURNS)]) is .Explained
+        assert copied(1400.0, 30.0, [(5.0e6 + apart, 30.0, TURNS), (5.0e6, 30.0, TURNS)]) is .Survived
+    }
+    // The track is not a copy of itself, and nothing that is with it in the scans of the target makes it one.
+    assert copied(1400.0, 30.0, [(5.0e6, 30.0, TURNS)]) is .Survived
+}
+
+/// A block of channels from `low` to about `low + across` that moves `steps` a scan. Its brightest line starts at
+/// another place in each scan and crosses the block another way, and its sides are ragged: they move
+/// in by up to a quarter of 88 channels.
+priv fn band_of(low: f64, across: u64, steps: f64, i: u64) -> Signal {
+    let ragged = std.num.min(across / 18, 4) * [0u64, 2, 4, 1, 3, 5][i]
+    let filled = across - 2 * ragged
+    let from = drifting(low, steps, i).line.chan + ragged
+    let line = Hit { chan: from + (i * 37) % (filled + 1), steps: steps.to_i64() + [21i64, -34, 0, 31, -38, -7][i], wide: 1, snr: 50.0 }
+    Signal { line, from, to: from + filled, low: from, high: from + filled }
+}
+
+/// The verdict on a tone drifting `steps` a scan when a block `across` channels wide moves `other` a scan.
+priv fn beside_block(steps: f64, across: u64, other: f64, there: [bool; 6]) -> evidence.Outcome {
+    let heard = [[band_of(12.0e6, across, other, i) for _ in 0..1 if there[i]] for i in 0..6]
+    let h = band(1400.0)
+    judged(track(steps), heard, std.slice.to_vec(TURNS), starts(), even(), whole(h), h).outcome
+}
+
+test "a copy may be broader than the tone" {
+    for across in [40u64, 88, 300] {
+        for way in [100.0f64, -100.0] {
+            // Any drift fits a block of 300 channels within one scan, and its ragged sides fit about four of the 400 from scan to scan: it
+            // is a copy or could be chance.
+            let copy = beside_block(100.0, across, way, ALL)
+            assert if across < 300 { copy is .Explained } else { !(copy is .Survived) }
+        }
+        assert beside_block(9.0, across, 9.0, TURNS) is .Survived
+        // 25 steps apart is 29 channels from one scan to the next.
+        assert beside_block(9.0, across, 34.0, ALL) is .Survived
+    }
+}
+
+test "what stands still is no copy of a tone that moves, however slowly" {
+    // The tone moves 3.5 channels from one scan to the next: two scans in a row cannot tell it from one at rest.
+    assert copied(1400.0, 3.0, [(12.0e6, 0.0, ALL)]) is .Survived
+    // Nor can two that move so little tell whether they belong together: any slow line would do.
+    assert copied(1400.0, 3.0, [(12.0e6, 3.0, ALL)]) is .NotRun(_)
+    // These move 7.6 channels in all, less than the slowest drift that one could be compared with.
+    assert copied(1400.0, 1.3, [(12.0e6, 1.3, [true, true, false, false, true, true])]) is .NotRun(_)
+    for across in [88u64, 5000] { assert beside_block(9.0, across, 0.0, ALL) is .Survived }
+    // One that moves less than places are known to cannot be told from it at all.
+    assert copied(1400.0, 0.5, [(12.0e6, 0.5, ALL)]) is .NotRun(_)
+}
+
+test "a comb of lines that move with the tone never leaves it unexplained" {
+    for apart in [18.0f64, 36.0, 40.0, 100.0, 3000.0] {
+        let comb: Vec<(f64, f64, [bool; 6])> = [(12.0e6 + apart * i.to_f64(), 9.0, ALL) for i in 0..30]
+        assert !(copied(1400.0, 9.0, comb) is .Survived)
+    }
+}
+
+test "a copy has to drift within each scan as it moves between them" {
+    // Always where a copy would be, but drifting 5 steps too fast while there.
+    let heard: Vec<Vec<Signal>> = []
+    for i in 0..6 { heard.push([at(12.0e6 + 9.0 * 320.0 * i.to_f64() / 273.804165, 14.0)]) }
+    let h = band(1400.0)
+    assert judged(track(9.0), heard, std.slice.to_vec(TURNS), starts(), even(), whole(h), h).outcome is .Survived
+}
+
+test "a band so crowded that anything has a copy proves nothing either way" {
+    // A signal every 12 channels on average, each scan independent of the others.
+    let rng = std.rand.seeded(8)
+    let heard: Vec<Vec<Signal>> = []
+    for _ in 0..6 {
+        let scan: Vec<Signal> = []
+        let c = 10.0e6
+        for _ in 0..4000 {
+            c += 24.0 * rng.unit()
+            scan.push(at(c, 9.0))
+        }
+        heard.push(scan)
+    }
+    let h = band(1400.0)
+    let check = judged(track(9.0), heard, std.slice.to_vec(TURNS), starts(), even(), whole(h), h)
+    assert check.outcome is .NotRun(_)
+}
+
+test "a tone has to move seven channels before copies can be told from what stands still" {
+    // From the first scan of the target to the last, 1280 s: 1.6 steps a scan are 7.5 channels, 1.3 are 6.1. If the copy was off
+    // during the last turn away, no scan of the target is further than 960 s from one that shows it elsewhere.
+    assert copied(1400.0, 1.6, []) is .Survived && copied(1400.0, 1.3, []) is .NotRun(_)
+}
+
+test "too narrow a band cannot rule copies out" {
+    let h = Header { nchans: 30_000_000, ..band(1400.0) }
+    let axis = Axis { channels: 30.0e6, ..whole(band(1400.0)) }
+    let none: Vec<Vec<Signal>> = [[] for _ in 0..6]
+    assert judged(track(9.0), none, std.slice.to_vec(TURNS), starts(), even(), axis, h).outcome is .NotRun(_)
+}
+
+priv fn elsewhere(p: Vec<Option<f64>>) -> evidence.Outcome {
+    let off = [Heard { snr: 2.0, ln_p: match x { .Some(v) => .Some(std.f64.ln(v)), .None => .None }, expected: 30.0 } for x in p]
+    // On the target before each of them, and once more.
+    let on = Vec.from_fn(2 * p.len() + 1) { i => i % 2 == 0 }
+    off_source(Track { off, ..track(9.0) }, on, [16 for _ in on]).outcome
+}
+
+test "scans of other places are judged one by one and together" {
+    assert elsewhere([.Some(0.5), .Some(0.4), .Some(0.9)]) is .Survived
+    // One that noise reaches once in ten thousand times.
+    assert elsewhere([.Some(0.5), .Some(1.0e-4), .Some(0.9)]) is .Explained
+    // Fisher's method: chi-squared with 6 degrees of freedom exceeds 16.812 once in 100 times (Abramowitz
+    // and Stegun, table 26.8). Three scans that each reach p = exp(-16.812 / 6) = 0.0607 are at that line.
+    assert elsewhere([.Some(0.0600), .Some(0.0600), .Some(0.0600)]) is .Explained
+    assert elsewhere([.Some(0.0614), .Some(0.0614), .Some(0.0614)]) is .Survived
+    // The loudest of three: once in 250 times each is once in 84 in three, and once in 400 is once in 134.
+    assert elsewhere([.Some(0.9), .Some(0.0040), .Some(0.9)]) is .Survived
+    assert elsewhere([.Some(0.9), .Some(0.0025), .Some(0.9)]) is .Explained
+    // The same three values with two scans: 4 degrees of freedom, 13.277.
+    assert elsewhere([.Some(0.0358), .Some(0.0358)]) is .Explained
+    assert elsewhere([.Some(0.0367), .Some(0.0367)]) is .Survived
+}
+
+test "a scan without data on the track was not listened to" {
+    assert elsewhere([.Some(0.5), .None, .Some(0.9)]) is .NotRun(_)
+    assert elsewhere([.None, .None, .None]) is .NotRun(_)
+    // What the others heard still counts.
+    assert elsewhere([.Some(1.0e-9), .None, .Some(0.9)]) is .Explained
+    assert elsewhere([]) is .NotRun(_)
+    // Other signals hide the path through all of them.
+    assert off_source(Track { together: .None, ..track(9.0) }, std.slice.to_vec(TURNS), even()).outcome is .NotRun(_)
+}
+
+test "what no single scan shows counts when all of them together do" {
+    assert off_source(Track { together: .Some(std.f64.ln(0.011)), ..track(9.0) }, std.slice.to_vec(TURNS), even()).outcome is .Survived
+    assert off_source(Track { together: .Some(std.f64.ln(0.009)), ..track(9.0) }, std.slice.to_vec(TURNS), even()).outcome is .Explained
+    // No S/N is reported for scans in which none could be measured.
+    let untold = Track { together: .Some(std.f64.ln(0.009)), off: [Heard { snr: 0.0, ln_p: .None, expected: 30.0 } for _ in 0..3], ..track(9.0) }
+    let check = off_source(untold, std.slice.to_vec(TURNS), even())
+    assert check.outcome is .Explained && check.detail.contains("in all of 3 scans that point elsewhere together") && !check.detail.contains("up to S/N")
+    let told = off_source(Track { off: [Heard { snr: 7.0, ln_p: .Some(-50.0), expected: 30.0 }, untold.off[1], untold.off[2]], ..untold }, std.slice.to_vec(TURNS), even())
+    assert told.detail.contains("up to S/N 7.0")
+}
+
+/// The verdict of the ON-OFF test on a tone of S/N `each` in every scan of the target, all of 107 spectra, and nothing heard
+/// in the others: O has 107 spectra, o has 18, s has 8, and t has 2.
+priv fn scans(order: str, each: f64) -> evidence.Outcome {
+    let on: Vec<bool> = []
+    let rows: Vec<u64> = []
+    let off: Vec<Heard> = []
+    for c in order.chars() {
+        on.push(c == 'T')
+        rows.push(if c == 'T' || c == 'O' { 107 } else if c == 'o' { 18 } else if c == 's' { 8 } else { 2 })
+        // As its power adds up, spectrum by spectrum, against noise that grows with the square root.
+        if c != 'T' { off.push(Heard { expected: each * std.f64.sqrt(rows[rows.len() - 1].to_f64() / 107.0), ..quiet() }) }
+    }
+    let n = on.len() - off.len()
+    let k = Track { on: [at(5.0e6, 9.0) for _ in 0..n], off, snr: each * std.f64.sqrt(n.to_f64()), shape: 64.0 * 107.0 * n.to_f64(), ..track(9.0) }
+    off_source(k, on, rows).outcome
+}
+
+test "silence elsewhere counts only after two turns away between sightings" {
+    // Loud enough for any scan of 18 spectra.
+    for order in ["ToToT", "ToToToTo", "oToToT", "TToooToooT"] { assert scans(order, 60.0) == .Survived }
+    // A transmitter that stops once, or stops once and starts again, does the same.
+    for order in ["TTTo", "TTTooo", "oTTT", "oTTTo", "ToTT", "TTooT", "ToTTo", "oToT", "ooTToT"] { assert scans(order, 60.0) is .NotRun(_) }
+    // The cadence of Proxima Centauri with blc1: S/N 17.7 in each scan on average.
+    assert scans("ToTooToTo", 17.7) == .Survived
+}
+
+test "a scan too short to hear the tone is not silent" {
+    // S/N 20 in 107 spectra is 8.2 in 18, 5.5 in 8 and 2.7 in 2. Any of 25 paths is loud by chance once in 100 times
+    // at S/N 3.4 and more, and what is there scatters by 1: so 5.8 is needed to miss it no more often than that.
+    assert scans("ToToT", 20.0) == .Survived
+    for order in ["TsTsT", "TtTtT"] { assert scans(order, 20.0) is .NotRun(_) }
+    // 2.7 in each is 7.7 in eight of them together.
+    assert scans("TttttTttttTttttT", 20.0) == .Survived
+    // One turn away tells as much as many if the others are too short, for a transmitter may be off just then.
+    assert scans("ToTtT", 20.0) is .NotRun(_) && scans("TtToT", 20.0) is .NotRun(_) && scans("ToTtTo", 20.0) == .Survived
+    // Long and short ones together: 18 + 3 * 2 = 24 spectra in each turn give S/N 13.1 * sqrt(24 / 107) = 6.2.
+    assert scans("TotttTotttT", 13.1) == .Survived
+    // S/N 12 is 4.9 in 18 spectra, and 7.0 in 36.
+    assert scans("ToToT", 12.0) is .NotRun(_) && scans("TooTooT", 12.0) == .Survived
+}
+
+test "what a tone would have elsewhere is known no better than its strength on the target" {
+    // One turn away as long as a scan of the target. S/N 5.9 there follows from S/N 10.2 in three such scans, which noise
+    // moves by 1, and so 5.9 by 0.58. With the noise elsewhere that makes 1.15, and 5.9 falls below S/N 3.4 in 1.4 of
+    // 100 cases (tools/check/missed.py). If the strength were known, that would be 0.6 of 100.
+    assert scans("TOTOT", 5.9) is .NotRun(_) && scans("TOTOT", 6.3) == .Survived
+}
+
+/// Whether copies were looked for of a tone of S/N 30 in each scan of the target, of 107 spectra, where no other line was
+/// found and the scans elsewhere have `short` spectra.
+priv fn copies_with(short: u64) -> evidence.Outcome {
+    let none: Vec<Vec<Signal>> = [[] for _ in 0..6]
+    let h = Header { tsamp: 16.777216, nsamples: 107, ..band(1400.0) }
+    let when: Vec<f64> = [2000.0 * i.to_f64() for i in 0..6]
+    let off = [Heard { expected: 30.0 * std.f64.sqrt(short.to_f64() / 107.0), ..quiet() } for _ in 0..3]
+    let k = Track { on: [moving(5.0e6, 0.01, 2 * i, 0.0) for i in 0..3], off, would: [30.0 * std.f64.sqrt((if i % 2 == 0 { 107u64 } else { short }).to_f64() / 107.0) for i in 0..6], snr: 30.0 * std.f64.sqrt(3.0), ..track(9.0) }
+    judged(k, none, std.slice.to_vec(TURNS), when, [107, short, 107, short, 107, short], whole(h), h).outcome
+}
+
+test "copies are not ruled out by scans too short to show them" {
+    for long in [107u64, 200, 96, 87] { assert copies_with(long) == .Survived }
+    // A copy is found above S/N 8. In 18 spectra that takes S/N 8 * sqrt(107 / 18) = 19.5 in 107.
+    let .NotRun(why) = copies_with(18) else { assert false; return }
+    assert why.contains("S/N 19.5 in the longest scan of the target")
+    // 0.9 of the S/N takes 0.81 of the 107 spectra, or 86.7.
+    for short in [86u64, 80, 2] { assert copies_with(short) is .NotRun(_) }
+}
+
+/// The verdict on copies of a tone of S/N 30 in the longest scan of the target, where no other line was found. In `order` T
+/// stands for a scan of the target, and scan `i` has `rows[i]` spectra.
+priv fn copies_in(order: str, rows: Vec<u64>) -> evidence.Outcome requires order.len() == rows.len() { copies_at(0.01, order, rows, [1.0 for _ in rows]) }
+
+/// The same for a tone that moves `rate` channels a second, where scan `i` has `noise[i]` times the usual noise.
+priv fn copies_at(rate: f64, order: str, rows: Vec<u64>, noise: Vec<f64>) -> evidence.Outcome requires order.len() == rows.len() && noise.len() == rows.len() {
+    let on = [c == 'T' for c in order.chars()]
+    let h = Header { tsamp: 16.777216, nsamples: 107, ..band(1400.0) }
+    let when: Vec<f64> = [2000.0 * i.to_f64() for i in 0..on.len()]
+    let (longest, all) = (0u64, 0u64)
+    for i in 0..on.len() { if on[i] { longest = std.num.max(longest, rows[i]); all += rows[i] } }
+    let off = [Heard { expected: 30.0 * std.f64.sqrt(rows[i].to_f64() / longest.to_f64()), ..quiet() } for i in 0..on.len() if !on[i]]
+    let would = [30.0 * std.f64.sqrt(rows[i].to_f64() / longest.to_f64()) / noise[i] for i in 0..on.len()]
+    let k = Track { on: [moving(5.0e6, rate, i, 0.0) for i in 0..on.len() if on[i]], off, would, snr: 30.0 * std.f64.sqrt(all.to_f64() / longest.to_f64()), ..track(9.0) }
+    let none: Vec<Vec<Signal>> = [[] for _ in on]
+    judged(k, none, on, when, rows, whole(h), h).outcome
+}
+
+test "copies are not ruled out unless one that was off during one turn away could be found in three scans" {
+    // A copy of S/N 15 in 107 spectra has S/N 6 in 18 of them.
+    for rows in [[107u64, 107, 107, 107, 107], [107, 107, 107, 107, 18], [18, 107, 18, 107, 18]] { assert copies_in("ToToT", std.slice.to_vec(rows)) == .Survived }
+    // Only one turn away has a long scan.
+    for rows in [[107u64, 107, 18, 18, 18], [107, 107, 107, 18, 107], [107, 18, 107, 107, 107]] {
+        assert copies_in("ToToT", std.slice.to_vec(rows)) is .NotRun(_)
+    }
+    // None has one of nearly the length of the longest on the target.
+    assert copies_in("ToToT", [18, 36, 107, 36, 107]) is .NotRun(_)
+    // Both have one, but only one scan of the target is: a copy that was off during one turn is left in two scans.
+    for rows in [[107u64, 107, 18, 107, 18], [18, 107, 107, 107, 18]] { assert copies_in("ToToT", std.slice.to_vec(rows)) is .NotRun(_) }
+    // A third turn makes up for that.
+    assert copies_in("ToToToT", [18, 107, 107, 107, 18, 107, 18]) == .Survived
+    // Two long scans in one turn are left out together.
+    assert copies_in("TooToT", [107, 107, 107, 107, 18, 107]) is .NotRun(_)
+    // One long scan in each turn will do, whichever it is. So will long ones in two turns of three.
+    assert copies_in("TooTooT", [107, 107, 18, 107, 18, 107, 107]) == .Survived
+    assert copies_in("TooTooT", [107, 18, 107, 107, 107, 18, 107]) == .Survived
+    assert copies_in("ToToToT", [107, 107, 107, 18, 107, 107, 107]) == .Survived
+    assert copies_in("ToT", [107, 107, 107]) is .NotRun(_)
+    let .NotRun(why) = copies_in("TooTT", [107, 107, 107, 107, 107]) else { assert false; return }
+    assert why == "a copy could not be found if it was off during one turn away"
+    // S/N 8 in 18 spectra is 8 * sqrt(107 / 18) = 19.5 in 107.
+    let .NotRun(weak) = copies_in("ToToT", [107, 107, 107, 18, 107]) else { assert false; return }
+    assert weak == "a copy needs S/N 19.5 in the longest scan of the target to be found in three scans if it was off during one turn away"
+}
+
+test "copies are not ruled out if the strength of the tone is not a number" {
+    let h = Header { tsamp: 16.777216, nsamples: 107, ..band(1400.0) }
+    let none: Vec<Vec<Signal>> = [[] for _ in 0..6]
+    for (snr, enough) in [(52.0f64, true), (std.f64.NAN, false)] {
+        let k = Track { on: [moving(5.0e6, 0.01, 2 * i, 0.0) for i in 0..3], snr, ..track(9.0) }
+        assert (judged(k, none, std.slice.to_vec(TURNS), [2000.0 * i.to_f64() for i in 0..6], [107 for _ in 0..6], whole(h), h).outcome == .Survived) == enough
+    }
+}
+
+test "copies are not ruled out if they would look like what stands still in the scans that could show them" {
+    // Scans begin 2000 s apart. A line may seem to move four channels, so a tone has to move further between two of the three scans.
+    let ones: Vec<f64> = [1.0, 1.0, 1.0, 1.0, 1.0]
+    // Off during the second turn away, a copy is found in the first three scans only, which are 2000 s from the one elsewhere.
+    for (channels, enough) in [(3.0f64, false), (4.0, false), (6.0, true)] {
+        assert (copies_at(channels / 2000.0, "ToToT", [107, 107, 107, 107, 18], ones) == .Survived) == enough
+    }
+    // Five long scans leave 6000 s between the scan elsewhere and the furthest one.
+    for (channels, enough) in [(1.3f64, false), (2.0, true)] { assert (copies_at(channels / 2000.0, "ToToT", [107, 107, 107, 107, 107], ones) == .Survived) == enough }
+}
+
+test "copies are not ruled out by scans of the target too noisy to show them" {
+    // Without the first turn away only the first three scans of 107 spectra but one are left, and one of them is noisy.
+    for (noise, enough) in [(1.0f64, true), (1.5, false), (2.0, false)] {
+        assert (copies_at(0.01, "ToToT", [107, 107, 107, 107, 18], [1.0, 1.0, noise, 1.0, 1.0]) == .Survived) == enough
+    }
+}
+
+test "a tone has to be there in three scans of the target" {
+    let k = track(9.0)
+    assert repeats(k).outcome is .Survived
+    assert repeats(Track { on: k.on.slice(0, 2), ..k.clone() }).outcome is .NotRun(_)
+}
+
+priv fn block(line: u64, low: u64, high: u64) -> Signal {
+    Signal { line: Hit { chan: line, steps: 1, wide: 1, snr: 30.0 }, from: low, to: high, low, high }
+}
+
+/// The verdict on a signal whose brightest line, lowest line and highest line start at the given channels
+/// in the first and in the last scan of the target.
+priv fn moved_from(a: (u64, u64, u64), b: (u64, u64, u64)) -> evidence.Outcome {
+    let last = block(b.0, b.1, b.2)
+    let k = Track { on: [block(a.0, a.1, a.2), last, last], ..track(9.0) }
+    stands_still(k, std.slice.to_vec(TURNS), starts(), whole(band(1400.0)), 15).outcome
+}
+
+test "a tone that stays where it is belongs to the ground" {
+    // Its place is known to within a channel at each end.
+    assert moved_from((500, 500, 500), (502, 502, 502)) is .Explained
+    assert moved_from((502, 502, 502), (500, 500, 500)) is .Explained
+    assert moved_from((500, 500, 500), (503, 503, 503)) is .Survived
+    assert moved_from((503, 503, 503), (500, 500, 500)) is .Survived
+    // A broad signal that stays, though its brightest line jumps from one side to the other.
+    assert moved_from((500, 500, 590), (588, 501, 590)) is .Explained
+    // One that moves, though its brightest line happens to stay.
+    assert moved_from((550, 500, 590), (550, 540, 630)) is .Survived
+}
+
+priv fn alone(steps: f64) -> evidence.Outcome {
+    let k = Track { on: [at(500.0, steps)], off: [], ..track(9.0) }
+    stands_still(k, [true], [0.0], whole(band(1400.0)), 15).outcome
+}
+
+test "one scan shows whether a tone stands still only by its drift" {
+    assert alone(1.0) is .Explained && alone(-2.0) is .Explained
+    assert alone(3.0) is .Survived && alone(-3.0) is .Survived
+}
+
+test "a report lists every track that is quiet elsewhere, but only the loudest of the others" {
+    let tracks: Vec<Track> = []
+    for i in 0..300 {
+        let first = at(1.0e6 + 1000.0 * i.to_f64(), 9.0)
+        // Shuffled, so that the loudest are not the first: 7 has no factor in common with 300.
+        let s = Signal { line: Hit { snr: 20.0 + ((i * 7) % 300).to_f64(), ..first.line }, ..first }
+        // Two of them are weak, and quiet elsewhere.
+        let heard = if i == 100 || i == 200 { quiet() } else { Heard { snr: 30.0, ln_p: .Some(-400.0) } }
+        let snr = if i == 100 || i == 200 { 9.0 } else { s.line.snr }
+        tracks.push(Track { on: [Signal { line: Hit { snr, ..s.line }, ..s }], off: [heard], ..track(9.0) })
+    }
+    let list = worth_listing(tracks)
+    assert list.len() == 102
+    for i in 1..list.len() { assert list[i - 1].on[0].line.chan < list[i].on[0].line.chan }
+    // S/N 20 to 319, less the two that i = 100 and i = 200 would have had (120 and 220): the 100 loudest are
+    // those above 218.
+    for k in list { assert !k.also_elsewhere() || k.on[0].line.snr > 218.0 }
+    assert worth_listing(tracks.slice(0, 50)).len() == 50
+}
+
+/// The same check of a tone at 1420 MHz with no interference near it, for a cadence written as in `scans`.
+priv fn no_alarms(order: str) -> evidence.Outcome {
+    let rows = [if c == 'T' || c == 'O' { 107u64 } else { 18 } for c in order.chars()]
+    false_alarms_nearby(track(9.0), 1420.0, [c == 'T' for c in order.chars()], rows, [1420.0], [], 10.0).outcome
+}
+
+test "false alarms are not ruled out where a scan elsewhere could not have shown one as loud as the tone" {
+    // The tone has S/N 52 / sqrt(3) = 30.0 in each scan of the target. With twice the noise in one scan elsewhere it has 15 there:
+    // enough for a threshold of 10, and then only what has S/N 20 on the target is found there, but not for one of 16.
+    for (last, min_snr, enough) in [(30.0f64, 10.0f64, true), (15.0, 10.0, true), (15.0, 16.0, false), (std.f64.NAN, 10.0, false)] {
+        let k = Track { off: [quiet(), quiet(), Heard { expected: last, ..quiet() }], ..track(9.0) }
+        let c = false_alarms_nearby(k, 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [], min_snr)
+        assert (c.outcome is .Survived) == enough && (c.outcome is .NotRun(_)) == !enough
+        if enough { assert c.detail.ends_with(if last == 15.0 { "S/N 20.0 or more in a scan of the target." } else { "S/N 10.0 or more in a scan of the target." }) }
+    }
+}
+
+test "false alarms are counted only if the target and other places had the same chance of them" {
+    // A line that is on in half of all scans, whatever the telescope does, is on in the three of the target and off in the
+    // others once in 64 times, and the reverse as often. In the others that is not so, or nobody could tell.
+    for order in ["TOTOTO", "OTOTOT", "TOTOTOTO"] { assert no_alarms(order) == .Survived }
+    for order in ["T", "TO", "TOT", "TOTO", "TOTOT", "TOTOTOT", "ToToTo", "TOTOTo", "oTOTOT", "TOOTTO", "TOOOTO", "TOOTOOT", "ToTooToTo", "TTTOOO"] {
+        assert no_alarms(order) is .NotRun(_)
+    }
+}

@@ -1,0 +1,341 @@
+namespace air
+
+/// How a spectrum is split over detectors. Depths from two detectors can be offset from each other.
+@derive(Copy, Eq, Show)
+pub enum Detectors {
+    One
+    /// Two, meeting at this wavelength, µm.
+    MeetAt { wave: f64 }
+    Unknown
+}
+
+/// One published version of a spectrum.
+@derive(Eq, Show)
+pub struct Version {
+    /// Who made it and with which instrument.
+    pub name: str
+    /// Which transits it was made from. Two versions with the same name here have at least one transit in common, so they
+    /// share noise: comparing them tests the analysis and not the planet, and no fit holds both.
+    pub transits: str
+    /// How many transits that is. Of the versions that share one, the search trusts the one with the most.
+    pub visits: u64
+    pub bins: Vec<Bin>
+    pub detectors: Detectors
+    pub sources: Vec<evidence.Source>
+    /// What a reader must know before believing this version. Empty if nothing is.
+    pub caution: str
+}
+
+/// A planet and every published version of its spectrum.
+@derive(Eq, Show)
+pub struct Subject {
+    pub planet: Planet
+    pub versions: Vec<Version>
+}
+
+/// What one version shows before anyone asks what it means.
+@derive(Eq, Show, std.Json)
+pub struct Measured {
+    pub planet: str
+    pub version: str
+    pub points: u64
+    pub flat: Flat
+    /// The highest `flat.ln_p` that leaving out one point gives.
+    pub ln_p_without_one: f64
+    /// One for each of `bands()`, `None` where the spectrum does not reach.
+    pub contrasts: Vec<Option<Contrast>>
+    pub caution: str
+}
+
+/// Looks for bumps where known gases absorb. This names no gas: it says where a spectrum is not flat. Every version is
+/// searched and counts as another chance for noise.
+pub fn screen(subjects: Vec<Subject>) -> (evidence.Report, Vec<Measured>) {
+    let measured: Vec<Measured> = []
+    let sources: Vec<evidence.Source> = []
+    let tests: u64 = 0
+    let searched: Vec<Subject> = []
+    let skipped: Vec<str> = []
+    for s in subjects {
+        let before = tests
+        for v in s.versions {
+            for source in v.sources { sources.push(source.clone()) }
+            let contrasts = bands().map { band => contrast(v.bins, band) }
+            for c in contrasts { if c.is_some() { tests += 1 } }
+            measured.push(Measured {
+                planet: s.planet.target.name.clone(), version: v.name.clone(), points: v.bins.len(), flat: flat_line(v.bins),
+                ln_p_without_one: without_one(v.bins), contrasts, caution: v.caution.clone(),
+            })
+        }
+        if tests == before { skipped.push(s.planet.target.name.clone()) } else { searched.push(s.clone()) }
+    }
+    let said = "Published JWST spectra of starlight filtered by a planet's air, searched for bumps where CO2, CH4 and SO2 absorb. Every chance of noise given here assumes that the published error bars are right and that points do not share noise."
+    if !skipped.is_empty() { said.push(" Not searched, because no spectrum reaches a band: ${std.text.join(skipped, ", ")}.") }
+    let report = evidence.Report {
+        channel: .Air,
+        origin: .Real,
+        searched: said,
+        targets: searched.len(),
+        detections: [],
+        controls: [],
+        recovered: [],
+        terms: [],
+        sources,
+    }
+    if tests == 0 { return (report, measured) }
+    let dips: u64 = 0
+    for s in searched {
+        for band in bands() {
+            for at in strongest(s, band, tests) { report.detections.push(detection(s, at, band, tests)) }
+            for v in s.versions {
+                if contrast(v.bins, band) is .Some(c) && is_bump(Contrast { ppm: -c.ppm, ..c }, tests) { dips += 1 }
+            }
+        }
+    }
+    report.controls.push(evidence.Control {
+        what: "dips instead of bumps in $tests tests. The gas of a band cannot make one, though another gas beside the band could",
+        passed: dips,
+    })
+    report.recovered = completeness(searched, tests)
+    (report, measured)
+}
+
+/// For each set of transits with a bump in this band, the version that shows it best.
+priv fn strongest(s: Subject, band: Band, tests: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.versions.len() {
+        let .Some(c) = contrast(s.versions[i].bins, band) else { continue }
+        if !is_bump(c, tests) { continue }
+        let known = false
+        for k in 0..out.len() {
+            if s.versions[out[k]].transits != s.versions[i].transits { continue }
+            known = true
+            if contrast(s.versions[out[k]].bins, band) is .Some(o) && c.ln_p() < o.ln_p() { out[k] = i }
+        }
+        if !known { out.push(i) }
+    }
+    out
+}
+
+/// Above the line where a bump this high is expected by chance in fewer than 1 search in 100.
+priv fn is_bump(c: Contrast, tests: u64) -> bool {
+    evidence.ln_p_global(c.ln_p(), tests.to_f64()) <= std.f64.ln(evidence.NOISE_P)
+}
+
+/// Whether a chance is small enough to act on when only one thing is tested.
+priv fn is_unlikely(ln_p: f64) -> bool { ln_p <= std.f64.ln(evidence.NOISE_P) }
+
+priv fn detection(s: Subject, at: u64, band: Band, tests: u64) -> evidence.Detection {
+    let v = s.versions[at]
+    let c = contrast(v.bins, band) ?? Contrast { ppm: 0.0, err: 1.0 }
+    let name = s.planet.target.name
+    evidence.Detection {
+        id: "air/$name/${v.transits}/${band.gas}-band".replace(" ", "-"),
+        channel: .Air,
+        origin: .Real,
+        target: s.planet.target.clone(),
+        summary: "$name blocks ${ppm_text(c)} more light where ${band.gas} absorbs than beside it (${v.name}).",
+        ln_p_local: .Some(c.ln_p()),
+        trials: tests.to_f64(),
+        checks: checks(s, at, band, c),
+        refute: "Another transit, observed and reduced independently, does not show the bump.",
+        sources: v.sources.clone(),
+    }
+}
+
+priv fn check(name: str, move outcome: evidence.Outcome, move detail: str) -> evidence.Check {
+    evidence.Check { name: name.clone(), outcome: move outcome, detail: move detail }
+}
+
+priv fn checks(s: Subject, at: u64, band: Band, c: Contrast) -> Vec<evidence.Check> {
+    let v = s.versions[at]
+    let out = [
+        flat_nearby(v.bins, band),
+        elsewhere("Another reduction", s.versions, at, band, c, true),
+        elsewhere("Another transit", s.versions, at, band, c, false),
+        one_point(v.bins, band),
+        offset(v, band),
+        check("Binning", .NotRun("needs the same reduction in other bins"), ""),
+        check("Star", .NotRun("needs a model of the star's spots"), ""),
+        check("Cloud or haze", .NotRun("needs a model of the planet's air"), ""),
+        check("Another gas", .NotRun("${band.also} can also make a bump here, and only a model of every gas can tell"), ""),
+    ]
+    for w in without_life(s.planet, band.gas, c.ppm) { out.push(w.clone()) }
+    out
+}
+
+/// Whether a flat line fits the band and the wavelengths beside it. In points half as wide as the band, because many fine
+/// points would hide a wide bump in their own noise.
+priv fn flat_nearby(bins: Vec<Bin>, band: Band) -> evidence.Check {
+    let wide = (band.to - band.from) / 2.0
+    let points = coarser(bins.filter { b => beside_band(band, b.wave) }, wide)
+    points.append_move(coarser(bins.filter { b => in_band(band, b.wave) }, wide))
+    let flat = flat_line(points)
+    let outcome: evidence.Outcome = if is_unlikely(flat.ln_p) { .Survived } else { .Explained }
+    check("Flat line", outcome, "Through ${points.len()} wide points in and beside the band it has p ${p_text(flat.ln_p)}, if the error bars are right.")
+}
+
+/// Averages neighbours until each point is at least `wide` µm.
+priv fn coarser(bins: Vec<Bin>, wide: f64) -> Vec<Bin> {
+    let out: Vec<Bin> = []
+    let low: f64 = 0.0
+    let sum: f64 = 0.0
+    let weight: f64 = 0.0
+    for i in 0..bins.len() {
+        let b = bins[i]
+        if weight == 0.0 { low = b.wave - b.width / 2.0 }
+        let w = 1.0 / (b.err * b.err)
+        sum += w * b.depth
+        weight += w
+        let high = b.wave + b.width / 2.0
+        if high - low >= wide || i + 1 == bins.len() {
+            out.push(Bin { wave: (low + high) / 2.0, width: high - low, depth: sum / weight, err: 1.0 / std.f64.sqrt(weight) })
+            sum = 0.0
+            weight = 0.0
+        }
+    }
+    out
+}
+
+/// What other versions show in the same band. One explains the bump away only if it contradicts it: one that is too noisy to
+/// see the bump says nothing.
+priv fn elsewhere(name: str, versions: Vec<Version>, at: u64, band: Band, c: Contrast, same: bool) -> evidence.Check {
+    let said: Vec<str> = []
+    let seen = false
+    let against = false
+    for i in 0..versions.len() {
+        if i == at || (versions[i].transits == versions[at].transits) != same { continue }
+        let .Some(o) = contrast(versions[i].bins, band) else { continue }
+        // Two versions of the same transits share noise, so they should differ by less than this error, not more.
+        let lower = Contrast { ppm: c.ppm - o.ppm, err: std.f64.hypot(c.err, o.err) }
+        let verdict = if is_unlikely(o.ln_p()) { seen = true; "shows it" }
+            else if is_unlikely(lower.ln_p()) { against = true; "contradicts it" }
+            else { "is too weak to tell" }
+        said.push("${versions[i].name} $verdict: ${ppm_text(o)}")
+    }
+    if said.is_empty() {
+        return check(name, .NotRun("no other published ${if same { "reduction of these transits" } else { "transit" }} reaches the band"), "")
+    }
+    let all = std.text.join(said, "; ")
+    if against { check(name, .Explained, all) }
+    else if seen { check(name, .Survived, all) }
+    else { check(name, .NotRun(all), "") }
+}
+
+/// Whether a bump is left without its most helpful point.
+priv fn one_point(bins: Vec<Bin>, band: Band) -> evidence.Check {
+    let name = "One odd point"
+    for i in 0..bins.len() {
+        if !in_band(band, bins[i].wave) && !beside_band(band, bins[i].wave) { continue }
+        let rest = bins[..i].to_vec()
+        rest.append_copy(bins[i + 1..].to_vec())
+        let .Some(c) = contrast(rest, band) else {
+            return check(name, .NotRun("only one point is in the band or beside it, at ${fixed(bins[i].wave, 3)} µm"), "")
+        }
+        if !is_unlikely(c.ln_p()) {
+            return check(name, .Explained, "Without the point at ${fixed(bins[i].wave, 3)} µm only ${ppm_text(c)} is left.")
+        }
+    }
+    check(name, .Survived, "A bump stays when any one point is left out.")
+}
+
+priv fn offset(v: Version, band: Band) -> evidence.Check {
+    let name = "Detector offset"
+    match v.detectors {
+        .One => check(name, .NotRun("one detector, so there is no offset to test"), "")
+        .Unknown => check(name, .NotRun("nobody said which detectors made this file"), "")
+        .MeetAt(seam) => {
+            let below = false
+            let above = false
+            for b in v.bins {
+                if !in_band(band, b.wave) && !beside_band(band, b.wave) { continue }
+                if b.wave < seam { below = true } else { above = true }
+            }
+            if below && above {
+                return check(name, .NotRun("the band and the wavelengths beside it are on different detectors"), "")
+            }
+            check(name, .Survived, "The band and the wavelengths beside it are on one detector.")
+        }
+    }
+}
+
+/// Bump heights injected, ppm. Zero counts false alarms.
+const HEIGHTS: [f64; 4] = [0.0, 60.0, 120.0, 240.0]
+
+/// Noise spectra drawn for each planet and band.
+const DRAWS: u64 = 400
+
+/// Adds bumps to noise and counts how often each is found, for every band on every planet, in the version with the smallest
+/// error there.
+priv fn completeness(subjects: Vec<Subject>, tests: u64) -> Vec<evidence.Recovery> {
+    let out: Vec<evidence.Recovery> = []
+    let rng = std.rand.seeded(1)
+    for s in subjects {
+        for band in bands() {
+            let .Some(at) = sharpest(s, band) else { continue }
+            let v = s.versions[at]
+            let real = scatter(v.bins)
+            let near = v.bins.filter { b => in_band(band, b.wave) || beside_band(band, b.wave) }
+            let noise = Vec.from_fn(DRAWS) { _ => drawn(near, real, mut rng) }
+            for height in HEIGHTS {
+                let hits: u64 = 0
+                for bins in noise {
+                    if contrast(with_bump(bins, band, height), band) is .Some(c) && is_bump(c, tests) { hits += 1 }
+                }
+                out.push(evidence.Recovery {
+                    signal: "${band.gas} band of ${s.planet.target.name}, ${if height == 0.0 { "no bump" } else { "${fixed(height, 0)} ppm" }}",
+                    rate: evidence.Rate.of(hits, DRAWS),
+                })
+            }
+        }
+    }
+    out
+}
+
+priv fn sharpest(s: Subject, band: Band) -> Option<u64> {
+    let best: Option<u64> = .None
+    let err = std.f64.INFINITY
+    for i in 0..s.versions.len() {
+        if contrast(s.versions[i].bins, band) is .Some(c) && c.err < err { best = .Some(i); err = c.err }
+    }
+    best
+}
+
+/// How far each point near the bands is from the average of its four neighbours, in units of what the error bars allow.
+/// Broad features of the planet or star drop out of this, and so does noise that many neighbours share: the control with
+/// dips is there to notice that.
+priv fn scatter(bins: Vec<Bin>) -> Vec<f64> {
+    // The wavelengths near the bands, or the twenty nearest to them if there are few.
+    let from = std.num.min(std.slice.partition_point(bins) { b => b.wave < 2.8 }, bins.len() - std.num.min(20, bins.len()))
+    let out: Vec<f64> = []
+    for i in from + 2..bins.len() - 2 {
+        let around = [bins[i - 2], bins[i - 1], bins[i + 1], bins[i + 2]]
+        let (mean, err) = mean_of(around) { _ => true } ?? (0.0, 1.0)
+        out.push((bins[i].depth - mean) / std.f64.hypot(bins[i].err, err))
+    }
+    out
+}
+
+/// A flat spectrum with real scatter, taken five neighbours at a time from random places (Künsch 1989, doi:10.1214/aos/1176347265).
+priv fn drawn(bins: Vec<Bin>, scatter: Vec<f64>, mut rng: std.rand.Rng) -> Vec<Bin> {
+    let from: u64 = 0
+    Vec.from_fn(bins.len()) { i =>
+        if i % 5 == 0 { from = rng.below(scatter.len()) }
+        Bin { depth: scatter[(from + i % 5) % scatter.len()] * bins[i].err, ..bins[i] }
+    }
+}
+
+priv fn with_bump(bins: Vec<Bin>, band: Band, height: f64) -> Vec<Bin> {
+    bins.map { b => if in_band(band, b.wave) { Bin { depth: b.depth + height, ..b } } else { b } }
+}
+
+priv fn ppm_text(c: Contrast) -> str { "${fixed(c.ppm, 0)} ± ${fixed(c.err, 0)} ppm" }
+
+priv fn fixed(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed(x, decimals) }
+
+/// A probability given as its natural log, readable even where it underflows.
+pub fn p_text(ln_p: f64) -> str {
+    if ln_p > std.f64.ln(0.01) { return std.text.fmt_f64_fixed(std.f64.exp(ln_p), 3) }
+    let ten = ln_p / std.f64.ln(10.0)
+    let power = std.f64.floor(ten)
+    "${std.text.fmt_f64_fixed(std.f64.pow(10.0, ten - power), 1)}e${power.to_i64()}"
+}

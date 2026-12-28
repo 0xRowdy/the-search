@@ -1,0 +1,468 @@
+namespace cli
+
+/// What every page says first.
+const ABOUT_NOTE: str = "What anyone can look at for this star today, telescope by telescope. The parts are not added up, and none of them says that life was found."
+
+const ABOUT_BYTES: u64 = 100_000_000
+/// Seconds to wait for an answer. On 2026-12-27 Roman's search took 6 to 30, and the others up to 15.
+const ABOUT_SECONDS: u64 = 30
+const ROMAN_SECONDS: u64 = 60
+
+/// One star, and what every archive answered about it.
+@derive(std.Json)
+struct Dossier {
+    note: str
+    /// The name as it was typed, and when the archives were asked, in UTC.
+    asked: str
+    on: str
+    star: about.Named
+    /// Those of its planets that are in NASA's table of confirmed ones.
+    planets: about.Answer<Vec<about.Planet>>
+    /// Where it was in the year 2000 and how it moves, and where it is today.
+    place: about.Place
+    place_by: str
+    now: about.Point
+    catalogued: about.Answer<Option<about.Catalogued>>
+    webb: about.Answer<Vec<about.Webb>>
+    spectra: about.Answer<Vec<about.Spectrum>>
+    roman: about.Answer<about.RomanLook>
+    rubin: about.Answer<Vec<about.Alerted>>
+    /// What the sky channel makes of the star's ZTF light curve, if it has one.
+    ztf: about.Answer<Option<evidence.Report>>
+    curves: about.Answer<Vec<about.Curves>>
+    scans: about.Answer<Scans>
+    /// What saved reports say about this star.
+    reports: Vec<Told>
+    terms: Vec<str>
+    sources: Vec<Answered>
+}
+
+/// One question that was answered.
+@derive(Eq, std.Json)
+struct Answered {
+    service: str
+    what: str
+    source: evidence.Source
+    /// Whether it was given earlier on the same day, and nobody was asked now.
+    kept: bool
+}
+
+/// The radio files of a star that the radio channel can read.
+@derive(Eq, std.Json)
+struct Scans {
+    files: Vec<about.Scan>
+    /// Whether the archive lists more than were read.
+    more: bool
+    /// How many targets the archive has, and which of them are this star.
+    listed: u64
+    targets: Vec<str>
+    /// Targets named after the system that the star is part of.
+    systems: Vec<str>
+    /// Targets that may be this star, because the archive gives some places wrong.
+    doubtful: Vec<str>
+    /// Other stars of its system that are targets.
+    beside: Vec<str>
+    cadences: Vec<about.Cadence>
+    /// Nights that were not looked at for scans of other places, or not in full.
+    not_looked: Vec<str>
+}
+
+/// The part of a saved report that is about this star.
+@derive(Eq, std.Json)
+struct Told {
+    file: str
+    channel: evidence.Channel
+    /// Whether it read Roman's catalogues. The sky channel reads those of two telescopes.
+    roman: bool
+    simulated: bool
+    /// How many targets it searched.
+    targets: u64
+    /// Whether it says that this star was searched: `None` if a report of its kind does not say which stars were.
+    searched: Option<bool>
+    /// Which files of this star it read.
+    read: Vec<str>
+    detections: Vec<evidence.Detection>
+    statuses: Vec<evidence.Status>
+    recovered: Vec<evidence.Recovery>
+}
+
+/// One run's questions.
+struct Asking {
+    /// Answers are kept for the day, so a second run asks nobody.
+    cache: str
+    sources: Vec<Answered>
+    /// Services that did not answer. They are left alone for the rest of the run.
+    down: Vec<str>
+}
+
+/// Asks `service` for `what`, and once more if there is no answer or it cannot be read. `body` is what to POST, or "".
+priv fn ask_one<T>(mut a: Asking, service: str, what: str, url: str, body: str, read: |[u8]| -> std.Result<T, about.Bad>) -> about.Answer<T>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    if a.down.contains(service) { return .NotAsked("$service did not answer an earlier question") }
+    let why = ""
+    let answered = false
+    for again in [false, true] {
+        let reuse = !again && archive.has_answer(a.cache, url)?
+        if again { std.time.sleep(std.time.seconds(PAUSE)) }
+        if !reuse { std.sys.Stdio.eprintln(harmless(flat("  asking $service for $what"))) }
+        let got = try { archive.fetch_live(a.cache, url, ABOUT_BYTES, reuse, if body.is_empty() { ABOUT_SECONDS } else { ROMAN_SECONDS }, AGENT, true, body)? } catch {
+            archive.Error.Transfer { detail, .. } => { why = detail.clone(); continue }
+            archive.Error.Digest { .. } | archive.Error.Changed { .. } => { why = "the kept answer is damaged"; continue }
+            _ => ?
+        }
+        answered = true
+        match read(std.sys.Fs.read(got.path)?) {
+            .Ok(answer) => { a.sources.push(Answered { service: service.clone(), what: what.clone(), source: got.source.clone(), kept: reuse }); return .Got(answer) }
+            .Err(e) => why = "its answer could not be used: ${e.why}"
+        }
+    }
+    if !answered { a.down.push(service.clone()) }
+    .Silent(why)
+}
+
+const NASA_ARCHIVE: str = "NASA Exoplanet Archive"
+const NAMES: str = "MAST's name search"
+const TIC: str = "MAST's TESS Input Catalog"
+const MAST: str = "MAST's list of observations"
+const GAIA_ARCHIVE: str = "ESA's Gaia archive"
+const ROMAN_SEARCH: str = "MAST's Roman search"
+const LISTEN: str = "Breakthrough Listen"
+
+/// The day this was written. A clock that says it is earlier is wrong, and would put every star in the wrong place.
+const ABOUT_SINCE: f64 = 61_401.0
+
+/// Whether an argument after the first is the name of a file and not a part of a star's: it ends in a dot and letters, such as `.txt` or
+/// `.h5`. Numbers of planets that nobody has confirmed end in a dot and digits, such as KOI-1611.01.
+priv fn is_file(arg: str) -> bool {
+    let parts = arg.split(".")
+    let end = parts[parts.len() - 1]
+    if parts.len() < 2 || end.len() < 2 { return false }
+    let c = end.byte(0).to_u32()
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+/// `about NAME [REPORT...]`, with the name in one argument or several. What ends in `.json` is a saved report.
+priv fn about_command(args: Vec<str>, json: bool) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
+    fails { std.sys.IoError }
+{
+    let name = std.text.join([a.clone() for a in args if !a.ends_with(".json")], " ").trim().clone()
+    if name.is_empty() {
+        std.sys.Stdio.eprintln("usage: the-search about NAME [REPORT.json...] [--json]")
+        return 2
+    }
+    for file in args.slice(1, args.len()) {
+        if file.ends_with(".json") || !is_file(file) { continue }
+        let _ = complain("$file is not a report: those end in .json, as saved with --json. If it is a part of the star's name, put quotes around the whole name")
+        return 2
+    }
+    let reports: Vec<(str, evidence.Report)> = []
+    for file in args {
+        if !file.ends_with(".json") { continue }
+        let bytes = std.sys.Fs.read(file)?
+        let saved = try { std.json.decode_bytes<Saved>(bytes)? } catch {
+            std.json.Bad { .. } => return complain("$file does not hold a report as `--json` prints it")
+        }
+        // The same report twice would be told twice.
+        if !(reports.any { r => r.1 == saved.report }) { reports.push((file.clone(), saved.report.clone())) }
+    }
+    let mjd = 40587.0 + std.sys.Clock.wall().ns.to_f64() / 8.64e13
+    if mjd < ABOUT_SINCE { return complain("this computer's clock says ${day_of(mjd)}, and where a star is depends on the date") }
+    let a = Asking { cache: std.path.join(CACHE, "about-${mjd.to_u64()}"), sources: [], down: [] }
+    let star = match who(name, mut a)? {
+        .Ok(found) => found.clone()
+        .Err(why) => return complain(why)
+    }
+    let d = dossier(name, star, mjd, reports, a)?
+    let page = About { parts: telescopes_of(d), dossier: d }
+    std.sys.Stdio.write_out(harmless(if json { "${std.json.encode(page)}\n" } else { about_text(page) }))?
+    0
+}
+
+/// The star that was asked for.
+priv struct Who { star: about.Named, nasa: about.Answer<about.Match>, place: about.Place, place_by: str, catalogued: about.Answer<Option<about.Catalogued>> }
+
+/// Which star is meant, or why that cannot be told.
+priv fn who(name: str, mut a: Asking) -> std.Result<Who, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    let nasa = ask_one(mut a, NASA_ARCHIVE, "the star of this name", about.lookup_url(name), "") { b => try about.read_lookup(b) }?
+    if nasa is .Got(.Several(names)) { return .Err(several(name, names)) }
+    let known: Option<about.Named> = if nasa is .Got(.One(star)) { .Some(star.clone()) } else { .None }
+    if known is .Some(star) && star.tic is .Some(tic) {
+        let row = ask_one(mut a, TIC, "its place, motion and distance", about.tic_url(tic), "") { b => try about.read_tic(b) }?
+        if row is .Got(.Some(of)) {
+            let c = of.clone()
+            // The catalogue has no distance to be believed for some stars, such as TRAPPIST-1. Gaia's motion is then better too.
+            if c.parsecs is .None {
+                let p = about.Point { ra: c.place.ra, dec: c.place.dec }
+                let more = ask_one(mut a, GAIA_ARCHIVE, "its distance", about.gaia_url(p), "") { b => try about.read_gaia(b, p, star.names()) }?
+                let but = match more {
+                    .Got(.Some(g)) => {
+                        if g.parsecs is .Some(_) { c.names.append_move(g.names.clone()); c = about.Catalogued { names: c.names, ..g.clone() } }
+                        g.no_distance.clone()
+                    }
+                    .Got(.None) => "Gaia DR3 has no star at this place"
+                    _ => "$GAIA_ARCHIVE gave no usable answer (${why_not(more)})"
+                }
+                if c.parsecs is .None { c.no_distance = "${c.no_distance}. $but" }
+            }
+            // If the number leads to a star that may be another, so do those of Gaia that come with it.
+            let own = if c.names.is_empty() { about.Named { aliases: star.aliases.filter { n => !n.starts_with("TIC ") && !n.starts_with("Gaia DR") }, ..star.clone() } } else { star.clone() }
+            return .Ok(Who { star: own, nasa, place: c.place, place_by: c.by.clone(), catalogued: .Got(.Some(c)) })
+        }
+    }
+    // Under the name the archive uses, if it has one: SIMBAD may not know the nickname that was typed.
+    let resolver = ask_one(mut a, NAMES, "the place of this name", about.resolver_url(if known is .Some(star) { star.name } else { name }), "") { b => try about.read_resolver(b) }?
+    let nasa_says = if nasa is .Got(_) { "the $NASA_ARCHIVE does not know it" } else { "the $NASA_ARCHIVE could not be asked (${why_not(nasa)}), so this may still be a star" }
+    let greek = ""
+    for c in name.chars() { if c > '~' { greek = ". They know Greek letters by their Latin names, as in \"bet Pic\"" } }
+    let found = match resolver {
+        .Got(.One(star)) => star.clone()
+        .Got(.Several(names)) => return .Err(several(name, names))
+        .Got(.Unknown) => return .Err(if known.is_some() { "nobody says where \"$name\" is: the $NASA_ARCHIVE knows the name, but MAST has no place for it" } else { "no star was found as \"$name\": MAST, which asks SIMBAD, has no such name, and $nasa_says$greek" })
+        _ => return .Err("cannot tell which star \"$name\" is: MAST could not be asked (${why_not(resolver)}), and ${if known.is_some() { "only it can say where the star is" } else { nasa_says }}")
+    }
+    let .Some(place) = found.place else { return .Err("nobody says where \"$name\" is") }
+    // It may know the star by SIMBAD's name though not by the one typed.
+    if nasa is .Got(.Unknown) && found.name != name {
+        nasa = ask_one(mut a, NASA_ARCHIVE, "the star of SIMBAD's name", about.lookup_url(found.name), "") { b => try about.read_lookup(b) }?
+        if nasa is .Got(.One(star)) { known = .Some(star.clone()) }
+    }
+    let row = ask_one(mut a, GAIA_ARCHIVE, "its motion and distance", about.gaia_url(place), "") { b => try about.read_gaia(b, place, []) }?
+    let theirs: Vec<str> = if row is .Got(.Some(c)) { c.names.clone() } else { [] }
+    // The exoplanet archive's entry has more names, and the planets.
+    let star = also(also(if known is .Some(star) { star } else { found }, theirs), [name.clone()])
+    // A row without names is one that may be of another star.
+    if row is .Got(.Some(c)) && !theirs.is_empty() { return .Ok(Who { star, nasa, place: c.place, place_by: c.by.clone(), catalogued: row }) }
+    .Ok(Who { star, nasa, place: about.Place { ra: place.ra, dec: place.dec, motion: .None }, place_by: found.by.clone(), catalogued: row })
+}
+
+/// The star with the names that a catalogue adds.
+priv fn also(star: about.Named, names: Vec<str>) -> about.Named {
+    let aliases = star.aliases.clone()
+    for n in names { if !star.is_called(n) { aliases.push(n.clone()) } }
+    about.Named { aliases, ..star.clone() }
+}
+
+priv fn several(name: str, names: Vec<str>) -> str { "\"$name\" can mean more than one star. Name one of them: ${std.text.join(names, ", ")}" }
+
+/// Why there is no answer, or "".
+priv fn why_not<T>(a: about.Answer<T>) -> str {
+    match a {
+        .Got(_) => ""
+        .Silent(why) => why.clone()
+        .NotAsked(why) => why.clone()
+    }
+}
+
+/// Asks every archive about the star, one after the other.
+priv fn dossier(name: str, found: Who, mjd: f64, reports: Vec<(str, evidence.Report)>, move a: Asking) -> Dossier
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError }
+{
+    let star = found.star.clone()
+    let place = found.place
+    let year = about.year_of(mjd)
+    let now = place.at(year)
+    // Observations that are planned lie up to a few years ahead.
+    let webb = ask_one(mut a, MAST, "James Webb observations", about.jwst_url(place, year), "") { b => try about.read_jwst(b, place, year) }?
+    let curves = ask_one(mut a, MAST, "TESS and Kepler light curves", about.curves_url(place), "") { b => try about.read_curves(b, place) }?
+    let question = about.roman_question(now.ra, now.dec)
+    let roman = ask_one(mut a, ROMAN_SEARCH, "images that hold the star", about.roman_url(question), question) { b => try about.read_roman(b) }?
+    let planets: about.Answer<Vec<about.Planet>> = match found.nasa {
+        .Got(.One(_)) => if star.planets.is_empty() { .Got([]) } else { ask_one(mut a, NASA_ARCHIVE, "its planets", about.planets_url(star.planets), "") { b => try about.read_planets(b) }? }
+        .Got(_) => .NotAsked("the $NASA_ARCHIVE does not know the star by this name")
+        _ => .NotAsked("the $NASA_ARCHIVE could not say which star this is (${why_not(found.nasa)})")
+    }
+    let spectra: about.Answer<Vec<about.Spectrum>> = match planets {
+        .Got(known) => if known.is_empty() { .NotAsked("the star has no planet in NASA's table") } else {
+            ask_one(mut a, NASA_ARCHIVE, "published spectra of its planets", about.spectra_url([p.pl_name.clone() for p in known]), "") { b => try about.read_spectra(b) }?
+        }
+        _ => .NotAsked("it is not known which planets the star has")
+    }
+    // Rubin's alerts began in 2026, so its circle needs room for a year of motion at most.
+    let rubin = ask_one(mut a, "Fink", "Rubin alerts", about.fink_url(now.ra, now.dec, rubin_arcsec(place)), "") { b => try about.read_fink(b) }?
+    let ztf = ztf_of(star, place, mut a)?
+    let scans = scans_of(star, place, year, mut a)?
+    let terms: Vec<str> = []
+    if a.sources.any({ x => x.service == TIC }) { terms.push("TESS Input Catalog v8.2 (Stassun et al. 2019, arXiv:1905.10694; Paegert et al. 2021, arXiv:2108.04778). Its places, motions and distances are mostly Gaia's:") }
+    for t in gaia_terms("The star's place, motion and distance in this report are Gaia's values or were worked out from them, unless another source is named beside them") { terms.push(t.clone()) }
+    if a.sources.any({ x => x.service == NAMES }) { terms.push("Names, types and places of stars, as MAST passes them on. $SIMBAD_TERMS") }
+    terms.push("James Webb, Roman, TESS and Kepler data: Mikulski Archive for Space Telescopes (MAST) at STScI")
+    terms.push("Rubin alerts are public: acknowledge the NSF-DOE Vera C. Rubin Observatory, and Fink (arXiv:2009.10185)")
+    terms.push("ZTF data release 24, as SNAD serves it (https://ztf.snad.space)")
+    if !star.planets.is_empty() { terms.push("NASA Exoplanet Archive: acknowledge the archive and cite the paper of each spectrum") }
+    // What is taken over from a report keeps its terms.
+    for (_, r) in reports { for t in r.terms { if !terms.contains(t) { terms.push(t.clone()) } } }
+    let alerts: Vec<about.Alerted> = if rubin is .Got(v) { v.clone() } else { [] }
+    let files: Vec<about.Scan> = if scans is .Got(s) { s.files.clone() } else { [] }
+    let published: Vec<about.Spectrum> = if spectra is .Got(v) { v.clone() } else { [] }
+    Dossier {
+        note: ABOUT_NOTE, asked: name.clone(), on: day_of(mjd), star: star.clone(), planets, place, place_by: found.place_by.clone(), now, catalogued: found.catalogued.clone(),
+        webb, spectra, roman, rubin, ztf, curves, scans,
+        reports: [told_by(file, r, star, place, year, alerts, files, published) for (file, r) in reports],
+        terms, sources: a.sources.clone(),
+    }
+}
+
+priv fn rubin_arcsec(p: about.Place) -> f64 { 5.0 + p.speed() }
+
+/// ZTF's data release 24 holds light curves from 2018 to 2024.
+const ZTF_YEARS: (f64, f64) = (2018.0, 2025.0)
+/// ZTF lists a fast star as several, each where it was for a while.
+const ZTF_ARCSEC: f64 = 2.0
+
+/// Runs the sky channel's search on the star's ZTF light curve.
+priv fn ztf_of(star: about.Named, place: about.Place, mut a: Asking) -> about.Answer<Option<evidence.Report>>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
+    fails { std.sys.IoError }
+{
+    let (from, to) = ZTF_YEARS
+    let middle = place.at((from + to) / 2.0)
+    let arcsec = ZTF_ARCSEC + place.speed() * (to - from) / 2.0
+    let url = "$SNAD?ra=${fixed(middle.ra, 5)}&dec=${fixed(middle.dec, 5)}&radius_arcsec=${fixed(arcsec, 1)}"
+    let got = ask_one(mut a, "SNAD", "ZTF light curves", url, "") { b => read_ztf(b) }?
+    match got {
+        .Got(stars) => {
+            let points: Vec<sky.Point> = []
+            // A fast star goes past others. What ZTF saw is of this one only if it was there on that day. `read_snad` puts lists up
+            // to 1.5 arcsec apart under the place of the first: with half an arcsec more, none of GJ 1214's 37 measurements is lost.
+            for s in stars { for x in s.points { if place.apart(s.ra, s.dec, about.year_of(x.mjd), about.year_of(x.mjd)) <= ZTF_ARCSEC + 0.5 { points.push(x) } } }
+            if points.is_empty() { return .Got(.None) }
+            let one = sky.Star { id: "${star.name} in ZTF", ra: middle.ra, dec: middle.dec, points }
+            let limits = sky.Limits.published()
+            let (g, r) = (one.nights(.G).mjd.len(), one.nights(.R).mjd.len())
+            let searched = "ZTF's data release 24 has ${one.points.len()} measurements of the star, on $g nights in green and $r in red."
+            .Got(.Some(sky.report([one], limits, sky.About { searched, terms: [], sources: [a.sources[a.sources.len() - 1].source.clone()] })))
+        }
+        .Silent(why) => .Silent(why.clone())
+        .NotAsked(why) => .NotAsked(why.clone())
+    }
+}
+
+priv fn read_ztf(json: [u8]) -> std.Result<Vec<sky.Star>, about.Bad> {
+    match try sky.read_snad(json) { .Ok(v) => .Ok(v.clone()), .Err(e) => .Err(about.Bad { why: e.why.clone() }) }
+}
+
+/// Nights that are looked at for scans of other places, latest first.
+const LISTEN_NIGHTS: u64 = 3
+
+/// The star's radio files, and which of them belong to a cadence.
+priv fn scans_of(star: about.Named, place: about.Place, year: f64, mut a: Asking) -> about.Answer<Scans>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    let out = Scans { files: [], more: false, listed: 0, targets: [], systems: [], doubtful: [], beside: [], cadences: [], not_looked: [] }
+    let names = star.names()
+    names.append_cloned(star.planets)
+    let called: Vec<str> = []
+    for format in about.FORMATS {
+        // By place first. Any answer has the list of all targets, which says by what names to ask next.
+        let questions: Vec<(str, str)> = [("around the star", about.scans_url(place, format, year))]
+        let i: u64 = 0
+        while i < questions.len() {
+            let got = ask_one(mut a, LISTEN, "$format files ${questions[i].0}", questions[i].1, "") { b => read_page(b) }?
+            let .Got(page) = got else { return if got is .NotAsked(why) { .NotAsked(why.clone()) } else { .Silent(why_not(got)) } }
+            if i == 0 {
+                out.listed = page.targets.len()
+                out.targets = about.targets_of(page.targets, names)
+                out.systems = about.targets_of(page.targets, about.systems_of(names)).filter { t => !out.targets.contains(t) }
+                called = out.targets.clone()
+                called.append_cloned(out.systems)
+                out.beside = [other[0].clone() for other in star.system if !about.targets_of(page.targets, other).is_empty()]
+                for t in called { questions.push(("of $t", about.target_url(t, format))) }
+            }
+            if page.pages > 1 { out.more = true }
+            for s in page.scans {
+                if s.is_on(place, called, year) { if !(out.files.any { f => f.url == s.url }) { out.files.push(s.clone()) } }
+                else if s.is_doubtful(place, called, year) && !out.doubtful.contains(s.target) { out.doubtful.push(s.target.clone()) }
+            }
+            i += 1
+        }
+    }
+    // Only a night with two scans or more can have another place in between.
+    let nights = [n for n in about.nights([s.clone() for s in out.files if s.is_fine()]) if n.1 > n.0]
+    for i in 0..nights.len() {
+        let (first, last) = nights[i]
+        let of = out.files.find { s => s.is_fine() && s.mjd == first }
+        let .Some(like) = of else { continue }
+        if i == LISTEN_NIGHTS { out.not_looked.push("${count(nights.len() - i, "earlier night")}, ${if i + 1 == nights.len() { "" } else { "from ${day_of(nights[nights.len() - 1].0)} to " }}${day_of(first)}"); break }
+        let url = about.night_url(like.telescope, like.format, first, last)
+        let got = ask_one(mut a, LISTEN, "what it scanned on ${day_of(first)}", url, "") { b => read_page(b) }?
+        let .Got(page) = got else { out.not_looked.push("${day_of(first)} (${why_not(got)})"); continue }
+        if about.cadence(page.scans, place, called, year) is .Some(c) { out.cadences.push(c.clone()) }
+        if page.pages > 1 { out.not_looked.push("${day_of(first)} after its first ${page.scans.len()} files") }
+    }
+    .Got(out)
+}
+
+priv fn read_page(html: [u8]) -> std.Result<about.Listed, about.Bad> {
+    match try std.text.from_utf8_slice(html) {
+        .Ok(text) => try about.read_scans(text)
+        .Err(_) => .Err(about.Bad { why: "the page is not text" })
+    }
+}
+
+/// The date of a Modified Julian Date. 1970-01-01 is 40587.
+priv fn day_of(mjd: f64) -> str {
+    if !(mjd >= 0.0 && mjd < 1.0e5) { return "an unreadable date" }
+    std.time.format_date(std.time.civil_from_days(mjd.to_i64() - 40587))
+}
+
+/// A detection is of this star if it lies this close to where the star was between 2000 and now, in arcseconds.
+const TOLD_ARCSEC: f64 = 5.0
+
+/// Picks out of a saved report what it says about this star. Whether the star was searched is told by the report's
+/// sources, which name the very files.
+priv fn told_by(
+    file: str, r: evidence.Report, star: about.Named, place: about.Place, year: f64,
+    alerts: Vec<about.Alerted>, files: Vec<about.Scan>, spectra: Vec<about.Spectrum>,
+) -> Told {
+    let names = [file_name(s.url) for s in r.sources]
+    let roman = r.sources.any { s => s.url.contains("/roman/public/") }
+    let searched: Option<bool> = if r.targets == 0 { .Some(false) } else { match r.channel {
+        // The first file points at the target. The star of the others is only there for comparison.
+        .Radio => .Some(!names.is_empty() && files.any { f => f.file() == names[0] })
+        .Air => .Some(names.any { n => spectra.any { x => file_name(x.spec_path) == n } })
+        // It searches every star that one detector saw, and names those that dimmed.
+        .Sky if roman => .None
+        // The questions to the broker name the stars, and the text names those that it did not answer for.
+        .Sky => .Some(alerts.any { x => r.sources.any({ s => s.url.contains("${x.id}") }) && !r.searched.contains("LSST ${x.id}") })
+        .Heat => .None
+    } }
+    let read = names.filter { n => files.any({ f => f.file() == n }) || spectra.any({ x => file_name(x.spec_path) == n }) }
+    // A report of one target need not call it by a name known here: files say "DIAG_KIC8462852" or "unknown planet".
+    let all = searched == .Some(true) && r.targets == 1
+    let found = r.detections.filter { d =>
+        // Two stars can stand within the circle, and only their numbers tell them apart.
+        if same_gaia(d.target.name, star) is .Some(same) { same } else { all || star.is_called(d.target.name) || star.planets.any({ p => p == d.target.name }) || alerts.any({ x => d.target.name == "LSST ${x.id}" })
+            || (if d.target.ra is .Some(ra) && d.target.dec is .Some(dec) { place.apart(ra, dec, 2000.0, year) <= TOLD_ARCSEC } else { false }) }
+    }
+    // The air channel measures each planet by itself, and names it: "CO2 band of WASP-39 b, 100 ppm", "H2O on WASP-39 b, 100 ppm".
+    let recovered = if r.channel is .Air && r.targets != 1 { r.recovered.filter { x => star.planets.any { p => x.signal.contains(" of $p,") || x.signal.contains(" on $p,") } } } else { r.recovered.clone() }
+    Told {
+        // The full path would tell readers about this computer.
+        file: file_name(file), channel: r.channel, roman, simulated: r.origin is .Simulated, targets: r.targets,
+        searched: if found.is_empty() { searched } else { .Some(true) }, read,
+        statuses: [r.status(d) for d in found], detections: found, recovered,
+    }
+}
+
+/// Whether a Gaia number is this star's. `None` if it is no Gaia number, or the star has none of the same release.
+priv fn same_gaia(name: str, star: about.Named) -> Option<bool> {
+    for release in ["Gaia DR2 ", "Gaia DR3 "] {
+        let ours = star.names().filter { n => n.starts_with(release) }
+        if name.starts_with(release) && !ours.is_empty() { return .Some(ours.contains(name)) }
+    }
+    .None
+}
+
+/// `file:a.h5`, `https://example.org/a.h5` and `data/a.h5` are all of `a.h5`.
+priv fn file_name(path: str) -> str {
+    let parts = path.replace("file:", "/").split("/")
+    parts[parts.len() - 1].clone()
+}

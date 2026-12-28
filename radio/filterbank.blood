@@ -15,9 +15,9 @@ pub enum Bad {
 @derive(Eq, Show)
 pub struct Header {
     pub source_name: str
-    /// Right ascension and declination in degrees, J2000.
-    pub ra_deg: f64
-    pub dec_deg: f64
+    /// Right ascension and declination in degrees, J2000, if the file gives them.
+    pub ra_deg: Option<f64>
+    pub dec_deg: Option<f64>
     /// Start time, MJD.
     pub tstart: f64
     /// Seconds per time sample.
@@ -30,6 +30,8 @@ pub struct Header {
     pub nsamples: u64
     /// Where the data starts, in bytes. 0 for HDF5, whose data is in many separate chunks.
     pub data_at: u64
+    /// Which telescope, by SIGPROC's `telescope_id`. 0 if the file does not say.
+    pub telescope: u64 = 0
 }
 
 /// Longest string the format's own reader accepts.
@@ -61,11 +63,29 @@ priv fn unpack_sexagesimal(x: f64) -> f64 {
     std.f64.copysign(whole + minutes / 60.0 + seconds / 3600.0, x)
 }
 
-/// Refuses a header whose time or frequency axis cannot be used.
-priv fn check_axes(h: Header) fails { Bad } {
-    if !(h.tsamp.is_finite() && h.tsamp > 0.0) { fail Bad.Header("tsamp ${h.tsamp}") }
-    if !(h.foff.is_finite() && h.foff != 0.0 && h.fch1.is_finite()) { fail Bad.Header("bad frequency axis") }
+/// Refuses a header without a name or a start, or whose time or frequency axis no radio telescope could have: a
+/// sample of a nanosecond to a day, channels of a microhertz to a gigahertz, frequencies above zero and below 10 THz,
+/// and a start within a million days of 1858, where these dates count from. Written so that a NaN fails.
+priv fn check_header(mut h: Header) fails { Bad } {
+    // SIGPROC writes 0, 0 if nobody told it the place.
+    if h.ra_deg == .Some(0.0) && h.dec_deg == .Some(0.0) {
+        h.ra_deg = .None
+        h.dec_deg = .None
+    }
+    if h.source_name.replace("\0", "").trim().is_empty() { fail Bad.Header("no source_name") }
+    // setigen writes 0 for a missing start. rawspec writes the first day of 2000 for a missing day, and adds the time of
+    // day if it has one (STT_IMJD and STT_SMJD in rawspec_rawutils.c).
+    if h.tstart == 0.0 || std.f64.floor(h.tstart) == 51545.0 { fail Bad.Header("no tstart") }
+    if !(h.tsamp >= 1.0e-9 && h.tsamp <= 86400.0) { fail Bad.Header("tsamp ${h.tsamp}") }
+    if !(h.tstart.abs() <= 1.0e6) { fail Bad.Header("tstart ${h.tstart}") }
+    if !(h.foff.abs() >= 1.0e-12 && h.foff.abs() <= 1000.0) { fail Bad.Header("foff ${h.foff}") }
+    let last = h.freq(h.nchans - 1)
+    if !(std.f64.min(h.fch1, last) > 0.0 && std.f64.max(h.fch1, last) < 1.0e7) { fail Bad.Header("channels from ${h.fch1} to $last MHz") }
 }
+
+/// Right ascension and declination in degrees, unless the file holds something that cannot be one.
+priv fn ra_of(degrees: f64) -> Option<f64> { if degrees >= 0.0 && degrees <= 360.0 { .Some(degrees) } else { .None } }
+priv fn dec_of(degrees: f64) -> Option<f64> { if degrees.abs() <= 90.0 { .Some(degrees) } else { .None } }
 
 /// Reads the header of a whole filterbank file held in `file`. Only 32-bit float, single-IF data
 /// is accepted, which is what Breakthrough Listen's fine-resolution products are.
@@ -73,7 +93,7 @@ pub fn read_header(file: [u8]) -> Header fails { Bad } {
     let r = std.bytes.Reader.new(file)
     if take_str(mut r)? != "HEADER_START" { fail Bad.Header("no HEADER_START") }
     let h = Header {
-        source_name: "", ra_deg: 0.0, dec_deg: 0.0, tstart: 0.0, tsamp: 0.0, fch1: 0.0, foff: 0.0,
+        source_name: "", ra_deg: .None, dec_deg: .None, tstart: 0.0, tsamp: 0.0, fch1: 0.0, foff: 0.0,
         nchans: 0, nsamples: 0, data_at: 0,
     }
     let nbits: i32 = 0
@@ -84,8 +104,8 @@ pub fn read_header(file: [u8]) -> Header fails { Bad } {
             "HEADER_END" => break
             "source_name" => h.source_name = take_str(mut r)?
             "rawdatafile" => { let _ = take_str(mut r)? }
-            "src_raj" => h.ra_deg = unpack_sexagesimal(take_f64(mut r)?) * 15.0
-            "src_dej" => h.dec_deg = unpack_sexagesimal(take_f64(mut r)?)
+            "src_raj" => h.ra_deg = ra_of(unpack_sexagesimal(take_f64(mut r)?) * 15.0)
+            "src_dej" => h.dec_deg = dec_of(unpack_sexagesimal(take_f64(mut r)?))
             "tstart" => h.tstart = take_f64(mut r)?
             "tsamp" => h.tsamp = take_f64(mut r)?
             "fch1" => h.fch1 = take_f64(mut r)?
@@ -98,7 +118,8 @@ pub fn read_header(file: [u8]) -> Header fails { Bad } {
             }
             "nbits" => nbits = take_int(mut r)?
             "nifs" => nifs = take_int(mut r)?
-            "telescope_id" | "machine_id" | "data_type" | "barycentric" | "pulsarcentric" | "nsamples"
+            "telescope_id" => h.telescope = std.num.max(take_int(mut r)?, 0).to_u64()
+            "machine_id" | "data_type" | "barycentric" | "pulsarcentric" | "nsamples"
             | "nbeams" | "ibeam" => { let _ = take_int(mut r)? }
             // A keyword's size is not written in the file, so an unknown one cannot be skipped.
             _ => fail Bad.Header("unknown keyword $key")
@@ -107,7 +128,7 @@ pub fn read_header(file: [u8]) -> Header fails { Bad } {
     if nbits != 32 { fail Bad.Unsupported("$nbits-bit samples") }
     if nifs != 1 { fail Bad.Unsupported("$nifs IFs") }
     if h.nchans == 0 { fail Bad.Header("no nchans") }
-    check_axes(h)?
+    check_header(mut h)?
     h.data_at = r.pos()
     // The file's length decides how many samples there are; the `nsamples` keyword is often wrong.
     let samples = (file.len() - h.data_at) / 4

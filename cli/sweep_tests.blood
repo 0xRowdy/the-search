@@ -1,0 +1,391 @@
+namespace cli
+
+/// Noon UTC of one day. Each question to a broker takes this many minutes, and each pause adds its seconds
+/// to the file "pauses".
+layer Noon(mjd: u64, minutes: u64): std.sys.Clock needs { std.sys.Fs } {
+    fn now() -> u64 { 5_000_000_000 + noted("asked", "\n").len() * minutes * 60_000_000_000 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: ((mjd - 40587) * 86400 + 43200).to_i64() * 1_000_000_000 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { note("pauses", "${d.ns / 1_000_000_000} ") }
+}
+
+priv fn note(file: str, s: str) needs { std.sys.Fs } { let _ = try std.sys.write_text(file, "${std.sys.Fs.read_text(file) ?? ""}$s") }
+
+/// Stands in for curl and both brokers. ALeRCE lists `stars` stars with ten nights in two bands, from id
+/// 1001 up, and one more, 999, with nine. Fink sends ten nights in g and r for 1001 and one measurement for
+/// each other, but `how` can be:
+/// "page" for one error page sent as data before the real answers, "pages" for error pages only,
+/// "renamed" for a column under a new name, "short" for one measurement of 1001 too, "absent" if it does not
+/// know 1002, "list" for one error in place of the list, "lists" for errors only,
+/// "never " and ids for a server error whenever a page starts with one of them, or "down" for any page,
+/// "once " and a word for a server error the first time that a question with that word is asked.
+/// Every question adds a line to the file "asked".
+layer Brokers(move how: str, stars: u64): std.sys.Process needs { std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let url = cmd.args[cmd.args.len() - 1]
+        let line = std.text.join(cmd.args, " ")
+        let before = std.sys.Fs.read_text("asked") ?? ""
+        note("asked", "$line\n")
+        let list = url.contains("alerce")
+        let word = how.strip_prefix("once ") ?? "no such word"
+        let never = (how.strip_prefix("never ") ?? "none").split(" ").any { id => url.contains("diaObjectId=$id,") }
+        if (!list && how == "down") || never || (url.contains(word) && !before.contains(word)) {
+            return std.sys.Output { status: .Code(22), stdout: "500", stderr: "curl: (22) The requested URL returned error: 500\n" }
+        }
+        let first = !before.contains(if list { "alerce" } else { "/sources?" })
+        let body = if list {
+            if how == "lists" || (how == "list" && first) { "<VOTABLE>ERROR</VOTABLE>" } else {
+                let rows = Vec.from_fn(stars) { i => "${1001 + i},1,12,${62.0 + i.to_f64() / 1000.0},-48.0,61401.2\n${1001 + i},3,10,${62.0 + i.to_f64() / 1000.0},-48.0,61401.2" }
+                "oid,band,nnights,avgra,avgdec,newest\n999,1,12,150.0,2.0,61400.0\n999,2,9,150.0,2.0,61400.0\n${std.text.join(rows, "\n")}\n"
+            }
+        } else if url.contains("/sources?") && (how == "pages" || (how == "page" && first)) {
+            "<html>try again later</html>"
+        } else {
+            let ids = url.split("diaObjectId=")[1].split("&")[0].split(",")
+            let rows: Vec<str> = []
+            for id in ids {
+                if how == "absent" && id == "1002" { continue }
+                let nights: u64 = if id == "1001" && how != "short" { 10 } else { 1 }
+                for i in 0..nights { for (band, k) in [("g", 1u64), ("r", 2u64)] {
+                    rows.push("{\"r:diaObjectId\": $id, \"r:visit\": ${10 * i + k}, \"r:midpointMjdTai\": ${61400.2 - i.to_f64()}, \"r:band\": \"$band\", \"r:ra\": 62.0, \"r:dec\": -48.0, \"r:scienceFlux\": 900.0, \"r:psfFlux\": -5.0, \"r:psfFluxErr\": 9.0}")
+                } }
+            }
+            let all = "[${std.text.join(rows, ", ")}]"
+            if how == "renamed" { all.replace("scienceFlux\"", "visitFlux\"") } else { all }
+        }
+        for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], body)? } }
+        std.sys.Output { status: .Code(0), stdout: "200", stderr: "" }
+    }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+/// What `the-search sky` ends with and prints, and the questions it asked.
+priv struct Ran { code: u8, out: str, asked: Vec<str>, pauses: Vec<str> }
+
+priv fn ran(args: Vec<str>, how: str, stars: u64, mjd: u64, minutes: u64 = 0) -> Ran needs { std.sys.Fs, std.tasks.Tasks } {
+    for file in ["out", "asked", "pauses"] { let _ = try std.sys.Fs.remove(file) }
+    let code = provide { KeepOutput, Brokers(how.clone(), stars), Noon(mjd, minutes) } { guarded(args) }
+    Ran { code, out: std.sys.Fs.read_text("out") ?? "", asked: noted("asked", "\n"), pauses: noted("pauses", " ") }
+}
+
+priv fn noted(file: str, between: str) -> Vec<str> needs { std.sys.Fs } { [s.clone() for s in (std.sys.Fs.read_text(file) ?? "").split(between) if !s.is_empty()] }
+
+const HTTP_500: str = "(curl: (22) The requested URL returned error: 500)"
+
+test "sky: a night's report says where it looked, and how many stars had enough nights and how many did not" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = ran(["sky"], "good", 60, 61401)
+        assert r.code == 0
+        // 61401 = 3837 * 16 + 9, so the tenth strip.
+        assert r.out.contains("since MJD 61366 and were measured at least 20 times, within 2.50 degrees of the centre of each deep drilling field, in strip 10 of 16 by declination")
+        // By hand: RA 62, Dec -48 is 1.15 degrees from the centre of EDFS b and 2.45 from that of EDFS a.
+        assert r.out.contains("EDFS a: 0 with at least 10 nights in two bands, 0 without; EDFS b: 60 with at least 10 nights in two bands, 0 without; COSMOS: 0 with at least 10 nights in two bands, 1 without.")
+        for name in ["ELAIS-S1: 0", "XMM-LSS: 0", "ECDFS: 0"] { assert r.out.contains(name) }
+        // The newest measurement that came, and not the newest alert in the list.
+        assert r.out.contains("Fink sent light curves of 60 of the 60 stars asked for, measured up to MJD 61400.2 (TAI). Searched for")
+        assert r.out.contains(" Passed the cuts, before any check: dips 0, fades 0, vanished stars 0. ")
+        assert r.out.contains("\n\nTargets searched: 1\n\nNothing found. Of the simulated signals put in, the kind hardest to find came back ")
+        // The page finds the strip in these very words.
+        assert page.html([evidence.Report { channel: .Sky, searched: r.out.clone(), ..a_report(.Survived, -20.0) }]).contains("strip 10 of 16 of Rubin&#39;s deep fields</bdi>)</h2>")
+        assert r.out.contains("\n  found 0: dips upside down. ") && r.out.contains("\n  found 0: fades upside down. ") && r.out.contains(" of 100 (")
+    }
+}
+
+test "sky: the report names the licence of Gaia's data, and the catalogues that say what a star is" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = ran(["sky", "--json"], "good", 60, 61401)
+        // The licence asks for its address with every copy: https://creativecommons.org/licenses/by-nc/3.0/igo/legalcode, 4(a).
+        // The ODbL asks for a notice beside what is made with a database, in words like these: https://opendatacommons.org/licenses/odbl/1-0/, 4.3.
+        // VSX gives its own: https://vsx.aavso.org/index.php?view=about.acknowledgments
+        for words in [
+            "CC BY-NC 3.0 IGO", "https://creativecommons.org/licenses/by-nc/3.0/igo/",
+            "Contains information from SIMBAD", "which is made available under the Open Database License", "https://opendatacommons.org/licenses/odbl/1-0/",
+            "International Variable Star Index (VSX) database, operated at AAVSO, Cambridge, Massachusetts, USA.",
+        ] { assert r.out.contains(words) }
+        // That was said of the heat search.
+        assert !r.out.contains("fits in this report")
+    }
+}
+
+test "sky: a night on which nothing was searched is not a quiet one" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        // One night each is not enough, whatever the list says.
+        let r = ran(["sky"], "short", 60, 61401)
+        assert r.code == 1 && r.out.contains("\nTargets searched: 0\n") && !r.out.contains("Nothing found.") && r.out.contains("Nothing was searched") && r.out.contains("Completeness was not measured")
+        assert r.out.contains("\nNo star was searched.\n") && !r.out.contains("Fink did not answer")
+    }
+}
+
+/// What a broker reads in a question.
+priv fn decoded(asked: str) -> str {
+    let out = asked.split(" ")[asked.split(" ").len() - 1].clone()
+    for (code, sign) in [("%0A", "\n"), ("%20", " "), ("%27", "'"), ("%28", "("), ("%29", ")"), ("%2A", "*"), ("%2B", "+"), ("%2C", ","), ("%2F", "/"), ("%3C", "<"), ("%3D", "="), ("%3E", ">")] { out = out.replace(code, sign) }
+    out
+}
+
+// Typed by hand. The reasons are beside the numbers in `cli/sweep.blood` and `sky/list.blood`:
+// - 61366 is 35 days before MJD 61401, and 20 measurements are the fewest for ten nights in two bands.
+// - The tenth of 16 strips of 0.3 degrees lies between 9/16 and 10/16 of 4.8 degrees.
+// - A certain star has a parallax or a proper motion of more than 5 times its error, and 25 is 5 squared.
+// - Catalogue 1 is Gaia, survey 1 is Rubin, and distances there are in arcsec.
+// - Half a day is taken off so that a night in Chile, from about 23 to 10 h UTC, has one number.
+const ONE_NIGHT: str = """
+    https://tap.alerce.online/tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY=SELECT f.oid, f.band, COUNT(DISTINCT FLOOR(f.mjd - 0.5)) AS nnights, MAX(o.meanra) AS avgra, MAX(o.meandec) AS avgdec, MAX(o.lastmjd) AS newest
+    FROM alerce_tap.forced_photometry AS f
+    JOIN alerce_tap.object AS o ON o.oid = f.oid AND o.sid = f.sid
+    JOIN alerce_tap.xmatch AS x ON x.oid = o.oid AND x.sid = o.sid
+    JOIN alerce_tap.gaiadr3_source AS g ON g.oid_catalog = x.oid_catalog
+    WHERE o.sid = 1 AND x.catid = 1 AND x.dist < 1 AND o.n_forced >= 20 AND o.lastmjd > 61366.0 AND o.meandec / 4.8 - FLOOR(o.meandec / 4.8) BETWEEN 0.5625 AND 0.625 AND (1 = CONTAINS(POINT('ICRS', o.meanra, o.meandec), CIRCLE('ICRS', 9.45, -44.025, 2.5)) OR 1 = CONTAINS(POINT('ICRS', o.meanra, o.meandec), CIRCLE('ICRS', 35.575, -4.8167, 2.5)) OR 1 = CONTAINS(POINT('ICRS', o.meanra, o.meandec), CIRCLE('ICRS', 52.9792, -28.1167, 2.5)) OR 1 = CONTAINS(POINT('ICRS', o.meanra, o.meandec), CIRCLE('ICRS', 58.9, -49.32, 2.5)) OR 1 = CONTAINS(POINT('ICRS', o.meanra, o.meandec), CIRCLE('ICRS', 63.6, -47.6, 2.5)) OR 1 = CONTAINS(POINT('ICRS', o.meanra, o.meandec), CIRCLE('ICRS', 150.1083, 2.2336, 2.5)))
+    AND (g.parallax > 5 * g.parallax_error OR POWER(g.pmra / g.pmra_error, 2) + POWER(g.pmdec / g.pmdec_error, 2) > 25)
+    GROUP BY f.oid, f.band
+    """
+
+test "sky: what the brokers are asked in one night, word for word" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = ran(["sky"], "good", 2, 61401)
+        assert r.asked.len() == 3 && decoded(r.asked[0]).trim() == ONE_NIGHT.trim()
+        assert decoded(r.asked[1]) == "https://api.lsst.fink-portal.org/api/v1/sources?diaObjectId=1001,1002&columns=r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:ra,r:dec,r:isDipole,r:glint_trail,r:pixelFlags_streak,r:pixelFlags_saturated,r:ixxPSF,r:iyyPSF,r:templateMjdMax,f:xm_simbad_otype,f:xm_vsx_Type,f:xm_spicy_class,f:xm_milliquas_type,f:xm_legacydr8_pstar,f:xm_legacydr8_zphot,f:xm_tns_type,f:xm_tns_fullname&output-format=json"
+        assert decoded(r.asked[2]) == "https://api.lsst.fink-portal.org/api/v1/fp?diaObjectId=1001,1002&columns=r:diaObjectId,r:visit,r:midpointMjdTai,r:band,r:ra,r:dec,r:scienceFlux,r:psfFlux,r:psfFluxErr&output-format=json"
+    }
+}
+
+// Hours, minutes and seconds as `ddf_locations.py` has them, turned into degrees by hand. The last two are in
+// degrees there.
+test "sky: the fields are where Rubin's scheduler has them" {
+    let there: Vec<(str, f64, f64)> = [
+        ("ELAIS-S1", 15.0 * (0.0 + 37.0 / 60.0 + 48.0 / 3600.0), -(44.0 + 1.0 / 60.0 + 30.0 / 3600.0)),
+        ("XMM-LSS", 15.0 * (2.0 + 22.0 / 60.0 + 18.0 / 3600.0), -(4.0 + 49.0 / 60.0)),
+        ("ECDFS", 15.0 * (3.0 + 31.0 / 60.0 + 55.0 / 3600.0), -(28.0 + 7.0 / 60.0)),
+        ("EDFS a", 58.9, -49.32),
+        ("EDFS b", 63.6, -47.6),
+        ("COSMOS", 15.0 * (10.0 + 0.0 / 60.0 + 26.0 / 3600.0), 2.0 + 14.0 / 60.0 + 1.0 / 3600.0),
+    ]
+    assert FIELDS.len() == 6
+    for i in 0..6 { assert FIELDS[i].name == there[i].0 && sky.arcsec_between(FIELDS[i].ra, FIELDS[i].dec, there[i].1, there[i].2) < 0.5 }
+}
+
+test "sky: brokers are asked one thing at a time, with a pause, and not told who asks" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = ran(["sky"], "good", 60, 61401)
+        // The list, and two questions for each of three pages of at most 25.
+        assert r.asked.len() == 7 && r.pauses == ["3", "3", "3", "3", "3", "3"]
+        assert r.asked[5].contains("diaObjectId=1051,1052,1053,1054,1055,1056,1057,1058,1059,1060&")
+        for line in r.asked { assert line.contains(" --user-agent light-curve-reader (automated; one request at a time) ") && line.contains(" --max-time 120 ") && line.contains(" --retry 0 ") }
+        // The same day again: every answer is kept.
+        let again = ran(["sky"], "down", 60, 61401)
+        assert again.asked.is_empty() && again.pauses.is_empty() && again.code == 0 && again.out == r.out
+        assert ran(["sky"], "good", 60, 61402).asked.len() == 7
+    }
+}
+
+test "sky: one run asks no more than fifty questions, and says what it left out" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        // Pages of 25 start with 1001, 1026 and so on. Of 16, two in three fail, and each is asked for twice:
+        // 11 failed questions about alerts, twice, and 5 pages of two are 32, and the list makes 33.
+        let most = "never 1001 1026 1076 1101 1151 1176 1226 1251 1301 1326 1376"
+        let r = ran(["sky"], most, 400, 61401)
+        assert r.code == 1 && r.asked.len() == 33 && r.pauses.len() == 32 && r.out.contains("light curves of 125 of the 400 stars asked for")
+    }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let asked = Asked { questions: 48, since: 0 }
+        provide { Noon(61401, 0) } {
+            assert stop_after(asked).is_empty()
+            // A page takes two.
+            asked.questions = 49
+            assert stop_after(asked) == "not asked for: one run asks no more than 50 questions"
+        }
+    }
+}
+
+test "sky: after half an hour no more is asked, and the report says what is missing" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        // At six minutes a question, the list and two pages take thirty. At five, a third page begins after 25.
+        for (minutes, questions, stars) in [(6u64, 5u64, 50u64), (5u64, 7u64, 75u64)] {
+            let r = ran(["sky"], "good", 100, 61401 + minutes, minutes)
+            assert r.code == 1 && r.asked.len() == questions && r.out.contains("light curves of $stars of the 100 stars asked for")
+            assert r.out.contains("LSST 1100 (not asked for: one run asks for no more than 30 minutes).") && r.out.contains("\nTargets searched: 1\n")
+        }
+    }
+}
+
+test "sky: an error page sent as data is asked for once more" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = ran(["sky"], "page", 30, 61401)
+        assert r.code == 0 && r.asked.len() == 7 && r.out.contains("light curves of 30 of the 30 stars")
+    }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = ran(["sky"], "list", 30, 61401)
+        assert r.code == 0 && r.asked.len() == 6 && r.out.contains("light curves of 30 of the 30 stars")
+    }
+}
+
+// The review of eab37fb: curl made up to five quick requests of one question, and none of them was counted.
+test "sky: a question that failed is asked once more, after a pause, and the others are not" {
+    for (word, asked) in [("alerce", ["alerce", "alerce", "/sources?", "/fp?"]), ("/sources?", ["alerce", "/sources?", "/sources?", "/fp?"]), ("/fp?", ["alerce", "/sources?", "/fp?", "/fp?"])] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let r = ran(["sky"], "once $word", 2, 61401)
+            assert r.code == 0 && r.asked.len() == 4 && r.pauses == ["3", "3", "3"]
+            for i in 0..4 { assert r.asked[i].contains(asked[i]) }
+        }
+    }
+}
+
+test "sky: what is asked once more counts, and is not asked after half an hour" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        // At 15 minutes a question, the list and the first question of a page take thirty.
+        let r = ran(["sky"], "down", 30, 61401, 15)
+        assert r.code == 1 && r.asked.len() == 2 && r.out.contains("LSST 1025 $HTTP_500; LSST 1026, ")
+        let asked = Asked { questions: 0, since: 0 }
+        let sweep = sweep_of([]) ?? Sweep { fields: [], radius: 0.0, by_night: false, most: 1 }
+        for file in ["asked", "pauses"] { std.sys.Fs.remove(file)? }
+        provide { Brokers("once alerce", 2), Noon(61401, 0) } { assert star_list(sweep, 61401, 10, "other", mut asked)?.0.len() == 3 }
+        assert asked.questions == 2
+    }
+}
+
+test "sky: answers that hold no brightness are never a quiet sky" {
+    for how in ["pages", "renamed"] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let r = ran(["sky"], how, 1, 61401)
+            assert r.code == 1 && r.out.contains("light curves of 0 of the 1 stars asked for") && r.out.contains("No search or check was run on the others: LSST 1001 (")
+            assert r.out.contains("Fink did not answer for every star. The report names those that were not searched, and why.\n")
+        }
+    }
+}
+
+test "sky: without a list there is no report" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = ran(["sky"], "lists", 30, 61401)
+        assert r.code == 1 && r.asked.len() == 2
+        assert r.out == "  asking ALeRCE which stars there are\nthe-search: cannot read the light curves: the list of stars does not start with oid,band,nnights,avgra,avgdec,newest\n"
+    }
+}
+
+test "sky: one page that fails does not cost the rest, and three in a row end the questions" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = ran(["sky"], "never 1001", 60, 61401)
+        assert r.code == 1 && r.asked.len() == 7 && r.out.contains("light curves of 35 of the 60 stars")
+        assert r.out.contains("No search or check was run on the others: LSST 1001, ") && r.out.contains("LSST 1025 $HTTP_500. Searched")
+    }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        // Two failures, one page, and two failures are not three in a row.
+        let r = ran(["sky"], "never 1001 1026 1076 1101", 125, 61401)
+        assert r.code == 1 && r.asked.len() == 11 && r.out.contains("light curves of 25 of the 125 stars") && !r.out.contains("in a row")
+    }
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = ran(["sky"], "down", 90, 61401)
+        assert r.code == 1 && r.asked.len() == 7 && r.out.contains("light curves of 0 of the 90 stars")
+        assert r.out.contains("LSST 1075 $HTTP_500; LSST 1076, ") && r.out.contains("LSST 1090 (not asked for, after 3 failures in a row).")
+    }
+}
+
+// The review of eab37fb: such a broker was asked 49 times.
+test "sky: a broker that sends web pages in place of data is soon left alone" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        // The list, and two questions for each of three pages of stars, twice.
+        let r = ran(["sky"], "pages", 400, 61401)
+        assert r.code == 1 && r.asked.len() == 13 && r.out.contains("light curves of 0 of the 400 stars") && r.out.contains("LSST 1400 (not asked for, after 3 failures in a row).")
+    }
+}
+
+test "sky: a star that Fink does not know is named" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = ran(["sky"], "absent", 3, 61401)
+        assert r.code == 0 && r.out.contains("light curves of 2 of the 3 stars asked for, measured up to MJD 61400.2 (TAI). No search or check was run on the others: LSST 1002 (not in its answer).")
+    }
+}
+
+test "sky: around one place it takes the nearest stars, and says how many it left out" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = ran(["sky", "62.0005", "-48", "900", "2"], "good", 9, 61401)
+        assert r.code == 0 && r.asked.len() == 3 && !r.asked[0].contains("BETWEEN")
+        assert r.asked[1].contains("diaObjectId=1001,1002&") || r.asked[1].contains("diaObjectId=1002,1001&")
+        assert r.out.contains("within 0.25 degrees of one place. Only") && r.out.contains("RA 62.0005, Dec -48: 9 with at least 10 nights in two bands, 1 without.")
+        assert page.html([evidence.Report { channel: .Sky, searched: r.out.clone(), ..a_report(.Survived, -20.0) }]).contains("around RA 62.0005, Dec -48</bdi>)</h2>")
+        assert r.out.contains("light curves of 2 of the 2 stars asked for, measured up to MJD 61400.2 (TAI). 7 more farther from the centre were left out.")
+    }
+}
+
+test "sky: a strip that is asked for is searched on any night" {
+    // 61401 is 9 more than a multiple of 16, so that is the night of strip 10: from 9 to 10 sixteenths of a turn.
+    for (night, args, strip, from, to, tonights) in [
+        (61401u64, "sky", 10u64, "0.5625", "0.625", true), (61401, "sky --strip 10", 10, "0.5625", "0.625", true), (61407, "sky --strip 10", 10, "0.5625", "0.625", false),
+        (61401, "sky --strip 1", 1, "0.0", "0.0625", false), (61402, "sky --strip 16", 16, "0.9375", "1.0", false),
+    ] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let r = ran(args.split(" "), "good", 9, night)
+            assert r.code == 0 && r.asked[0].contains("BETWEEN%20$from%20AND%20$to%20AND")
+            assert r.out.contains(", in strip $strip of 16 by declination${if tonights { ": each night looks at another" } else { ", which was asked for" }}. Only")
+            assert page.html([evidence.Report { channel: .Sky, searched: r.out.clone(), ..a_report(.Survived, -20.0) }]).contains("strip $strip of 16 of Rubin")
+        }
+    }
+    for args in ["sky --strip 0", "sky --strip 17", "sky --strip x", "sky --strip 1.5", "sky --strip", "sky --strip 1 --strip 2", "sky 62 -48 900 --strip 3", "heat --strip 3", "roman 1018 --strip 3"] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let r = ran(args.split(" "), "good", 9, 61401)
+            assert r.code == 2 && r.asked.is_empty() && r.out.starts_with("the-search: --strip goes with sky and nothing else, and takes a number from 1 to 16\n")
+        }
+    }
+}
+
+test "sky: a place it cannot use is answered with the ranges, and nobody is asked" {
+    for args in ["62", "62 -48", "62 -48 0", "62 -48 3601", "360 -48 900", "62 -91 900", "x -48 900", "62 -48 900 0", "62 -48 900 401", "62 -48 900 1.5", "62 -48 900 5 5"] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            let r = ran("sky $args".split(" "), "good", 9, 61401)
+            assert r.code == 2 && r.asked.is_empty() && r.out.contains("the-search: sky takes nothing, or RA DEC ARCSEC [MOST]: a place in degrees (RA from 0 to below 360, ")
+        }
+    }
+}
+
+priv fn listed(n: u64) -> Vec<sky.Found> {
+    // Not in the order of the sky.
+    Vec.from_fn(n) { i => sky.Found { id: i, ra: 60.0 + (i * 7 % n).to_f64() / 1000.0, dec: -48.0, last: 61401.0, nights: 10 } }
+}
+
+test "sky: no star is looked at twice while another waits" {
+    let sweep = sweep_of([]) ?? Sweep { fields: [], radius: 0.0, by_night: false, most: 1 }
+    // Stars, and the turns they need, 16 nights apart. Neighbours stay together.
+    for (n, turns) in [(400u64, 1u64), (401, 2), (800, 2), (1000, 4), (1600, 4)] {
+        let seen: Vec<u64> = []
+        for turn in 0..turns {
+            let part = choose(listed(n), sweep, 61401 + 16 * turn)
+            assert part.len() <= 400 && (part[part.len() - 1].ra - part[0].ra) * 1000.0 < 400.0
+            seen.append_copy([f.id for f in part])
+        }
+        seen.sort()
+        assert seen == Vec.from_fn(n) { i => i }
+    }
+    assert choose(listed(400), sweep, 61401).len() == 400 && choose(listed(400), sweep, 61417).len() == 400
+    assert choose([], sweep, 61401).is_empty()
+}
+
+// The review of eab37fb: a list that swings between 800 and 801 stars could pass over the same stars for ever.
+test "sky: a star's turn comes even if the number of stars swings" {
+    let sweep = sweep_of([]) ?? Sweep { fields: [], radius: 0.0, by_night: false, most: 1 }
+    // Up to eight parts, so everything has to be seen within eight turns.
+    for sizes in [[800u64, 801], [801, 800], [390, 810], [1590, 1611], [1611, 1590]] {
+        let seen = Set.new<u64>()
+        for turn in 0..8 {
+            let n = sizes[turn % 2]
+            for f in choose(listed(n), sweep, 61401 + 16 * turn) { let _ = seen.insert(((f.ra - 60.0) * 1000.0).round().to_u64() * 100 / n) }
+        }
+        // Every hundredth of the strip.
+        assert seen.len() == 100
+    }
+}
+
+test "sky: stars that wait for their strip's next turn are counted" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        // 61401 / 16 = 3837 is odd, so it is the turn of the second half of 401, which has 201.
+        assert ran(["sky"], "good", 401, 61401).out.contains("200 more in this strip wait for one of its next 1 turn(s), 16 nights apart. From 2027-01-03 (UTC) on, `the-search sky --strip 10` takes the next of them.")
+    }
+    // Asked for on another night it is the same half until that day, 61408, and then the other one.
+    for (night, more, day) in [(61407u64, 200u64, "2027-01-03"), (61408, 201, "2027-01-19")] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks } {
+            assert ran(["sky", "--strip", "10"], "good", 401, night).out.contains(" $more more in this strip wait for one of its next 1 turn(s), 16 nights apart. From $day (UTC) on, ")
+        }
+    }
+}

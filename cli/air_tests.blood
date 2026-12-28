@@ -1,0 +1,160 @@
+namespace cli
+
+test "each gas table names the record its README names" {
+    provide { std.sys.Host } {
+        let readme = std.sys.Fs.read_text(std.path.join(STORED, "opacity/README.md"))?
+        for (name, _, record, _) in air.gas_files() {
+            // A row of the first table, or a sentence with the files and then the record.
+            let after = readme.split("`$name.k16`")
+            assert after.len() >= 2
+            let found = std.text.find(after[1], "zenodo.org/records/") ?? 0
+            assert after[1][found + 19..].starts_with("$record)")
+        }
+    }
+}
+
+test "verify names the archive that is down" {
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        assert guarded(["verify", "air"]) == 1
+        assert std.sys.Fs.read_text("out")?.contains("the-search: cannot fetch https://exoplanetarchive.ipac.caltech.edu/")
+    }
+}
+
+test "verify refuses an answer far from the paper's, and says when a near one is outside its range" {
+    // CH4 and DMS in table 4 of Hu et al. 2025 (arXiv:2507.12622). An answer may be 2 outside.
+    let cases: Vec<(f64, bool, str)> = [
+        (24.5, false, "24.5, below"), (24.7, true, "24.7, below"), (30.0, true, "30.0, in"), (36.2, true, "36.2, above"), (36.5, false, "36.5, above"),
+    ]
+    for (ln_b, ok, said) in cases {
+        let got = as_printed("K2-18 b", [("DMS", 0.0, -0.11, 0.68), ("CH4", ln_b, 26.60, 34.35)])
+        assert got.ok == ok && got.detail.ends_with(" CH4: ln B $said the paper's range of 26.6 to 34.4.")
+    }
+    // A fit that could not run.
+    let none = as_printed("K2-18 b", [("CH4", std.f64.NAN, 26.60, 34.35)])
+    assert !none.ok && none.detail.ends_with(" CH4: did not run.")
+}
+
+test "a spectrum that reaches no band of a gas is not a search" {
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        // Simulated, from 20 micrometres on, beyond every band that is looked for, and the same from 3.5 on, across that of CO2 at 4.3.
+        for (from, ended) in [(20.0f64, 1u8), (3.5, 0)] {
+            let csv = "#central_wavelength(um),rp^2/rs^2,rp^2/rs^2 err\n"
+            for i in 0..40 { csv.push("${from + 0.05 * i.to_f64()},0.0016,0.00003\n") }
+            std.sys.write_text("made-up.csv", csv)?
+            assert guarded(["air", "made-up.csv"]) == ended
+        }
+        // One sentence for the first, without the numbers that would look like a result, and the whole report for the second. The bands
+        // go from that of CH4, 3.30 µm, to that of CO2, 4.39 µm: docs/research/02, section 4.4.
+        let out = std.sys.Fs.read_text("out")?
+        let first = out.split("\n")[0]
+        let second = out[first.len()..out.len()]
+        assert first == "the-search: nothing was searched. The spectrum has too few points from 3.3 to 4.4 µm, where CO2, CH4, SO2 absorb"
+        assert second.contains("chance that a flat planet") && !second.contains("othing was searched")
+        // The report that --json saves says so itself.
+        std.sys.Fs.remove("out")?
+        std.sys.write_text("made-up.csv", "#central_wavelength(um),rp^2/rs^2,rp^2/rs^2 err\n20.0,0.0016,0.00003\n20.1,0.0016,0.00003\n")?
+        assert guarded(["air", "made-up.csv", "--json"]) == 1 && std.sys.Fs.read_text("out")?.contains("\"targets\":0")
+    }
+}
+
+test "the table of spectra prints its warnings and both chances" {
+    let flat = air.Flat { mean: 2800.0, chi2: 76.0, dof: 27, ln_p: -13.5 }
+    let m = air.Measured {
+        planet: "K2-18 b", version: "MIRI", points: 28, flat, ln_p_without_one: -5.32,
+        contrasts: [.Some(air.Contrast { ppm: 61.2, err: 32.4 }), .None, .None], caution: "Shared noise.",
+    }
+    let text = show_measured([m.clone(), air.Measured { caution: "", ..m }])
+    // e^-13.5 = 1.4e-6 and e^-5.32 = 4.9e-3.
+    let row = "K2-18 b, MIRI: 28 points, p 1.4e-6 (4.9e-3), CO2 61 ± 32\n"
+    assert text.ends_with("$row  CAUTION: Shared noise.\n$row\n")
+    assert text.contains("if the error bars are right")
+}
+
+priv fn weighed(gas: str, ln_b: f64, used: bool, found: bool) -> air.Weighed {
+    air.Weighed { gas: gas.clone(), ln_b, err: 0.4, ln_mean_b: ln_b, used, found }
+}
+
+test "a gas below the line is never printed as found" {
+    let f = air.Fitted {
+        planet: "TOI-270 d", versions: ["G395H", "NIRISS"], points: 161, ln_b_flat: 30.2, cautions: ["Shared noise."],
+        gases: [weighed("CH4", 23.8, true, true), weighed("CO2", 9.0, true, false), weighed("CH3F", 1.5, false, false),
+            weighed("CO", 1.4, false, false), weighed("N2O", 0.7, false, false), weighed("PH3", 0.6, false, false), weighed("O3", 0.5, false, false)],
+        cannot_tell_apart: [air.Alone { gas: "CO2", ln_b: 9.0 }, air.Alone { gas: "N2O", ln_b: 6.1 }], beside: ["CH4"],
+    }
+    // One gas that the other versions show less well.
+    f.gases[0].ln_mean_b = 21.7
+    let none = air.Fitted { gases: f.gases.filter { g => !g.used }, cannot_tell_apart: [], beside: [], cautions: [], ..f.clone() }
+    let text = show_fitted([f.clone(), none, air.Fitted { beside: [], ..f.clone() }])
+    let want = """
+        How much better each spectrum fits with a gas than without, ln B.
+        TOI-270 d, G395H + NIRISS: 161 points, best model against a flat line 30.2
+          found: CH4 23.8 ± 0.4 (mean of all versions 21.7). Not found: CH3F 1.5 ± 0.4, CO 1.4 ± 0.4, N2O 0.7 ± 0.4, PH3 0.6 ± 0.4
+          In the model but not found, each weighed beside all others in it: CO2 9.0 ± 0.4
+          CANNOT TELL APART: CO2 9.0, N2O 6.1, each weighed alone beside CH4. The first leads by less than 5.0, so the evidence for it over the others is not strong.
+          CAUTION: Shared noise.
+        TOI-270 d, G395H + NIRISS: 161 points, best model against a flat line 30.2
+          found: nothing. Not found: CH3F 1.5 ± 0.4, CO 1.4 ± 0.4, N2O 0.7 ± 0.4, PH3 0.6 ± 0.4
+        TOI-270 d, G395H + NIRISS: 161 points, best model against a flat line 30.2
+          found: CH4 23.8 ± 0.4 (mean of all versions 21.7). Not found: CH3F 1.5 ± 0.4, CO 1.4 ± 0.4, N2O 0.7 ± 0.4, PH3 0.6 ± 0.4
+          In the model but not found, each weighed beside all others in it: CO2 9.0 ± 0.4
+          CANNOT TELL APART: CO2 9.0, N2O 6.1, each weighed alone. The first leads by less than 5.0, so the evidence for it over the others is not strong.
+          CAUTION: Shared noise.
+
+
+        """
+    assert text == want
+}
+
+test "both searches of the air are saved as one report" {
+    let bumps = a_report(.Survived, -20.0)
+    let fitted = evidence.Detection { id: "y", ln_p_local: .None, trials: 1100.0, ..bumps.detections[0].clone() }
+    let opacity = evidence.Source { url: "https://example.org/opacity", sha256: "1".repeat(64), bytes: 1 }
+    let gases = evidence.Report {
+        searched: "Some fits.", targets: 10, detections: [fitted], controls: [evidence.Control { what: "upside down", passed: 1 }],
+        recovered: [evidence.Recovery { signal: "CO2 on p, 60 ppm", rate: evidence.Rate.of(1, 100) }],
+        terms: ["cite them", "and these"], sources: [bumps.sources[0].clone(), opacity], ..bumps.clone()
+    }
+    let r = both(bumps, gases)
+    assert r.searched == "Two searches. First: Some spectra. Second: Some fits." && r.targets == 10
+    // Nothing is lost or counted anew, and what both share is listed once.
+    assert r.detections == [bumps.detections[0].clone(), gases.detections[0].clone()]
+    assert r.controls.map { c => c.passed } == [2, 1] && r.recovered.len() == 4
+    assert r.terms == ["cite them", "and these"] && r.sources.len() == 2
+    // As every channel saves it, with the two tables after that.
+    let text = std.json.encode(AirOutput { statuses: statuses_of(r), report: r.clone(), measured: [], fitted: [] })
+    let same = std.json.encode(Judged { statuses: statuses_of(r), report: r })
+    assert text == "${same[0..same.len() - 1]},\"measured\":[],\"fitted\":[]}"
+}
+
+test "a spectrum from the user is named without the folders of this computer" {
+    provide { std.sys.Host } {
+        // The digest is from shasum -a 256.
+        let given = load_file("air/data/wasp-39b-prism.csv")?
+        // Nobody said where the planet is.
+        assert given.planet.target.ra is .None && given.planet.target.dec is .None
+        let source = given.versions[0].sources[0].clone()
+        assert source.url == "file:wasp-39b-prism.csv" && source.sha256 == "dd6d808a931fbb55ea4377f76a9bac8765d5b2af55d63914c68a5c23a154e422"
+    }
+}
+
+test "a search of a spectrum from the user says when it was made, printed and saved" {
+    let spectrum = provide { std.sys.Host } { std.sys.Fs.read("air/data/wasp-39b-prism.csv")? }
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), ThatDay, std.tasks.PoolTasks } {
+        std.sys.Fs.write("a.csv", spectrum)?
+        assert guarded(["air", "a.csv"]) == 0
+        assert std.sys.Fs.read_text("out")?.ends_with("\nRun on 2026-12-27 (UTC) with version $VERSION of the program.\n")
+        std.sys.Fs.remove("out")?
+        assert guarded(["air", "a.csv", "--json"]) == 0
+        assert std.sys.Fs.read_text("out")?.contains(",\"made\":{\"on\":\"2026-12-27\",\"version\":\"$VERSION\"},\"measured\":")
+    }
+}
+
+test "a program without the spectra it came with says where to run it" {
+    provide { std.sys.Host } {
+        // The digest is from shasum -a 256.
+        let sha = "dd6d808a931fbb55ea4377f76a9bac8765d5b2af55d63914c68a5c23a154e422"
+        assert stored("wasp-39b-prism.csv", "https://example.org/x", sha)?.source.bytes == 15_206
+        let said = try { stored("moved-away.csv", "https://example.org/x", sha)?.path } catch { air.Bad.Format { detail } => detail, _ => ? }
+        assert said == "air/data/moved-away.csv is not here. Run the-search in the folder it was unpacked in, or in the root of its repository"
+    }
+}

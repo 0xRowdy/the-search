@@ -1,0 +1,110 @@
+namespace radio
+
+/// Where a track is in one scan: the channel it starts from and the steps it drifts.
+@derive(Copy)
+priv struct Place {
+    chan: f64
+    steps: f64
+}
+
+/// Where the track is in each scan: as seen in the ON scans, and in between or after them on a line.
+priv fn places(seen_on: Vec<Signal>, on: Vec<bool>, starts: Vec<f64>, t: f64) -> Vec<Place> {
+    let when = [starts[i] for i in 0..on.len() if on[i]]
+    let seen: u64 = 0
+    let out: Vec<Place> = []
+    for i in 0..on.len() {
+        if on[i] {
+            out.push(Place { chan: seen_on[seen].line.chan.to_f64(), steps: seen_on[seen].line.steps.to_f64() })
+            seen += 1
+            continue
+        }
+        // The sightings around this scan, or the nearest one alone.
+        let b = std.num.min(seen, when.len() - 1)
+        let a = seen.saturating_sub(1)
+        let (from, to) = (seen_on[a].line, seen_on[b].line)
+        let rate = if a == b { from.steps.to_f64() / t } else { (to.chan.to_f64() - from.chan.to_f64()) / (when[b] - when[a]) }
+        out.push(Place { chan: from.chan.to_f64() + rate * (starts[i] - when[a]), steps: rate * t })
+    }
+    out
+}
+
+/// How many signals at other frequencies move from scan to scan as the track does and are there when
+/// the telescope points elsewhere. A copy may drift by as many hertz as the
+/// track, or in proportion to its frequency, and may drift the other way. Scan `i` has `rows[i]` spectra.
+priv fn copies(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, path: Vec<Place>, rows: Vec<u64>, h: Header) -> u64 {
+    let over = counted_over(rows).to_f64()
+    let mhz = h.freq(k.on[0].line.chan)
+    let wide = k.on[0].line.wide
+    // Three scans must agree, if there are three.
+    let need = std.num.min(on.len(), 3)
+    let others = without_track(heard, k, on)
+    // The thousands of channels where one was found.
+    let found: std.Set<u64> = std.Set.new()
+    for i in 0..on.len() {
+        if on[i] { continue }
+        for g in others[i] {
+            let same = h.freq(g.line.chan) / mhz
+            // Its brightest line may cross a broad signal from side to side, and all that is known of a drift is
+            // where the line starts and ends in its own scan.
+            let turn = (1 + wide + breadth(g)).to_f64() * over / (rows[i] - 1).to_f64()
+            let fits = [1.0f64, same, -1.0, -same].any { r =>
+                if (g.line.steps.to_f64() - r * path[i].steps).abs() > turn { false } else {
+                    let n = agree(g, i, path, others, r, wide)
+                    // Something that stands still fits a slow track in scans that are close in time.
+                    n >= need && n > agree(g, i, path, others, 0.0, wide)
+                }
+            }
+            if fits { let _ = found.insert(g.line.chan / 1000) }
+        }
+    }
+    found.len()
+}
+
+/// What each scan holds besides the track itself.
+priv fn without_track(heard: Vec<Vec<Signal>>, k: Track, on: Vec<bool>) -> Vec<Vec<Signal>> {
+    let seen: u64 = 0
+    let out: Vec<Vec<Signal>> = []
+    for i in 0..on.len() {
+        if !on[i] { out.push(heard[i].clone()); continue }
+        let own = k.on[seen]
+        seen += 1
+        out.push([g for g in heard[i] if g.high < own.low || g.low > own.high])
+    }
+    out
+}
+
+/// How well, in channels, the place of `g` is known from scan to scan. The sides of a broad signal are less sharp.
+priv fn play(g: Signal, wide: u64) -> f64 { (2 + wide + g.line.wide + std.num.min((g.high - g.low) / 8, 8)).to_f64() }
+
+/// In how many scans there is a signal like `g`, seen in scan `i`, where it would be if it moved `r` times as
+/// far as the track.
+priv fn agree(g: Signal, i: u64, path: Vec<Place>, heard: Vec<Vec<Signal>>, r: f64, wide: u64) -> u64 {
+    let n: u64 = 1
+    for j in 0..path.len() {
+        if j != i && is_there(heard[j], g, r * (path[j].chan - path[i].chan), play(g, wide)) { n += 1 }
+    }
+    n
+}
+
+/// Whether one of the signals is `g`, moved by `by` channels. `seen` is in the order of the brightest lines.
+priv fn is_there(seen: Vec<Signal>, g: Signal, by: f64, far: f64) -> bool {
+    let lo: u64 = 0
+    let hi = seen.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if seen[mid].line.chan.to_f64() < g.low.to_f64() + by - far { lo = mid + 1 } else { hi = mid }
+    }
+    while lo < seen.len() && seen[lo].line.chan.to_f64() <= g.high.to_f64() + by + far {
+        if (moved_by(g, seen[lo]).to_f64() - by).abs() <= far { return true }
+        lo += 1
+    }
+    false
+}
+
+/// How many channels a signal moved from `a` to `b`. The brightest line of a broad signal may be anywhere in
+/// it, so its sides count too.
+priv fn moved_by(a: Signal, b: Signal) -> i64 {
+    middle(b.line.chan.to_i64() - a.line.chan.to_i64(), b.low.to_i64() - a.low.to_i64(), b.high.to_i64() - a.high.to_i64())
+}
+
+priv fn middle(a: i64, b: i64, c: i64) -> i64 { std.num.max(std.num.min(a, b), std.num.min(std.num.max(a, b), c)) }

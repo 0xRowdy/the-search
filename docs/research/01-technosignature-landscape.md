@@ -225,7 +225,8 @@ blc1 was a drifting signal near 982 MHz seen towards Proxima Centauri. It passed
 ([Smith+ 2021](https://arxiv.org/abs/2111.08007)). [Sheikh+ 2021](https://arxiv.org/abs/2111.06350) showed it was interference: many
 "lookalikes" with the same drift shape (36 of 111 matches, plus 27 mirrored) sat at other frequencies, some visible in OFF scans, at spacings matching common clock
 oscillators (about 2 MHz among them). It was an intermodulation product whose on-off pattern happened to follow the cadence.
-Re-observation did not see it again.
+Re-observation did not see it again. What the signal and two of its lookalikes look like in the public files, scan by scan, and what our
+program says about them, is in [06](06-blc1.md).
 
 Their ten steps, mapped to our `Check`s:
 
@@ -284,6 +285,45 @@ more at high drift.
 | [BLUSE 2026](https://arxiv.org/abs/2607.23651) | About 360,000 objects, MeerKAT | 0.544–3.5 (receivers) | ±10 | Survey and system paper |
 | [Clusters 2026](https://arxiv.org/abs/2612.01554) | 18 galaxy clusters, MeerKAT | 0.544–1.712 | ±10, \|drift\| > 0.2 | < about 2 in 1e12 stars above 5e28 W |
 | [ATA-ASP 2026](https://arxiv.org/abs/2611.17376) | Anti-solar point pilot, uses bliss | 1–2.4 | ±4 | See paper |
+
+### How our limits are worked out
+
+Radio reports give the EIRP for each S/N at which simulated tones were added, beside the share of them that came back, and nowhere else. So a
+limit always has its completeness. Of tones at the threshold of the search, S/N 8, none came back. Where completeness was not measured there
+is no EIRP. The sum is that of
+[Margot+ 2023](https://arxiv.org/abs/2308.02712), equation 6:
+
+    EIRP = 4 pi d^2 * S/N * SEFD * sqrt(channel width / (2 polarisations * seconds)) / share of the S/N that the recording keeps
+
+The S/N is that of an injection: what the tone would have in the longest scan of the target if it stayed in one channel. A tone that drifts scores lower. That
+loss is in its completeness, so it does not belong in the sum as well. Published limits mostly leave it out (see "Efficiency" below).
+
+| Number | Value | Source |
+|---|---|---|
+| Green Bank, L band hears | 1.10 to 1.90 GHz | [Price+ 2020](https://arxiv.org/abs/1906.07750), table 1. NRAO has less: a nominal range of 1.15 to 1.73, and a widest filter of 1.1 to 1.8 (the Guide, as below). The scans have power up to 1.89 |
+| its filter | 1.20 to 1.34 GHz | the same, section 2.3; [GBT Proposer's Guide](https://web.archive.org/web/20190922105547id_/https://science.nrao.edu/facilities/gbt/proposing/GBTpg.pdf) of 15 June 2017, section 4, SHA-256 `accb2bf143f07c9ebb61a5dc21a8b87646d01f0cec879c91f8c9c1fda3ea3c0a` |
+| S band hears | 1.80 to 2.70 GHz | [Lebofsky+ 2019](https://arxiv.org/abs/1906.07391), figure 12: below and above is outside the bandpass. Price+, table 1, have 1.80 to 2.80. NRAO's nominal range is 1.73 to 2.60, and its widest filter ends at 2.65 |
+| its filter | 2.30 to 2.36 GHz | both, as above |
+| their files hold | 1.023 to 1.927 and 1.80 to 2.80 GHz | those searched go from 1023.926 to 1926.270 and from 1818.457 to 2720.801 MHz. Lebofsky+, table 1, have 1025 to 1925 and 1820 to 2720. A band that fits both, or neither, is of an unknown receiver |
+| SEFD in L and S | 10 and 12 Jy | [Green Bank Observatory](https://gbtdocs.readthedocs.io/en/latest/references/backends/vlbi.html). Price+ have 10 for both. The larger promises less |
+| kept by 2 bits | 0.8825 | Lebofsky+, section 2.5.4: Green Bank, about MJD 57402 to 57502. The names of those files hold `_2bit_` |
+
+Measured here, 2026-12-28: the median power of 20,000 channels in the first spectrum, in units of 1e9. It shows where the
+filters are, and not how much S/N a signal loses there ([ADR 0005](../adr/0005-explaining-a-radio-tone.md)).
+
+| L band, MHz (Ross 128) | 1030 | 1110 | 1190 | 1203 | 1230 | 1270 | 1310 | 1337 | 1350 | 1450 | 1650 | 1850 | 1890 | 1910 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| | 0.83 | 10 | 12 | 5.9 | 0.54 | 0.14 | 1.1 | 18 | 25 | 57 | 163 | 66 | 18 | 5.6 |
+
+| S band, MHz (Barnard's star) | 1822 | 1850 | 1900 | 2100 | 2290 | 2303 | 2330 | 2350 | 2357 | 2370 | 2500 | 2640 | 2680 | 2695 | 2719 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| | 1.1 | 4.8 | 20 | 48 | 90 | 124 | 2.0 | 5.7 | 130 | 158 | 186 | 135 | 84 | 65 | 8.7 |
+
+`the-search verify radio-limits` works out three published limits again. Not all numbers in these papers follow from what stands beside them:
+
+- Price+ 2020 write that their channels are 2.79 Hz wide. Their 2.1e12 W takes 3 Hz, as in the other two papers; 2.79 makes 2.04e12.
+- Their 9.1e12 W for Parkes takes 3 Hz and the 42.9 Jy of Enriquez+. Their own 34 Jy makes 7.2e12.
+- The 28 GW at 10 light years of Enriquez+ 2017, section 5.1, is for one polarisation. Their table 3 is for two.
 
 Tusay+ is a good model: it gives separate limits for slow and fast drift.
 
@@ -345,7 +385,7 @@ Voyager 1, 2020, full six-scan ON-OFF cadence at 2.79 Hz. Base `https://bldata.b
 | `single_coarse_guppi_59046_81310_DIAG_VOYAGER-1_0015.rawspec.0000.h5` | ON | 49,483,521 | `e8c009f829a117d875e179a49e36b19e540e50f4a803bee4d68638b0f98dd469` |
 | `single_coarse_guppi_59046_81628_DIAG_VOYAGER-1_0016.rawspec.0000.h5` | OFF | 49,866,964 | `361039b1a7d036c93cc6b3532ea3b45914d7666916fb55463bedaca8f6a85031` |
 
-Tell ON from OFF by position in the cadence: file names say VOYAGER-1 for all six. The headers say `VOYAGER-1` or `VOYAGER-1 OFF`.
+Tell ON from OFF by the headers, which say `VOYAGER-1` or `VOYAGER-1 OFF`. The file names say VOYAGER-1 for all six.
 
 Injection and calibration, base `https://bldata.berkeley.edu/seti_benchmarking/`:
 
@@ -416,6 +456,22 @@ file size, because `nsamples` is often missing. Treat every length as hostile: c
   `sawtooth_test_files/` and `mlc1/`) have the same superblock, one filter and one time step per chunk, with 65,536 or 1,048,576 channels per chunk.
   In the `mlc1/` file the last chunk of each row runs past the last channel. The chirp file has 4-byte integer attributes,
   fixed-length strings and an unlimited time axis, where the others have 8-byte integers, variable-length strings and a fixed one.
+- Newer structures do turn up. What decides is the HDF5 library behind the writer, and the oldest format it is told to use. Checked on 2026-12-27
+  by running each writer and dumping its file with `h5debug` and `h5dump` 2.3.0. Section numbers are those of the
+  [format specification](https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t3.html), version 3.0:
+
+  | Who writes it | Superblock (II.A) | Object headers (IV.A.1) | Links of the root group | Attributes of `/data` | Index of chunks |
+  |---|---|---|---|---|---|
+  | blimpy 2.1.4 and setigen 2.7.0 with h5py 3.16, which asks for the oldest format, as in the files above | 0 | 1 | symbol table | in the header | version 1 B-tree |
+  | [rawspec](https://github.com/UCBerkeleySETI/rawspec)'s writer (a5cc3b0) with HDF5 2.3.0. [Since 2.0](https://github.com/HDFGroup/hdf5/blob/hdf5_2.0.0/release_docs/CHANGELOG.md) HDF5 writes the format of 1.8 by default | 2 | 2 | link messages (IV.A.2.g) | 21, in a fractal heap (IV.A.2.v, III.G) with a version 2 B-tree of names (III.A.2) | version 1 B-tree |
+  | the public file with injected signals, `setigen/power_law_blc73_guppi_58832_16209_MESSIER031_0057.rawspec.0000.h5` | 0 | 1 | link messages | in the header | version 1 B-tree |
+  | h5py 3.14 and 3.16 with `libver="latest"`, which none of these programs asks for | 3 | 2 | link messages | in a fractal heap if over 8 | fixed array (VII.C), or an extensible array (VII.D) if the time axis is unlimited |
+
+  The file with injected signals has a group `/setigen`, which lists the injections, besides `/data` and `/mask`. Its name is marked as UTF-8. A
+  symbol table cannot say that, so HDF5 turned the root group into one with link messages; `radio/testdata/make_hdf5.py` does the same.
+  Our reader handles the structures in the first three rows and refuses files of the last by name, whatever their index of chunks. A GitHub code
+  search for `libver` and `H5Pset_libver_bounds` on 2026-12-27, in UCBerkeleySETI and the accounts that hold setigen, seticore and BLADE, found no
+  program that writes filterbanks in that format.
 - One filter: id **32008** (bitshuffle), optional flag, parameters `(0, 3, 4, 0, 2)` = version 0.3, element size 4, default block size, 2 = LZ4.
 - Ignore `/mask` and `DIMENSION_LABELS`. In the 2015 file the mask width does not match `/data` and the labels are in the wrong order.
 
@@ -436,7 +492,6 @@ with a shorter block and possibly raw bytes ([bitshuffle](https://github.com/kiy
 ## 9. UNVERIFIED
 
 - Breakthrough Listen data licence or terms of use.
-- Direct URLs of the blc1 observations. The [blc1 page](http://seti.berkeley.edu/blc1/) works, but my API query returned nothing.
 - Houston 2023 and 2025 dB figures, and NIROSETI's numbers: excerpt only.
 - Whether the UCLA pipeline's code is public.
 - octodrift, turboSETI-rs and MitraSETI performance: the authors' own claims, not repeated here.

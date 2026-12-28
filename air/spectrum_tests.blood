@@ -1,0 +1,151 @@
+namespace air
+
+priv fn stored(name: str) -> Vec<Bin> needs { std.sys.Fs } fails { std.sys.IoError, Bad } {
+    read_spectrum(std.sys.Fs.read("air/data/$name")?)?
+}
+
+priv fn trouble(text: str) -> str { try { let _ = read_spectrum(text)?; "" } catch { Bad.Format { detail } => detail.clone() } }
+
+priv fn assert_near(got: f64, want: f64, within: f64) needs { std.test.Asserts } {
+    if !((got - want).abs() <= within) { std.test.fail_msg("got $got, want $want within $within") }
+}
+
+// Two real rows of WASP_39_b_3.11466_5502_6.tbl (NASA Exoplanet Archive), columns cut after the first seven, then
+// one row with a missing depth and one that is only a limit.
+const IPAC: str = """
+    \\PL_NAME = WASP-39 b
+    |CENTRALWAVELNG|BANDWIDTH|PL_TRANDEP|PL_TRANDEPERR1|PL_TRANDEPERR2|PL_TRANDEPLIM|PL_TRANDEP_AUTHORS|
+    |        double|   double|    double|        double|        double|         long|              char|
+    |       microns|  microns|         %|              |              |             |                  |
+    |          null|     null|      null|          null|          null|         null|              null|
+            0.53004   0.00893    2.11727        0.01765       -0.01748             0  Carter et al. 2024
+            0.52132   0.00850    2.08997        0.02571       -0.02551             0  Carter et al. 2024
+            0.53919      null       null           null           null             0  Carter et al. 2024
+            0.54883   0.00989    2.15293        0.01010       -0.01010             1  Carter et al. 2024
+    """
+
+test "the NASA table: percent becomes ppm, errors are averaged, gaps and limits are not measurements" {
+    let bins = read_spectrum(IPAC)?
+    assert bins.len() == 2
+    assert_near(bins[0].wave, 0.52132, 1.0e-12)
+    assert_near(bins[0].width, 0.0085, 1.0e-12)
+    assert_near(bins[0].depth, 20899.7, 1.0e-6)
+    assert_near(bins[0].err, 256.1, 1.0e-6)
+    assert_near(bins[1].depth, 21172.7, 1.0e-6)
+}
+
+test "a NASA table in another unit is refused" {
+    assert trouble(IPAC.replace("|         %|", "|       ppm|")) == "PL_TRANDEP is not in %"
+    assert trouble(IPAC.replace("|       microns|", "|     angstrom|")) == "CENTRALWAVELNG is not in microns"
+}
+
+test "Zenodo's WASP-39 b file holds radius ratios, which are squared" {
+    provide { std.sys.SystemFs } {
+        // First row: rp/rs 0.1445671837085291, errors 0.0008849109723035 and 0.0008863759500503.
+        let b = stored("wasp-39b-prism.csv")?[0]
+        assert_near(b.depth, 0.1445671837085291 * 0.1445671837085291 * 1.0e6, 1.0e-6)
+        // NASA's own conversion of the same row, to its last digit: 2.08997 %, error 0.0256 %.
+        assert_near(b.depth, 20899.7, 0.05)
+        assert_near(b.err, 256.1, 0.1)
+        // Its edges are 0.5170755495 and 0.5255736205 µm.
+        assert_near(b.width, 0.008498071, 1.0e-9)
+    }
+}
+
+test "bin widths: Luque's column is half a bin, and missing ones reach halfway to the neighbours" {
+    provide { std.sys.SystemFs } {
+        // MIRI bins are 0.25 µm apart and touch.
+        assert_near(stored("k2-18b-miri-sparta.csv")?[3].width, 0.25, 1.0e-12)
+        // L 98-59 c has centres 2.873, 2.893 and 2.9135 and no widths.
+        let c = stored("l-98-59c-visit1.csv")?
+        assert_near(c[0].width, 0.02, 1.0e-9)
+        assert_near(c[1].width, 0.02025, 1.0e-9)
+    }
+}
+
+test "every stored spectrum is read whole and in wavelength order" {
+    provide { std.sys.SystemFs } {
+        let files: Vec<(str, u64)> = [
+            ("wasp-39b-prism.csv", 147), ("l-98-59c-visit1.csv", 106), ("l-98-59c-visit2.csv", 106),
+            ("k2-18b-miri-sparta.csv", 28), ("k2-18b-miri-exotedrf.csv", 28), ("k2-18b-miri-eureka.csv", 28),
+            ("k2-18b-niriss.csv", 156), ("k2-18b-nrs1.csv", 62), ("k2-18b-nrs2.csv", 62),
+        ]
+        for (name, points) in files {
+            let bins = stored(name)?
+            assert bins.len() == points
+            for i in 1..bins.len() { assert bins[i].wave > bins[i - 1].wave }
+        }
+    }
+}
+
+test "rubbish is refused, never guessed at" {
+    let good = "wavelength,bin_width,dppm,dppm_err\n5.1,0.1,2800,40\n5.3,0.1,2810,40\n"
+    assert trouble(good) == ""
+    assert trouble("") == "0 bytes"
+    assert trouble("wavelength,depth\n1,2\n") == "unknown columns"
+    assert trouble(good.replace("2810", "nan")) == "line 3: not a number"
+    assert trouble(good.replace("2810", "")) == "line 3: not a number"
+    assert trouble(good.replace("2810,40", "2810")) == "line 3: too few columns"
+    assert trouble(good.replace("5.3", "-5.3")) == "line 3: impossible wavelength"
+    assert trouble("wavelength,bin_width,dppm,dppm_err\n5.1,0.1,2800,40\n") == "only 1 usable points"
+    assert trouble("|a|\n|b|") == "no table header"
+    assert trouble("\\only a comment") == "no table header"
+    for cut in 1..IPAC.len() { let _ = trouble(IPAC[0..cut]) }
+}
+
+test "an error that cannot be true is refused, whatever the file" {
+    let good = "wavelength,bin_width,dppm,dppm_err_neg,dppm_err_pos\n5.1,0.1,2800,40,41\n5.3,0.1,2810,40,41\n"
+    assert trouble(good) == ""
+    for pair in ["0,41", "40,0", "-40,41", "40,-41"] {
+        assert trouble(good.replace("2810,40,41", "2810,$pair")) == "line 3: an error is zero or has the wrong sign"
+    }
+    assert trouble(good.replace("2810,40,41", "2810,nan,41")) == "line 3: not a number"
+    // Someone gave a fraction as ppm.
+    assert trouble(good.replace("2810,40,41", "2810,0.00004,0.00004")).ends_with("ppm is no believable error. Wrong unit?")
+    // NASA gives the lower error a minus sign.
+    assert trouble(IPAC.replace("-0.01748", " 0.01748")) == "line 6: an error is zero or has the wrong sign"
+    assert trouble(IPAC.replace("0.01765", "0.00000")) == "line 6: an error is zero or has the wrong sign"
+}
+
+test "a depth that no transit can have is refused" {
+    let good = "wavelength,bin_width,dppm,dppm_err\n5.1,0.1,2800,40\n5.3,0.1,2810,40\n"
+    for depth in ["0.0281", "-2810", "0", "28100000"] {
+        assert trouble(good.replace("2810", depth)).ends_with("ppm is no transit depth. Wrong unit?")
+    }
+}
+
+test "a point given twice is refused, because it would count twice" {
+    let good = "wavelength,bin_width,dppm,dppm_err\n5.1,0.1,2800,40\n5.3,0.1,2810,40\n"
+    assert trouble("${good}5.1,0.1,2801,40\n") == "5.1 µm is there twice"
+}
+
+/// Three made-up bins in the layout of `K2_G395H_NRS1_ave3_shifted.dat` of Hu et al. 2025, printed and compressed by Python 3.15:
+/// 2.870 to 2.882 µm in steps of 0.004, depths 0.00296, 0.00293 and 0.00295, errors 0.000065, 0.0000625 and 0.00007.
+const ZIPPED: str = "7d90490e80300c03efbc823ba24ad3cd7910ffff028bda5257021f3d8a468e3a1419e3a51c9bc8aa178804bc74e06d08902bb06494846397b06617b98fc15f202dbf0e30881d9004d62e4cc9816255ae890706e9f22f0794c1fb12765868f269e133f096dbd4a33cf213"
+
+priv fn unhex(s: str) -> Vec<u8> fails { std.Malformed } {
+    let out = Vec.filled(s.len() / 2, 0u8)
+    let _ = std.enc.hex_decode(s, mut out)?
+    out
+}
+
+test "a compressed spectrum without column names: a share of the light becomes ppm" {
+    let bins = read_zipped(unhex(ZIPPED)?)?
+    assert bins.len() == 3
+    let want: Vec<(f64, f64, f64)> = [(2.872, 2960.0, 65.0), (2.876, 2930.0, 62.5), (2.88, 2950.0, 70.0)]
+    for i in 0..3 {
+        assert_near(bins[i].wave, want[i].0, 1.0e-12)
+        assert_near(bins[i].width, 0.004, 1.0e-12)
+        assert_near(bins[i].depth, want[i].1, 1.0e-6)
+        assert_near(bins[i].err, want[i].2, 1.0e-6)
+    }
+    // Cut short, and no compressed file at all.
+    for bad in [ZIPPED[0..100].clone(), "ffff", ""] {
+        let said = try { let _ = read_zipped(unhex(bad)?)?; "" } catch { Bad.Format { detail } => detail.clone(), _ => ? }
+        assert said == "cannot be unpacked"
+    }
+}
+
+test "a file without column names is refused when a user gives it" {
+    assert trouble("2.87 2.874 2.872 0.00296 0.000065\n2.874 2.878 2.876 0.00293 0.0000625\n") == "unknown columns"
+}

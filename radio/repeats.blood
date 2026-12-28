@@ -1,0 +1,219 @@
+namespace radio
+
+/// turboSETI's rule: keeps a hit only if nothing brighter starts within `apart` channels. `hits` is in channel order.
+priv fn brightest_nearby(hits: Vec<Hit>, apart: u64) -> Vec<Hit> {
+    let kept: Vec<Hit> = []
+    for i in 0..hits.len() {
+        let h = hits[i]
+        let beaten = false
+        let j = i
+        while j > 0 && h.chan - hits[j - 1].chan <= apart {
+            j -= 1
+            if hits[j].snr >= h.snr { beaten = true }
+        }
+        j = i + 1
+        while j < hits.len() && hits[j].chan - h.chan < apart {
+            if hits[j].snr > h.snr { beaten = true }
+            j += 1
+        }
+        if !beaten { kept.push(h) }
+    }
+    kept
+}
+
+/// The hits that no brighter hit accounts for, in two lists: those that share no sample with a brighter
+/// one, and those that do but still pass on the samples of their own.
+///
+/// A line that crosses a bright one collects some of its power and can pass the threshold with no
+/// signal of its own. So, brightest first, each hit is measured again without the samples that
+/// belong to brighter lines, and must still pass. A real line that crosses a bright one loses a few
+/// samples; an echo loses everything.
+priv fn unexplained(hits: Vec<Hit>, s: Spectra, noise: Noise, min_snr: f64) -> (Vec<Hit>, Vec<Hit>) {
+    let order = hits.clone()
+    order.sort_by { a, b => brighter_first(a, b) }
+    // Kept hits by start channel, so only lines that could meet are compared.
+    let near: Map<u64, Vec<Hit>> = Map.new()
+    let reach: u64 = 1
+    for h in hits { reach = std.num.max(reach, 2 * (h.steps.abs().to_u64() + h.wide + halo(h))) }
+    let clear: Vec<Hit> = []
+    let robbed: Vec<Hit> = []
+    for h in order {
+        let cell = h.chan / reach
+        let brighter: Vec<Hit> = []
+        for c in cell.saturating_sub(1)..cell + 2 {
+            if near.get_view(c) is .Some(list) { brighter.append_copy(list) }
+        }
+        let own = along(h, brighter, s, noise)
+        if !own.robbed {
+            near.push_entry(cell, h)
+            clear.push(h)
+            continue
+        }
+        // What is left of it may be less than was found, and never more.
+        let left = Hit { snr: std.f64.min(h.snr, own.snr), ..h }
+        if left.snr < min_snr { continue }
+        near.push_entry(cell, left)
+        robbed.push(left)
+    }
+    (clear, robbed)
+}
+
+priv fn brighter_first(a: Hit, b: Hit) -> Ordering {
+    if a.snr > b.snr { return .Less }
+    if a.snr < b.snr { return .Greater }
+    a.chan.cmp(b.chan)
+}
+
+/// Channels on each side of a line that its power spills into.
+///
+/// A plain Fourier transform leaks 1 / (pi * distance)^2 of a tone's power on average, so this is
+/// the distance at which a line beside it would gain an S/N of 1/4.
+priv fn halo(h: Hit) -> u64 { std.f64.ceil(2.0 * std.f64.sqrt(h.snr) / std.f64.PI).to_u64() + 1 }
+
+/// Empties every sample that belongs to one of the lines, so that what is behind them can be seen.
+///
+/// Samples are only ever lowered. The level is the mean over the scan, so with a burst in it the quiet spectra lie below, and
+/// raised to the level they would make a tone of nothing.
+priv fn take_out(mut power: Vec<f32>, lines: Vec<Hit>, s: Spectra, noise: Noise) requires power.len() == s.rows * s.width {
+    let last = s.last()
+    for h in lines {
+        let more = halo(h).to_i64()
+        for row in 0..s.rows {
+            let (from, to) = span_at(h, row, last)
+            for chan in std.num.max(from - more, 0)..std.num.min(to + more + 1, s.width.to_i64()) {
+                let c = chan.to_u64()
+                let level = (noise.mid[c / noise.span] / s.rows.to_f64()).to_f32()
+                if power[row * s.width + c] > level { power[row * s.width + c] = level }
+            }
+        }
+    }
+}
+
+/// The lowest and highest channel a line touches in one spectrum.
+priv fn span_at(h: Hit, row: u64, last: u64) -> (i64, i64) {
+    let along = std.f64.round(h.steps.to_f64() * row.to_f64() / last.to_f64()).to_i64()
+    let a = h.chan.to_i64() + along
+    let more = h.wide.to_i64() - 1
+    if h.steps < 0 { (a - more, a) } else { (a, a + more) }
+}
+
+/// The power summed along a line.
+@derive(Copy)
+priv struct Power {
+    snr: f64
+    /// (mean / standard deviation)^2 of the sum when there is only noise. Always positive.
+    shape: f64
+    /// The share of the line's samples that hold usable data and belong to no other line.
+    usable: f64
+    /// Whether another line took some of its samples.
+    robbed: bool
+}
+
+/// Some samples added up, without those that belong to another line or hold no usable data.
+@derive(Copy)
+priv struct Sum {
+    /// Power above the noise, in units of the noise.
+    excess: f64
+    /// The noise's own mean, in the same units.
+    mean: f64
+    /// Samples added, and samples left out because they belong to another line.
+    n: f64
+    taken: f64
+}
+
+const NOTHING: Sum = Sum { excess: 0.0, mean: 0.0, n: 0.0, taken: 0.0 }
+
+priv fn Sum.add(mut x: Sum, s: Spectra, noise: Noise, row: u64, chan: u64, taken: bool) {
+    if taken { x.taken += 1.0; return }
+    let b = chan / noise.span
+    if noise.sigma[b].is_infinite() || lacks(noise, row, b) { return }
+    x.excess += unit(s, noise, row, chan)
+    x.mean += noise.mid[b] / noise.sigma[b]
+    x.n += 1.0
+}
+
+/// The power of a line `wide` channels wide over `rows` spectra, from its samples.
+priv fn Sum.power(x: Sum, rows: u64, wide: u64) -> Power {
+    let t = rows.to_f64()
+    let shape = x.mean * x.mean / std.f64.max(x.n, 1.0) / t
+    Power {
+        snr: if x.n == 0.0 { 0.0 } else { x.excess * std.f64.sqrt(t / x.n) },
+        // Data that was centred on zero does not say how many samples it averages.
+        shape: if shape > 0.0 { shape } else { 1.0 },
+        usable: x.n / (t * wide.to_f64()),
+        robbed: x.taken > 0.0,
+    }
+}
+
+/// Sums a line over the samples that none of the lines `others` touches.
+priv fn along(h: Hit, others: Vec<Hit>, s: Spectra, noise: Noise) -> Power {
+    let last = s.last()
+    let sum = NOTHING
+    for row in 0..s.rows {
+        let (from, to) = span_at(h, row, last)
+        for chan in from..to + 1 {
+            let taken = others.any { b =>
+                let (lo, hi) = span_at(b, row, last)
+                let more = halo(b).to_i64()
+                chan >= lo - more && chan <= hi + more
+            }
+            if chan >= 0 && chan < s.width.to_i64() { sum.add(s, noise, row, chan.to_u64(), taken) }
+        }
+    }
+    sum.power(s.rows, h.wide)
+}
+
+/// Part of a scan, summed along each spectrum, so that a line of any width takes one step per spectrum.
+priv struct Running {
+    rows: u64
+    /// As `Spectra.last`.
+    last: u64
+    from: u64
+    width: u64
+    /// For each spectrum, the sum over all channels below each one, and over all of them.
+    sums: Vec<Sum>
+}
+
+/// Channels `from..to`, without the samples that any of the lines `others` touches.
+priv fn running(s: Spectra, noise: Noise, others: Vec<Hit>, from: u64, to: u64) -> Running requires from <= to && to <= s.width {
+    let width = to - from
+    let last = s.last()
+    let taken: Vec<bool> = Vec.filled(s.rows * width, false)
+    for h in others {
+        let more = halo(h).to_i64()
+        for row in 0..s.rows {
+            let (a, b) = span_at(h, row, last)
+            for c in std.num.max(a - more, from.to_i64())..std.num.min(b + more + 1, to.to_i64()) { taken[row * width + c.to_u64() - from] = true }
+        }
+    }
+    let sums: Vec<Sum> = Vec.with_capacity(s.rows * (width + 1))
+    for row in 0..s.rows {
+        let x = NOTHING
+        sums.push(x)
+        for i in 0..width {
+            x.add(s, noise, row, from + i, taken[row * width + i])
+            sums.push(x)
+        }
+    }
+    Running { rows: s.rows, last, from, width, sums }
+}
+
+/// Sums a line, as `along` does. What lies outside the channels held counts as unusable.
+priv fn along_in(r: Running, h: Hit) -> Power {
+    let sum = NOTHING
+    for row in 0..r.rows {
+        let (from, to) = span_at(h, row, r.last)
+        let a = std.num.clamp(from - r.from.to_i64(), 0, r.width.to_i64()).to_u64()
+        let b = std.num.clamp(to + 1 - r.from.to_i64(), 0, r.width.to_i64()).to_u64()
+        let (x, y) = (r.sums[row * (r.width + 1) + a], r.sums[row * (r.width + 1) + b])
+        sum = Sum { excess: sum.excess + y.excess - x.excess, mean: sum.mean + y.mean - x.mean, n: sum.n + y.n - x.n, taken: sum.taken + y.taken - x.taken }
+    }
+    sum.power(r.rows, h.wide)
+}
+
+/// One sample above the noise, in units of the noise of a sum over all spectra. One sample's own noise
+/// is 1 / sqrt(rows) of that.
+priv fn unit(s: Spectra, noise: Noise, row: u64, col: u64) -> f64 {
+    let b = col / noise.span
+    (s.at(row, col).to_f64() - noise.mid[b] / s.rows.to_f64()) / noise.sigma[b]
+}

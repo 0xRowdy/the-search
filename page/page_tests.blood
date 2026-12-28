@@ -1,0 +1,359 @@
+namespace page
+
+/// Text that would run a script, or leave an attribute, if it reached the page as it is.
+const NASTY: str = "<script>alert('x')</script>\" onload=\" &"
+
+const DIGEST: str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+priv fn detection_like(checks: Vec<evidence.Check>) -> evidence.Detection {
+    evidence.Detection {
+        id: "a", channel: .Radio, origin: .Real, target: evidence.Target { name: "Star", ra: .Some(0.0), dec: .Some(0.0) },
+        summary: "a tone", ln_p_local: .Some(-900.0), trials: 1.0, checks: checks.clone(), refute: "it is there elsewhere",
+        sources: [evidence.Source { url: "https://example.org/a", sha256: DIGEST, bytes: 3 }],
+    }
+}
+
+priv fn check(outcome: evidence.Outcome) -> evidence.Check { evidence.Check { name: "off-source", outcome: outcome.clone(), detail: "" } }
+
+priv fn report(detections: Vec<evidence.Detection>) -> evidence.Report {
+    evidence.Report {
+        channel: .Radio, origin: .Real, searched: "Slow tones", targets: 1, detections: detections.clone(),
+        controls: [], recovered: [], terms: [], sources: [evidence.Source { url: "https://example.org/a", sha256: DIGEST, bytes: 3 }],
+    }
+}
+
+test "nothing from outside can become markup, wherever it appears" {
+    let bad: str = NASTY
+    let source = evidence.Source { url: bad.clone(), sha256: bad.clone(), bytes: 1 }
+    let checks: Vec<evidence.Check> = [
+        evidence.Check { name: bad.clone(), outcome: .NotRun(bad.clone()), detail: bad.clone() },
+        evidence.Check { name: bad.clone(), outcome: .Explained, detail: bad.clone() },
+    ]
+    let d = evidence.Detection {
+        target: evidence.Target { name: "$bad 1", ra: .Some(0.0), dec: .Some(0.0) }, summary: bad.clone(), refute: bad.clone(), ..detection_like(checks)
+    }
+    let r = evidence.Report {
+        searched: bad.clone(), controls: [evidence.Control { what: bad.clone(), passed: 0 }],
+        recovered: [evidence.Recovery { signal: bad.clone(), rate: evidence.Rate.of(1, 2) }],
+        terms: [bad.clone()], sources: [source], ..report([d])
+    }
+    let page = html([r], [File { name: bad.clone(), made: .Some(Made { on: bad.clone(), version: bad.clone() }) }])
+    assert !page.contains("<script") && !page.contains("onload=\"")
+    // Two names, a reason, two details, the target in the title and beside its summary, the summary, what would refute it, what was
+    // searched, the control, the simulated signal, the terms, the source's address and digest, and the file, its date and its version.
+    assert page.split("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;&quot; onload=&quot; &amp;").len() - 1 == 18
+}
+
+test "only web addresses become links" {
+    let links = ["https://example.org/a?x=1&y=2", "http://example.org/b", "javascript:alert(1)", "file:/tmp/a.h5"]
+    let r = evidence.Report { sources: [evidence.Source { url: u.clone(), sha256: DIGEST, bytes: 1 } for u in links], ..report([]) }
+    let page = html([r])
+    assert page.contains("<a href=\"https://example.org/a?x=1&amp;y=2\">") && page.contains("<a href=\"http://example.org/b\">")
+    assert times(page, "<a ") - times(html([report([])]), "<a ") == 1
+    assert page.contains("javascript:alert(1)<br>") && page.contains("file:/tmp/a.h5<br>")
+}
+
+test "a long address is shown in part and leads to the whole, and many sources are cut" {
+    let url = "https://example.org/?"
+    while url.len() < 1000 { url.push("0123456789") }
+    // Byte 160 falls inside the é, which must not be cut in half.
+    url = "${url[0..159]}é$url"
+    let source = evidence.Source { url: url.clone(), sha256: DIGEST, bytes: 1 }
+    let page = html([evidence.Report { sources: [source.clone() for _ in 0..53], ..report([]) }])
+    assert times(page, "<a href=\"$url\">${url[0..159]}…</a><br>") == 50 && page.contains("<li>And 3 more, in the report itself.</li>")
+}
+
+/// How often `part` occurs.
+priv fn times(page: str, part: str) -> u64 { page.split(part).len() - 1 }
+
+test "each status and each outcome has its own words and symbol" {
+    let survived = detection_like([check(.Survived)])
+    let words: [(evidence.Detection, str, str, str); 4] = [
+        (survived.clone(), "follow", "A person should look", "Does not explain it"),
+        (detection_like([check(.NotRun("no scan"))]), "open", "Not fully checked", "Not checked"),
+        // As likely as not from noise alone.
+        (evidence.Detection { ln_p_local: .Some(-0.5), ..survived.clone() }, "noise", "No stronger than noise", "Does not explain it"),
+        (detection_like([check(.Explained)]), "explained", "Ordinary explanation", "Explains it"),
+    ]
+    for w in words {
+        let (d, class, status, outcome) = w
+        let page = html([report([d.clone()])])
+        assert page.contains("<i class=\"$class\"></i>$status</dt><dd>1</dd>") && page.contains("<i class=\"$class\"></i>$status: 1</h3>")
+        assert times(page, "<dd>1</dd>") == 1 && times(page, "<dd>0</dd>") == 3
+        assert page.contains(">$outcome</td>")
+        assert !page.contains("Nothing found.")
+    }
+    // The highest rung comes first.
+    let all = html([report([w.0.clone() for w in words])])
+    let order = [all.find("${w.2}: 1</h3>") ?? 0 for w in words]
+    for i in 1..4 { assert order[i - 1] > 0 && order[i - 1] < order[i] }
+}
+
+test "a search of many targets needs more than a detection that counts one chance" {
+    // Alone, this detection would be worth a look. Among 5 targets it counts too few trials.
+    let page = html([evidence.Report { targets: 5, ..report([detection_like([check(.Survived)])]) }])
+    assert page.contains("Not fully checked: 1</h3>") && !page.contains("A person should look: ")
+    // Every check passed, so the reader is told what is missing.
+    assert page.contains("Not fully checked, because its checks, its false-alarm probability")
+    assert !html([report([detection_like([check(.NotRun("no scan"))])])]).contains("because its false-alarm probability")
+}
+
+test "every report is shown and counted, each under its own channel" {
+    let d = detection_like([check(.Survived)])
+    let channels: [(evidence.Channel, str); 4] = [(.Radio, "Radio: "), (.Heat, "Heat: "), (.Sky, "Sky: "), (.Air, "Air: ")]
+    let reports: Vec<evidence.Report> = []
+    for (c, _) in channels { reports.push(evidence.Report { channel: c, searched: "This was $c", ..report([d.clone(), d.clone()]) }) }
+    let page = html(reports)
+    assert page.contains("A person should look</dt><dd>8</dd>")
+    for i in 0..4 {
+        let (c, title) = channels[i]
+        let start = page.find("<h2>${i + 1}. $title") ?? 0
+        assert start > 0 && page.contains("This was $c")
+        // What was searched follows its own title.
+        assert (page.find("This was $c") ?? 0) - start < 120
+    }
+}
+
+priv fn named(d: evidence.Detection, name: str) -> evidence.Detection {
+    evidence.Detection { target: evidence.Target { name: name.clone(), ra: .Some(0.0), dec: .Some(0.0) }, ..d.clone() }
+}
+
+test "several reports begin with a numbered list that leads to each, names its one target and counts what nobody explained" {
+    let open = detection_like([check(.NotRun { why: "no data" })])
+    let explained = detection_like([check(.Explained)])
+    let ross = named(open, "Ross <128>")
+    // A made-up tone among real ones neither names the target nor counts. Noise and explained tones do not count either.
+    let made_up = evidence.Detection { origin: .Simulated, ..named(open, "Made up") }
+    let noise = evidence.Detection { ln_p_local: .Some(-0.5), ..named(detection_like([check(.Survived)]), "Ross <128>") }
+    let one = report([made_up, ross.clone(), ross, named(explained, "Ross <128>"), noise])
+    let many = evidence.Report { channel: .Heat, targets: 2, ..report([open.clone(), evidence.Detection { trials: 2.0, ..detection_like([check(.Survived)]) }]) }
+    let page = html([
+        one.clone(), many, evidence.Report { channel: .Air, ..report([explained.clone()]) }, evidence.Report { origin: .Simulated, ..report([]) },
+        // A report that says one target and names two or none, and one that says it searched nothing.
+        report([explained.clone(), named(explained, "Another")]), report([named(explained, "")]), evidence.Report { channel: .Sky, targets: 0, ..report([explained]) },
+    ])
+    let radio = "Radio: looking for narrow tones"
+    let titles = ["$radio (<bdi>Ross &lt;128&gt;</bdi>)", "Heat: looking for starlight turned into heat", "Air: looking for gases around other planets (<bdi>Star</bdi>)", "$radio", "$radio", "$radio", "Sky: looking for stars that dim or vanish"]
+    let (open_sign, look_sign) = ("<i class=\"open\"></i>Not fully checked: ", "<i class=\"follow\"></i>A person should look: ")
+    let after = [" <span>${open_sign}2</span>", " <span>${look_sign}1</span> <span>${open_sign}1</span>", "", ", simulated", "", "", ", nothing searched"]
+    assert page.contains("<ol>\n<li><a href=\"#search-1\">")
+    for i in 0..titles.len() {
+        assert times(page, "<li><a href=\"#search-${i + 1}\">${titles[i]}</a>${after[i]}</li>") == 1
+        assert times(page, "<section id=\"search-${i + 1}\">\n<h2>${i + 1}. ${titles[i]}</h2>") == 1
+    }
+    // One report needs no list and no number.
+    let alone = html([one])
+    assert !alone.contains("<nav") && alone.contains("<h2>${titles[0]}</h2>")
+}
+
+test "simulated data is labelled and never counted" {
+    let d = detection_like([check(.Survived)])
+    let fake = evidence.Detection { origin: .Simulated, ..d.clone() }
+    let page = html([evidence.Report { origin: .Simulated, ..report([fake.clone()]) }])
+    assert page.contains("Simulated data. Nothing below was seen in the sky.")
+    // Four zeros would look like a search that found nothing.
+    assert page.contains("There is no real data on this page.") && !page.contains("<dd>")
+    let real = html([report([d.clone()])])
+    assert !real.contains("Simulated data.") && !real.contains("<b>Simulated.</b>")
+    // One simulated detection in a report of real data.
+    let mixed = html([report([d, fake])])
+    assert times(mixed, "<b>Simulated.</b>") == 1 && times(mixed, "<dd>1</dd>") == 1 && times(mixed, "<dd>0</dd>") == 3
+}
+
+priv fn recovery(hits: u64, n: u64) -> evidence.Recovery {
+    // The interval saved in the file is wrong on purpose: the page must not trust it.
+    evidence.Recovery { signal: "tone", rate: evidence.Rate { hits, n, lo: 0.99, hi: 1.0 } }
+}
+
+test "a search that looked at nothing does not say that it found nothing" {
+    let page = html([evidence.Report { targets: 0, recovered: [recovery(0, 0)], ..report([]) }])
+    assert page.contains("Nothing was searched, so this says nothing about any target.") && !page.contains("Nothing found.")
+    assert !html([report([])]).contains("Nothing was searched")
+    // It is said at the top too, below the four numbers, and whatever else the report holds.
+    assert page.contains("1 of 1 searches had nothing to search") && !html([report([])]).contains("nothing to search")
+    // Only searches of real data count.
+    let made_up = evidence.Report { targets: 0, origin: .Simulated, ..report([]) }
+    assert !html([made_up, report([])]).contains("nothing to search")
+    assert html([evidence.Report { targets: 0, ..report([detection_like([check(.Survived)])]) }]).contains("Nothing was searched, so this")
+}
+
+test "a report without completeness says that finding nothing means nothing" {
+    // Rows that were never tried are no measurement.
+    for none in [report([]), evidence.Report { recovered: [recovery(0, 0)], ..report([]) }] {
+        let page = html([none.clone()])
+        assert page.contains("<p>Nothing found. Nobody measured what would have been missed, so that means nothing.</p>") && page.contains("finding nothing here means nothing")
+        assert page.contains("In 1 of 1 searches nobody measured") && page.contains("false alarms were not measured.")
+        assert !page.contains("<circle")
+    }
+    let r = evidence.Report {
+        recovered: [recovery(9, 10), recovery(0, 0), recovery(50, 10)],
+        controls: [evidence.Control { what: "Roles swapped", passed: 7 }], ..report([])
+    }
+    let page = html([r])
+    assert !page.contains("finding nothing") && !page.contains("not measured")
+    // Wilson's 95% interval for 9 of 10 is 0.5958 to 0.9821 (Wilson 1927, worked out separately in Python).
+    assert page.contains("9 of 10 <span>(60% to 98%)</span>")
+    assert page.contains("cx=\"90.0%\"") && page.contains("x1=\"59.6%\" x2=\"98.2%\"")
+    assert page.contains("<td>not tried</td>") && page.contains("50 of 10 is impossible")
+    assert times(page, "<circle") == 1
+    assert page.contains("Found: <b>7</b>. <bdi>Roles swapped</bdi>")
+}
+
+test "a long list is cut, and says so" {
+    let d = detection_like([check(.Survived)])
+    let page = html([report([d.clone() for _ in 0..53])])
+    assert page.contains("A person should look: 53</h3>") && page.contains("And 3 more, in the report itself.")
+    assert times(page, "<bdi>a tone</bdi></summary>") == 50
+    assert page.contains("This page lists 50 of the 53, at most 50 of a kind from each search.")
+    let whole = html([report([d.clone() for _ in 0..50])])
+    assert !whole.contains("more, in the report") && !whole.contains("This page lists")
+    // The file is named if it is known.
+    let file = File { name: "r.json", made: .None }
+    assert html([report([d.clone() for _ in 0..53])], [file]).contains("And 3 more, in the file <bdi>r.json</bdi>.")
+    // What is made up is not counted, though it takes a place in the list.
+    let fake = evidence.Detection { origin: .Simulated, trials: 1.0, ..detection_like([check(.NotRun("no scan"))]) }
+    let mixed: Vec<evidence.Detection> = [fake.clone() for _ in 0..49]
+    for _ in 0..3 { mixed.push(detection_like([check(.NotRun("no scan"))])) }
+    assert html([report(mixed)]).contains("This page lists 1 of the 3, ")
+}
+
+test "a long list of explained detections is folded away, one without an explanation never" {
+    let cases = [(evidence.Outcome.Explained, -900.0f64, 21u64, 1u64), (.Explained, -900.0, 20, 0), (.Survived, 0.0, 21, 1), (.Survived, -900.0, 21, 0), (.NotRun { why: "no data" }, -900.0, 21, 0)]
+    for (outcome, ln_p, n, folded) in cases {
+        let d = evidence.Detection { ln_p_local: .Some(ln_p), ..detection_like([check(outcome.clone())]) }
+        let page = html([report([d.clone() for _ in 0..n])])
+        assert times(page, "<details class=\"group\"><summary><h3>") == folded
+        assert times(page, "<bdi>a tone</bdi></summary>") == n
+        assert times(page, "<details") == times(page, "</details>")
+    }
+}
+
+test "many kinds of simulated signals are folded away, and none is left out" {
+    for (n, folded) in [(20u64, 0u64), (21, 1)] {
+        let page = html([evidence.Report { recovered: [recovery(9, 10) for _ in 0..n], ..report([]) }])
+        assert times(page, "<summary>$n kinds of signals</summary>") == folded && times(page, "<circle") == n
+        assert times(page, "<details") == times(page, "</details>")
+    }
+}
+
+test "a target's name is not said twice" {
+    let d = evidence.Detection { summary: "Star dims", ..detection_like([check(.Survived)]) }
+    assert html([report([d])]).contains("<summary><bdi>Star dims</bdi></summary>")
+}
+
+test "the page claims nothing, and loads nothing" {
+    let page = html([report([detection_like([check(.Survived)])])])
+    assert page.contains("Nothing here is a claim that life was found. The most a result can say is that a person should look.")
+    for part in ["<script", "<link", "<img", "<iframe", "src=", "url(", "@import"] { assert !page.contains(part) }
+}
+
+test "a name that writes backwards cannot reorder the text beside it" {
+    let turned = "HIP 1\u{202e}"
+    let d = detection_like([check(.Survived)])
+    let page = html([report([evidence.Detection { target: evidence.Target { name: turned.clone(), ra: .Some(0.0), dec: .Some(0.0) }, ..d }])])
+    assert page.contains("<bdi>$turned</bdi>: <bdi>a tone</bdi>")
+}
+
+test "a zero on the highest rung is said to be one of the checks, if nothing could have got there" {
+    let (ran, stuck, explained) = (detection_like([check(.Survived)]), detection_like([check(.Survived), check(.NotRun("no scan"))]), detection_like([check(.NotRun("no scan")), check(.Explained)]))
+    let noise = evidence.Detection { ln_p_local: .Some(-0.5), ..stuck.clone() }
+    let none = "So none could get there: the first 0 tells how far the checks go, and nothing about what is there."
+    // Two that nothing explains, in two searches. Noise is one: its checks did not all run either.
+    let page = html([report([stuck.clone(), explained.clone()]), report([noise])])
+    assert page.contains("Of the 2 that none explains, every check ran for 0.") && page.contains(none)
+    // It stands before the first search.
+    assert (page.find(none) ?? 0) < (page.find("<h2>") ?? 0)
+    // One without any check, and made-up ones, do not count as checked.
+    let made_up = evidence.Detection { origin: .Simulated, ..ran.clone() }
+    assert html([report([detection_like([]), made_up])]).contains("Of the 1 that none explains, every check ran for 0.")
+    let one = html([report([stuck.clone(), ran])])
+    assert one.contains("Of the 2 that none explains, every check ran for 1.") && !one.contains(none)
+    // Where every check ran and one explains, another like it could have got there. A made-up one shows nothing.
+    let settled = detection_like([check(.Survived), check(.Explained)])
+    let other = html([report([stuck.clone(), settled.clone()])])
+    assert other.contains("Of the 1 that none explains, every check ran for 0.</p>") && !other.contains(none)
+    assert html([report([stuck.clone(), evidence.Detection { origin: .Simulated, ..settled }])]).contains(none)
+    // With an explanation for each there is nothing to say.
+    for r in [report([explained]), report([])] { assert !html([r.clone()]).contains("every check ran for") }
+}
+
+test "finding nothing is said together with what came back" {
+    let recovered: Vec<evidence.Recovery> = [recovery(3, 10), recovery(0, 0), recovery(8, 100), recovery(50, 10), recovery(9, 20)]
+    assert html([evidence.Report { recovered: recovered.clone(), ..report([]) }]).contains("<p>Nothing found. Of the simulated signals put in, the kind hardest to find came back 8 of 100 times and the easiest 9 of 20.</p>")
+    // One kind has no hardest and no easiest.
+    assert worth([recovery(3, 10), recovery(0, 0)]) == "Of the simulated signals put in, 3 of 10 came back."
+    assert worth([recovery(0, 0)]) == worth([]) && worth([]).starts_with("Nobody measured")
+}
+
+test "a title says where was searched, so that two searches of one star can be told apart" {
+    // The words are those of the reports in results-2, and of radio's own test for two bands.
+    let sky = "Public alerts from the Vera Rubin Observatory. ALeRCE lists the stars that sent one since MJD 61366 and were measured at least 20 times, within"
+    let clear = "Only what Gaia knows for certain to be a star counts, so nothing fainter than about magnitude 21."
+    let cases: Vec<(evidence.Channel, str, str)> = [
+        (.Radio, "Narrow tones drifting up to 4.1 Hz/s between 1126.465 and 1876.465 MHz, in 3 scans of GJ699 and 3 scans of other places (GJ699_OFF). 1.1% of what lies between here and there.", " (<bdi>Star</bdi>, <bdi>1126.465 to 1876.465 MHz</bdi>)"),
+        (.Radio, "Narrow tones drifting up to 4.1 Hz/s between 1420.000 and 1420.183 MHz and between 1447.940 and 1448.123 MHz, in 3 scans of x", " (<bdi>Star</bdi>, <bdi>2 bands, the first 1420.000 to 1420.183 MHz</bdi>)"),
+        (.Radio, "Some tones, in 3 scans between 1 and 2 MHz", " (<bdi>Star</bdi>)"),
+        (.Radio, "Tones between here and there", " (<bdi>Star</bdi>)"),
+        (.Sky, "$sky 2.50 degrees of the centre of each deep drilling field, in strip 10 of 16 by declination: each night looks at another. $clear ELAIS-S1: 12 with", " (<bdi>Star</bdi>, <bdi>strip 10 of 16 of Rubin&#39;s deep fields</bdi>)"),
+        (.Sky, "$sky 0.08 degrees of one place. $clear RA 150.1, Dec 2.2: 3 with at least 10 nights", " (<bdi>Star</bdi>, <bdi>around RA 150.1, Dec 2.2</bdi>)"),
+        (.Sky, "ZTF's data release 24 has 385 measurements of the star.", " (<bdi>Star</bdi>)"),
+        (.Heat, "Stars between 1 and 2 MHz, in strip 1 of 2 by declination", " (<bdi>Star</bdi>)"),
+    ]
+    for (channel, searched, place) in cases {
+        let page = html([evidence.Report { channel, searched: searched.clone(), ..report([detection_like([check(.Explained)])]) }])
+        if !page.contains("$place</h2>") { std.test.fail_msg("no `$place` for $searched") }
+    }
+    // Two in the same band have only their files to tell them apart.
+    let twin = evidence.Report { searched: cases[0].1.clone(), ..report([detection_like([check(.Explained)])]) }
+    let other = evidence.Report { searched: cases[1].1.clone(), ..twin.clone() }
+    let list = html([twin.clone(), other, twin], [File { name: n.clone(), made: .None } for n in ["a<.json", "b.json", "c.json"]]).split("</nav>")[0]
+    assert times(list, "MHz</bdi>)</a>, in the file ") == 2 && list.contains(", in the file <bdi>a&lt;.json</bdi>") && list.contains(", in the file <bdi>c.json</bdi>")
+    // Without a target the place stands alone.
+    assert html([evidence.Report { searched: cases[0].1.clone(), ..report([]) }]).contains("tones (<bdi>1126.465 to 1876.465 MHz</bdi>)</h2>")
+}
+
+test "the program's own words stand beside plain ones" {
+    // What each check looks for is told where radio makes it.
+    let causes = [
+        ("seen-every-time", "something that comes and goes"), ("off-source", "something also heard when the telescope points elsewhere"),
+        ("fixed-to-the-ground", "a transmitter on the ground, which does not drift"), ("known-transmitters", "satellites and others who send at this frequency"),
+        ("lookalikes", "interference that is also at other frequencies"), ("false-alarms-nearby", "interference that only seems to follow the telescope"),
+    ]
+    for (name, cause) in causes {
+        assert html([report([detection_like([evidence.Check { name: name.clone(), ..check(.Survived) }])])]).contains("<bdi>$name</bdi><br><span>$cause</span></th>")
+    }
+    let page = html([evidence.Report { searched: "No tone reaches FollowUp.", ..report([evidence.Detection { summary: "dims; log score 3.02", ..detection_like([evidence.Check { name: "dust", ..check(.Survived) }]) }]) }])
+    assert page.contains("reaches FollowUp (“A person should look”).") && page.contains("The log score grows with")
+    assert !page.contains("<br><span>") && !page.contains("A gas around a planet")
+    let air = html([evidence.Report { channel: .Air, ..report([]) }])
+    assert air.contains("A gas around a planet is no sign of life by itself.") && !air.contains("The log score")
+}
+
+test "the page says where it comes from and what to do next" {
+    let page = html([report([detection_like([check(.NotRun("no scan"))]), detection_like([check(.Explained)])])])
+    for link in ["", "/blob/main/GLOSSARY.md", "/blob/main/.claude/skills/verify-detection/SKILL.md", "/issues", "/releases?q=results"] {
+        assert times(page, "<a href=\"https://github.com/0xRowdy/the-search$link\">") == 1
+    }
+    // Beside what is open, and not beside what is explained, or made up.
+    let how = "<a href=\"#next\">How to check one of these</a>"
+    assert times(page, "id=\"next\"") == 1 && times(page, how) == 1
+    // A person should look at this one, so the steps are for it too.
+    let top = detection_like([check(.Survived)])
+    let real = html([report([top.clone()])])
+    assert real.contains("A person should look: 1</h3>") && times(real, how) == 1 && real.contains("<b>Check a detection that a person should look at, or one that is not fully checked.</b>")
+    assert times(html([evidence.Report { origin: .Simulated, ..report([top.clone()]) }]), how) == 0
+    assert times(html([report([evidence.Detection { origin: .Simulated, ..top }])]), how) == 0
+}
+
+test "a page says when and with what a search was run, and which of the two the report does not say" {
+    let cases: Vec<(Option<Made>, str)> = [
+        (.Some(Made { on: "2026-12-28", version: "0.1.1" }), "Run on <bdi>2026-12-28</bdi> (UTC) with version <bdi>0.1.1</bdi> of the program."),
+        (.Some(Made { on: "2026-12-28" }), "Run on <bdi>2026-12-28</bdi> (UTC). The report does not say with which version of the program."),
+        (.Some(Made { version: "0.1.1" }), "Run with version <bdi>0.1.1</bdi> of the program. The report does not say when."),
+        (.Some(Made {}), "The report does not say when this was run, or with which version of the program."),
+        (.None, "The report does not say when this was run, or with which version of the program."),
+    ]
+    for (made, text) in cases {
+        assert html([report([])], [File { name: "r.json", made: made.clone() }]).contains("<p class=\"small\">$text It is in the file <bdi>r.json</bdi>.</p>")
+    }
+}

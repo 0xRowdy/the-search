@@ -13,7 +13,11 @@ const ROMAN_WANDER_MAS: f64 = 15.0
 /// Exposures to read, and what came of it.
 struct RomanRun {
     field: roman.Field
+    /// The catalogue of each of `field.frames`.
+    files: Vec<archive.Remote> = []
     sources: Vec<evidence.Source>
+    /// What was read of each exposure in `field.frames`.
+    parts: Vec<Vec<evidence.Source>> = []
     skipped: Vec<str>
 }
 
@@ -22,17 +26,29 @@ priv fn roman_join(files: Vec<archive.Remote>, filter: str) -> RomanRun
     needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { RomanFailure }
 {
-    let run = RomanRun { field: roman.Field.new(filter, ROMAN_RADIUS_MAS), sources: [], skipped: [] }
+    let run = RomanRun { field: roman.Field.new(filter, ROMAN_RADIUS_MAS), files: [], sources: [], skipped: [] }
+    roman_add(mut run, files)?
+    run
+}
+
+priv fn roman_add(mut run: RomanRun, files: Vec<archive.Remote>)
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { RomanFailure }
+{
     let from: u64 = 0
     while from < files.len() {
         let batch = files.slice(from, std.num.min(from + 16, files.len()))
         let read = std.tasks.par_map_dynamic(batch, 1) { of => try roman_read(of) }
-        for got in read {
-            match got {
+        for k in 0..read.len() {
+            match read[k] {
                 .Ok((e, sources)) => {
                     for s in sources { run.sources.push(s.clone()) }
                     match e {
-                        .Ok(e) => run.field.add(e) catch { roman.Bad.Catalogue { detail } => fail RomanFailure { what: detail.clone() } }
+                        .Ok(e) => {
+                            run.field.add(e) catch { roman.Bad.Catalogue { detail } => fail RomanFailure { what: detail.clone() } }
+                            run.parts.push(sources.clone())
+                            run.files.push(batch[k].clone())
+                        }
                         .Err(why) => run.skipped.push(why.clone())
                     }
                 }
@@ -41,7 +57,6 @@ priv fn roman_join(files: Vec<archive.Remote>, filter: str) -> RomanRun
         }
         from += batch.len()
     }
-    run
 }
 
 /// One catalogue, or why it cannot be used, and the parts that were read.
@@ -52,11 +67,7 @@ priv fn roman_read(of: archive.Remote) -> (Result<roman.Exposure, str>, Vec<evid
     let sources: Vec<evidence.Source> = []
     if of.size == 0 { return (.Err("${of.url}: empty"), sources) }
     let e: Result<roman.Exposure, str> = try {
-        let len = std.num.min(ROMAN_END, of.size)
-        let end = roman_part(of, of.size - len, len, mut sources)?
-        let need = parquet.footer_len(end)?
-        if need > len && need <= of.size { end = roman_part(of, of.size - need, need, mut sources)? }
-        let f = parquet.File.open(end, of.size)?
+        let f = roman_open(of, mut sources)?
         let parts: Vec<Vec<u8>> = []
         for (at, len) in roman.ranges(f)? { parts.push(roman_part(of, at, len, mut sources)?) }
         .Ok(roman.Exposure.read(f, parts)?)
@@ -74,6 +85,91 @@ priv fn roman_read(of: archive.Remote) -> (Result<roman.Exposure, str>, Vec<evid
     (e, sources)
 }
 
+/// The footer of a catalogue, which says where its columns are.
+priv fn roman_open(of: archive.Remote, mut sources: Vec<evidence.Source>) -> parquet.File
+    needs { std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError, parquet.Bad }
+{
+    let len = std.num.min(ROMAN_END, of.size)
+    let end = roman_part(of, of.size - len, len, mut sources)?
+    let need = parquet.footer_len(end)?
+    if need > len && need <= of.size { end = roman_part(of, of.size - need, need, mut sources)? }
+    parquet.File.open(end, of.size)?
+}
+
+/// Where to look closer: each exposure in which a curve that will be shown has no point, and those curves.
+priv fn roman_wanted(f: roman.Field) -> Vec<(u64, Vec<u64>)> {
+    let (_, levels, ranked) = roman_ranking(f)
+    let shown = std.num.min(ROMAN_SHOWN, ranked.len())
+    f.unexplained([ranked[i].curve for i in 0..ranked.len() if i < shown || i >= ranked.len() - shown], levels)
+}
+
+/// About how much that reads of one exposure: a tenth of the catalogue, and a map that is larger the more there is in the
+/// catalogue. Between 0.65 and 1.4 times the true size for one exposure of each of the 43 programmes that have them.
+priv fn roman_closer_bytes(of: archive.Remote) -> u64 { of.size / 6 + 500_000 }
+
+/// Looks for curves in exposures where they have no point, so that `Field.missing` can say why: each of `wanted` is one of
+/// `field.frames` and the curves to look for in it. `reuse` as in `archive.fetch_end`, for the segmentation maps. Returns
+/// why any exposure could not be looked at. `Field.missing` then says that it is not known, or not whose pixel it is.
+priv fn roman_closer(mut run: RomanRun, wanted: Vec<(u64, Vec<u64>)>, reuse: bool) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+{
+    let troubles: Vec<str> = []
+    let read = std.tasks.par_map_dynamic(wanted, 1) { w => roman_look(run.field, run.files[w.0], w.0, w.1, reuse) }
+    for k in 0..read.len() {
+        let (looks, sources, trouble) = read[k]
+        for i in 0..looks.len() { run.field.frames[wanted[k].0].looks.insert(wanted[k].1[i], looks[i]) }
+        for s in sources { run.sources.push(s.clone()) }
+        if !trouble.is_empty() { troubles.push(trouble.clone()) }
+    }
+    troubles
+}
+
+/// What one exposure has at the places of some curves, the parts that were read, and what went wrong, if anything did.
+/// There are no looks if its rows could not be read. Its segmentation map is read only if something depends on it.
+priv fn roman_look(f: roman.Field, of: archive.Remote, frame: u64, curves: Vec<u64>, reuse: bool) -> (Vec<roman.Look>, Vec<evidence.Source>, str)
+    needs { std.sys.Fs, std.sys.Process }
+{
+    let looks: Vec<roman.Look> = []
+    let sources: Vec<evidence.Source> = []
+    let trouble = ""
+    try {
+        // The first reading has named the footer already.
+        let known: Vec<evidence.Source> = []
+        let c = roman_open(of, mut known)?
+        let parts: Vec<Vec<u8>> = []
+        for (at, len) in roman.row_ranges(c)? { parts.push(roman_part(of, at, len, mut sources)?) }
+        let rows = roman.Rows.read(c, parts)?
+        looks = [f.look(frame, k, rows, []) for k in curves]
+        let open = [i for i in 0..curves.len() if f.unlisted(frame, curves[i], looks[i])]
+        if !open.is_empty() {
+            let map = roman_map(of, reuse, mut sources)?
+            looks = [f.look(frame, k, rows, map) for k in curves]
+        }
+    } catch {
+        roman.Bad.Catalogue { detail } | parquet.Bad.Corrupt { detail } | parquet.Bad.Unsupported { detail } | parquet.Bad.TooBig { detail } => trouble = "${of.url}: $detail"
+        parquet.Bad.Truncated => trouble = "${of.url}: ends too early"
+        archive.Error.Transfer { url, detail } => trouble = "$url: $detail"
+        archive.Error.Digest { url, .. } | archive.Error.Changed { url, .. } => trouble = "$url changed"
+        std.sys.IoError { path, kind } => trouble = "$path: $kind"
+    }
+    (looks, sources, trouble)
+}
+
+/// The labels in the segmentation map that belongs to a catalogue, for `Field.look`.
+priv fn roman_map(of: archive.Remote, reuse: bool, mut sources: Vec<evidence.Source>) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError, roman.Bad }
+{
+    let (map, end) = archive.fetch_end(CACHE, of.url.replace("_cat.parquet", "_segm.asdf"), roman.MAP_END, reuse)?
+    sources.push(end.source.clone())
+    let head = roman_part(map, 0, std.num.min(roman.MAP_HEAD, map.size), mut sources)?
+    let .Some((at, len)) = roman.label_range(head, std.sys.Fs.read(end.path)?, map.size) else {
+        fail roman.Bad.Catalogue("its segmentation map is laid out in another way than expected")
+    }
+    roman_part(map, at, len, mut sources)?
+}
+
 priv fn roman_part(of: archive.Remote, at: u64, len: u64, mut sources: Vec<evidence.Source>) -> Vec<u8>
     needs { std.sys.Fs, std.sys.Process }
     fails { archive.Error, std.sys.IoError }
@@ -86,8 +182,12 @@ priv fn roman_part(of: archive.Remote, at: u64, len: u64, mut sources: Vec<evide
 const ROMAN_USAGE: str = """
     usage: the-search roman PROGRAMME [--detector N] [--filter NAME] [--exposures N] [--json]
 
-      Joins the catalogues of one Roman detector (1 to 18, default 1) into light curves. Reads N
-      exposures (default 100), spread evenly over those STScI recommends: 1 to 4 MB each, kept in data/.
+      Joins the catalogues of one Roman detector (1 to 18, default 1) into light curves and searches
+      them for stars that dim for hours. Reads N exposures (default 100), spread evenly over those
+      STScI recommends: up to about 6 MB each, and up to about 10 MB more to say why a star shown has
+      no measurement in one. They are kept in data/. A run of exposures needs about 32 for a dip to
+      stand out from chance. In programme 1018 the default reaches that in the longer of two runs, and
+      200 in both. The report says which runs were searched.
     """
 
 /// What `the-search roman` found out, as printed by --json.
@@ -110,6 +210,7 @@ struct RomanSummary {
     unlevelled: u64
     /// How many of those used are from before the telescope's final focus.
     unfocused: u64
+    exposures: Vec<RomanExposure>
     first_mjd_utc: f64
     last_mjd_utc: f64
     measurements: u64
@@ -127,6 +228,22 @@ struct RomanSummary {
     most_steady: Vec<RomanCurve>
     citation: str
     read: Vec<evidence.Source>
+    /// The search of these light curves for stars that dim, and the status of each of its detections in the same order.
+    report: Option<evidence.Report> = .None
+    statuses: Vec<evidence.Status> = []
+    made: Option<page.Made> = .None
+}
+
+/// What the catalogue of one exposure holds. The rows without a usable fit of a point source are in no light curve.
+@derive(Copy, std.Json)
+struct RomanExposure {
+    mjd_utc: f64
+    measured: u64
+    no_fitted_position: u64
+    /// With a fitted position.
+    fitted_flux_not_above_zero: u64
+    /// With a fitted position, and no usable flux, error or flags.
+    no_usable_error: u64
 }
 
 @derive(Copy, std.Json)
@@ -146,6 +263,9 @@ struct RomanCurve {
     psf_flagged: f64
     warning_flagged: f64
     points: Vec<RomanPoint>
+    /// Exposures without a measurement of it, and for each of them why, in the words of `roman_why`.
+    missing_mjd_utc: Vec<f64>
+    missing_why: Vec<str>
 }
 
 @derive(Copy, std.Json)
@@ -161,7 +281,7 @@ struct RomanPoint {
 }
 
 /// Printed with every result, as text and as JSON.
-const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. Some changes come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole. In programme 1018 (filter F146, two runs 12 days apart) that leaves false steps of up to about 1%. It can be more: in programme 1043, over about a month, one well measured star in ten differs by more than 2% through F146, 3% through F087 and 4% to 7% through F062."
+const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Those that dim for hours are searched for by themselves, below. The scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. A star that gives no light in an exposure is not listed there, or its row has no usable measurement, so it shows here at most as a missing point. For each missing point of the stars shown, the report says what the exposure has at that place: the star, seen and not measured; a measurement less than 0.2 arcseconds off, which is nearly always the star itself; or nothing (not listed). An exposure that did not cover the place says nothing about the star. Not listed does not mean gone. STScI's pipeline gives each pixel with light to one row at most. If the star's pixel was given to a neighbour's row, most of the star's light usually went there too in programme 1018. If it was given to a row that is never seen beside the star, that can be a neighbour or the star itself, measured further off. If it was given to no row, the catalogue does not say why. In programme 1018 most such stars of AB 21 to 22 still have their light in the pixel. Brighter ones are missing in that way too, with light in the pixel or with a gap in the image. A star can also have moved by more than 0.2 arcseconds. Some changes come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole. In programme 1018 (filter F146, two runs 12 days apart) that leaves false steps of up to about 1%. Single stars change by more from the one run to the other, one in 13 by over 5%, and the telescope had turned by 13 degrees in between. In other programmes ice does more: in programme 1043, over about a month, one well measured star in ten differs by more than 2% through F146, 3% through F087 and 4% to 7% through F062."
 
 /// The text STScI asks for (roman-docs.stsci.edu, "Roman Acknowledgements and Citation Guidelines").
 priv fn roman_citation(programme: u64) -> str {
@@ -242,7 +362,7 @@ priv fn roman_visits() -> Result<(Vec<str>, Vec<evidence.Source>), str>
 }
 
 priv fn roman_command(args: Vec<str>, json: bool) -> u8
-    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, roman.Bad, RomanFailure }
 {
     let .Some(ask) = roman_ask(args) else {
@@ -253,7 +373,7 @@ priv fn roman_command(args: Vec<str>, json: bool) -> u8
     let lists: Vec<evidence.Source> = []
     match roman_visits()? {
         .Ok((v, s)) => { visits = .Some(v.clone()); lists = s.clone() }
-        .Err(why) => std.sys.Stdio.eprintln("cannot read STScI's lists of recommended visits: $why")
+        .Err(why) => std.sys.Stdio.eprintln(harmless(flat("cannot read STScI's lists of recommended visits: $why")))
     }
     let (listed, recommended, picked) = roman_pick(roman_list(ask.programme)?, ask, visits)
     if picked.is_empty() {
@@ -263,18 +383,90 @@ priv fn roman_command(args: Vec<str>, json: bool) -> u8
     let n = picked.len()
     // The columns that are read are about a twelfth of a catalogue.
     let bytes = n * ROMAN_END
-    for x in picked { bytes += x.size / 12 }
-    std.sys.Stdio.eprintln("reading $n of $listed exposures, about ${bytes / 1_000_000} MB the first time")
+    let more: u64 = 0
+    for x in picked { bytes += x.size / 12; more += roman_closer_bytes(x) }
+    std.sys.Stdio.eprintln("reading $n of $listed exposures, about ${bytes / 1_000_000} MB the first time, and then about ${more / 1_000_000} MB more if stars to be shown are missing in all of them, to say why")
     let run = roman_join(picked, std.text.ascii_upper_str(ask.filter))?
     if run.field.frames.is_empty() { fail RomanFailure { what: "none of the $n catalogues can be used. The first: ${run.skipped[0]}" } }
+    let wanted = roman_wanted(run.field)
+    let bytes: u64 = 0
+    for (i, _) in wanted { bytes += roman_closer_bytes(run.files[i]) }
+    if !wanted.is_empty() { std.sys.Stdio.eprintln("looking closer at ${wanted.len()} of them, in which a star to be shown has no point: about ${bytes / 1_000_000} MB") }
+    for why in roman_closer(mut run, wanted, false) { std.sys.Stdio.eprintln(harmless(flat("cannot say why stars are missing in an exposure: $why"))) }
     run.sources.append_cloned(lists)
-    let summary = roman_summary(run, ask.programme, ask.detector, listed, recommended)
+    let report = roman_report(run, ask, recommended)?
+    let made = made_now()
+    let summary = RomanSummary { report: .Some(report.clone()), statuses: statuses_of(report), made: .Some(made.clone()), ..roman_summary(run, ask.programme, ask.detector, listed, recommended) }
     if json {
         std.sys.Stdio.write_out("${std.json.encode(summary)}\n")?
     } else {
-        std.sys.Stdio.write_out(roman_text(summary))?
+        std.sys.Stdio.write_out("${roman_text(summary)}\n\nThese light curves searched for stars that dim for hours\n\n${text_of(report)}${made_text(made)}")?
     }
-    0
+    ended(report)
+}
+
+/// Searches the light curves for stars that dim.
+priv fn roman_report(run: RomanRun, ask: RomanAsk, recommended: Option<u64>) -> evidence.Report
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { std.sys.IoError }
+{
+    let (_, levels, ranked) = roman_ranking(run.field)
+    let sources = run.sources.clone()
+    let variables: Option<Vec<roman.Variable>> = .None
+    let terms: Vec<str> = [roman_citation(ask.programme)]
+    if run.field.curves.len() > 0 && in_lmc(run.field.curves[0].ra, run.field.curves[0].dec) {
+        match roman_variables()? {
+            .Ok((v, s)) => { variables = .Some(v.clone()); sources.append_cloned(s); terms.push(OGLE_TERMS.clone()) }
+            .Err(why) => std.sys.Stdio.eprintln(harmless(flat("cannot read OGLE's lists of variable stars: $why")))
+        }
+    }
+    run.field.dimming(levels, ranked, roman.Context {
+        about: sky.About { searched: "Light curves of stars from ${run.field.frames.len()} exposures of programme ${ask.programme} of the Roman Space Telescope, detector ${ask.detector}, filter ${run.field.filter}, searched for stars that dim for hours.", terms, sources }
+        parts: run.parts.clone(), variables, advised: roman_advised(recommended)
+    })
+}
+
+/// STScI lists the visits it recommends, and only those are read if there are any.
+priv fn roman_advised(recommended: Option<u64>) -> evidence.Check {
+    let name = "exposures STScI advises against"
+    match recommended {
+        .None => sky.check(name, sky.not_run("its lists of recommended visits could not be read"), "")
+        .Some(0) => sky.check(name, sky.not_run("none of the exposures is on its lists of recommended visits"), "")
+        .Some(_) => sky.check(name, .Survived, "every exposure read is on its lists of recommended visits")
+    }
+}
+
+/// The OGLE Collection of Variable Stars of the Large Magellanic Cloud, one folder for each kind of star.
+const OGLE_LMC: str = "https://www.astrouw.edu.pl/ogle/ogle4/OCVS/lmc/"
+/// Those that change within a day: pairs that eclipse, and stars that pulsate.
+const OGLE_KINDS: [str; 6] = ["ecl", "rrlyr", "cep", "dsct", "t2cep", "acep"]
+/// The papers its files ask to be cited.
+const OGLE_TERMS: str = "OGLE Collection of Variable Stars, Large Magellanic Cloud: cite Glowacki et al. 2024, Acta Astron. 74, 241 (pairs of stars that eclipse), Soszynski et al. 2015, Acta Astron. 65, 297 and 2017, 67, 103 (Cepheids), 2015, 65, 233 (anomalous Cepheids), 2016, 66, 131 (RR Lyrae stars), 2018, 68, 89 (type II Cepheids), 2019, 69, 87 (RR Lyrae stars and anomalous Cepheids added in that year) and 2023, 73, 105 (delta Scuti stars)"
+
+/// Whether a place lies well within the part of the sky that OGLE's lists cover.
+priv fn in_lmc(ra: f64, dec: f64) -> bool { ra > 72.0 && ra < 88.0 && dec > -72.0 && dec < -66.0 }
+
+/// OGLE's variable stars and the files that list them, 13 MB, or why they could not be read.
+priv fn roman_variables() -> Result<(Vec<roman.Variable>, Vec<evidence.Source>), str>
+    needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError }
+{
+    try {
+        let all: Vec<roman.Variable> = []
+        let sources: Vec<evidence.Source> = []
+        for kind in OGLE_KINDS {
+            let got = archive.fetch_live(CACHE, "$OGLE_LMC$kind/ident.dat", 30_000_000, true)?
+            all.append_cloned(roman.variables(std.sys.Fs.read_text(got.path) ?? "")?)
+            sources.push(got.source.clone())
+        }
+        .Ok((all, sources))
+    } catch {
+        roman.Bad.Catalogue { detail } => .Err(detail.clone())
+        archive.Error.Transfer { url, detail } => .Err("$url: $detail")
+        archive.Error.Digest { url, .. } => .Err("$url changed")
+        archive.Error.Changed { url, .. } => .Err("$url changed")
+        _ => ?
+    }
 }
 
 /// Every catalogue of a programme. The list is asked for anew each time, since the archive adds to it.
@@ -302,19 +494,25 @@ const ROMAN_FOCUSED: f64 = 61325.0
 /// Curves shown at each end of the ranking.
 const ROMAN_SHOWN: u64 = 10
 
+/// The fewest points a curve needs, the level of each exposure, and the curves with that many, the least steady first.
+priv fn roman_ranking(f: roman.Field) -> (u64, Vec<Option<f64>>, Vec<roman.Steadiness>) {
+    // Programme 1055 looked at two fields in turn, so a source is in half of its exposures at most.
+    let min_points = std.num.max(10, (f.frames.len() * 2 + 4) / 5)
+    let levels = f.levels(min_points)
+    let ranked = f.steadiness(levels, min_points, ROMAN_WANDER_MAS)
+    (min_points, levels, ranked)
+}
+
 priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64, recommended: Option<u64>) -> RomanSummary {
     let f = run.field
     let used = f.frames.len()
-    // Programme 1055 looked at two fields in turn, so a source is in half of its exposures at most.
-    let min_points = std.num.max(10, (used * 2 + 4) / 5)
-    let levels = f.levels(min_points)
-    let ranked = f.steadiness(levels, min_points, ROMAN_WANDER_MAS)
+    let (min_points, levels, ranked) = roman_ranking(f)
     let measurements: u64 = 0
     for c in f.curves { measurements += c.points.len() }
     let crowded: u64 = 0
     let (first, last) = (std.f64.INFINITY, -std.f64.INFINITY)
     for x in f.frames {
-        crowded += x.crowded
+        crowded += x.crowded.len()
         first = std.num.min(first, x.at)
         last = std.num.max(last, x.at)
     }
@@ -331,13 +529,17 @@ priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64,
     }
     let unfocused: u64 = 0
     for x in f.frames { if x.at < ROMAN_FOCUSED { unfocused += 1 } }
+    let exposures = [RomanExposure {
+        mjd_utc: x.at, measured: x.seen
+        no_fitted_position: roman_left_out(x, .NoPosition), fitted_flux_not_above_zero: roman_left_out(x, .NoLight), no_usable_error: roman_left_out(x, .NoError)
+    } for x in f.frames]
     let unlevelled: u64 = 0
     for x in levels { if x is .None { unlevelled += 1 } }
     let shown = std.num.min(ROMAN_SHOWN, ranked.len())
     RomanSummary {
         note: ROMAN_NOTE
         programme, detector, filter: f.filter.clone(), origin: .Real
-        listed, recommended, used, skipped: run.skipped.clone(), unlevelled, unfocused
+        listed, recommended, used, skipped: run.skipped.clone(), unlevelled, unfocused, exposures
         first_mjd_utc: first, last_mjd_utc: last
         measurements, sources: f.curves.len(), light_curves: ranked.len(), min_points, crowded
         position_scatter_mas: if wander.is_empty() { .None } else { .Some(roman.median(wander)) }
@@ -349,8 +551,30 @@ priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64,
     }
 }
 
+priv fn roman_left_out(x: roman.Frame, why: roman.Missing) -> u64 {
+    let n: u64 = 0
+    for r in x.left_out { if r.why == why { n += 1 } }
+    n
+}
+
+priv fn roman_why(why: roman.Missing) -> str {
+    match why {
+        .NoPosition => "seen, not measured: no fitted position"
+        .NoLight => "seen, not measured: a fitted flux of zero or below"
+        .NoError => "seen, not measured: no usable flux or error"
+        .Other => "measured off its place: less than 0.2 arcseconds away, probably the star itself"
+        .NotCovered => "not covered: outside the exposure or at its edge"
+        .NotKnown => "not known: this exposure cannot be compared with the others, or its files could not be read or do not tell"
+        .Neighbour => "not listed: the pixel it falls on was given to a neighbour's row"
+        .Unclear => "not known: the pixel it falls on was given to a row that may be a neighbour's or its own"
+        .Unclaimed => "not listed, and the pixel it falls on was given to no row"
+        .NotListed => "not listed; whose pixel it falls on could not be read"
+    }
+}
+
 priv fn roman_curve(f: roman.Field, levels: Vec<Option<f64>>, s: roman.Steadiness) -> RomanCurve {
     let c = f.curves[s.curve]
+    let missing = f.missing(s.curve, levels)
     let flagged: Vec<u64> = [0, 0, 0]
     for p in c.points {
         let flags = [p.image_flags, p.psf_flags, p.warning_flags]
@@ -368,6 +592,8 @@ priv fn roman_curve(f: roman.Field, levels: Vec<Option<f64>>, s: roman.Steadines
                 image_flags: p.image_flags.to_i64(), psf_flags: p.psf_flags.to_i64(), warning_flags: p.warning_flags.to_i64()
             }
         }
+        missing_mjd_utc: [f.frames[i].at for (i, _) in missing]
+        missing_why: [roman_why(why) for (_, why) in missing]
     }
 }
 
@@ -383,6 +609,12 @@ priv fn roman_text(s: RomanSummary) -> str {
     if s.unlevelled > 0 { out.push("${s.unlevelled} of those used share too few stars with the others: they point elsewhere, saw little or have wrong positions\n") }
     if s.unfocused > 0 { out.push("${s.unfocused} of those used are from before the telescope's final focus on October 12, 2026: stars in them can be blurred and come out too faint\n") }
     out.push("${s.measurements} measurements of ${s.sources} sources\n")
+    let (place, light, error): (u64, u64, u64) = (0, 0, 0)
+    for x in s.exposures { place += x.no_fitted_position; light += x.fitted_flux_not_above_zero; error += x.no_usable_error }
+    if place + light + error > 0 {
+        let rows = if place + light + error == 1 { "1 more row has no usable fit and is" } else { "${place + light + error} more rows have no usable fit and are" }
+        out.push("$rows left out: $place without a fitted position, $light with a fitted flux of zero or below, $error without a usable flux or error\n")
+    }
     out.push("${s.light_curves} light curves with at least ${s.min_points} points and a steady position\n")
     if s.position_scatter_mas is .Some(x) { out.push("positions of stars of magnitude 18 to 20 repeat to ${num(x, 1)} mas per axis\n") }
     out.push("\nAB mag  light curves  typical scatter\n")
@@ -396,10 +628,18 @@ priv fn roman_text(s: RomanSummary) -> str {
                 out.push(align_right("${num(100.0 * share, 0)}%", width))
             }
             out.push("\n")
+            if !c.missing_why.is_empty() { out.push("            no point in ${c.missing_why.len()}: ${roman_tally(c.missing_why)}\n") }
         }
     }
     out.push("\nThe last three columns give the share of points with that remark by STScI's pipeline.\n\n${s.note}\n\n${s.citation}\n")
     out
+}
+
+/// How often each reason is given, in the order in which they first appear.
+priv fn roman_tally(whys: Vec<str>) -> str {
+    let count: Map<str, u64> = Map.new()
+    for w in whys { count.insert(w.clone(), (count.lookup(w) ?? 0) + 1) }
+    std.text.join(["$n $w" for (w, n) in count.entries()], "; ")
 }
 
 /// Fills up with spaces on the left.

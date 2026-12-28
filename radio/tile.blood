@@ -1,0 +1,193 @@
+namespace radio
+
+/// What a channel's drift-free sum looks like without a signal: middle and spread, one value for
+/// every `span` channels.
+pub struct Noise {
+    pub span: u64
+    pub mid: Vec<f64>
+    pub sigma: Vec<f64>
+    /// For each spectrum in turn, whether each block of `span` channels lost it. Empty if nothing was lost.
+    pub lost: Vec<bool>
+}
+
+/// Whether a block of channels lost a spectrum. Its samples then count for nothing.
+priv fn lacks(n: Noise, row: u64, block: u64) -> bool { !n.lost.is_empty() && n.lost[row * n.mid.len() + block] }
+
+/// How much less spread a sum over all spectra has in a block that lost some of them. 1 if none are lost.
+priv fn shrunk(lost: Vec<bool>, blocks: u64, block: u64) -> f64 {
+    if lost.is_empty() { return 1.0 }
+    let rows = lost.len() / blocks
+    let there: u64 = 0
+    for t in 0..rows { if !lost[t * blocks + block] { there += 1 } }
+    std.f64.sqrt(there.to_f64() / rows.to_f64())
+}
+
+/// The same noise, if it was measured on a scan that lost some spectra: `lost` is what `clean` gives. The spread is
+/// scaled up to that of a whole scan.
+pub fn Noise.without(n: Noise, lost: Vec<bool>) -> Noise requires n.mid.len() > 0 && lost.len() % n.mid.len() == 0 {
+    let sigma = [n.sigma[b] / shrunk(lost, n.mid.len(), b) for b in 0..n.mid.len()]
+    Noise { span: n.span, mid: n.mid.clone(), sigma, lost: lost.clone() }
+}
+
+/// Part of a scan: `rows` spectra of `width` channels.
+@derive(Copy)
+pub struct Spectra {
+    pub rows: u64
+    pub width: u64
+    pub power: [f32]
+    /// Steps are counted over this many spectra after the first (see `Hit.steps`). All scans of a cadence count
+    /// over the same number, or a drift would read differently in a short scan. 0 means over this scan alone.
+    pub over: u64 = 0
+}
+
+/// How many spectra after the first `Hit.steps` counts over.
+pub fn Spectra.last(s: Spectra) -> u64 { if s.over > 0 { s.over } else { padded_rows(s.rows) - 1 } }
+
+/// No receiver gives a power as large as this, and larger ones would overflow a sum.
+const ABSURD: f32 = 1.0e25
+
+/// Makes a scan fit to search, before its noise is measured. `first` is the channel of the file that
+/// `g` starts at.
+///
+/// The middle channel of each `coarse` channels holds the receiver's own DC spike, so it gets the mean of
+/// its neighbours. A block of `span` channels that holds a value which is no power at all, such as a
+/// NaN, is emptied, and `local_noise` over the same `span` then calls it unusable. So is a block that has lost a
+/// quarter of its spectra or more.
+///
+/// If a block has lost fewer, they get the level of the noise, which adds nothing to any sum. Returns which they
+/// are, for `Noise.without`.
+pub fn clean(mut g: Grid, first: u64, coarse: u64, span: u64) -> Vec<bool> requires coarse > 1 && span > 0 {
+    let w = g.width
+    let lost = find_lost(g, span)
+    let blocks = (w + span - 1) / span
+    if !lost.is_empty() {
+        for b in 0..blocks { leave_out(mut g, b * span, std.num.min((b + 1) * span, w), [t for t in 0..g.rows if lost[t * blocks + b]]) }
+    }
+    for t in 0..g.rows {
+        for c in 0..w {
+            // Written so that a NaN fails it too.
+            if g.power[t * w + c].abs() < ABSURD { continue }
+            let from = c / span * span
+            let to = std.num.min(from + span, w)
+            for row in 0..g.rows { std.slice.fill(mut g.power.items.slice_mut(row * w + from, row * w + to), 0.0) }
+        }
+        let dc = (first / coarse * coarse + coarse / 2).to_i64() - first.to_i64()
+        while dc + 1 < w.to_i64() {
+            if dc > 0 {
+                let at = t * w + dc.to_u64()
+                g.power[at] = (g.power[at - 1] + g.power[at + 1]) / 2.0
+            }
+            dc += coarse.to_i64()
+        }
+    }
+    lost
+}
+
+/// The fewest equal samples side by side that mean lost data. Noise kept as 32-bit numbers does not repeat itself: 28
+/// files from Green Bank and Parkes, 13.7 billion samples, never have more than 2.
+const ALIKE: u64 = 8
+
+/// Which spectra are lost in each block of `span` channels: those with a run of equal samples that touches it. What
+/// is lost need not start where a block does. Empty if nothing is.
+priv fn find_lost(g: Grid, span: u64) -> Vec<bool> {
+    let w = g.width
+    let blocks = (w + span - 1) / span
+    let lost: Vec<bool> = []
+    let step = ALIKE / 2
+    for t in 0..g.rows {
+        let row = g.power.view_of()[t * w..(t + 1) * w]
+        // Every run holds a multiple of `step` and the channel after it.
+        let c: u64 = 0
+        while c + 1 < w {
+            if row[c] != row[c + 1] { c += step; continue }
+            let from = c
+            let to = c + 2
+            while from > 0 && row[from - 1] == row[c] { from -= 1 }
+            while to < w && row[to] == row[c] { to += 1 }
+            if to - from >= ALIKE {
+                if lost.is_empty() { lost = Vec.filled(g.rows * blocks, false) }
+                for b in from / span..(to - 1) / span + 1 { lost[t * blocks + b] = true }
+            }
+            c = (to + step - 1) / step * step
+        }
+    }
+    lost
+}
+
+/// Gives the spectra `gone` of channels `from..to` the level of the others, or empties all if a quarter is gone.
+priv fn leave_out(mut g: Grid, from: u64, to: u64, gone: Vec<u64>) {
+    if gone.is_empty() { return }
+    let w = g.width
+    if 4 * gone.len() >= g.rows {
+        for t in 0..g.rows { std.slice.fill(mut g.power.items.slice_mut(t * w + from, t * w + to), 0.0) }
+        return
+    }
+    let sums: Vec<f32> = Vec.filled(to - from, 0.0)
+    for t in 0..g.rows {
+        if !gone.contains(t) { add_in_place(mut sums.items.slice_mut(0, to - from), g.power.view_of()[t * w + from..t * w + to]) }
+    }
+    std.slice.sort_f32(mut sums.items.slice_mut(0, to - from))
+    let level = (percentile(sums, 0.5) / (g.rows - gone.len()).to_f64()).to_f32()
+    for t in gone { std.slice.fill(mut g.power.items.slice_mut(t * w + from, t * w + to), level) }
+}
+
+/// One power sample.
+pub fn Spectra.at(s: Spectra, row: u64, col: u64) -> f32 { s.power[row * s.width + col] }
+
+/// Channels `from..from + width` of every spectrum, scaled so that noise has mean 0 and the sum of
+/// one channel over all spectra that were not lost has standard deviation 1. Scaling each sample by its own channel's
+/// noise keeps a line that crosses into a louder stretch from looking bright. Channels outside the
+/// data, unusable ones and padding rows are zero.
+priv fn load_tile(s: Spectra, noise: Noise, from: i64, width: u64, reversed: bool) -> Grid {
+    let rows = padded_rows(s.rows)
+    let power: Vec<f32> = Vec.filled(rows * width, 0.0)
+    let lead = if from < 0 { std.num.min((0 - from).to_u64(), width) } else { 0 }
+    let first = (from + lead.to_i64()).to_u64()
+    let n = if first >= s.width { 0 } else { std.num.min(width - lead, s.width - first) }
+    for t in 0..s.rows {
+        let row = power.items.slice_mut(t * width, (t + 1) * width)
+        let _ = std.slice.copy_from(mut row[lead..lead + n], s.power[t * s.width + first..t * s.width + first + n])
+        flatten(mut row[lead..lead + n], noise, first, s.rows)
+        if reversed {
+            for i in 0..width / 2 { std.slice.swap(mut row, i, width - 1 - i) }
+        }
+    }
+    Grid { rows, width, power: move power }
+}
+
+priv fn flatten(mut row: [f32], noise: Noise, first: u64, rows: u64) {
+    let i: u64 = 0
+    while i < row.len() {
+        let b = (first + i) / noise.span
+        let end = std.num.min((b + 1) * noise.span - first, row.len())
+        if noise.sigma[b].is_infinite() {
+            // Nothing usable here. A NaN would spoil every line that passes through.
+            std.slice.fill(mut row[i..end], 0.0)
+            i = end
+            continue
+        }
+        let mid = (noise.mid[b] / rows.to_f64()).to_f32()
+        let scale = (1.0 / (noise.sigma[b] * shrunk(noise.lost, noise.mid.len(), b))).to_f32()
+        while i + 8 <= end {
+            let x = std.simd.f32x8.sub(std.simd.f32x8.load_slice(row, i), std.simd.f32x8.splat(mid))
+            std.simd.f32x8.store_slice(std.simd.f32x8.mul(x, std.simd.f32x8.splat(scale)), mut row, i)
+            i += 8
+        }
+        while i < end {
+            row[i] = (row[i] - mid) * scale
+            i += 1
+        }
+    }
+}
+
+priv fn copy_floats(mut out: [f32], bytes: [u8], at: u64) {
+    let i: u64 = 0
+    while i + 8 <= out.len() {
+        std.simd.f32x8.store_slice(std.simd.f32x8.load(bytes, at + i * 4), mut out, i)
+        i += 8
+    }
+    while i < out.len() {
+        out[i] = std.f32.from_bits(std.bytes.load_u32_le(bytes, at + i * 4))
+        i += 1
+    }
+}

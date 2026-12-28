@@ -1,7 +1,7 @@
 namespace radio
 
 // Both files are SYNTHETIC. h5py and hdf5plugin wrote them, and h5py computed every digest below:
-//   uv run --with h5py==3.14.0 --with hdf5plugin==5.1.0 --with numpy==2.3.1 \
+//   uv run --with h5py==3.16.0 --with hdf5plugin==7.1.0 --with numpy==2.3.1 \
 //       python radio/testdata/make_hdf5.py radio/testdata
 const PACKED: str = "radio/testdata/synthetic_bitshuffle.h5"
 const PLAIN: str = "radio/testdata/synthetic_unfiltered.h5"
@@ -35,9 +35,9 @@ test "a compressed file reads as h5py reads it, whole or by channel range" {
         let file = std.sys.Fs.read(PACKED)?
         let f = Hdf5.open(file)?
         assert f.header == Header {
-            source_name: "SYNTHETIC-A", ra_deg: 262.5, dec_deg: 12.183, tstart: 57650.78209490741,
+            source_name: "SYNTHETIC-A", ra_deg: .Some(262.5), dec_deg: .Some(12.183), tstart: 57650.78209490741,
             tsamp: 18.253611008, fch1: 8421.386717353016, foff: -2.7939677238464355e-06,
-            nchans: 19432, nsamples: 8, data_at: 0,
+            nchans: 19432, nsamples: 8, data_at: 0, telescope: 6,
         }
         let all = f.read(0, 19432)?
         assert all.rows == 8 && all.width == 19432
@@ -64,14 +64,50 @@ test "what Breakthrough Listen does not write is refused by name" {
     provide { std.sys.Host } {
         let file = std.sys.Fs.read(PACKED)?
         // Byte offsets into the file, found with a script that follows the format specification.
-        assert refusal(patched(file, 8, b"\x02")) == "unsupported: superblock version 2"
-        assert refusal(patched(file, 24, b"\x01")) == "unsupported: a file inside another file"
+        assert refusal(patched(file, 8, b"\x01")) == "unsupported: superblock version 1"
+        // The data cannot start after its end.
+        assert refusal(patched(file, 31, b"\x01")) == "truncated"
         assert refusal(patched(file, 993, b"\x02")) == "unsupported: 2 dimensions"
         assert refusal(patched(file, 1008, b"\x02")) == "unsupported: 2 IFs"
-        assert refusal(patched(file, 11340, b"\x08")) == "unsupported: samples of class 1, 8 bytes"
+        assert refusal(patched(file, 11340, b"\x08")) == "unsupported: samples that are not little-endian 32-bit floats: other floats, 8 bytes each"
+        // The type of fch1 starts at 11520: another exponent bias would halve it, another byte order scramble it.
+        for (at, new) in [(11536u64, b"\xfe"), (11521, b"\x21")] {
+            assert refusal(patched(file, at, new)) == "unsupported: fch1 is not a little-endian 64-bit float"
+        }
+        // The same for nchans: big-endian, then unsigned.
+        for new in [b"\x09", b"\0"] {
+            assert refusal(patched(file, 12217, new))
+                == "unsupported: nchans is not a signed little-endian integer of 4 or 8 bytes"
+        }
         assert refusal(patched(file, 1112, b"\x01\0")) == "unsupported: 1 filters, the first with id 1"
         assert refusal(patched(file, 1217, b"\x01")) == "unsupported: layout class 1, not chunked"
         assert refusal(patched(file, 1227, b"\x02")) == "unsupported: chunks of 2 time steps"
+    }
+}
+
+test "a file must say where the telescope pointed, but not with a number that means nothing" {
+    provide { std.sys.Host } {
+        // h5py: the name src_raj is at 4984 and its value at 5024; src_dej and its value are 64 bytes earlier.
+        let file = std.sys.Fs.read(PLAIN)?
+        assert refusal(patched(file, 4990, b"k")) == "header: no attribute src_raj"
+        assert refusal(patched(file, 4926, b"k")) == "header: no attribute src_dej"
+        let nan = b"\0\0\0\0\0\0\xf8\x7f"
+        let h = Hdf5.open(patched(file, 5024, nan))?.header
+        assert h.ra_deg is .None && h.dec_deg == .Some(12.183)
+        let g = Hdf5.open(patched(file, 4960, nan))?.header
+        assert g.ra_deg == .Some(262.5) && g.dec_deg is .None
+    }
+}
+
+test "an attribute with two values is refused, not read as the first" {
+    provide { std.sys.Host } {
+        // The message of fch1 is at 4608 and has 56 bytes, the last 8 its value. It grows over the message after it, by
+        // the size of a dimension and a second value. h5py reads the result as [8421.38..., 9000].
+        let file = std.sys.Fs.read(PLAIN)?
+        let longer = patched(patched(file, 4602, b"\x78"), 4614, b"\x10")
+        let sized = patched(longer, 4648, b"\x01\x01\0\0\0\0\0\0\x02\0\0\0\0\0\0\0")
+        let two = patched(patched(sized, 4664, file.view_of()[4656..4664]), 4672, b"\0\0\0\0\0\x94\xc1\x40")
+        assert refusal(two) == "unsupported: fch1 does not hold exactly one value"
     }
 }
 
@@ -99,6 +135,11 @@ test "missing, repeated and undecodable chunks are errors, never invented sample
         let twice = patched(file, 79421 + 48 + 40, file.view_of()[79421 + 40..79421 + 48])
         assert refusal(twice).starts_with("header: chunks overlap at byte ")
         let first = std.bytes.load_u32_le(file, 79421 + 40).to_u64()
+        // The second chunk starts at the last byte of the first, and then 1024 channels too early.
+        let last = first + std.bytes.load_u32_le(file, 79421).to_u64() - 1
+        let bytes = [(last & 0xff).to_u8(), (last >> 8 & 0xff).to_u8(), (last >> 16 & 0xff).to_u8()]
+        assert refusal(patched(file, 79421 + 48 + 40, bytes)) == "header: chunks overlap at byte $last"
+        assert refusal(patched(file, 79421 + 48 + 24, b"\0\x04")) == "header: a chunk at time step 0, channel 1024"
         let hurt = patched(file, first + 12, b"\xff\xff")
         let f = Hdf5.open(hurt)?
         assert (try f.read(0, 2048)) is .Err(.Header(_))
@@ -148,5 +189,43 @@ test "random damage gives an answer or an error, in memory the file can justify"
                 assert std.perf.heap_bytes() - before < 300 * file.len()
             }
         }
+    }
+}
+
+test "a soft link to the samples is refused by name" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read(PLAIN)?
+        // The only entry of the root group's symbol table node, after 8 bytes: the name at byte 8 of the heap, then
+        // what h5py 3.16.0 wrote for `f["data"] = h5py.SoftLink(...)`: no address, type 2, and where the heap has the
+        // name of the other object. Here that is the same name.
+        let node = find_bytes(file, b"SNOD")
+        let link = b"\x08\0\0\0\0\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\x02\0\0\0\0\0\0\0\x08\0\0\0\0\0\0\0"
+        assert std.bytes.eq(file[node + 8..node + 16], link[0..8])
+        assert refusal(patched(file, node + 8, link)) == "unsupported: /data is only a link to data"
+        // Type 1 is a group that is stored with its address, and that address counts.
+        assert refusal(patched(file, node + 24, b"\x01")) == ""
+        // A longer name than a filterbank header may hold is cut short. The heap with the names is moved to the end
+        // of the file for that: its size is at 8 and its address at 24.
+        let heap = find_bytes(file, b"HEAP")
+        let long = patched(patched(patched(file, node + 8, link), heap + 8, b"\x74"), heap + 24, eight(file.len()))
+        long.append_copy(b"\0\0\0\0\0\0\0\0data\0\0\0\0")
+        long.append_copy(Vec.filled(100, 0x72u8))
+        assert refusal(patched(long, node + 32, b"\x10")) == "unsupported: /data is only a link to ${"r".repeat(80)}"
+        // A name past the end of the heap is damage.
+        assert refusal(patched(file, node + 32, b"\xff\xff\xff\xff")) == ""
+        let far = patched(file, node + 8, link)
+        assert refusal(patched(far, node + 32, b"\xff\xff\xff\xff")) == "truncated"
+    }
+}
+
+test "a file without a time or a name is refused, and a place of 0, 0 is none" {
+    provide { std.sys.Host } {
+        // h5py: tstart is at byte 5216, source_name at 5400, src_raj at 5024 and src_dej at 4960.
+        let file = std.sys.Fs.read(PLAIN)?
+        let none = b"\0\0\0\0\0\0\0\0"
+        assert refusal(patched(file, 5216, none)) == "header: no tstart"
+        assert refusal(patched(file, 5400, b"\0\0\0\0\0\0\0\0\0\0\0")) == "header: no source_name"
+        let h = Hdf5.open(patched(patched(file, 5024, none), 4960, none))?.header
+        assert h.ra_deg is .None && h.dec_deg is .None && h.source_name == "SYNTHETIC-B"
     }
 }

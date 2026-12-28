@@ -18,6 +18,7 @@ Anything marked **UNVERIFIED** was not confirmed by a live request or an officia
 | Gaia DR3 and **DR4** | **Yes** | ESA TAP **async**; bulk CDN `https://cdn.gea.esac.esa.int/Gaia/gdr4/` | CSV, JSON, VOTable; bulk is Parquet | **CC BY-NC 3.0 IGO: non-commercial.** Anonymous limits: 60 s, 50,000 rows |
 | 2MASS, AllWISE | **Yes** | HATS / S3 Parquet; IRSA TAP for cones | Parquet, CSV | IRSA TAP cones can take close to a minute |
 | CatWISE2020, unWISE | **Partly** | IRSA TAP and Gator | CSV, IPAC table | No anonymous Parquet copy of CatWISE2020 found |
+| DESI Legacy Surveys DR11 | **Yes** | Sky viewer `https://www.legacysurvey.org/viewer/ls-dr11/cat.fits?ralo=…&rahi=…&declo=…&dechi=…` | FITS table | About 90 KB and 0.6 s for a small box. Without sources it answers with a line of text and status 200. No terms for copies found |
 | SPHEREx | **Yes** | IRSA SIA2; `nasa-irsa-spherex` bucket | Metadata CSV; images FITS only | No API found for extracted spectra |
 | TESS | **Yes** | `https://data.lsdb.io/hats/tess/tess_lightcurve/`; `stpubdata` bucket, `tess/public/tid/` | Parquet snapshot; newest sectors FITS | Parquet copy dates from 2026-01-27 |
 | Breakthrough Listen | **Yes** | `http://seti.berkeley.edu/opendata/api/` | Metadata JSON; data HDF5, filterbank, raw | Files up to about 16 GB; southern declinations can be wrong |
@@ -236,7 +237,8 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
 `the-search roman`)
 
 - 1018 has 865 exposures in two runs, of 7 and 21 hours, with 12 days between them. Each lists about 100,000
-  sources. Light curves need 4 of each file's 44 MB.
+  sources. Light curves need 3.4 of each file's 44 MB. An exposure in which a star that is shown has no point needs
+  up to 7.7 MB more. Half of that is the segmentation map, which is read only if its rows do not say why.
 - 70 of the 865 are on none of STScI's [visit lists](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets).
   STScI [says](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/commissioning-data-considerations)
   that such data "are not recommended for use, as the observatory configuration or data characteristics may
@@ -253,6 +255,8 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
   one place on the detector lose up to 0.6% against the average and stars in another gain as much. STScI says
   that ice on the detectors dims some places more than others, and that the telescope was dried from November
   20, between the runs. We correct each exposure only as a whole.
+- **Single stars change by more between those runs**: half of them by more than 1%, and one in 13 by more than 5%. The
+  telescope had turned by 13 degrees. So [the search for stars that dim](14-roman-dips.md) never compares the two.
 - **In other data the false changes are larger.** STScI
   [says](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/commissioning-data-considerations)
   that ice changes the throughput by a few percent in about a month, and by 10 to 15% in F062 and F087. What is
@@ -267,6 +271,62 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
 - STScI adjusted the focus on October 3, 8 and 12, 2026 and calls what is older than the last one "before final
   focus". Measured in the same way, September 20 and 21 differ by 13 to 31% from later dates of 1043, although
   those exposures are on a list. The command says how many of the exposures it used are from before October 12.
+- **A star without a point in an exposure need not be gone.** Measured with pyarrow on the 36 exposures of
+  `the-search verify roman`, for the 105,000 light curves with 15 or more points and a steady position. They lack
+  330,000 points:
+
+  | What the exposure has there | Brighter than AB 21 | Fainter |
+  |---|---|---|
+  | a row without a usable fit within 0.2″: seen, not measured | 323 | 26 |
+  | a measurement 0.05 to 0.2″ off, nearly always of the star itself | 5,224 | 42,269 |
+  | nothing: the place is outside the detector or at its edge | 21,962 | 59,939 |
+  | nothing: not listed | 6,951 | 192,828 |
+
+  `tools/check/roman_missing.py` says for any place what a catalogue has there, and checks the reasons that the command
+  gives.
+- **Whose light it became.** The segmentation map (`_segm.asdf`, "L4 segmentation" above) says for each pixel which row of
+  the catalogue has it, or none. In 1018 its labels are the rows of the catalogue one for one. In the exposure where this
+  was counted, 99.4% of the rows have the pixel at their own middle. For the points of the last line of the table, on the
+  same 36 exposures (2026-12-28; counted again there are 199,754 of them, 25 fewer than above):
+
+  | The star's pixel belongs to | Brighter than AB 18 | 18 to 21 | 21 to 22 | Fainter |
+  |---|---|---|---|---|
+  | a neighbour's row: its light curve and the star's share an exposure | 31 | 4,255 | 15,826 | 7,146 |
+  | a row that is never seen beside the star | 46 | 989 | 2,061 | 2,163 |
+  | no row | 338 | 1,279 | 23,627 | 141,993 |
+
+  - **The neighbour's row mostly has the star's light as well.** Its `segment_flux` is higher than when both are listed, by
+    1.00 times the star's own in the middle case for stars of AB 18 to 21 (0.90 to 1.08 for half of the 1,361 that share
+    five exposures or more), and by 0.62 to 0.81 times at AB 21 to 23.5. But for 6 in 100 of the first, and 13 to 20 of the
+    second, it is less than a quarter. So the command says whose the pixel is, and not where the light went. One shared
+    exposure is enough to call it a neighbour: the 74 of AB 18 to 21 that have only one get 0.94.
+  - **The row that is never seen beside the star** can be the star itself. Of those with their middle within 0.2″ of
+    stars of AB 22 to 23.5 57% are never seen beside them, and they are as bright as the star, only fitted
+    further than 0.2″ off. So neither is said.
+  - **No row does not mean no light.** Of three bright cases looked at in the image, two have light of the star in the pixel,
+    up to 43,000 nJy, and the third lies in a gap of 8 by 8 pixels without data. A [review](https://github.com/0xRowdy/the-search/pull/99#pullrequestreview-6529074360)
+    looked at the pixels of 613 fainter ones in three exposures. At AB 21 to 22 they hold 0.08 to 0.10 of the star's usual
+    light in the middle case, as those of listed stars do, and 87% are brighter than the brightest pixel of the faintest
+    tenth of the rows. So being too faint does not explain them. At AB 22 to 23.5 only 40% are.
+  - **Bounding boxes would have misled.** 97% of the missing stars brighter than AB 18 lie in the box of a listed row,
+    but only 19% on a pixel that belongs to one. Between AB 18 and 21 it is 91% and 80%.
+  - The pixel comes from the rows around the star, which say where they are on the sky and on the detector. Twelve
+    nearest rows fit a plane to 0.003 pixels.
+  - 43 programmes had a map for each catalogue of a single exposure on 2026-12-28. One of each was opened: the
+    labels are packed with LZ4, 0.4 to 5 MB, and are the second block of data, but the first in programme 1008.
+
+  The second row of the table is hardly ever a neighbour. A [review](https://github.com/0xRowdy/the-search/pull/67#issuecomment-8130723354)
+  counted all 47,505 such points: in 99.4% of them the light curve of what was measured never has a point in the same
+  exposure as the star, and of the stars that do have their point only 0.007% have a second measured row that near. For
+  stars of AB 20 to 25 it is as bright as the star, within 3% in the middle case. So the star was measured off its place.
+- **How a row without a fit finds its star.** `ra` and `dec` are the middle of the light (`ra_centroid`, `dec_centroid`),
+  finite in all 1,858 such rows. For stars that are measured well this is 21 mas from the usual fitted place in the
+  middle case, below 84 mas for 95 in 100, and below 180 mas for 9 in 10 of those brighter than AB 16. Of the 1,858, 349
+  lie within 200 mas of a star that lacks a point there. Moved by 1.5 to 3″ they do so 5 or 6 times on average, and 8 are
+  expected from how many there are further out. Between 300 and 500 mas there are 24, and 31 after moving them.
+- **The outline of an exposure** (`s_region`) is good to 0.5″. On detector 1 measured sources lie up to 0.32″ outside it, and
+  from 0.25″ inside it on, stars brighter than AB 21 are measured nearly as often as elsewhere (96 to 99%). Over all 18
+  detectors the true edge lies between 0.50″ outside it and 0.40″ inside ([the same review](https://github.com/0xRowdy/the-search/pull/67#issuecomment-8130723354)).
 - An image flag only says that one of the source's pixels has a remark. Nearly every star brighter than AB 18
   has one, so flagged points are counted and shown, not left out. A flag on the fit is on 1 star in 10.
 - **STScI publishes no such numbers for catalogues.** The nearest is how still the telescope holds: about

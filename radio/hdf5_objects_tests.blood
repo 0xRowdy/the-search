@@ -1,0 +1,264 @@
+namespace radio
+
+// All three files are SYNTHETIC, made by radio/testdata/make_hdf5.py. h5py read the headers and computed the
+// digests below. hdf5_tests.blood has the command and the older kinds of file.
+
+/// Version 1 object headers, but a root group with link messages, as in the public file with injected signals.
+const LINKS: str = "radio/testdata/synthetic_links.h5"
+/// What HDF5 2 writes by default: superblock 2, version 2 object headers, attributes in a heap.
+const V18: str = "radio/testdata/synthetic_v18.h5"
+/// The same format with the optional fields of a header: creation order, and a limit on attributes, which are in it.
+const ORDER: str = "radio/testdata/synthetic_order.h5"
+
+/// Only one of the files says which telescope it is from.
+priv fn synthetic(name: str, nchans: u64, nsamples: u64, telescope: u64 = 0) -> Header {
+    Header {
+        source_name: name.clone(), ra_deg: .Some(262.5), dec_deg: .Some(12.183), tstart: 57650.78209490741, tsamp: 18.253611008,
+        fch1: 8421.386717353016, foff: -2.7939677238464355e-06, nchans, nsamples, data_at: 0, telescope,
+    }
+}
+
+test "files with link messages, newer headers and attributes in a heap read as h5py reads them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (path, header, sha) in [
+            (LINKS, synthetic("SYNTHETIC-C", 300, 2), "4c189e501b76cc91dece6f9fe6d4e8121ef6c689d79e9b7b8cefc3fdbe89c804"),
+            (V18, synthetic("SYNTHETIC-D", 4196, 3, 6), "95b06514c4958e4e7b79f3cf148d72081f35d4648514a543edaaa12dba9867ff"),
+            (ORDER, synthetic("SYNTHETIC-E", 300, 2), "c877fd870304a6808e207fc3504d449f32fb15a5971c0322729e4b8c756e9821"),
+        ] {
+            let file = std.sys.Fs.read(path)?
+            let f = Hdf5.open(file)?
+            assert f.header == header
+            assert digest(f.read(0, f.header.nchans)?) == sha
+        }
+    }
+}
+
+/// Where the structures with a checksum are: from a signature up to the first 4 bytes that are the checksum of
+/// all before them. Heap blocks have it inside, and their size is known.
+priv fn sealed_parts(file: [u8]) -> Vec<(u64, u64)> {
+    let found: Vec<(u64, u64)> = [(0, 48)]
+    for at in 1..file.len() - 4 {
+        let name = file[at..at + 4]
+        if std.bytes.eq(name, "FHDB") { found.push((at, 1024)) }
+        let known = false
+        for s in ["OHDR", "OCHK", "FRHP", "FHIB", "BTHD", "BTLF"] { known = known || std.bytes.eq(name, s) }
+        if !known { continue }
+        let end = at + 8
+        while checksum(file[at..end]) != std.bytes.load_u32_le(file, end) { end += 1 }
+        found.push((at, end + 4 - at))
+    }
+    found
+}
+
+/// Makes the checksum of a changed structure right again.
+priv fn reseal(mut file: Vec<u8>, part: (u64, u64)) {
+    let (at, len) = part
+    let inside = std.bytes.eq(file.view_of()[at..at + 4], "FHDB")
+    let sum_at = if inside { at + 18 } else { at + len - 4 }
+    for i in 0..4 { file[sum_at + i] = 0 }
+    let sum = checksum(file.view_of()[at..(if inside { at + len } else { sum_at })])
+    for i in 0..4 { file[sum_at + i] = (sum >> (i * 8).to_u32() & 0xff).to_u8() }
+}
+
+/// `file` with `new` written `skip` bytes into the `nth` structure that starts with `name`, and a right checksum.
+priv fn forged(file: [u8], name: str, nth: u64, skip: u64, new: [u8]) -> Vec<u8> {
+    let left = nth
+    for part in sealed_parts(file) {
+        if !std.bytes.eq(file[part.0..part.0 + 4], name) { continue }
+        if left == 0 {
+            let copy = patched(file, part.0 + skip, new)
+            reseal(mut copy, part)
+            return copy
+        }
+        left -= 1
+    }
+    []
+}
+
+priv fn positions(n: u64) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for i in 0..n { all.push(i) }
+    all
+}
+
+/// Whether `g` takes its samples from the same places as `f`, in the same form. Then they are equal if those places
+/// are, and tests need not read them again, which takes ten times as long as opening the file.
+priv fn same_places(g: Hdf5, f: Hdf5) -> bool {
+    g.header == f.header && g.packed == f.packed && g.chunk_width == f.chunk_width && g.chunks == f.chunks
+}
+
+/// Whether a damaged copy of `f`'s file is refused, or still says exactly the same. `all` is what `f` holds.
+/// `in_chunk`: the damage is in a sample.
+priv fn harmless(hurt: [u8], f: Hdf5, all: Grid, in_chunk: bool) -> bool {
+    provide { std.tasks.Tasks.Deterministic } {
+        let .Ok(g) = try Hdf5.open(hurt) else { return true }
+        if !in_chunk && same_places(g, f) { return true }
+        let .Ok(grid) = try g.read(0, g.header.nchans) else { return true }
+        g.header == f.header && grid.power == all.power
+    }
+}
+
+/// The bytes of this file, outside its samples, of which a change is neither refused nor harmless.
+priv fn unnoticed(path: str) -> Vec<u64> needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, Bad } {
+    let file = std.sys.Fs.read(path)?
+    let f = Hdf5.open(file)?
+    let all = f.read(0, f.header.nchans)?
+    // Nothing protects the samples, a global heap (which holds text) or a version 1 B-tree.
+    let sampled: Vec<bool> = Vec.filled(file.len(), false)
+    for c in f.chunks { for i in c.at..c.at + c.len { sampled[i] = true } }
+    let open = sampled.clone()
+    for at in 0..file.len() - 4 {
+        let len: u64 = if std.bytes.eq(file.view_of()[at..at + 4], "GCOL") { 4096 }
+            else { if std.bytes.eq(file.view_of()[at..at + 4], "TREE") { 3136 } else { 0 } }
+        for i in at..at + len { open[i] = true }
+    }
+    let bad = std.tasks.par_map_dynamic(positions(file.len()), 64) { at =>
+        let lost: u64 = 0
+        for flip in [0x01u8, 0xff] {
+            let same = harmless(patched(file, at, [file[at] ^ flip]), f, all, sampled[at])
+            if !same && !open[at] { lost += 1 }
+        }
+        lost
+    }
+    let found: Vec<u64> = []
+    for at in 0..bad.len() { if bad[at] != 0 { found.push(at) } }
+    found
+}
+
+// One test per file, to run side by side.
+test "any changed byte with a checksum is noticed or does not matter: HDF5 2 by default" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert unnoticed(V18)? == [] }
+}
+
+test "any changed byte with a checksum is noticed or does not matter: optional fields" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert unnoticed(ORDER)? == [] }
+}
+
+test "any single changed byte gives an answer or an error where nothing has a checksum" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let file = std.sys.Fs.read(LINKS)?
+        let f = Hdf5.open(file)?
+        let all = f.read(0, f.header.nchans)?
+        let tried = std.tasks.par_map_dynamic(positions(file.len()), 64) { at =>
+            for flip in [0x01u8, 0xff] { let _ = harmless(patched(file, at, [file[at] ^ flip]), f, all, true) }
+            1u64
+        }
+        assert tried.len() == file.len()
+    }
+}
+
+/// Opens this file with each of ten values in each byte that has a checksum, and that checksum made right.
+priv fn most_claimed(path: str) -> u64 needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, Bad } {
+    let file = std.sys.Fs.read(path)?
+    let f = Hdf5.open(file)?
+    let jobs: Vec<(u64, u64, u64)> = []
+    for part in sealed_parts(file) { for i in 0..part.1 { jobs.push((part.0, part.1, i)) } }
+    let claimed = std.tasks.par_map_dynamic(jobs, 64) { job =>
+        let most: u64 = 0
+        for value in [0u8, 1, 2, 3, 4, 0x10, 0x15, 0x7f, 0x80, 0xff] {
+            let hurt = patched(file, job.0 + job.2, [value])
+            reseal(mut hurt, (job.0, job.1))
+            let .Ok(g) = try Hdf5.open(hurt) else { continue }
+            most = std.num.max(most, g.header.nchans * g.header.nsamples * 4)
+            if same_places(g, f) { continue }
+            provide { std.tasks.Tasks.Deterministic } { let _ = (try g.read(0, g.header.nchans)).is_ok() }
+        }
+        most
+    }
+    let most: u64 = 0
+    for n in claimed { most = std.num.max(most, n) }
+    most
+}
+
+test "lies with a right checksum give an answer or an error, in memory the file can justify" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (path, len) in [(V18, 11621u64), (ORDER, 8210)] { assert most_claimed(path)? < 300 * len }
+    }
+}
+
+test "what the newer format allows and nobody uses for filterbanks is refused by name" {
+    provide { std.sys.Host } {
+        // The type message h5py writes for 1-byte integers, shorter than that of floats, and an empty message after it.
+        let integers = b"\x03\x0c\0\x01\x10\0\0\0\x01\0\0\0\0\0\x08\0\0\x04\0\0\0\0\0\0".to_vec()
+        // Byte offsets into each structure, found with a script that follows the format specification.
+        for (path, name, nth, skip, new, why) in [
+            (V18, "OHDR", 0u64, 13u64, b"\0\x01\0\0\0\0\0\0".to_vec(), "unsupported: a root group with its links in a heap, as over 8 links are"),
+            (V18, "OHDR", 0, 39, b"\x01\x08\x01\x04data\x02\0/x".to_vec(), "unsupported: /data is a link of type 1 to somewhere else"),
+            (V18, "OHDR", 0, 39, b"\x02".to_vec(), "unsupported: link version 2"),
+            (V18, "OHDR", 0, 42, b"beta".to_vec(), "header: no /data"),
+            (V18, "OHDR", 0, 4, b"\x03".to_vec(), "unsupported: object header version 3"),
+            (V18, "OHDR", 1, 27, b"\x02".to_vec(), "unsupported: a shared message of type 1"),
+            (V18, "OHDR", 1, 27, b"\x80".to_vec(), "unsupported: a message of type 1 that must not be ignored"),
+            (V18, "OHDR", 1, 28, b"\x03".to_vec(), "unsupported: dataspace version 3"),
+            (V18, "OHDR", 1, 114, b"\x03".to_vec(), "unsupported: filter message version 3"),
+            (V18, "OHDR", 1, 116, b"\x01\0".to_vec(), "unsupported: 1 filters, the first with id 1"),
+            (V18, "BTHD", 0, 12, b"\x01".to_vec(), "unsupported: more attributes than fit in one B-tree node"),
+            (V18, "BTLF", 0, 6, b"\x10".to_vec(), "unsupported: an attribute stored apart from the others"),
+            (V18, "FRHP", 0, 7, b"\x01".to_vec(), "unsupported: an unusual fractal heap at byte 3978"),
+            (V18, "FRHP", 0, 140, b"\x02".to_vec(), "unsupported: over 4 kB of attributes"),
+            (V18, "FHIB", 0, 5, b"\x01".to_vec(), "header: a heap block at byte 3636 that belongs elsewhere"),
+            (V18, "FHDB", 1, 5, b"\x01".to_vec(), "header: a heap block at byte 10597 that belongs elsewhere"),
+            (V18, "FHDB", 1, 14, b"\x08".to_vec(), "header: a heap block at byte 10597 that belongs elsewhere"),
+            (V18, "OHDR", 1, 80, integers, "unsupported: samples that are not little-endian 32-bit floats: integers, 1 bytes each"),
+            // Another exponent bias: every sample would be wrong by a power of two.
+            (V18, "OHDR", 1, 100, b"\x7e".to_vec(), "unsupported: samples that are not little-endian 32-bit floats: other floats, 4 bytes each"),
+            (V18, "OHDR", 1, 205, b"\x04".to_vec(), "unsupported: layout version 4"),
+            (ORDER, "OCHK", 0, 37, b"\x01".to_vec(), "unsupported: fch1 has a shared type"),
+            // Its attribute fch0, which has two values, takes the name fch1. Then a type of dataspace without a value.
+            (ORDER, "OHDR", 1, 185, b"1".to_vec(), "unsupported: fch1 does not hold exactly one value"),
+            (ORDER, "OCHK", 0, 73, b"\x02".to_vec(), "unsupported: fch1 does not hold exactly one value"),
+        ] {
+            assert refusal(forged(std.sys.Fs.read(path)?, name, nth, skip, new)) == why
+        }
+        let file = std.sys.Fs.read(V18)?
+        assert refusal(patched(file, 100, b"\x01")) == "header: wrong checksum at byte 48"
+        assert refusal(patched(file, 8, b"\x03")) == "unsupported: superblock version 3, of files written with libver=\"latest\""
+    }
+}
+
+// HDF5 can keep the newest headers and indexes in a "metadata cache image", which only the extension of the superblock
+// leads to. The older ones stay where they were, so the file looks whole and gives samples that were overwritten since.
+test "a file whose superblock has an extension is refused, as it may hold old samples" {
+    provide { std.sys.Host } {
+        let hurt = patched(std.sys.Fs.read(V18)?, 20, b"\0\x10\0\0\0\0\0\0")
+        reseal(mut hurt, (0, 48))
+        assert refusal(hurt) == "unsupported: a superblock with an extension"
+    }
+}
+
+test "a link to /data whose name is marked as UTF-8 is followed" {
+    provide { std.sys.Host } {
+        // The link message in the root group, at 35, gets the flag and the byte for that. The empty message after
+        // it gives way.
+        let link = b"\x06\x10\0\0\x01\x10\x01\x04data\xb3\0\0\0\0\0\0\0\0\x44\0\0"
+        assert refusal(forged(std.sys.Fs.read(V18)?, "OHDR", 0, 35, link)) == ""
+    }
+}
+
+test "header blocks that point at each other are an error, not a hang" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read(ORDER)?
+        // The second block of the header of /data is at 3647 = 0xe3f and has 467 = 0x1d3 bytes. Its second message
+        // starts at 30. Here that becomes a continuation: type 0x10, a length, and then the block's own place.
+        let to_itself = b"\x10\x2e\0\0\0\0\x3f\x0e\0\0\0\0\0\0\xd3\x01\0\0\0\0\0\0"
+        assert refusal(forged(file, "OCHK", 0, 30, to_itself)) == "header: an object header of over 1048576 bytes"
+    }
+}
+
+test "a newer file cut anywhere is refused, even if it lies about its length" {
+    provide { std.sys.Host } {
+        for (path, end_at) in [(LINKS, 40u64), (V18, 28), (ORDER, 28)] {
+            let file = std.sys.Fs.read(path)?
+            let liar = patched(file, end_at, b"\0\0\0\0\0\0\0\0")
+            if end_at == 28 { reseal(mut liar, (0, 48)) }
+            assert refusal(liar) == ""
+            assert refusal(file.view_of()[0..file.len() - 1]) == "truncated"
+            let n: u64 = 0
+            while n < file.len() {
+                assert refusal(file.view_of()[0..n]) != ""
+                assert refusal(liar.view_of()[0..n]) != ""
+                n += 7
+            }
+        }
+    }
+}

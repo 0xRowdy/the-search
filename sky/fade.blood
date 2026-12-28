@@ -1,0 +1,169 @@
+namespace sky
+
+/// A star that got fainter and stayed so to the end of the data.
+@derive(Eq, Show)
+pub struct Fade {
+    /// First night of the stretch compared, and the last night of the data.
+    pub from: f64
+    pub to: f64
+    /// Share of light lost, the smaller of the two bands.
+    pub depth: f64
+    /// The nights in each band that were nearer to this than to before.
+    pub faint: (Vec<f64>, Vec<f64>)
+}
+
+/// The fade search is ours, because the published dip search misses lasting fades: they raise the
+/// scatter it divides by. These numbers are choices. `MIN_SURE` is as many errors as Rubin asks for before
+/// it sends an alert (`DiaSource` in its schema), and docs/research/10 says what 3 and 4 would change.
+const MIN_RECENT: u64 = 5
+const MIN_SURE: f64 = 5.0
+/// Without a reference image, the star is compared with stretches of this length before the last one.
+const STRETCH_DAYS: f64 = 200.0
+
+/// Calibration can be off by this much without the error bars saying so: ZTF's is good to 2% (Masci
+/// et al. 2019, arXiv:1902.01872, abstract).
+const FLOOR_MAG: f64 = 0.02
+
+/// One band's part of the comparison.
+priv struct Drop { mag: f64, sure: f64, halfway: f64, faint: Vec<f64> }
+
+/// Whether the star ends the data clearly fainter than before, in both bands.
+///
+/// "Before" is the survey's reference image if it gave one, or else all but the last 200 days.
+pub fn fade(s: Star, first: Band, second: Band) -> Option<Fade> {
+    let .Some(a) = drop_of(s, first) else { return .None }
+    let .Some(b) = drop_of(s, second) else { return .None }
+    let sure = std.f64.min(a.sure, b.sure)
+    let depth = depth_of(std.f64.min(a.mag, b.mag))
+    if sure < MIN_SURE { return .None }
+    .Some(Fade {
+        from: std.f64.min(a.faint[0], b.faint[0]),
+        to: std.f64.max(a.faint[a.faint.len() - 1], b.faint[b.faint.len() - 1]),
+        depth,
+        faint: (
+            s.faint_nights(first, a.faint) { n => n.mag().0 > a.halfway },
+            s.faint_nights(second, b.faint) { n => n.mag().0 > b.halfway },
+        ),
+    })
+}
+
+/// How bright the star was before, and how much it moves anyway, both in magnitudes. `.None` if the data
+/// cannot say: then no fade can be found in this band.
+priv fn before_of(s: Star, band: Band) -> Option<(f64, f64)> {
+    if s.reference(band) is .Some(flux) && flux > 0.0 { return .Some((magnitude(flux), FLOOR_MAG)) }
+    let n = s.nights(band)
+    let len = n.mag.len()
+    if len == 0 { return .None }
+    let stretches: Vec<f64> = []
+    let end = n.mjd[len - 1] - STRETCH_DAYS
+    while end > n.mjd[0] {
+        let part = [n.mag[j] for j in 0..len if n.mjd[j] < end && n.mjd[j] >= end - STRETCH_DAYS]
+        if part.len() >= MIN_RECENT { stretches.push(median(part)) }
+        end -= STRETCH_DAYS
+    }
+    if stretches.len() < 3 { return .None }
+    let before = median(stretches)
+    // How much it moved between those stretches is how much it moves anyway.
+    let wander: f64 = FLOOR_MAG
+    for m in stretches { wander = std.f64.max(wander, (m - before).abs()) }
+    .Some((before, wander))
+}
+
+priv fn drop_of(s: Star, band: Band) -> Option<Drop> {
+    let n = s.nights(band)
+    let len = n.mag.len()
+    if len < MIN_RECENT { return .None }
+    let .Some((before, wander)) = before_of(s, band) else { return .None }
+    // The fade began after the last time two nights in a row were nearer to "before" than to now.
+    let now = median(n.mag.view_of()[len - MIN_RECENT..len])
+    let halfway = (before + now) / 2.0
+    let start = len
+    let i = len
+    while i > 0 && start - i < 2 {
+        i -= 1
+        if n.mag[i] > halfway { start = i }
+    }
+    let faint = n.mag.view_of()[start..len]
+    if now <= before || faint.len() < MIN_RECENT { return .None }
+    let mag = median(faint) - before
+    .Some(Drop { mag, sure: mag / std.f64.max(wander, biweight_spread(faint)), halfway, faint: [n.mjd[j] for j in start..len] })
+}
+
+/// A star that was there and then was not.
+@derive(Eq, Show)
+pub struct Gone {
+    /// When it was last seen in either band, and the first night after that.
+    pub last_seen: f64
+    pub missing: f64
+    /// Different nights on which it was seen.
+    pub nights_seen: u64
+    /// The nights that missed it, in each band.
+    pub faint: (Vec<f64>, Vec<f64>)
+    /// The most light it could still have had, as a share of what it was: 3 errors, worst night.
+    pub at_most: f64
+}
+
+/// What the vanished test concluded.
+@derive(Eq, Show)
+pub enum Vanished {
+    /// Still there at the end, or not there from the start.
+    No
+    /// The data hold no measurements of an absent star, so absence cannot be shown.
+    CannotTell
+    Yes { gone: Gone }
+}
+
+/// Whether the star was there and then was not, in both bands. Needs forced photometry: a list of
+/// detections alone cannot show an absence. It asks what the images of the exposures show, and not `flux`: what is
+/// left of a star measured beside its place is as faint as the reference image there, and would look like light.
+pub fn vanished(star: Star, first: Band, second: Band) -> Vanished {
+    if !star.forced { return .CannotTell }
+    let s = star.clone()
+    for i in 0..s.points.len() { s.points[i].flux = s.points[i].visit ?? s.points[i].flux }
+    let .Some(a) = there(s, first) else { return .No }
+    let .Some(b) = there(s, second) else { return .No }
+    let last_seen = std.f64.max(a.seen[a.seen.len() - 1].to, b.seen[b.seen.len() - 1].to)
+    let .Some((dates_a, left_a)) = a.missing_after(last_seen) else { return .No }
+    let .Some((dates_b, left_b)) = b.missing_after(last_seen) else { return .No }
+    let nights_seen = count_nights([n.from for n in a.seen], [n.from for n in b.seen])
+    .Yes(Gone {
+        last_seen,
+        missing: std.f64.min(dates_a[0], dates_b[0]),
+        nights_seen,
+        faint: (dates_a.clone(), dates_b.clone()),
+        at_most: std.f64.max(left_a, left_b),
+    })
+}
+
+/// One band of a star that was there from the start.
+priv struct There { nights: Vec<Night>, seen: Vec<Night>, usual: f64 }
+
+/// "From the start" is what tells a star from a supernova: the reference image has to show it, if there
+/// is one, and so do nine in ten of the nights before it was last seen. Nights too shallow to show it
+/// have no say.
+priv fn there(s: Star, band: Band) -> Option<There> {
+    let nights = s.table(band)
+    let seen = [n for n in nights if n.seen()]
+    if seen.len() < 2 { return .None }
+    let usual = median([n.flux for n in seen])
+    if s.reference(band) is .Some(flux) && flux < 0.5 * usual { return .None }
+    let last = seen[seen.len() - 1].to
+    let dark = nights.count { n => n.to < last && n.deep(usual) && !n.seen() }
+    if 10 * dark > dark + seen.len() { return .None }
+    .Some(There { nights: move nights, seen: move seen, usual })
+}
+
+/// The nights that missed it after it was last seen in both bands, and the most light it could still
+/// have had. `.None` if fewer than two could have shown it, or if any did.
+priv fn There.missing_after(t: There, last_seen: f64) -> Option<(Vec<f64>, f64)> {
+    let after = [n for n in t.nights if n.from >= last_seen + DAYLIGHT]
+    if after.any({ n => n.flux >= 3.0 * n.err }) { return .None }
+    let dates: Vec<f64> = []
+    let left: f64 = 0.0
+    for n in after {
+        if !n.deep(t.usual) { continue }
+        dates.push(n.from)
+        left = std.f64.max(left, (std.f64.max(n.flux, 0.0) + 3.0 * n.err) / t.usual)
+    }
+    if dates.len() < 2 { .None } else { .Some((dates, left)) }
+}

@@ -1,0 +1,199 @@
+namespace air
+
+/// Where one opacity, the same everywhere, puts the edge of a planet with constant gravity. Layers of equal ratio from 1e-10
+/// bar down to `p0` bar at `r0`, m. Returns (radii, molecules per m³ times their mass), kg/m³.
+priv fn even_air(r0: f64, p0: f64, h: f64, g: f64, layers: u64) -> (Vec<f64>, Vec<f64>) {
+    let bar = Vec.from_fn(layers + 1) { i => 1.0e-10 * std.f64.pow(p0 / 1.0e-10, i.to_f64() / layers.to_f64()) }
+    let radii = bar.map { p => r0 + h * std.f64.ln(p0 / p) }
+    let dense = Vec.from_fn(layers) { j => 1.0e5 * (bar[j + 1] - bar[j]) / (g * (radii[j] - radii[j + 1])) }
+    (radii, dense)
+}
+
+test "one opacity: the layers reach the exact answer" {
+    // docs/research/02, section 6.1: the "exact" column, from a Bessel function and by quadrature, with its constants.
+    // (R0 in m, P0 in bar, T, mean mass, g, R_star in m, kappa, ppm)
+    let jupiter: f64 = 7.1492e7
+    let sun: f64 = 6.957e8
+    let known: Vec<(f64, f64, f64, f64, f64, f64, f64, f64)> = [
+        (1.25 * jupiter, 10.0, 1500.0, 2.3, 10.0, 1.148 * sun, 1.0e-5, 13145.7649),
+        (1.25 * jupiter, 10.0, 1500.0, 2.3, 10.0, 1.148 * sun, 1.0e-3, 13874.6406),
+        (1.25 * jupiter, 10.0, 1500.0, 2.3, 10.0, 1.148 * sun, 1.0e-1, 14623.1246),
+        (1.279 * jupiter, 10.0, 1100.0, 2.35, 4.26, 0.932 * sun, 1.0e-3, 23760.7372),
+        (1.279 * jupiter, 10.0, 1100.0, 2.35, 4.26, 0.932 * sun, 1.0e-1, 25812.4146),
+        (0.920 * 6.371e6, 1.0, 250.0, 44.0, 8.0, 0.1192 * sun, 1.0e-3, 5071.2244),
+    ]
+    for (r0, p0, t, mu, g, star, kappa, want) in known {
+        let h = BOLTZMANN * t / (mu * DALTON * g)
+        let (radii, dense) = even_air(r0, p0, h, g, 400)
+        let clear = columns(paths(radii), dense).map { x => std.f64.exp(-kappa * x) }
+        let ppm = 1.0e6 * shadow(radii, clear) / (star * star)
+        // One scale height is 2 R0 H / R_star². 400 layers miss the truth by less than 1 part in 200 of it.
+        assert_near(ppm, want, 2.0e6 * r0 * h / (star * star) / 200.0)
+    }
+}
+
+priv fn table(name: str, mass: f64) -> Gas needs { std.sys.Fs } fails { std.sys.IoError, Bad } {
+    read_gas(name, mass, std.sys.Fs.read("air/data/opacity/$name.k16")?)?
+}
+
+/// The made-up collision tables of `air/data/taurex/make_spectra.py`: bell curves in wavenumber.
+priv fn made_up_pair(center: f64, peak: f64) -> Pair fails { Bad } {
+    let blocks = Vec.from_fn(4) { k =>
+        let t = PAIR_TEMPERATURES[k]
+        let text = " H2-X 20.000 10000.000 1997 $t 0 0\n"
+        for i in 0..1997 {
+            let w = 20.0 + 5.0 * i.to_f64()
+            let x = (w - center) / 800.0
+            text.push("$w ${peak * std.f64.sqrt(t / 300.0) * std.f64.exp(-x * x)}\n")
+        }
+        std.bytes.of_str(text)
+    }
+    read_pair(blocks)?
+}
+
+/// The mean difference between two spectra, and the scatter around it.
+priv fn apart(a: Vec<f64>, b: Vec<f64>) -> (f64, f64) {
+    let n = a.len().to_f64()
+    let mean: f64 = 0.0
+    for i in 0..a.len() { mean += (a[i] - b[i]) / n }
+    let square: f64 = 0.0
+    for i in 0..a.len() { square += (a[i] - b[i] - mean) * (a[i] - b[i] - mean) / n }
+    (mean, std.f64.sqrt(square))
+}
+
+test "the model agrees with TauREx, an independent program" {
+    provide { std.sys.SystemFs } {
+        let rows = std.sys.Fs.read_text("air/data/taurex/spectra.csv")?.trim().split("\n")
+        assert rows.len() == BINS + 1
+        let gases = [table("H2O", 18.010565)?, table("CO2", 43.98983)?, table("CH4", 16.0313)?]
+        let real = (made_up_pair(4200.0, 1.0e-44)?, made_up_pair(6000.0, 3.0e-44)?)
+        let none = (made_up_pair(4200.0, 0.0)?, made_up_pair(6000.0, 0.0)?)
+        let k2 = Body { star_radius: 0.411 * 6.957e8, star_temp: 3457.0, radius: 2.37 * 6.371e6, mass: 8.92 * 5.972e24, temp: 290.0 }
+        let l98 = Body { star_radius: 0.3155 * 6.957e8, star_temp: 3415.0, radius: 1.33 * 6.371e6, mass: 2.0 * 5.972e24, temp: 550.0 }
+        let w39 = Body { star_radius: 0.939 * 6.957e8, star_temp: 5485.0, radius: 1.27 * 7.1492e7, mass: 0.281 * 1.898e27, temp: 1050.0 }
+        // (planet, cloud, shares of H2O, CO2 and CH4, colliding pairs, most mean difference and scatter, ppm). The scatter is
+        // about 1/60 of a scale height, and in the hot mixture 1/20. The mean is of no use: every fit frees it.
+        let cases: Vec<(Body, f64, [f64; 3], bool, f64, f64)> = [
+            (k2, 10.0, [1.0e-3, 0.0, 0.0], false, 8.0, 1.8),
+            (k2, 10.0, [1.0e-3, 0.0, 0.0], true, 8.0, 1.0),
+            (k2, 10.0, [1.0e-3, 1.0e-2, 1.0e-2], false, 7.0, 3.2),
+            (l98, 10.0, [0.0, 0.0, 1.0e-2], false, 11.0, 1.7),
+            (w39, 10.0, [3.0e-3, 0.0, 0.0], false, 80.0, 9.5),
+            (w39, 10.0, [3.0e-3, 1.0e-4, 1.0e-6], false, 72.0, 31.0),
+            (w39, 1.0e-3, [3.0e-3, 0.0, 0.0], false, 30.0, 10.0),
+        ]
+        for c in 0..cases.len() {
+            let (body, cloud, shares, pairs, most, most_scatter) = cases[c]
+            let want = Vec.from_fn(BINS) { i => std.num.parse_f64(rows[i + 1].split(",")[c]) ?? std.f64.NAN }
+            let air = Air { temp: body.temp, cloud, shares: shares.to_vec(), haze: .None }
+            let got = transit(body, air, gases.to_vec(), if pairs { real } else { none }, 0, BINS) ?? []
+            let (mean, scatter) = apart(got, want)
+            if !(mean.abs() < most && scatter < most_scatter) { std.test.fail_msg("case $c: off by $mean, scatter $scatter") }
+        }
+    }
+}
+
+/// A gas as opaque as `ln_k` says at each bin, whatever the pressure and temperature.
+priv fn plain_gas(ln_k: (u64) -> f64) -> Gas {
+    Gas { name: "X", mass: 20.0, ln_k: Vec.from_fn(PRESSURES * TEMPERATURES.len() * BINS * 8) { i => ln_k(i / 8 % BINS).to_f32() } }
+}
+
+test "ten times the gas looks like a planet a little larger" {
+    // docs/research/02, section 6.3. Ten times the gas at one tenth of the pressure absorbs the same, so the reference pressure moves by
+    // a factor of ten: 1/R' = 1/R - k T ln(10) / (mean mass * G M). By hand for this planet, with 2.316 atomic mass units.
+    let none = (made_up_pair(4200.0, 0.0)?, made_up_pair(6000.0, 0.0)?)
+    let gas = plain_gas { b => -40.0 + 3.0 * std.f64.sin(b.to_f64() / 9.0) }
+    let small = Body { star_radius: 3.0e8, star_temp: 3400.0, radius: 1.5e7, mass: 5.0e25, temp: 300.0 }
+    let mass = (2.016 + 0.17 * 4.0026) / 1.17 * 1.66053906660e-27
+    let radius = 1.0 / (1.0 / 1.5e7 - 1.380649e-23 * 300.0 * 2.302585093 / (mass * 6.6743e-11 * 5.0e25))
+    let more = transit(small, Air { temp: 300.0, cloud: 0.1, shares: [1.0e-5], haze: .None }, [gas.clone()], none, 0, BINS) ?? []
+    let large = transit(Body { radius, ..small }, Air { temp: 300.0, cloud: 1.0, shares: [1.0e-6], haze: .None }, [gas], none, 0, BINS) ?? []
+    let (mean, scatter) = apart(more, large)
+    // The bands are 200 ppm high.
+    assert more.len() == BINS && mean.abs() < 1.5 && scatter < 1.5
+}
+
+test "air that cannot be is no model" {
+    let none = (made_up_pair(4200.0, 0.0)?, made_up_pair(6000.0, 0.0)?)
+    let gas = plain_gas { _ => -40.0 }
+    let body = Body { star_radius: 3.0e8, star_temp: 3400.0, radius: 1.5e7, mass: 5.0e25, temp: 300.0 }
+    let air = Air { temp: 300.0, cloud: 1.0, shares: [0.6, 0.6], haze: .None }
+    // More than all of it.
+    assert transit(body, air, [gas.clone(), gas.clone()], none, 0, BINS) is .None
+    // Too light and hot for the planet to hold.
+    let thin = Air { temp: 3000.0, shares: [0.1], ..air.clone() }
+    assert transit(Body { mass: 5.0e23, ..body }, thin, [gas], none, 0, BINS) is .None
+}
+
+test "haze puts the edge where the published formula says" {
+    // docs/research/02, section 6.1: the edge is at R0 + H (0.577216 + ln tau0), tau0 = n sigma sqrt(2 pi R0 H). Section 6.4: the haze has
+    // sigma = 5.31e-31 m² (wave / 0.35)^slope for each hydrogen molecule. The layers are 1.3 scale heights thick and miss the formula
+    // by a sixth of one, nearly the same at every wavelength.
+    let none = (made_up_pair(4200.0, 0.0)?, made_up_pair(6000.0, 0.0)?)
+    let body = Body { star_radius: 6.0e8, star_temp: 3400.0, radius: 7.0e7, mass: 1.9e27, temp: 300.0 }
+    let height = 1.380649e-23 * 300.0 / ((2.016 + 0.17 * 4.0026) / 1.17 * 1.66053906660e-27 * 6.6743e-11 * 1.9e27 / (7.0e7 * 7.0e7))
+    // At 0.01 bar, 1000 Pa.
+    let n = 1000.0 / (1.380649e-23 * 300.0) / 1.17
+    for (ln_strength, slope) in [(14.0f64, -4.0f64), (12.0, -1.0)] {
+        let air = Air { temp: 300.0, cloud: 10.0, shares: [], haze: .Some(Haze { ln_strength, slope }) }
+        let d = transit(body, air, [], none, 0, BINS) ?? []
+        let missed: Vec<f64> = []
+        for i in [130u64, 230] {
+            let wave = 12.0217129 * std.f64.exp(-0.01 * (i.to_f64() + 0.5))
+            let sigma = 5.31e-31 * std.f64.exp(ln_strength) * std.f64.pow(wave / 0.35, slope)
+            let want = height * (0.577216 + std.f64.ln(n * sigma * std.f64.sqrt(6.283185307 * 7.0e7 * height)))
+            missed.push(((std.f64.sqrt(d[i] * 1.0e-6) * 6.0e8 - 7.0e7) - want) / height)
+        }
+        assert missed[0].abs() < 0.2
+        assert_near(missed[0], missed[1], 0.04)
+    }
+}
+
+test "a gas cut into ten tenths looks the same" {
+    // Each tenth is so faint that a careless shortcut would leave it out.
+    let none = (made_up_pair(4200.0, 0.0)?, made_up_pair(6000.0, 0.0)?)
+    let gas = plain_gas { _ => -50.0 }
+    let air = Air { temp: 290.0, cloud: 0.1, shares: [1.0e-5], haze: .None }
+    let whole = transit(cool(), air, [gas.clone()], none, 100, 101) ?? []
+    let cut = transit(cool(), Air { shares: Vec.from_fn(10) { _ => 1.0e-6 }, ..air }, Vec.from_fn(10) { _ => gas.clone() }, none, 100, 101) ?? []
+    assert_near(whole[0], cut[0], 0.02)
+}
+
+test "spots on the star change every depth by the published factor" {
+    // docs/research/02, section 6.5, from Rackham et al. 2018 (arXiv:1711.05691), equation 3.
+    assert_near(deeper(0.08, 0.7, 0.54, 1.1), 0.970874, 1.0e-6)
+    assert_near(deeper(0.08, 0.7, 0.0, 1.0), 1.02459, 1.0e-6)
+    // Black bodies of 5000 and 4000 K at 1 µm: (e^(14387.77 / 5000) - 1) / (e^(14387.77 / 4000) - 1) = 0.472595.
+    let s = Spots { dark: 0.1, dark_temp: 0.8, bright: 0.0, bright_temp: 1.0 }
+    assert_near(contamination(s, 5000.0, 1.0), 1.0 / (1.0 - 0.1 * (1.0 - 0.472595)), 1.0e-5)
+}
+
+test "a damaged or misplaced opacity table is refused" {
+    let n = PRESSURES * TEMPERATURES.len() * BINS * 8
+    let file = std.bytes.of_str("a".repeat(2 * n))
+    // 0x6161 = 24929, and -105 + 0.0012 * 24929 = -75.0852.
+    assert_near(read_gas("X", 20.0, file)?.ln_k[5].to_f64(), -75.0852, 1.0e-4)
+    assert fails_with(try { read_gas("X", 20.0, file[1..])?; "" } catch { Bad.Format { detail } => detail.clone() }, "not 194432")
+    let good = Vec.from_fn(4) { k => table_at(PAIR_TEMPERATURES[k], "1e-46") }
+    let pair = read_pair(good)?
+    // ln(1e-46) = -105.91891, and 1e-46 cm⁵ is 1e-56 m⁵.
+    assert_near(pair.at(1, 0.5, 100) * 1.0e56, 1.0, 1.0e-9)
+    let bad: Vec<(Vec<Vec<u8>>, str)> = [
+        (good[0..3].to_vec(), "3 collision tables, not 4"),
+        ([good[1].clone(), good[0].clone(), good[2].clone(), good[3].clone()], "is not the one for 200"),
+        ([table_at(200.0, "x"), good[1].clone(), good[2].clone(), good[3].clone()], "collision table line"),
+        ([std.bytes.of_str(" H2-X 20 10000 1 200 0 0\n1000 1e-46\n"), good[1].clone(), good[2].clone(), good[3].clone()], "has nothing near"),
+    ]
+    for (blocks, want) in bad {
+        assert fails_with(try { let _ = read_pair(blocks.clone())?; "" } catch { Bad.Format { detail } => detail.clone() }, want)
+    }
+}
+
+priv fn fails_with(got: str, want: str) -> bool { got.contains(want) }
+
+/// A collision table with the same number at every wavenumber.
+priv fn table_at(t: f64, number: str) -> Vec<u8> {
+    let text = " H2-X 20.000 10000.000 1997 $t 0 0\n"
+    for i in 0..1997 { text.push("${20 + 5 * i} $number\n") }
+    std.bytes.of_str(text)
+}

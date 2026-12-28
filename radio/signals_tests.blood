@@ -1,0 +1,63 @@
+namespace radio
+
+priv fn line(chan: u64, steps: i64, snr: f64) -> Hit { Hit { chan, steps, wide: 1, snr } }
+
+test "lines side by side are one signal, whose line is the brightest" {
+    let g = group([line(100, 20, 30.0), line(103, 20, 50.0), line(106, 21, 20.0), line(900, 20, 25.0)], 16, 15)
+    assert g.len() == 2
+    assert g[0].line.chan == 103 && g[0].low == 100 && g[0].high == 106
+    assert g[0].from == 100 && g[0].to == 127
+    assert g[1].line.chan == 900 && g[1].low == 900 && g[1].high == 900
+}
+
+test "lines that only cross are two signals" {
+    // They start 40 channels apart, cross in the middle and end 40 channels apart.
+    assert group([line(500, 20, 30.0), line(540, -20, 30.0)], 16, 15).len() == 2
+    // A tone that drifts across a bright line fixed to the ground.
+    assert group([line(500, 1, 900.0), line(700, -400, 12.0)], 16, 15).len() == 2
+}
+
+test "lines are one signal if they stay side by side for half the scan or more" {
+    // S/N 30 spills 5 channels to each side, so these touch while they are at most 10 channels apart. The
+    // gap grows by steps * row / 15.
+    assert group([line(500, 0, 30.0), line(501, 18, 30.0)], 16, 15).len() == 1
+    assert group([line(500, 0, 30.0), line(501, 21, 30.0)], 16, 15).len() == 2
+}
+
+test "a tone that stays inside a broad signal is part of it, whichever way it drifts" {
+    // Thirty parallel lines 3 channels apart fill 87 channels. S/N 30 spills 5 to each side.
+    let block = [line(1000 + 3 * i, 60, 30.0) for i in 0..30]
+    let with = block.clone()
+    with.push(line(1080, -10, 90.0))
+    let g = group(with, 16, 15)
+    assert g.len() == 1 && g[0].line.snr == 90.0 && g[0].low == 1000 && g[0].high == 1087
+    // One that passes through it in a few spectra does not.
+    let across = block.clone()
+    across.push(line(1500, -900, 90.0))
+    assert group(across, 16, 15).len() == 2
+}
+
+test "every line ends up in exactly one signal, whatever order they join in" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let hits: Vec<Hit> = []
+    let chan: u64 = 0
+    for _ in 0..200 {
+        chan += rng.below(30)
+        hits.push(line(chan, rng.range_i64(-40, 40), 8.0 + rng.unit() * 100.0))
+    }
+    let g = group(hits, 16, 15)
+    // Joining is symmetric and transitive: grouping each group's lines again changes nothing.
+    for s in g {
+        assert s.low <= s.line.chan && s.line.chan <= s.high && s.from <= s.low && s.high <= s.to
+    }
+    let brightest = 0.0
+    for h in hits { brightest = std.f64.max(brightest, h.snr) }
+    assert g.any { s => s.line.snr == brightest }
+    for i in 1..g.len() { assert g[i - 1].line.chan <= g[i].line.chan }
+}
+
+test "a line in a short scan ends where the scan does, not where its steps are counted to" {
+    // 127 steps over 127 spectra are 15 in the 15 after the first.
+    let g = group([Hit { chan: 5000, steps: 127, wide: 1, snr: 20.0 }], 16, 127)[0]
+    assert g.from == 5000 && g.to == 5015
+}

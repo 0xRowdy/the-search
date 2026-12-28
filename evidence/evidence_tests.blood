@@ -10,7 +10,7 @@ priv fn sample(checks: Vec<Check>, ln_p: f64) -> Detection {
         id: "t-1",
         channel: .Radio,
         origin: .Real,
-        target: Target { name: "test", ra: 10.0, dec: -5.0 },
+        target: Target { name: "test", ra: .Some(10.0), dec: .Some(-5.0) },
         summary: "",
         ln_p_local: .Some(ln_p),
         trials: 1.0e6,
@@ -96,6 +96,17 @@ test "ln_normal_sf keeps falling where p underflows" {
     assert_close(ln_normal_sf(25.0 - 1.0e-9), ln_normal_sf(25.0), 1.0e-9)
 }
 
+test "ln_power_sf matches the gamma distribution computed to 40 digits" {
+    // mpmath: log(gammainc(k, k * (1 + snr / sqrt(k)), inf, regularized=True)).
+    assert_close(ln_power_sf(0.0, 1468.0), -0.700112950707619, 1.0e-4)
+    assert_close(ln_power_sf(-2.0, 1468.0), -0.0215536010295063, 1.0e-4)
+    assert_close(ln_power_sf(3.0, 1468.0), -6.39221975583384, 1.0e-4)
+    assert_close(ln_power_sf(6.0, 1468.0), -19.057803059926, 1.0e-4)
+    assert_close(ln_power_sf(10.0, 92.0), -33.4514120438266, 1.0e-4)
+    assert_close(ln_power_sf(120.0, 1468.0), -2520.71244864798, 1.0e-4)
+    assert_close(ln_power_sf(1000.0, 1468.0), -33478.6108949602, 1.0e-4)
+}
+
 test "ln_p_global: many looks make a rare thing likely" {
     // mpmath 1.3 at 30 digits: log(1 - (1 - p)^n).
     assert_close(ln_p_global(std.f64.ln(0.01), 1.0), std.f64.ln(0.01), 1.0e-12)
@@ -124,10 +135,19 @@ test "Rate.of is the Wilson interval and stays inside [0, 1]" {
 test "largest_share: finding nothing limits how common a signal can be" {
     // Zuckerman et al. 2024, arXiv:2312.07903: nothing in 218 systems is under 1.4% at 95%.
     let all = Rate { hits: 1, n: 1, lo: 1.0, hi: 1.0 }
-    assert_close(largest_share(218, all), 0.0137, 5.0e-3)
-    assert_close(largest_share(218, Rate { lo: 0.5, ..all }), 0.0275, 5.0e-3)
-    assert largest_share(2, all) == 1.0
-    assert largest_share(1000, Rate.of(0, 0)) == 1.0
+    assert_close(largest_share(218, 0, all), 0.0137, 5.0e-3)
+    assert_close(largest_share(218, 0, Rate { lo: 0.5, ..all }), 0.0275, 5.0e-3)
+    assert largest_share(2, 0, all) == 1.0
+    assert largest_share(1000, 0, Rate.of(0, 0)) == 1.0 && largest_share(0, 0, all) == 1.0
+}
+
+test "largest_share: what is left unexplained counts as if it were real" {
+    let all = Rate { hits: 1, n: 1, lo: 1.0, hi: 1.0 }
+    // Upper limits at 95% on the average of a Poisson variable: Particle Data Group, Statistics, table 40.3. The last
+    // two are half of chi-square's 5% point for 34 and 602 degrees of freedom, from scipy.
+    for (left, most) in [(0u64, 3.00f64), (1, 4.74), (2, 6.30), (3, 7.75), (5, 10.51), (10, 16.96), (16, 24.30), (300, 330.094)] {
+        assert_close(largest_share(1000, left, all), most / 1000.0, 1.5e-3)
+    }
 }
 
 test "a detection survives a JSON round trip" {

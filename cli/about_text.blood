@@ -1,0 +1,515 @@
+namespace cli
+
+/// What `the-search about` prints: what the archives answered, and what that comes to for each telescope.
+@derive(std.Json)
+struct About {
+    parts: Vec<Part>
+    dossier: Dossier
+}
+
+/// One telescope, or a few that are read in the same way.
+@derive(Eq, std.Json)
+struct Part {
+    telescope: str
+    /// The channel that searches its data, if there is one.
+    channel: Option<evidence.Channel>
+    /// What anyone can get of this star today, and what there is that not everyone can.
+    public: Vec<about.Said>
+    not_public: Vec<about.Said>
+    /// Whether The Search has searched it.
+    searched: Vec<str>
+    to_search: Vec<Step>
+    found: Vec<str>
+    missed: Vec<str>
+}
+
+/// One command of the page. Nothing in `command` comes from an archive or a report, because people paste it into a shell.
+@derive(Eq, std.Json)
+struct Step {
+    say: str
+    /// What to download first, in order.
+    files: Vec<str>
+    command: str
+}
+
+priv fn step(say: str, command: str) -> Step { Step { say: say.clone(), files: [], command: command.clone() } }
+
+priv fn part(telescope: str, channel: Option<evidence.Channel>) -> Part {
+    Part { telescope: telescope.clone(), channel, public: [], not_public: [], searched: [], to_search: [], found: [], missed: [] }
+}
+
+priv fn telescopes_of(d: Dossier) -> Vec<Part> {
+    [webb_part(d), roman_part_of(d), rubin_part(d), curves_part(d), radio_part(d), heat_part(d)]
+}
+
+/// What is known about `what` if the archive gave no list. It is never "none".
+priv fn unanswered<T>(what: str, service: str, a: about.Answer<T>) -> about.Said {
+    about.not_known("$what. ${if a is .Silent(why) { "$service gave no usable answer ($why)" } else { "Not asked, because ${why_not(a)}" }}")
+}
+
+/// `about.say` for a question about a place: without its motion nobody knows where a near star was when an archive looked,
+/// so a "none" is not known, and what was found may be too little or of another star.
+priv fn say_there(d: Dossier, found: Vec<str>, left_out: Vec<str>, none: str) -> about.Said {
+    let why = left_out.clone()
+    if d.place.motion is .None { why.push("the star's motion is not known here, so it may have been elsewhere") }
+    about.say(found, why, none)
+}
+
+priv fn webb_part(d: Dossier) -> Part {
+    let p = part("James Webb", .Some(.Air))
+    match d.webb {
+        .Got(all) => {
+            let within = "pointed within ${fixed(about.JWST_ARCSEC, 0)} arcsec of the star"
+            let open = all.filter { w => w.access is .Public }
+            p.public.push(say_there(d, if open.is_empty() { [] } else { ["${observations(open)} $within${taken(open)}: ${programmes(open)}"] }, [], "MAST lists no public observation $within"))
+            let others: Vec<str> = []
+            let closed = all.filter { w => w.access is .Exclusive }
+            if !closed.is_empty() {
+                let last: f64 = 0.0
+                for w in closed { last = std.f64.max(last, w.opens_mjd ?? 0.0) }
+                let until = if last > 0.0 { ", the last of them until ${day_of(last)}" } else { "" }
+                others.push("${observations(closed)} only for the team that asked for it$until: ${programmes(closed)}")
+            }
+            let planned = all.filter { w => w.access is .Planned }
+            if !planned.is_empty() { others.push("${observations(planned)} planned and not taken yet: ${programmes(planned)}") }
+            p.not_public.push(say_there(d, others, [], "MAST lists none $within that is planned or only for its team"))
+        }
+        _ => {
+            p.public.push(unanswered("observations", MAST, d.webb))
+            p.not_public.push(unanswered("observations", MAST, d.webb))
+        }
+    }
+    let webb: Vec<about.Spectrum> = []
+    match d.spectra {
+        .Got(all) => {
+            webb = all.filter { x => x.is_webb() }
+            p.public.push(about.say(if all.is_empty() { [] } else { ["published spectra of its planets in NASA's archive: ${webb.len()} from James Webb, ${all.len() - webb.len()} from other telescopes"] }, [], "NASA's archive lists no published spectrum of ${planet_names(d)}"))
+        }
+        _ => p.public.push(unanswered("published spectra of its planets", NASA_ARCHIVE, d.spectra))
+    }
+    let known: Vec<str> = []
+    for l in air.catalog() { for v in l.versions { if v.place is .Nasa { path, .. } { known.push(path.clone()) } } }
+    let ours = webb.filter({ x => known.contains(x.spec_path) }).len()
+    if ours > 0 { p.to_search.push(step("$ours of the ${webb.len()} spectra from James Webb, about half an hour on six cores:", "the-search air --json > air.json")) }
+    if webb.len() > ours { p.to_search.push(step("${if ours > 0 { "any other" } else { "one" }} of them, with the name of its file in place of FILE. Download it from $SPECTRA_PAGE", "the-search air FILE --json > air-2.json")) }
+    let without = if d.spectra is .Got(_) && webb.is_empty() { "no. The air channel reads finished spectra, and none from James Webb is published there." }
+        else if d.spectra is .NotAsked(_) { "no. The air channel reads finished spectra of planets." } else { "" }
+    results(mut p, d, without)
+    p
+}
+
+priv fn planet_names(d: Dossier) -> str { if d.planets is .Got(known) { std.text.join([p.pl_name.clone() for p in known], ", ") } else { "" } }
+
+/// The observations of one programme, and with what they were made.
+priv struct Programme { id: u64, n: u64, more: bool, with: Vec<str> }
+
+/// Files put together from several observations do not say how many those were, or whether they are among the others. So
+/// with them the number is a lowest one.
+priv fn by_programme(all: Vec<about.Webb>) -> Vec<Programme> {
+    let out: Vec<Programme> = []
+    for w in all {
+        let at = out.find_index { p => p.id == w.programme } ?? out.len()
+        if at == out.len() { out.push(Programme { id: w.programme, n: 0, more: false, with: [] }) }
+        if w.observation is .None { out[at].more = true } else { out[at].n += 1 }
+        for i in w.instruments { if !out[at].with.contains(i) { out[at].with.push(i.clone()) } }
+    }
+    [Programme { n: std.num.max(p.n, 1), ..p.clone() } for p in out]
+}
+
+priv fn at_least(more: bool) -> str { if more { "at least " } else { "" } }
+
+/// `9 observations`.
+priv fn observations(all: Vec<about.Webb>) -> str {
+    let n: u64 = 0
+    for p in by_programme(all) { n += p.n }
+    "${at_least(all.any({ w => w.observation is .None }))}${count(n, "observation")}"
+}
+
+const SPECTRA_PAGE: str = "https://exoplanetarchive.ipac.caltech.edu/cgi-bin/atmospheres/nph-firefly?atmospheres"
+
+/// ` from 2022-07-10 to 2023-07-20`, or "".
+priv fn taken(all: Vec<about.Webb>) -> str {
+    let times: Vec<f64> = []
+    for w in all { if w.mjd is .Some(t) { times.push(t) } }
+    if times.is_empty() { return "" }
+    times.sort()
+    let (a, b) = (day_of(times[0]), day_of(times[times.len() - 1]))
+    if a == b { ", taken on $a" } else { ", taken from $a to $b" }
+}
+
+/// `programme 1366 (4, NIRCAM NIRISS), 2783 (at least 1, MIRI)`.
+priv fn programmes(all: Vec<about.Webb>) -> str {
+    "programme ${std.text.join(["${p.id} (${at_least(p.more)}${p.n}, ${std.text.join(p.with, " ")})" for p in by_programme(all)], ", ")}"
+}
+
+const ROMAN: str = "Nancy Grace Roman"
+
+priv fn roman_part_of(d: Dossier) -> Part {
+    let p = part(ROMAN, .Some(.Sky))
+    match d.roman {
+        .Got(look) => {
+            let files: Vec<str> = if look.counted == 0 { [] } else { ["${count(look.counted, "file")} hold the star's place"] }
+            if look.dark > 0 { files.push("${count(look.dark, "file")} taken with the shutter closed") }
+            let closed: u64 = 0
+            for s in look.sets {
+                closed += s.closed
+                files.push(roman_line(s))
+            }
+            let unread: Vec<str> = if look.counted > look.listed { ["only ${look.listed} of the ${look.counted} files were listed, and only those are told apart here"] } else { [] }
+            p.public.push(say_there(d, files, unread, "$ROMAN_SEARCH has no file whose outline holds the star's place of today"))
+            p.not_public.push(say_there(d, if closed == 0 { [] } else { [count(closed, "file")] }, unread, "$ROMAN_SEARCH lists none here that is closed. Roman's data have no waiting period"))
+        }
+        _ => {
+            p.public.push(unanswered("files that hold the star", ROMAN_SEARCH, d.roman))
+            p.not_public.push(unanswered("files that hold the star", ROMAN_SEARCH, d.roman))
+        }
+    }
+    results(mut p, d, "no. Roman is searched by programme and detector, not by star: the-search roman 1018 looks at one field that it watched for hours")
+    p
+}
+
+priv fn roman_line(s: about.RomanSet) -> str {
+    let blank = if s.single == 0 { ". No single exposure holds the star, so its place in these files is probably blank" } else { "" }
+    "programme ${s.programme}: ${count(s.files, "file")}, ${s.single} of single exposures and ${s.files - s.single} put together from several, through ${std.text.join(s.filters, " ")}, ${if s.from == s.to { "on ${s.from}" } else { "from ${s.from} to ${s.to}" }}$blank"
+}
+
+priv fn rubin_part(d: Dossier) -> Part {
+    let p = part("Vera Rubin", .Some(.Sky))
+    let circle = "${fixed(rubin_arcsec(d.place), 1)} arcsec of the star"
+    match d.rubin {
+        .Got(all) => {
+            let some = ["${count(x.alerts, "alert")} of object ${x.id}, within $circle, the latest on ${day_of(x.last)}" for x in all]
+            // docs/research/08: on 2026-12-27 a broker's classifier said so of 37 of 39 objects in one field.
+            if !some.is_empty() { some.push("an alert says that a place looks different in two images. Often that is a flaw in one of them and nothing in the sky") }
+            p.public.push(say_there(d, some, [], "Fink lists no alert within $circle. Rubin sends one when something changes, so a steady star has none, and neither has a place that it has not looked at twice"))
+        }
+        _ => p.public.push(unanswered("alerts", "Fink", d.rubin))
+    }
+    p.not_public.push(about.not_known("the images and the catalogues DP1 and DP2 are only for people with Rubin data rights, for two years after each release. They were not asked whether they hold this star"))
+    let any = d.rubin is .Got(all) && !all.is_empty()
+    if any { p.to_search.push(step("if it has ${sky.Limits.rubin().min_nights} nights in two bands and an alert in the last $RECENT_DAYS days:", "the-search sky ${fixed(d.now.ra, 5)} ${fixed(d.now.dec, 5)} ${fixed(std.f64.ceil(rubin_arcsec(d.place)), 0)} --json > sky.json")) }
+    results(mut p, d, if any { "" } else if d.rubin is .Got(_) { "no. Without an alert there is no light curve to search." } else { "no. Whether there is a light curve to search is not known." })
+    p
+}
+
+priv fn curves_part(d: Dossier) -> Part {
+    let p = part("ZTF, TESS and Kepler", .Some(.Sky))
+    match d.ztf {
+        .Got(.None) => {
+            p.public.push(say_there(d, [], [], "SNAD has no measurement in ZTF's data release 24 within ${fixed(ZTF_ARCSEC, 0)} arcsec of where the star was on that day"))
+            p.searched.push("no. Without a light curve there is nothing to search")
+            p.found.push("$UNSEARCHED")
+        }
+        .Got(.Some(r)) => {
+            // The first sentence is ours. The search adds how it went.
+            let end = std.text.find(r.searched, ". ") ?? r.searched.len()
+            p.public.push(say_there(d, ["${r.searched[0..end]}."], [], ""))
+            if r.targets == 0 {
+                p.searched.push("no: the search needs ${sky.Limits.published().min_nights} nights in each of two colours")
+                p.found.push("$UNSEARCHED")
+            } else {
+                p.searched.push("yes, just now: the ZTF light curve, for dips, fades and a star that vanished")
+                // The search says which of these such data cannot show.
+                for s in r.searched.split(". ") { if s.starts_with(ONE_CANNOT) { p.searched.push("but its data${s.strip_prefix(ONE_CANNOT) ?? ""}") } }
+                p.found.append_move(found_lines(r.detections, statuses_of(r), r.recovered))
+                p.missed.append_move(curve_lines(r.recovered))
+            }
+        }
+        _ => {
+            p.public.push(unanswered("light curves of ZTF", "SNAD", d.ztf))
+            p.searched.push("no")
+            p.found.push("$UNSEARCHED")
+        }
+    }
+    match d.curves {
+        .Got(all) => {
+            let others = "Those that others made from the same images were not asked for"
+            p.public.push(say_there(d, if all.is_empty() { [] } else { ["light curves made by ${std.text.join([runs_of(c) for c in all], " and ")}, at MAST. The Search cannot read them yet. $others"] }, [], "MAST lists no light curve of the star that was made by TESS or Kepler themselves. $others"))
+        }
+        _ => p.public.push(unanswered("light curves of TESS and Kepler", MAST, d.curves))
+    }
+    p
+}
+
+const ONE_CANNOT: str = "For 1 of the 1 stars searched the data"
+
+/// `TESS (sectors 9, 46)`, `K2 (campaign 1)` or `Kepler`.
+priv fn runs_of(c: about.Curves) -> str {
+    if c.runs.is_empty() { return c.telescope.clone() }
+    let one = if c.telescope == "TESS" { "sector" } else { "campaign" }
+    let numbers = ["$r" for r in c.runs]
+    "${c.telescope} ($one${if numbers.len() == 1 { "" } else { "s" }} ${std.text.join(numbers, ", ")})"
+}
+
+/// Nights of radio scans that are shown, latest first.
+const NIGHTS: u64 = 10
+
+priv fn radio_part(d: Dossier) -> Part {
+    let p = part("Breakthrough Listen", .Some(.Radio))
+    let without = ""
+    match d.scans {
+        .Got(s) => {
+            let nights = about.nights(s.files)
+            let files: Vec<str> = if nights.is_empty() { [] } else { listed_as(s, nights.len()) }
+            for (first, last) in nights.slice(0, std.num.min(NIGHTS, nights.len())) { files.push(night_line([f.clone() for f in s.files if f.mjd >= first && f.mjd <= last])) }
+            if nights.len() > NIGHTS { files.push("and ${count(nights.len() - NIGHTS, "earlier night")}, in the JSON (--json)") }
+            let unread: Vec<str> = []
+            if !s.doubtful.is_empty() { unread.push("what the archive lists as ${named(s.doubtful)} may be this star. It is listed up to 2 degrees north or south of it, and the archive gives some places that wrong") }
+            if s.more { unread.push("the archive lists more files than the first 100 for each question, which were read") }
+            p.public.push(say_there(d, files, unread, no_file(s, d.star)))
+            if !s.beside.is_empty() { p.public.push(about.say(["the archive also has scans of ${named(s.beside)}, of the same system"], [], "")) }
+            if !s.files.is_empty() {
+                let days = [day_of(c.scans[0].mjd) for c in s.cadences]
+                let unseen: Vec<str> = if s.not_looked.is_empty() { [] } else { ["these nights were not looked at, or not in full: ${std.text.join(s.not_looked, "; ")}"] }
+                if days.is_empty() { unseen.append_move(unread) }
+                p.public.push(about.say(if days.is_empty() { [] } else { ["scanned in turn with other places, as the search needs, on ${named(days)}"] }, unseen, if s.files.any({ f => f.is_fine() }) {
+                    "these files have no scans of the star and of other places in turn. One scan alone cannot tell a signal of the star from interference"
+                } else { "none of these files has the fine frequencies that the search needs" }))
+            }
+            if s.cadences.is_empty() { without = "no. This page knows no scans of the star and of other places in turn." }
+            for c in s.cadences { p.to_search.push(cadence_step(c, p.to_search.len() + 1, d.reports)) }
+        }
+        _ => p.public.push(unanswered("files", LISTEN, d.scans))
+    }
+    results(mut p, d, without)
+    p
+}
+
+/// How many files there are, under which names, and what those names have to do with the star.
+priv fn listed_as(s: Scans, nights: u64) -> Vec<str> {
+    let names: Vec<str> = []
+    for f in s.files { if !names.contains(f.target) { names.push(f.target.clone()) } }
+    names.sort()
+    let each = ["$n (${s.files.count { f => f.target == n }})" for n in names]
+    let out: Vec<str> = ["${count(s.files.len(), "file")} of ${count(nights, "night")} that the radio channel can read, listed as ${named(each)}. A file that is listed can be gone"]
+    let whole = names.filter { n => s.systems.contains(n) }
+    if !whole.is_empty() { out.push("${named(whole)} is a name of the whole system. Which of its stars was meant is not said") }
+    let near = names.filter { n => !s.systems.contains(n) && !s.targets.contains(n) }
+    if !near.is_empty() { out.push("${named(near)}: not a name of the star that this page knows, but it points within ${fixed(about.ON_DEGREES * 60.0, 0)} arcminutes of it") }
+    out
+}
+
+/// Whom and what was asked if no file was found.
+priv fn no_file(s: Scans, star: about.Named) -> str {
+    let no = "$LISTEN lists no file that the radio channel can read (${std.text.join([f.clone() for f in about.FORMATS], " or ")})"
+    let ours = s.targets.clone()
+    ours.append_cloned(s.systems)
+    if !ours.is_empty() { return "$no of ${named(ours)}, its name for the star" }
+    "$no within ${fixed(about.ON_DEGREES * 60.0, 0)} arcminutes of the star, and none of its ${s.listed} targets has one of the names ${std.text.join(star.names(), ", ")}. A scan under another name and without a usable place would be missed"
+}
+
+priv fn named(names: Vec<str>) -> str {
+    if names.len() < 2 { return std.text.join(names, "") }
+    "${std.text.join(names.slice(0, names.len() - 1), ", ")} and ${names[names.len() - 1]}"
+}
+
+priv fn night_line(files: Vec<about.Scan>) -> str {
+    let bands: Vec<f64> = []
+    let fine: u64 = 0
+    let bytes: u64 = 0
+    for f in files {
+        if !(bands.any { b => (b - f.mhz).abs() < 1.0 }) { bands.push(f.mhz) }
+        if f.is_fine() { fine += 1; bytes += f.bytes }
+    }
+    let size = if fine == 0 { "" } else { ", ${gb(bytes)}" }
+    bands.sort()
+    let around = if bands.len() == 1 { "around ${fixed(bands[0], 0)} MHz" } else { "${bands.len()} bands, their middles from ${fixed(bands[0], 0)} to ${fixed(bands[bands.len() - 1], 0)} MHz" }
+    "${day_of(files[0].mjd)}, ${files[0].telescope}, $around: ${count(files.len(), "file")}, $fine of them with fine frequencies$size"
+}
+
+priv fn gb(bytes: u64) -> str { "${fixed(bytes.to_f64() / 1.0e9, 1)} GB" }
+
+/// The files of a cadence, and the command that searches them. Their names come from the archive, so they stay outside it. If a
+/// report read all scans of the star in it, nobody need download them, though a newer program may give another answer.
+priv fn cadence_step(c: about.Cadence, nth: u64, reports: Vec<Told>) -> Step {
+    let ours = [c.scans[i].file() for i in 0..c.scans.len() if i % 2 == 0]
+    let done = [t.file.clone() for t in reports if !t.simulated && t.searched == .Some(true) && ours.all { n => t.read.contains(n) }]
+    let bytes: u64 = 0
+    for s in c.scans { bytes += s.bytes }
+    let off: Vec<str> = []
+    for i in 0..c.scans.len() { if i % 2 == 1 && !off.contains(c.scans[i].target) { off.push(c.scans[i].target.clone()) } }
+    let marks = ["FILE${i + 1}" for i in 0..c.scans.len()]
+    Step {
+        say: "${if done.is_empty() { "" } else { "searched already, says ${done[0]}. To do it again: " }}${day_of(c.scans[0].mjd)}, only the band around ${fixed(c.scans[0].mhz, 0)} MHz: ${c.on} scans of ${c.scans[0].target}, in turn with ${named(off)}. Download these (${gb(bytes)}) and put their names, in this order, in place of FILE1 to ${marks[marks.len() - 1]}:",
+        files: [s.url.clone() for s in c.scans],
+        command: "the-search radio ${std.text.join(marks, " ")} --json > radio-$nth.json",
+    }
+}
+
+/// One word of a shell command: the name as it was typed.
+priv fn shell(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+
+priv fn heat_part(d: Dossier) -> Part {
+    let p = part("Gaia, 2MASS and WISE", .Some(.Heat))
+    let pc: Option<f64> = .None
+    match d.catalogued {
+        .Got(.Some(c)) => {
+            pc = c.parsecs
+            p.public.push(about.say(["the brightness of stars all over the sky${if c.names.is_empty() { "" } else { ". This one is ${std.text.join(c.names, ", ")}" }}"], [], ""))
+        }
+        _ => p.public.push(about.say(["the brightness of stars all over the sky"], [], ""))
+    }
+    let without = ""
+    match pc {
+        .Some(x) => if x < heat.MAX_PC {
+            let reach = std.f64.min(std.f64.ceil(x * 1.02), heat.MAX_PC)
+            p.to_search.push(step("every star within ${fixed(reach, 0)} parsecs that Gaia and WISE both measured well enough, which may leave this one out:", "the-search heat ${fixed(reach, 0)} --json > heat.json"))
+        } else { without = "no. The heat search reaches ${fixed(heat.MAX_PC, 0)} parsecs, and the star is farther away." }
+        .None => without = "no. The star's distance is not known here, and the heat search goes by distance."
+    }
+    results(mut p, d, without)
+    p
+}
+
+const UNSEARCHED: str = "nothing was searched, so nothing can be said about what is there or what would be missed"
+
+/// Adds what the saved reports of the part's channel say. `without` says why it cannot be searched, or "".
+priv fn results(mut p: Part, d: Dossier, without: str) {
+    let of = d.reports.filter { t => if p.channel is .Some(c) { t.channel == c && t.roman == (p.telescope == ROMAN) } else { false } }
+    // One star may have been searched on several nights or in several bands, and each search misses other things.
+    let several = of.count { t => t.searched != .Some(false) } > 1
+    for i in 0..of.len() {
+        let t = of[i]
+        // Reports from two folders can have the same name.
+        let same = of.count { o => o.file == t.file }
+        let file = if same == 1 { t.file.clone() } else { "${t.file} (number ${of.slice(0, i).count({ o => o.file == t.file }) + 1} of $same with this name)" }
+        let sim = if t.simulated { ", on SIMULATED data" } else { "" }
+        match t.searched {
+            .Some(true) => p.searched.push("yes, says $file$sim")
+            .Some(false) => { p.searched.push("not that $file says: it ${if t.targets == 0 { "had nothing to search" } else { "names neither this star nor a file of it" }}"); continue }
+            .None => p.searched.push("perhaps: $file does not name the stars it searched$sim")
+        }
+        // Two runs over the same files are one look at the star.
+        if of.slice(0, i).any({ o => o.searched != .Some(false) && o.read.any { n => t.read.contains(n) } }) { p.searched.push("but $file read files that a report above read too. What both list was seen once, not twice") }
+        if several {
+            p.found.push("in $file:")
+            p.missed.push("in $file:")
+        }
+        if t.searched is .None && t.detections.is_empty() { p.found.push("${t.file} lists nothing at this star. ${page.worth(t.recovered)}") } else { p.found.append_move(found_lines(t.detections, t.statuses, t.recovered)) }
+        p.missed.append_move(missed_lines(t.recovered))
+    }
+    if of.is_empty() { p.searched.push(if without.is_empty() { "not that this page knows: it was given no report of it. The project's own reports are at ${page.PUBLISHED}, and one that is downloaded can be given to this command" } else { without.clone() }) }
+    if p.found.is_empty() { p.found.push("$UNSEARCHED") }
+}
+
+/// What was found, from the top. As in a printed report, only what is settled is cut short.
+priv fn found_lines(found: Vec<evidence.Detection>, statuses: Vec<evidence.Status>, recovered: Vec<evidence.Recovery>) -> Vec<str> {
+    if found.is_empty() { return ["nothing above the threshold. ${page.worth(recovered)}"] }
+    let out: Vec<str> = []
+    let order: Vec<evidence.Status> = [.FollowUp, .Unvetted, .Noise, .Rejected]
+    for status in order {
+        let some = [i for i in 0..found.len() if statuses[i] == status]
+        let shown = if status is .Noise || status is .Rejected { std.num.min(SHOWN, some.len()) } else { some.len() }
+        for i in some.slice(0, shown) { out.push("${if found[i].origin is .Simulated { "SIMULATED. " } else { "" }}${meaning(status)}. ${found[i].summary}${if found[i].summary.ends_with(".") { "" } else { "." }}${if status is .FollowUp || status is .Unvetted { still_open(found[i]) } else { "" }}") }
+        if some.len() > shown { out.push("${some.len() - shown} more like these are in the JSON (--json)") }
+    }
+    out
+}
+
+/// What is left to do about a detection that nothing has explained.
+priv fn still_open(d: evidence.Detection) -> str {
+    let missing = d.checks.count { c => c.outcome is .NotRun(_) }
+    let checks = if d.checks.is_empty() { " No check was made." } else if missing == 0 { "" } else { " $missing of ${count(d.checks.len(), "check")} could not run." }
+    "$checks${if d.refute.is_empty() { "" } else { " Would refute it: ${d.refute}" }}"
+}
+
+/// How often signals that were added to the data came back, as in a printed report.
+priv fn missed_lines(all: Vec<evidence.Recovery>) -> Vec<str> {
+    let s = ""
+    completeness_text(mut s, all)
+    let lines = s.trim().split("\n")
+    [if i == 0 { lines[i].clone() } else { "- ${lines[i].trim()}" } for i in 0..lines.len()]
+}
+
+/// The same for the light curve of one star. The limits are for other stars, and from one star they are 0 to 100%, so only
+/// what came back in this very light curve is told. Signals that differ after the first part share a line.
+priv fn curve_lines(all: Vec<evidence.Recovery>) -> Vec<str> {
+    let tried = all.filter { x => x.rate.n > 0 }
+    if tried.is_empty() { return missed_lines(all) }
+    let most = tried[0].rate.n
+    let out: Vec<str> = ["simulated signals put into this very light curve, and how many of $most were found again:"]
+    let line = ""
+    for x in all {
+        let parts = x.signal.split(", ")
+        let hits = if x.rate.n == 0 { "not measured" } else if x.rate.n == most { "${x.rate.hits}" } else { "${x.rate.hits} of ${x.rate.n}" }
+        let said = "${std.text.join(parts.slice(1, parts.len()), ", ")} $hits"
+        if parts[0] == line { out[out.len() - 1].push("; $said"); continue }
+        line = parts[0].clone()
+        out.push("$line: $said")
+    }
+    out
+}
+
+priv fn count(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
+
+const INDENT: str = "              "
+
+/// The page for people.
+priv fn about_text(a: About) -> str {
+    let d = a.dossier
+    let s = "About ${flat(d.star.name)}\n\n"
+    let also = d.star.aliases.filter { x => x != d.star.name }
+    s.push(about_row("asked for", "\"${d.asked}\", on ${d.on} (UTC)"))
+    let kept = d.sources.count { x => x.kept }
+    if kept > 0 { s.push(about_row("", "$kept of the ${d.sources.len()} answers used here were given earlier on that day. They are used until it ends, and then asked for again")) }
+    s.push(about_row("taken to be", "${d.star.name}, says ${d.star.by}${if also.is_empty() { "" } else { ". Also ${std.text.join(also.slice(0, std.num.min(6, also.len())), ", ")}" }}"))
+    if d.star.maybe_no_star { s.push(about_row("", "which may be no star. Then \"the star\" below is whatever lies at this place")) }
+    if !d.star.system.is_empty() { s.push(about_row("", "not ${std.text.join([other[0].clone() for other in d.star.system], " or ")}, of the same system. Each has a page of its own")) }
+    s.push(about_row("place", "RA ${fixed(d.place.ra, 5)}, Dec ${fixed(d.place.dec, 5)} in the year 2000 (J2000 degrees), by ${d.place_by}"))
+    s.push(about_row("", if d.place.motion is .Some(m) {
+        "moves ${fixed(m.ra, 1)} mas a year in RA and ${fixed(m.dec, 1)} in Dec, so today it is at RA ${fixed(d.now.ra, 5)}, Dec ${fixed(d.now.dec, 5)}"
+    } else { "its motion is not known here" }))
+    s.push(about_row("distance", match d.catalogued {
+        .Got(.Some(c)) => if c.parsecs is .Some(x) { "${fixed(x, 2)} parsecs, ${fixed(x * LIGHT_YEARS, 1)} light-years, by ${c.by}" } else { "not known: ${c.no_distance}${if c.names.is_empty() { ". So uncertain a row can be of another star, so its motion and its numbers are not used either" } else { "" }}" }
+        .Got(.None) => "not known: Gaia DR3 has no star at this place"
+        _ => "not known: $GAIA_ARCHIVE gave no usable answer (${why_not(d.catalogued)})"
+    }))
+    s.push(about_row("planets", planets_line(d)))
+    s.push("\n${d.note}\n")
+    for p in a.parts {
+        s.push("\n${p.telescope}${if p.channel is .Some(c) { ", ${std.text.lower(name_of(c))} channel" } else { "" }}\n")
+        s.push("${about_rows("public", lines_of(p.public))}${about_rows("not public", lines_of(p.not_public))}${about_rows("searched", p.searched)}")
+        for i in 0..p.to_search.len() {
+            s.push(about_row(if i == 0 { "to search" } else { "" }, p.to_search[i].say))
+            for f in p.to_search[i].files { s.push(about_row("", f)) }
+            s.push(about_row("", p.to_search[i].command))
+        }
+        s.push("${about_rows("found", p.found)}${about_rows("missed", p.missed)}")
+    }
+    s.push("\nTo add results, search with --json, save what is printed, and give the files:\n")
+    s.push("  the-search about ${flat(shell(d.asked))} air.json radio-1.json\n")
+    s.push("\nWho was asked. The SHA-256 of each answer is in the JSON (--json).\n")
+    for x in d.sources { s.push("  ${x.service}, for ${flat(x.what)}\n    ${x.source.url}\n") }
+    s.push("\nTerms\n")
+    for t in d.terms { s.push("  ${flat(t)}\n") }
+    s
+}
+
+priv fn lines_of(all: Vec<about.Said>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in all { out.append_move(s.lines()) }
+    out
+}
+
+priv fn planets_line(d: Dossier) -> str {
+    match d.planets {
+        .Got(known) => {
+            let table = if known.is_empty() { "none: NASA's table of confirmed planets has none of this star" } else { std.text.join(["${p.pl_name}${if p.pl_controv_flag == 0 { "" } else { " (disputed)" }}" for p in known], ", ") }
+            let others = d.star.planets.filter { n => !known.any({ p => p.pl_name == n }) }
+            // NASA numbers what may be a planet by itself: Kepler-16 has KOI-1611.01 beside its planet, KOI-1611.02.
+            let may_be = others.filter { n => n.starts_with("KOI-") || n.starts_with("TOI-") }
+            let gone = others.filter { n => !may_be.contains(n) }
+            "$table${if gone.is_empty() { "" } else { ". Not in the table, though NASA has the name: ${std.text.join(gone, ", ")}" }}${if may_be.is_empty() { "" } else { ". Numbered by NASA as a candidate, which says little: ${std.text.join(may_be, ", ")}" }}"
+        }
+        .Silent(why) => "not known: the $NASA_ARCHIVE gave no usable answer ($why)"
+        .NotAsked(why) => "not known: $why"
+    }
+}
+
+/// IAU 2015 resolution B2 and the light-year of 9.4607304725808e15 m.
+const LIGHT_YEARS: f64 = 3.261563777
+
+priv fn about_rows(label: str, lines: Vec<str>) -> str { std.text.join([about_row(if i == 0 { label } else { "" }, lines[i]) for i in 0..lines.len()], "") }
+
+/// A label and its text, on one line however long that is: a break would let any word start a line.
+priv fn about_row(label: str, text: str) -> str { "  $label${std.text.repeat(" ", INDENT.len() - 2 - label.len())}${flat(text)}\n" }

@@ -1,0 +1,226 @@
+namespace roman
+
+/// One star in one run of exposures, with the dip found there.
+pub struct Event {
+    pub star: Steadiness
+    /// The exposures of the run, as places in `Field.frames`.
+    pub run: Vec<u64>
+    /// The star's levelled brightness in each of them.
+    pub light: Vec<f64>
+    pub dip: Dip
+}
+
+/// A star that a catalogue lists as variable. Degrees, J2000.
+@derive(Eq, Show)
+pub struct Variable {
+    pub name: str
+    pub ra: f64
+    pub dec: f64
+}
+
+/// Reads a list of stars of the OGLE Collection of Variable Stars (`ident.dat`): on each line the star's number, its
+/// type, and its place in hours, minutes and seconds and degrees, minutes and seconds.
+pub fn variables(text: str) -> Vec<Variable> fails { Bad } {
+    let out: Vec<Variable> = []
+    for line in text.lines() {
+        let w = [x.clone() for x in line.replace(":", " ").split(" ") if !x.is_empty()]
+        if w.is_empty() { continue }
+        let at = Vec.from_fn(6) { i => number(w.get_cloned(i + 2) ?? "") }
+        let ra = 15.0 * (at[0] + at[1] / 60.0 + at[2] / 3600.0)
+        let dec = std.f64.copysign(at[3].abs() + at[4] / 60.0 + at[5] / 3600.0, if w.len() > 5 && w[5].starts_with("-") { -1.0 } else { 1.0 })
+        if !(ra >= 0.0 && ra < 360.0 && dec.abs() <= 90.0) { fail Bad.Catalogue("$line in a list of variable stars, which has no place") }
+        out.push(Variable { name: "${w[0]}, ${w[1]}", ra, dec })
+    }
+    if out.is_empty() { fail Bad.Catalogue("a list of variable stars without stars") }
+    out
+}
+
+/// A variable star this close is taken for the star itself. On detector 1 of programme 1018, dips lie this close to 42 of
+/// OGLE's stars, and to none if they are moved by 5 or 8 arcseconds.
+const VARIABLE_MAS: f64 = 500.0
+/// Light from a neighbour can reach this far. When one of OGLE's variable stars changes in programme 1018, a star 0.5 to 0.75
+/// arcseconds away shows 0.8% of that change, one 0.75 to 1 away 0.4%, and one farther away 0.2% or less. From there a neighbour
+/// would have to lose some 500 times as much light as the star (tools/check/roman_dips.py, docs/research/14-roman-dips.md).
+const NEIGHBOUR_MAS: f64 = 1000.0
+/// The share of the star's loss that a neighbour may have taken over.
+const GAINED: f64 = 0.5
+/// The median of n measurements scatters by this much more than their mean, which scatters by 1 / sqrt(n) of one of
+/// them: the root of pi / 2, for many measurements with normal noise (Kenney and Keeping 1962, Mathematics of Statistics).
+const MEDIAN_ERROR: f64 = 1.2533
+/// Stars this close share a part of the detector, its ice and its faults.
+const NEAR_MAS: f64 = 60_000.0
+/// A star's place moves by 0.6 mas between a dip and the time around it in the middle case, and by less than 5 in 95 of 100.
+const MOVED_MAS: f64 = 5.0
+const MOVED_ERRORS: f64 = 5.0
+/// `SATURATED` in roman_datamodels, dqflags.py: a pixel of the source was too bright for the detector.
+const SATURATED: i32 = 2
+/// Fewest measurements during a dip, and outside it, that can be compared.
+const FEW: u64 = 3
+/// Two harmonics of one period have to leave no more of the variation than this.
+const REPEATS: f64 = 0.3
+/// The shortest period tried. Pairs of ordinary stars have no shorter ones than about 0.2 days, and half of that is
+/// what a fit of two like eclipses finds (Rucinski 1992, AJ 103, 960).
+const SHORTEST_DAYS: f64 = 0.1
+
+/// Tries every ordinary explanation we know. `listed` is what a catalogue says of the star, and `advised` what came of
+/// asking whether STScI advises against these exposures.
+priv fn checks(f: Field, e: Event, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>, listed: sky.Listing, advised: evidence.Check) -> Vec<evidence.Check> {
+    [
+        f.detector_fault(e, levels, ranked), f.neighbour_light(e, levels), f.moved(e), f.at_edge(e), f.flagged(e), advised.clone()
+        sky.in_catalogue("known variable star", listed), f.repeats(e)
+    ]
+}
+
+/// The middle brightness outside a dip and during it. `.None` if there is too little of either.
+priv fn compare(light: Vec<f64>, d: Dip) -> Option<(f64, f64)> {
+    let during = [light[i] for i in d.from..d.to + 1 if !light[i].is_nan()]
+    let other = outside(light, d)
+    if during.len() < FEW || other.len() < FEW { return .None }
+    .Some((median(other), median(during)))
+}
+
+priv fn outside(light: Vec<f64>, d: Dip) -> Vec<f64> { [light[i] for i in 0..light.len() if (i < d.from || i > d.to) && !light[i].is_nan()] }
+
+/// The curves within so many milliarcseconds of an event's star, without itself, nearest first.
+priv fn Field.around(f: Field, e: Event, curves: Vec<u64>, mas: f64) -> Vec<u64> {
+    let c = f.curves[e.star.curve]
+    let found: Vec<(f64, u64)> = []
+    for i in curves {
+        // Most stars are far away, and this is quick to tell.
+        if (f.curves[i].dec - c.dec).abs() * MAS > mas || i == e.star.curve { continue }
+        let (east, north) = offset(c, f.curves[i].ra, f.curves[i].dec)
+        let apart = std.f64.hypot(east, north)
+        if apart <= mas { found.push((apart, i)) }
+    }
+    found.sort_by { a, b => a.0.cmp(b.0) }
+    [x.1 for x in found]
+}
+
+/// Ice, a fault of the detector or a move of the telescope dims the stars around as well.
+priv fn Field.detector_fault(f: Field, e: Event, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>) -> evidence.Check {
+    let name = "detector, ice or telescope"
+    let .Some((usual, now)) = compare(e.light, e.dip) else { return sky.check(name, sky.not_run("too few measurements to compare"), "") }
+    let own = 1.0 - now / usual
+    let (asked, shared): (u64, u64) = (0, 0)
+    for i in f.around(e, [s.curve for s in ranked], NEAR_MAS) {
+        if asked == sky.NEIGHBOURS { break }
+        let .Some((usual, now)) = compare(f.light(i, levels, e.run), e.dip) else { continue }
+        asked += 1
+        if 1.0 - now / usual >= 0.5 * own { shared += 1 }
+    }
+    let detail = "$shared of the $asked nearest stars lost at least half as much then"
+    if asked < sky.MIN_NEIGHBOURS { return sky.check(name, sky.not_run("fewer than ${sky.MIN_NEIGHBOURS} stars around it were measured then"), detail) }
+    sky.check(name, if 3 * shared >= asked { .Explained } else { .Survived }, detail)
+}
+
+/// A star beside it that dims takes some of its light along, and one whose row in the catalogue took its light seems to
+/// brighten. A bright neighbour can hide such a change in its noise, and one that is not listed then can have lost all its
+/// light. If any may have changed like that, nothing is said.
+///
+/// This never explains a dip. Neighbours change that much beside other stars too: in programme 1018 it would explain none of
+/// 253 dips, and 0.5 by chance (docs/research/14-roman-dips.md).
+///
+/// A neighbour is measured beside the star in some exposure. A source that never is may be the star itself, measured
+/// off its place, as in `Field.missing`.
+priv fn Field.neighbour_light(f: Field, e: Event, levels: Vec<Option<f64>>) -> evidence.Check {
+    let name = "light of a neighbour"
+    let .Some((usual, now)) = compare(e.light, e.dip) else { return sky.check(name, sky.not_run("too few measurements to compare"), "") }
+    let own = usual - now
+    let here = Vec.filled(f.frames.len(), false)
+    for p in f.curves[e.star.curve].points { here[p.frame.to_u64()] = true }
+    let (asked, open): (u64, u64) = (0, 0)
+    for i in f.around(e, Vec.from_fn(f.curves.len()) { i => i }, NEIGHBOUR_MAS) {
+        if !(f.curves[i].points.any { p => here[p.frame.to_u64()] }) { continue }
+        asked += 1
+        let (least, most) = f.lost(i, e, levels)
+        if most >= own || least <= -GAINED * own { open += 1 }
+    }
+    let of = "$asked stars measured beside it within ${say(NEIGHBOUR_MAS / 1000.0, 0)} arcsec"
+    if open > 0 { return sky.check(name, sky.not_run("$open of the $of may have lost as much light then, or gained half of it"), "") }
+    sky.check(name, .Survived, "none of the $of can have lost as much light then or gained half of it")
+}
+
+/// The least and the most light, in nJy, that a source can have lost during an event, below zero if it gained: three times the
+/// error of the medians on either side. Without measurements to compare, it can have lost no more than it had, or gained no
+/// more than it has.
+priv fn Field.lost(f: Field, curve: u64, e: Event, levels: Vec<Option<f64>>) -> (f64, f64) {
+    let light = f.light(curve, levels, e.run)
+    let during = [light[i] for i in e.dip.from..e.dip.to + 1 if !light[i].is_nan()]
+    let other = outside(light, e.dip)
+    match (other.len() >= FEW, during.len() >= FEW) {
+        (true, true) => {
+            let lost = median(other.clone()) - median(during.clone())
+            let err = sky.PEAK * MEDIAN_ERROR * spread(other.clone()) * std.f64.sqrt(1.0 / during.len().to_f64() + 1.0 / other.len().to_f64())
+            (lost - err, lost + err)
+        }
+        (true, false) => (0.0, median(other))
+        (false, true) => (-median(during), 0.0)
+        (false, false) => {
+            let usual = median([p.flux.to_f64() for p in f.curves[curve].points])
+            (-usual, usual)
+        }
+    }
+}
+
+/// If two stars are taken for one, the place of their light moves when one of them dims.
+priv fn Field.moved(f: Field, e: Event) -> evidence.Check {
+    let name = "two stars taken for one"
+    let (east, north): (Vec<Vec<f64>>, Vec<Vec<f64>>) = ([[], []], [[], []])
+    for (p, k) in f.points_of(e) { east[k].push(p.east.to_f64()); north[k].push(p.north.to_f64()) }
+    if east[0].len() < FEW || east[1].len() < FEW { return sky.check(name, sky.not_run("too few measurements to compare"), "") }
+    let by = std.f64.hypot(median(east[1].clone()) - median(east[0].clone()), median(north[1].clone()) - median(north[0].clone()))
+    let err = std.f64.hypot(spread(east[0].clone()), spread(north[0].clone())) / std.f64.sqrt(east[1].len().to_f64())
+    sky.check(name, if by > MOVED_MAS && by > MOVED_ERRORS * err { .Explained } else { .Survived }, "its place moved by ${say(by, 1)} mas, give or take ${say(err, 1)}")
+}
+
+/// The points of an event's star in the event's run, each with 1 if it lies in the dip and 0 if not.
+priv fn Field.points_of(f: Field, e: Event) -> Vec<(Point, u64)> {
+    let part: Vec<Option<u64>> = Vec.filled(f.frames.len(), .None)
+    for i in 0..e.run.len() { part[e.run[i]] = .Some(if i >= e.dip.from && i <= e.dip.to { 1 } else { 0 }) }
+    let out: Vec<(Point, u64)> = []
+    for p in f.curves[e.star.curve].points { if part[p.frame.to_u64()] is .Some(k) { out.push((p, k)) } }
+    out
+}
+
+priv fn Field.at_edge(f: Field, e: Event) -> evidence.Check {
+    let (all, out, silent): (u64, u64, u64) = (0, 0, 0)
+    for (p, during) in f.points_of(e) {
+        if during == 0 { continue }
+        all += 1
+        match depth(f.frames[p.frame.to_u64()].outline, f.curves[e.star.curve]) {
+            .Some(deep) => if deep < EDGE_MAS { out += 1 }
+            .None => silent += 1
+        }
+    }
+    let why = sky.not_run("$silent of the $all exposures do not say what they covered")
+    sky.check("edge of the detector", if 2 * out >= all { .Explained } else if 2 * (out + silent) >= all { why } else { .Survived }, "within ${say(EDGE_MAS / 1000.0, 1)} arcsec of it in $out of $all exposures")
+}
+
+/// Bright stars are flagged in every exposure, so only a flag that comes with the dip explains it.
+priv fn Field.flagged(f: Field, e: Event) -> evidence.Check {
+    let (all, bad): (Vec<u64>, Vec<u64>) = ([0, 0], [0, 0])
+    for (p, k) in f.points_of(e) {
+        all[k] += 1
+        if p.psf_flags != 0 || p.image_flags & SATURATED != 0 { bad[k] += 1 }
+    }
+    let name = "saturation or a bad fit"
+    if all[0] < FEW || all[1] < FEW { return sky.check(name, sky.not_run("too few measurements to compare"), "") }
+    let (then, else_) = (bad[1].to_f64() / all[1].to_f64(), bad[0].to_f64() / all[0].to_f64())
+    sky.check(name, if then - else_ >= 0.5 { .Explained } else { .Survived }, "the pipeline says so in ${say(100.0 * then, 0)}% of the exposures during the dip and ${say(100.0 * else_, 0)}% of the others")
+}
+
+/// Pulsating stars, and pairs of stars that eclipse each other, repeat. One dip in a day tells nothing, so nothing
+/// passes this check.
+priv fn Field.repeats(f: Field, e: Event) -> evidence.Check {
+    let name = "pulsating star or pair of stars"
+    let (at, light): (Vec<f64>, Vec<f64>) = ([], [])
+    for i in 0..e.run.len() { if !e.light[i].is_nan() { at.push(f.frames[e.run[i]].at); light.push(e.light[i]) } }
+    let most = (at[at.len() - 1] - at[0]) / 2.0
+    let why = sky.not_run("one filter over less than a day cannot show or rule out a companion star")
+    if most <= SHORTEST_DAYS { return sky.check(name, why, "") }
+    let .Some(p) = period(at, light, SHORTEST_DAYS, most) else { return sky.check(name, why, "") }
+    let detail = "a period of ${say(24.0 * p.days, 1)} hours, or twice that, leaves ${say(100.0 * p.left, 0)}% of the variation"
+    sky.check(name, if p.left <= REPEATS { .Explained } else { why }, detail)
+}
+
+priv fn say(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed(x, decimals) }

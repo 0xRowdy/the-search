@@ -1,0 +1,77 @@
+namespace dippers
+
+// Runs the dip search on all 81 stars of Tzanidakis et al. 2025 (arXiv:2508.03964) in ZTF data release
+// 24, and prints the "Ours, release 24" column of docs/research/10-sky-channel.md:
+//
+//     blood run dippers.main
+//
+// The first run asks SNAD for each star, one at a time. Later runs use the answers kept in data/.
+
+/// The journal's machine-readable Table 2. The arXiv version prints 29 of its 81 rows, and those agree.
+const TABLE: str = "https://raw.githubusercontent.com/rpinho/deep-dimmers-ztf-2026/a6b2d4f399b5baf69e44da4ebcac9b4c84d1f503/data/raw/tzanidakis2025_table2_mrt.txt"
+const TABLE_SHA: str = "aca358e5e00d3c2d79e250c89df911cfb48a00c24ff20bbffba1f4666f070a54"
+const SNAD: str = "https://db.ztf.snad.space/api/v3/data/dr24/circle/full/json"
+const CACHE: str = "data"
+
+pub fn main() fails { archive.Error, std.sys.IoError, sky.Bad, std.Malformed } { provide { std.sys.Host } { compare()? } }
+
+priv fn compare()
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError, sky.Bad, std.Malformed }
+{
+    let table = archive.fetch_pinned(CACHE, TABLE, TABLE_SHA, 1_000_000)?
+    let stars: u64 = 0
+    let same: u64 = 0
+    let near: u64 = 0
+    let depths: Vec<f64> = []
+    let days: Vec<f64> = []
+    for line in std.sys.Fs.read_text(table.path)?.lines() {
+        // Gaia id, RA, Dec, magnitude, colour, distance, time of the deepest dip, number of dips.
+        let row = [w.clone() for w in line.split(" ") if !w.is_empty()]
+        if row.len() != 8 { continue }
+        // The lines above the table that describe it have no number here.
+        let when = std.num.parse_f64(row[6]) ?? 0.0
+        if when == 0.0 { continue }
+        stars += 1
+        let got = archive.fetch_live(CACHE, "$SNAD?ra=${row[1]}&dec=${row[2]}&radius_arcsec=1.5", 100_000_000, true)?
+        let best: Option<sky.Search> = .None
+        for s in sky.read_snad(std.sys.Fs.read(got.path)?)? {
+            let .Some(found) = sky.search(s, sky.Limits.published()) else { continue }
+            if best is .None || found.passes() { best = .Some(move found) }
+        }
+        let .Some(found) = best else {
+            std.sys.Stdio.write_out("RA ${row[1]}: too few nights\n")?
+            continue
+        }
+        if !found.passes() {
+            std.sys.Stdio.write_out("RA ${row[1]}: does not pass, ${found.dips.len()} dip(s), log score ${fixed(std.f64.log10(found.score), 2)}, skewness ${fixed(found.skew, 2)}\n")?
+        }
+        if "${found.dips.len()}" == row[7] { same += 1 }
+        let .Some(dip) = found.strongest() else { continue }
+        if (dip.mjd - when).abs() < 5.0 { near += 1 }
+        if !found.passes() { continue }
+        depths.push(dip.depth)
+        days.push(dip.to - dip.from)
+    }
+    std.sys.Stdio.write_out("$stars published stars\n${depths.len()} pass every cut\n$same with the published number of dips\n$near with the strongest dip within 5 days of the published time\n${fixed(100.0 * mean(depths), 0)}% mean depth\n${depths.count { d => d > 0.6 }} deeper than 60%\n${fixed(mean(days), 0)} days on average, from ${fixed(smallest(days), 0)} to ${fixed(largest(days), 0)}\n")?
+}
+
+priv fn fixed(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed(x, decimals) }
+
+priv fn mean(x: Vec<f64>) -> f64 {
+    let sum: f64 = 0.0
+    for v in x { sum += v }
+    sum / x.len().to_f64()
+}
+
+priv fn smallest(x: Vec<f64>) -> f64 {
+    let out = x[0]
+    for v in x { out = std.f64.min(out, v) }
+    out
+}
+
+priv fn largest(x: Vec<f64>) -> f64 {
+    let out = x[0]
+    for v in x { out = std.f64.max(out, v) }
+    out
+}

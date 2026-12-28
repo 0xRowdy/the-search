@@ -1,0 +1,172 @@
+namespace cli
+
+/// Bytes shown of an address.
+const ADDRESS: u64 = 160
+
+/// A report for a person to read, the same for every channel.
+priv fn text_of(r: evidence.Report) -> str {
+    let s = "${name_of(r.channel)} channel"
+    s.push(if r.origin is .Simulated { ", SIMULATED data" } else { ", real data" })
+    s.push("\n\n${flat(r.searched)}\n\nTargets searched: ${r.targets}\n")
+    if r.targets == 0 { s.push("Nothing was searched, so this says nothing about any target.\n") }
+    else if r.detections.is_empty() { s.push("\nNothing found. ${page.worth(r.recovered)}\n") }
+    let order: Vec<evidence.Status> = [.FollowUp, .Unvetted, .Noise, .Rejected]
+    for status in order {
+        let some = r.detections.filter { d => r.status(d) == status }
+        if !some.is_empty() { group_text(mut s, some, status) }
+    }
+    s.push(if r.controls.is_empty() { "\nFalse alarms were not measured.\n" } else { "\nThe same search where nothing real can be found\n" })
+    for c in r.controls { s.push("  found ${c.passed}: ${flat(c.what)}\n") }
+    completeness_text(mut s, r.recovered)
+    s.push("\nSources\n")
+    for x in r.sources.slice(0, std.num.min(SHOWN, r.sources.len())) {
+        // Some addresses are whole questions to an archive, thousands of characters long.
+        let shown = x.url[0..x.url.floor_char_boundary(ADDRESS)]
+        s.push("  ${flat(shown.clone())}${if shown.len() < x.url.len() { "…" } else { "" }}\n    SHA-256 ${x.sha256}\n")
+    }
+    more(mut s, r.sources.len())
+    if !r.terms.is_empty() { s.push("\nConditions on reuse\n") }
+    for t in r.terms { s.push("  $t\n") }
+    s.push("\nThe most a result can say is that a person should look. Nothing here says that life was found.\n")
+    harmless(s)
+}
+
+/// Everything with one status. Only what is settled is cut short: whatever nobody has explained is shown in full.
+priv fn group_text(mut s: str, some: Vec<evidence.Detection>, status: evidence.Status) {
+    s.push("\n${some.len()} ${meaning(status)}\n")
+    let settled = status is .Noise || status is .Rejected
+    if some.len() > SHOWN {
+        let named: u64 = 0
+        for (name, n) in explanations(some) {
+            s.push("  $n by $name\n")
+            named += n
+        }
+        if named > some.len() { s.push("  Some have more than one explanation.\n") }
+    }
+    for d in some.slice(0, if settled { std.num.min(SHOWN, some.len()) } else { some.len() }) {
+        s.push("\n  ${flat(d.target.name)}")
+        if d.target.ra is .Some(ra) && d.target.dec is .Some(dec) { s.push("  RA ${fixed(ra, 5)}  Dec ${fixed(dec, 5)}") }
+        s.push("\n  ${if d.origin is .Simulated { "SIMULATED. " } else { "" }}${flat(d.summary)}\n")
+        for c in d.checks {
+            // One explanation settles it, whatever else was asked.
+            if status is .Rejected && !(c.outcome is .Explained) { continue }
+            s.push("    ${word(c.outcome)} ${c.name}")
+            if c.outcome is .NotRun(why) { s.push(" (${flat(why)})") }
+            if !c.detail.is_empty() { s.push(": ${flat(c.detail)}") }
+            s.push("\n")
+        }
+        if status is .Rejected { continue }
+        if status is .Unvetted && d.origin is .Real && !(d.checks.any { c => c.outcome is .NotRun(_) }) {
+            s.push("    Not fully checked, because its checks, its chance of being noise, its sources or a way to refute it are missing or incomplete.\n")
+        }
+        let chance = if d.ln_p_local is .Some(p) && p.is_finite() && p <= 0.0 { "${air.p_text(p)}, if the noise is as assumed" } else { "not known" }
+        s.push("    Chance that noise alone does this in one place: $chance. Places searched: ${count_text(d.trials)}.\n")
+        s.push("    Would refute it: ${flat(d.refute)}\n")
+    }
+    if settled { more(mut s, some.len()) }
+}
+
+/// How many detections each check explains. One may be explained by several.
+priv fn explanations(some: Vec<evidence.Detection>) -> Vec<(str, u64)> {
+    let names: Vec<str> = []
+    for d in some { for c in d.checks { if c.outcome is .Explained && !names.contains(c.name) { names.push(c.name.clone()) } } }
+    [(name.clone(), some.count { d => d.checks.any { c => c.name == name && c.outcome is .Explained } }) for name in names]
+}
+
+/// Signals are named "kind, strength". Those that differ only in the last part share a line.
+priv fn completeness_text(mut s: str, recovered: Vec<evidence.Recovery>) {
+    if !(recovered.any { x => x.rate.n > 0 }) {
+        s.push("\nCompleteness was not measured, so finding nothing means nothing.\n")
+        return
+    }
+    s.push("\nCompleteness: simulated signals put in and found again, with 95% limits")
+    let line = ""
+    for x in recovered {
+        let parts = flat(x.signal).split(", ")
+        let kind = std.text.join(parts.slice(0, parts.len() - 1), ", ")
+        s.push(if kind.is_empty() { "\n  ${parts[0]}:" } else if kind == line { ", ${parts[parts.len() - 1]}" } else { "\n  $kind: ${parts[parts.len() - 1]}" })
+        line = kind
+        s.push(if x.rate.n == 0 { " not measured" } else { " ${x.rate.hits} of ${x.rate.n} (${percent(x.rate.lo)} to ${percent(x.rate.hi)})" })
+    }
+    s.push("\n")
+}
+
+priv fn percent(x: f64) -> str { "${fixed(100.0 * x, 1)}%" }
+
+/// How many, with no more digits than the number has.
+priv fn count_text(x: f64) -> str {
+    if !(x >= 1.0 && x < 1.0e300) { return "not known" }
+    if x < 1.0e9 { return fixed(x, 0) }
+    // From 9.95 on, one decimal makes it 10.0.
+    let power = std.f64.floor(std.f64.log10(x / 0.995))
+    "${fixed(x / std.f64.pow(10.0, power), 1)}e${power.to_u64()}"
+}
+
+/// With a mark in place of each character that steers a terminal or turns the direction of writing around.
+/// A star's name comes from a file, and a file can hold anything.
+priv fn harmless(s: str) -> str {
+    let out = ""
+    for c in s.chars() { out.push_scalar(if steers(c) { 0xfffd } else { c }) }
+    out
+}
+
+/// Text from outside, on one line. A line break in a name could start a line that looks like one of ours.
+priv fn flat(s: str) -> str { s.replace("\n", "\u{fffd}") }
+
+/// Control characters except the line break, and those that Unicode has for text from right to left.
+priv fn steers(c: u32) -> bool {
+    (c < ' ' && c != '\n') || (c >= '\u{7f}' && c <= '\u{9f}') || c == '\u{61c}' || c == '\u{200e}' || c == '\u{200f}'
+        || (c >= '\u{202a}' && c <= '\u{202e}') || (c >= '\u{2066}' && c <= '\u{2069}')
+}
+
+priv fn name_of(c: evidence.Channel) -> str {
+    match c {
+        .Radio => "Radio"
+        .Heat => "Heat"
+        .Sky => "Sky"
+        .Air => "Air"
+    }
+}
+
+priv fn meaning(s: evidence.Status) -> str {
+    match s {
+        .FollowUp => "FollowUp: survived every check, so a person should look"
+        .Unvetted => "Unvetted: not explained, but not fully checked"
+        .Noise => "Noise: no stronger than noise in a search this size"
+        .Rejected => "Rejected: explained by something ordinary"
+    }
+}
+
+priv fn word(o: evidence.Outcome) -> str {
+    match o {
+        .Survived => "survived "
+        .Explained => "EXPLAINED"
+        .NotRun(_) => "not run  "
+    }
+}
+
+/// What `--json` prints. Statuses are computed, not stored, so they are listed beside the report: one for each
+/// of its detections, in the same order. `made` came later: a report without it does not say when it was made. A channel may add fields
+/// of its own after these.
+@derive(std.Json)
+priv struct Judged {
+    report: evidence.Report
+    statuses: Vec<evidence.Status>
+    made: Option<page.Made> = .None
+}
+
+/// To be asked for when a search is done.
+priv fn made_now() -> page.Made needs { std.sys.Clock } { page.Made { on: day_of(tonight().to_f64()), version: VERSION.clone() } }
+
+priv fn made_text(m: page.Made) -> str { "Run on ${m.on} (UTC) with version ${m.version} of the program.\n" }
+
+priv fn statuses_of(r: evidence.Report) -> Vec<evidence.Status> { [r.status(d) for d in r.detections] }
+
+/// How a command ends: with 1 if there was nothing to search, so that nobody takes it for a search that found nothing.
+priv fn ended(r: evidence.Report) -> u8 { if r.targets == 0 { 1 } else { 0 } }
+
+priv fn show(r: evidence.Report, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let made = made_now()
+    std.sys.Stdio.write_out(if json { "${std.json.encode(Judged { report: r.clone(), statuses: statuses_of(r), made: .Some(made) })}\n" } else { "${text_of(r)}${made_text(made)}" })?
+    ended(r)
+}

@@ -1,0 +1,88 @@
+namespace sky
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Dip, Fade, Vanished }
+
+pub fn Kind.name(k: Kind) -> str { match k { .Dip => "dip", .Fade => "fade", .Vanished => "vanished" } }
+
+pub fn Kind.plural(k: Kind) -> str { match k { .Dip => "dips", .Fade => "fades", .Vanished => "vanished stars" } }
+
+/// One change that needs explaining: what the three searches have in common.
+@derive(Eq, Show)
+pub struct Event {
+    pub kind: Kind
+    pub first: Band
+    pub second: Band
+    pub from: f64
+    pub to: f64
+    /// Largest share of light lost.
+    pub depth: f64
+    /// The nights that were clearly faint or missing as a whole, in the first and in the second band.
+    pub faint: (Vec<f64>, Vec<f64>)
+    pub summary: str
+}
+
+/// Different nights: one seen in both bands counts once.
+pub fn Event.nights(e: Event) -> u64 { count_nights(e.faint.0, e.faint.1) }
+
+/// Runs all three searches on one star. At most one event of each kind.
+pub fn look(s: Star, limits: Limits) -> Vec<Event> {
+    let out: Vec<Event> = []
+    let best: Option<Search> = .None
+    for bands in limits.pairs(s) {
+        let .Some(found) = search_in(s, bands, limits) else { continue }
+        if !found.passes() { continue }
+        if best is .Some(b) && b.score >= found.score { continue }
+        best = .Some(found)
+    }
+    if best is .Some(found) && found.strongest() is .Some(d) {
+        let (first, second) = (found.first, found.second)
+        let lost = places(100.0 * d.depth, 0)
+        let days = places(d.to - d.from, 0)
+        let score = places(std.f64.log10(found.score), 2)
+        let other = s.nights(second)
+        let faint = (
+            s.faint_nights(first, d.faint.0) { n => found.nights.borne_out(n, PEAK) },
+            s.faint_nights(second, d.faint.1) { n => other.borne_out(n, CONFIRM) },
+        )
+        out.push(Event {
+            kind: .Dip, first, second, from: d.from, to: d.to, depth: d.depth, faint: move faint,
+            summary: "dims in ${first.name()} and ${second.name()}, ${found.dips.len()} time(s); the strongest loses $lost% of the light over $days days around MJD ${places(d.mjd, 1)}; log score $score",
+        })
+    }
+    let (first, second) = limits.pick(s)
+    if fade(s, first, second) is .Some(f) {
+        let lost = places(100.0 * f.depth, 0)
+        out.push(Event {
+            kind: .Fade, first, second, from: f.from, to: f.to, depth: f.depth, faint: f.faint.clone(),
+            summary: "$lost% fainter in ${first.name()} and ${second.name()} since MJD ${places(f.from, 0)} and still so at MJD ${places(f.to, 0)}",
+        })
+    }
+    if vanished(s, first, second) is .Yes(g) {
+        let left = places(100.0 * g.at_most, 0)
+        out.push(Event {
+            kind: .Vanished, first, second, from: g.missing, to: s.last(), depth: 1.0 - g.at_most, faint: g.faint.clone(),
+            summary: "seen in ${first.name()} and ${second.name()} on ${g.nights_seen} nights to MJD ${places(g.last_seen, 1)}, then missing on ${count_nights(g.faint.0, g.faint.1)}; at most $left% of its light is left",
+        })
+    }
+    out
+}
+
+/// Whether the data of this star could show such a change at all.
+priv fn can_show(s: Star, kind: Kind, limits: Limits) -> bool {
+    let (first, second) = limits.pick(s)
+    match kind {
+        .Dip => true
+        .Fade => before_of(s, first).is_some() && before_of(s, second).is_some()
+        .Vanished => s.forced
+    }
+}
+
+priv fn places(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed(x, decimals) }
+
+/// ln of the number of ways to choose `k` of `n`.
+priv fn ln_choose(n: u64, k: u64) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..k { sum += std.f64.ln((n - i).to_f64() / (i + 1).to_f64()) }
+    sum
+}

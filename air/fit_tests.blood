@@ -1,0 +1,78 @@
+namespace air
+
+test "points finer than the opacity tables are merged, and detectors kept apart" {
+    // Twelve points 0.6% wide: two together are over 1%.
+    let bins: Vec<Bin> = []
+    let edge: f64 = 3.0
+    for i in 0..12 {
+        bins.push(Bin { wave: edge * 1.003, width: edge * 0.006, depth: 1000.0 + 10.0 * i.to_f64(), err: 10.0 })
+        edge *= 1.006
+    }
+    let seam = bins[8].wave - 0.001
+    let parts = segments([Version { detectors: .MeetAt { wave: seam }, ..version("a", "1", bins) }])
+    assert parts.map { p => p.len() } == [4, 2]
+    // The first two: the mean of 1000 and 1010, and 10 / sqrt(2).
+    assert_near(parts[0][0].depth, 1005.0, 1.0e-9)
+    assert_near(parts[0][0].err, 7.0710678, 1.0e-6)
+    assert_near(parts[0][0].width, 3.0 * (1.006 * 1.006 - 1.0), 1.0e-9)
+}
+
+test "guesses cover the ranges that docs/research/02 lists" {
+    let f = Family { gases: [0], haze: true, spots: false }
+    let low = guess(cool(), f, [0.0, 0.0, 0.0, 0.0, 0.0])
+    let high = guess(cool(), f, [1.0, 1.0, 1.0, 1.0, 1.0])
+    // A planet of 290 K.
+    assert low.temp == 145.0 && high.temp == 435.0
+    assert_near(low.cloud * 1.0e6, 1.0, 1.0e-9)
+    assert_near(high.cloud, 10.0, 1.0e-9)
+    assert_near(low.shares[0] * 1.0e10, 1.0, 1.0e-9)
+    assert_near(high.shares[0], 1.0, 1.0e-9)
+    let thin = low.haze ?? haze(0.5, 0.5)
+    let thick = high.haze ?? haze(0.5, 0.5)
+    // ln(1e-4) and ln(1e8).
+    assert_near(thin.ln_strength, -9.2103404, 1.0e-6)
+    assert_near(thick.ln_strength, 18.4206807, 1.0e-6)
+    assert_near(thin.slope, -20.0, 1.0e-9)
+    assert_near(thick.slope, 2.0, 1.0e-9)
+}
+
+test "a fit has enough live guesses for an error of about 0.3 in ln B" {
+    let lib = toy()?
+    let l = looking([version("a", "1", seen_with(40.0, 0.0, 3))], lib)[0].clone()
+    let e = weigh(lib, l.body, l.data, job(l, [0]).family)
+    // The square root of the information over the live guesses: 0.25 with 60 of them. With 25 it would be 0.39.
+    assert e.err > 0.2 && e.err < 0.3
+}
+
+test "a poor fit makes a gas look more certain if the error bars are trusted" {
+    let lib = toy()?
+    // A band of 40 ppm under scatter of 15 ppm, with error bars of 3.
+    let rng = std.rand.seeded(2)
+    let rough = seen_with(40.0, 0.0, 3).map { b => Bin { depth: b.depth + 15.0 * rng.normal(), ..b } }
+    let l = looking([version("a", "1", rough)], lib)[0].clone()
+    let ln_b: Vec<f64> = []
+    for trusted in [true, false] {
+        let with = weigh(lib, l.body, l.data, Family { trusted, ..job(l, [0]).family })
+        ln_b.push(with.ln_z - weigh(lib, l.body, l.data, Family { trusted, ..job(l, []).family }).ln_z)
+    }
+    assert ln_b[0] > 2.0 * ln_b[1]
+}
+
+test "spots and bright patches change the predicted depths as Planck's law says" {
+    let lib = toy()?
+    let data: Vec<Vec<Bin>> = [[Bin { wave: 2.0, width: 0.03, depth: 0.0, err: 1.0 }, Bin { wave: 4.0, width: 0.06, depth: 0.0, err: 1.0 }]]
+    let view = sight_of(data)
+    let bare = Family { gases: [], haze: false, spots: false }
+    let plain = predicted(view, data, cool(), bare, [0.5, 0.5], [], lib.pairs) ?? []
+    // A tenth of the star at 60% of its 3457 K, and no bright patches.
+    let spotted = predicted(view, data, cool(), Family { spots: true, ..bare.clone() }, [0.5, 0.5, 0.1, 0.2, 0.0, 0.0], [], lib.pairs) ?? []
+    // Planck's law by hand: the spot glows 0.225608 times as bright as the star at 2 µm and 0.392489 times at 4 µm.
+    assert_near(spotted[0][0] / plain[0][0], 1.083939, 1.0e-5)
+    assert_near(spotted[0][1] / plain[0][1], 1.064681, 1.0e-5)
+    // Three tenths at 110%: 1.245239 times as bright at 2 µm and 1.162192 times at 4 µm, so the depths shrink.
+    let bright = predicted(view, data, cool(), Family { spots: true, ..bare }, [0.5, 0.5, 0.0, 0.0, 0.3, 0.2], [], lib.pairs) ?? []
+    assert_near(bright[0][0] / plain[0][0], 0.931470, 1.0e-5)
+    assert_near(bright[0][1] / plain[0][1], 0.953600, 1.0e-5)
+    // TRAPPIST-1 may have dark spots on 8% and bright patches on 54% (arXiv:1711.05691). No star has them on 110%.
+    assert spots([0.08, 0.5, 0.54, 0.5]) is .Some(_) && spots([0.55, 0.5, 0.55, 0.5]) is .None
+}

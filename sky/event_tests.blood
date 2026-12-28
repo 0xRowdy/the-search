@@ -1,0 +1,46 @@
+namespace sky
+
+// By hand: 10 choose 3 is 120.
+test "ways to choose" {
+    assert close(ln_choose(10, 3), std.f64.ln(120.0), 1.0e-12)
+    assert ln_choose(5, 0) == 0.0
+}
+
+test "look: reports a dip, a fade and a vanished star, each once" {
+    let l = Limits.published()
+    let dip = look(made_up(400, [(200.0, 0.6, 10.0)]), l)
+    assert dip.len() == 1 && dip[0].kind == .Dip
+    assert dip[0].summary.contains("dims in r and g, 1 time(s)") && dip[0].summary.contains("log score 6.")
+    // Counted in Python on the same star: 16 nights above 3 deviations in r and 17 above 2 in g.
+    assert dip[0].faint.0.len() == 16 && dip[0].faint.1.len() == 17 && dip[0].nights() == 17
+    let faded = look(stepped(400, 370, 0.5), l)
+    assert faded.any { e => e.kind == .Fade && e.nights() == 30 }
+    let gone = look(dark_bright_dark(0, 5, 5), l)
+    assert gone.len() == 1 && gone[0].kind == .Vanished
+    assert gone[0].from == 61005.0 && gone[0].to == 61009.0 && gone[0].nights() == 5
+    assert gone[0].depth > 0.9 && gone[0].summary.contains("on 5 nights to MJD 61004.0, then missing on 5;")
+    assert look(dark_bright_dark(20, 3, 12), l).is_empty()
+}
+
+// The review of #107: Rubin caught an eclipse of LSST 313963359332466708 in g, r and z, and only i and g were searched.
+test "look: a dip in two bands that are not the ones with most nights, and only the strongest" {
+    let s = made_up(400, [])
+    let more = made_up(300, [(200.0, 0.6, 10.0)])
+    for p in more.points { s.points.push(Point { band: if p.band == .R { .I } else { .Z }, ..p }) }
+    let found = look(s, Limits.rubin())
+    assert found.len() == 1 && found[0].kind == .Dip && (found[0].first, found[0].second) == (Band.I, Band.Z)
+    // Its nights are those of its own two bands.
+    assert found[0].faint.0.len() == 16 && found[0].faint.1.len() == 17
+    // A weaker dip in the two bands with most nights gives way to it, whichever is looked at first.
+    let weak = made_up(400, [(200.0, 0.1, 10.0)])
+    assert look(weak, Limits.rubin()).len() == 1
+    for p in s.points { if p.band == .I || p.band == .Z { weak.points.push(p) } }
+    let best = look(weak, Limits.rubin())
+    assert best.len() == 1 && (best[0].first, best[0].second) == (Band.I, Band.Z)
+    // A weaker one looked at last changes nothing.
+    let strong = made_up(400, [(200.0, 0.6, 10.0)])
+    for p in made_up(300, [(200.0, 0.1, 10.0)]).points { strong.points.push(Point { band: if p.band == .R { .I } else { .Z }, ..p }) }
+    let kept = look(strong, Limits.rubin())
+    assert kept.len() == 1 && (kept[0].first, kept[0].second) == (Band.G, Band.R)
+    assert Limits.published().pairs(weak).len() == 1 && look(weak, Limits.published())[0].first == .R
+}

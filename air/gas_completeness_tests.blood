@@ -1,0 +1,268 @@
+namespace air
+
+test "the likelihood of a segment, by brute force" {
+    // numpy: the offset summed in steps of 0.05 ppm from -20,000 to 20,000, the extra noise over 40 steps from 1 to 1000 ppm.
+    let seen: Vec<(f64, f64)> = [(1010.0, 20.0), (1050.0, 30.0), (990.0, 25.0), (1100.0, 40.0)]
+    let points = seen.map { s => Bin { wave: 3.0, width: 0.05, depth: s.0, err: s.1 } }
+    let e = errors_of(points)
+    let depths = points.map { b => b.depth }
+    assert_near(ln_likelihood(e, depths, [400.0, 430.0, 410.0, 470.0]), -15.059838, 1.0e-5)
+    assert_near(ln_likelihood(e, depths, [0.0, 0.0, 0.0, 0.0]), -17.103956, 1.0e-5)
+    assert_near(ln_likelihood(e, depths, [400.0, 300.0, 410.0, 470.0]), -19.594316, 1.0e-5)
+    // Without extra noise.
+    let bare = errors_with(points, true)
+    assert_near(ln_likelihood(bare, depths, [400.0, 430.0, 410.0, 470.0]), -14.339251, 1.0e-5)
+    assert_near(ln_likelihood(bare, depths, [0.0, 0.0, 0.0, 0.0]), -16.825507, 1.0e-5)
+    // The first two as guesses that stand for a third of all guesses each, by hand.
+    let third: f64 = -1.0986122886681098
+    let models: Vec<Vec<Vec<f64>>> = [[[400.0, 430.0, 410.0, 470.0]], [[0.0, 0.0, 0.0, 0.0]]]
+    assert_near(summed([e], [depths], models.map { m => (third, m.clone()) }), -16.036680, 1.0e-5)
+    // Two segments alike, and one guess for everything: twice the first.
+    let model: Vec<f64> = [400.0, 430.0, 410.0, 470.0]
+    let part = points.map { b => b.depth }
+    assert_near(summed([errors_of(points), errors_of(points)], [part.clone(), part], [(0.0, [model.clone(), model])]), -30.119676, 2.0e-5)
+}
+
+/// A planet without a gas in its best model. The spectrum has a band of `a` ppm where A absorbs.
+priv fn fitted_planet(lib: Library, a: f64, seed: u64) -> Look {
+    let l = looking([version("a", "1", seen_with(a, 0.0, seed))], lib)[0].clone()
+    Look { whole: weigh(lib, l.body, l.data, job(l, []).family), ..l }
+}
+
+test "one fit without noise counts as well as a fit for each noise" {
+    let lib = toy()?
+    let l = fitted_planet(lib, 0.0, 3)
+    let errors = l.data.map { part => errors_of(part) }
+    // About the line.
+    let .Some(clean) = mixed_in(l, 0, 14.0, lib) else { std.test.fail_msg("no such air"); return }
+    let bare = guesses_for(l, [], clean, lib)
+    let with = guesses_for(l, [0], clean, lib)
+    for noise in noises_of(l, lib, 2) {
+        let part = Vec.from_fn(12) { i => clean[0][i] + noise[0][i] }
+        let quick = summed(errors, [part.clone()], with) - summed(errors, [part.clone()], bare)
+        let data: Vec<Vec<Bin>> = [Vec.from_fn(12) { i => Bin { depth: part[i], ..l.data[0][i] } }]
+        let slow = weigh(lib, l.body, data, job(l, [0]).family).ln_z - weigh(lib, l.body, data, job(l, []).family).ln_z
+        // Each of the four fits is good to about 0.3.
+        assert_near(quick, slow, 1.5)
+    }
+}
+
+/// A gas with a strong band at bins 100 to 103, and one e⁴ times weaker at 104 to 107.
+priv fn two_bands() -> Gas { plain_gas { b => if b >= 100 && b < 104 { -46.0 } else if b >= 104 && b < 108 { -50.0 } else { -80.0 } } }
+
+test "the gas that is added looks as it would in such air" {
+    let lib = Library { gases: [two_bands()], ..toy()? }
+    // A clear sky at the temperature of the planet.
+    let l = Look { whole: Evidence { ln_z: 0.0, err: 0.1, best: [0.5, 1.0], best_ln_l: 0.0, tried: 1 }, ..looking(some_spectrum(), lib)[0].clone() }
+    let bare = mixed_in(l, 0, 0.0, lib) ?? []
+    // The points run from bin 111 down to bin 100: four in the clear, four in the weak band, four in the strong one.
+    let little = mixed_in(l, 0, 20.0, lib) ?? []
+    let much = mixed_in(l, 0, 200.0, lib) ?? []
+    assert_near(span_of(little, bare), 20.0, 0.5)
+    assert_near(span_of(much, bare), 200.0, 1.0)
+    // A little gas shows its strong band only. A band of 1% gas shrunk to 20 ppm would keep over half of the weak one.
+    let weak = (little[0][5] - bare[0][5]) / (little[0][10] - bare[0][10])
+    assert weak < 0.1
+    // One scale height is 25 ppm, so a weak band e⁴ times weaker stays 100 ppm lower.
+    assert_near((much[0][10] - bare[0][10]) - (much[0][5] - bare[0][5]), 100.0, 8.0)
+}
+
+test "a height that such air cannot show is not measured" {
+    let lib = toy()?
+    // 25 ppm is one scale height: 5000 ppm would take 200 of them.
+    let l = fitted_planet(lib, 0.0, 3)
+    assert mixed_in(l, 0, 5000.0, lib) is .None
+    assert trial_run(l, 0, 5000.0, lib, 9.0, 10).is_empty()
+    // No spectrum reaches a line this high.
+    assert trial_run(l, 0, 60.0, lib, 1.0e6, 10) == Vec.from_fn(10) { _ => false }
+    // A cloud at 1e-6 bar hides everything but comes down far enough.
+    let cloudy = Look { whole: Evidence { ln_z: 0.0, err: 0.1, best: [0.5, 0.0], best_ln_l: 0.0, tried: 1 }, ..l }
+    assert_near(span_of(mixed_in(cloudy, 0, 150.0, lib) ?? [], mixed_in(cloudy, 0, 0.0, lib) ?? []), 150.0, 30.0)
+}
+
+test "the bands of other gases are not the height of the one that is added" {
+    // Clear sky, A as in "two bands", and a gas of 100 atomic units that blocks nothing.
+    let lib = Library { gases: [two_bands(), Gas { mass: 100.0, ..band("NONE", 0) }], ..toy()? }
+    let l = Look { used: [0], whole: Evidence { ln_z: 0.0, err: 0.1, best: [0.5, 1.0, 0.5], best_ln_l: 0.0, tried: 1 }, ..looking(some_spectrum(), lib)[0].clone() }
+    let clean = mixed_in(l, 1, 0.0, lib) ?? []
+    // A stays in the air: its weak band is e⁴ times weaker, four scale heights of 25 ppm.
+    assert_near(clean[0][10] - clean[0][5], 100.0, 8.0)
+    // A tenth of the heavy gas takes the mean weight from 2.35 to 12.1, so the bands of A shrink about 5 times. The gas that
+    // does it has no band of its own, though the spectrum changes by far more than 60 ppm.
+    let heavy = Look { used: [0, 1], whole: Evidence { best: [0.5, 1.0, 0.5, 0.9], ..l.whole.clone() }, ..l.clone() }
+    assert span_of(best_depths(heavy, heavy.used, heavy.whole, lib), clean) > 60.0
+    assert height_of(heavy, 1, lib) == 0.0
+    assert_near(height_of(heavy, 0, lib), height_of(l, 0, lib) / 5.15, 5.0)
+    assert mixed_in(l, 1, 60.0, lib) is .None
+}
+
+test "other airs that fit are drawn as often as they fit" {
+    let lib = toy()?
+    // With a found band of 200 ppm in it, most of the airs one could guess do not fit at all.
+    let l = Look { used: [0], ln_mean_b: [50.0, 0.0, 0.0, 0.0], ..looking([version("a", "1", seen_with(200.0, 0.0, 3))], lib)[0].clone() }
+    let airs = airs_of(l, lib, 9.0, AIRS)
+    assert airs.len() == 1 + AIRS
+    let best = airs[0].whole.best_ln_l
+    for i in 1..airs.len() {
+        assert airs[i].whole.best_ln_l <= best && airs[i].whole.best_ln_l > best - 8.0
+        for k in 0..i { assert airs[i].whole.best != airs[k].whole.best }
+    }
+}
+
+test "the rates in other airs are told beside that in the best" {
+    let rows: Vec<(Vec<Vec<bool>>, str)> = [
+        ([[true, false], [true, true], [false, false]], "3 other airs 0-100%"),
+        ([[true, false], [], [true, false]], "2 of 3 other airs 50-50%"),
+        ([[], []], "none of 2 other airs can show it"),
+    ]
+    for (others, want) in rows { assert range_of(others) == want }
+}
+
+test "own noise has the size of the error bars, and neighbours share it" {
+    // White noise of 10 ppm: what comes back has a mean square of 100.
+    let rng = std.rand.seeded(5)
+    let part = Vec.from_fn(20000) { i => Bin { wave: 3.0 + 0.001 * i.to_f64(), width: 0.001, depth: 5000.0 + 10.0 * rng.normal(), err: 10.0 } }
+    let square: f64 = 0.0
+    for x in own_noise(part, mut rng) { square += x * x / 20000.0 }
+    // 4000 blocks of five, each with one random factor: the scatter of the mean square is about 3%.
+    assert_near(square, 100.0, 9.0)
+    // Points 10 ppm over and under their average by turns: five in a row keep that pattern, and the next five have another size.
+    let turns = own_noise(Vec.from_fn(20) { i => Bin { depth: if i % 2 == 0 { 10.0 } else { -10.0 }, ..part[i] } }, mut rng)
+    assert (turns[0].abs() - 10.0).abs() > 1.0e-3
+    for i in 0..20 {
+        if i % 5 > 0 { assert_near(turns[i], -turns[i - 1], 1.0e-9) }
+        else if i > 0 { assert (turns[i].abs() - turns[i - 1].abs()).abs() > 1.0e-3 }
+    }
+}
+
+test "only a gas that was found is taken out of the noise" {
+    let lib = toy()?
+    let l = fitted_planet(lib, 200.0, 4)
+    // Noise of 3 ppm has a mean square of 9. A band of 200 ppm on 4 of 12 points that nobody found has 200² * 2/9 = 8900.
+    let missed = mean_square(noises_of(l, lib, NOISES))
+    assert missed > 4000.0 && missed < 14000.0
+    let found = Look { used: [0], ln_mean_b: [50.0, 0.0, 0.0, 0.0], whole: weigh(lib, l.body, l.data, job(l, [0]).family), ..l }
+    let square = mean_square(noises_of(found, lib, NOISES))
+    assert square > 3.0 && square < 27.0
+    // In the best model but under the line of 9 is not found.
+    assert found_in(found, 9.0) == [0] && found_in(Look { ln_mean_b: [8.5, 0.0, 0.0, 0.0], ..found }, 9.0).is_empty()
+}
+
+priv fn mean_square(noises: Vec<Vec<Vec<f64>>>) -> f64 {
+    let sum: f64 = 0.0
+    for noise in noises { for x in noise[0] { sum += x * x / (noises.len() * noise[0].len()).to_f64() } }
+    sum
+}
+
+test "completeness is measured with each planet's own air and noise" {
+    let lib = Library { gases: [Gas { name: "CO2", ..band("A", 100) }], ..toy()? }
+    // A band of 100 ppm that was found on X b, and one that nobody found of 300 ppm on Y b: in the best model, but under the line.
+    let found = Look { used: [0], ln_mean_b: [50.0], ..fitted_planet(lib, 100.0, 4) }
+    let missed = Look { data: [seen_with(300.0, 0.0, 4)], ln_mean_b: [2.5], ..found.clone() }
+    missed.subject.planet.target.name = "Y b"
+    provide { std.tasks.PoolTasks, Quiet } {
+        let rows = found_again([found, missed.clone()], lib, 3.0, [60.0], 40, 1)
+        // Beside noise of 3 ppm a band of 60 ppm is plain in any air.
+        assert rows.slice(0, 2).map { r => r.signal.clone() } == ["Any gas on X b, nothing added", "CO2 on X b, 60 ppm (1 other airs 100-100%)"]
+        assert rows.slice(0, 2).map { r => (r.rate.hits, r.rate.n) } == [(0u64, 40u64), (40, 40)]
+        // What was not found stays in the noise of its own planet, where it can look like a gas and hide one.
+        assert rows.len() == 4 && rows[2].signal == "Any gas on Y b, nothing added" && rows[3].signal.starts_with("CO2 on Y b, 60 ppm (")
+        assert rows[2].rate.hits > 0 && rows[3].rate.hits < 40
+        // A gas of another name gets no heights.
+        let unnamed = Library { gases: [band("A", 100)], ..lib }
+        assert found_again([Look { ln_mean_b: [8.5], ..missed }], unnamed, 9.0, [60.0], 1, 1).len() == 1
+    }
+}
+
+/// Bands that look wider in cold air. The strong one has one bin, and the seven beside it are e² times weaker, two scale heights
+/// lower. In warm air a band of 20 ppm is hardly one scale height, so little of them shows.
+priv fn wide_when_cold(name: str) -> Gas {
+    Gas { name: name.clone(), ..plain_gas { b => if b == 100 { -46.0 } else if b > 100 && b < 108 { -48.0 } else { -80.0 } } }
+}
+
+test "each gas is weighed in each air, against the line of the search" {
+    let lib = Library { gases: [wide_when_cold("CO2"), Gas { name: "CH4", ..band("B", 100) }], ..toy()? }
+    // Almost no noise beside error bars of 3 ppm, so each rate is all or nothing. The spectrum rises by 1 ppm to short waves, as
+    // light scattered by warm clear air does. So such air fits best, but colder air fits nearly as well.
+    let rising = Vec.from_fn(24) { k =>
+        let wave = (bin_edge(123 - k) + bin_edge(124 - k)) / 2.0
+        Bin { wave, width: 0.0101 * wave, depth: 3000.0 - k.to_f64() / 24.0, err: 3.0 }
+    }
+    let l = looking([version("a", "1", rising)], lib)[0].clone()
+    let heavy = Look { body: Body { mass: 4.0 * l.body.mass, ..l.body }, ..l }
+    // Half of the planet's temperature and `best[0]` more.
+    let temps = airs_of(heavy, lib, 21.0, 1).map { a => 0.5 + a.whole.best[0] }
+    assert temps.len() == 2 && temps[0] > 1.25 && temps[1] < 0.65
+    // ln B by an independent program: numpy, a sum over 153,600 guesses, for air of one temperature over a cloud (heights as in de Wit &
+    // Seager 2013, arXiv:1401.6181). CO2 gets 14.6 to 16.0 in air as warm as this and 23.7 to 26.1 in the cold. CH4, one band of four
+    // bins, gets 28.4 in both.
+    provide { std.tasks.PoolTasks, Quiet } {
+        let rows = found_again([heavy], lib, 21.0, [20.0], 10, 1)
+        assert rows.map { r => (r.signal.clone(), r.rate.hits) } == [
+            ("Any gas on X b, nothing added", 0u64), ("CO2 on X b, 20 ppm (1 other airs 100-100%)", 0), ("CH4 on X b, 20 ppm (1 other airs 100-100%)", 10),
+        ]
+    }
+}
+
+test "a height that such air cannot show has no line" {
+    let lib = Library { gases: [Gas { name: "CO2", ..band("A", 100) }], ..toy()? }
+    let l = fitted_planet(lib, 0.0, 4)
+    // Air at half the planet's temperature fits this flat spectrum best. On a planet twice as heavy its scale height is then 6 ppm,
+    // and 240 ppm would take 39 of them.
+    let heavy = Look { body: Body { mass: 2.0 * l.body.mass, ..l.body }, ..l }
+    provide { std.tasks.PoolTasks, Quiet } {
+        let rows = found_again([heavy], lib, 9.0, [60.0, 240.0], 1, 1).map { r => r.signal.split(" (")[0].clone() }
+        assert rows == ["Any gas on X b, nothing added", "CO2 on X b, 60 ppm"]
+    }
+}
+
+test "a noise in which any gas is found counts once" {
+    assert any_found([[true, false, false, false], [true, false, true, false], [false, false, false, false]]) == 2
+    assert any_found([[false, false]]) == 0
+}
+
+/// Evidence for the gas A as high as its band stands out of the rest, and 100 more for each point, with any gas or none.
+priv fn standing_out(jobs: Vec<Job>) -> Vec<Evidence> {
+    jobs.map { j =>
+        let part = j.data[0]
+        let band = mean_of(part) { w => w > 4.23 } ?? (0.0, 1.0)
+        let rest = mean_of(part) { w => w <= 4.23 } ?? (0.0, 1.0)
+        let more = if j.family.gases == [0u64] { band.0 - rest.0 } else { 0.0 }
+        Evidence { ln_z: 100.0 * part.len().to_f64() + more, err: 0.0, best: [], best_ln_l: 0.0, tried: 1 }
+    }
+}
+
+test "gas on a spectrum turned upside down is a false alarm" {
+    let lib = toy()?
+    // A dip where A absorbs: turned over, it is a band.
+    let looks = looking([version("a", "1", seen_with(-200.0, 0.0, 1))], lib)
+    let c = upside_down(looks, lib, 9.0) { jobs => standing_out(jobs) }
+    assert c == [evidence.Control { what: "gases found, of 4 tried on each of 1 spectra turned upside down, where no gas can be", passed: 1 }]
+    // A planet on which a gas was found is left out by name. One with a gas that did not pass the line is not.
+    let other = looks[0].clone()
+    other.subject.planet.target.name = "Y b"
+    other.used = [0]
+    other.ln_mean_b[0] = 9.5
+    let both = upside_down([looks[0].clone(), other.clone()], lib, 9.0) { jobs => standing_out(jobs) }
+    assert both[0].what.contains("on each of 1 spectra") && both[0].what.ends_with(". Left out, because gas was found there: Y b")
+    assert upside_down([looks[0].clone(), other.clone()], lib, 9.6) { jobs => standing_out(jobs) }[0].what.contains("on each of 2 spectra")
+    // Found in another look and not in this one, which has the most points, is found all the same.
+    let elsewhere = other.clone()
+    elsewhere.used = []
+    assert upside_down([looks[0].clone(), elsewhere], lib, 9.0) { jobs => standing_out(jobs) }[0].what.ends_with(": Y b")
+    // Each planet is compared with its own fit without gas, here one of 11 points and one of 12.
+    let short = looks[0].clone()
+    short.subject.planet.target.name = "Z b"
+    short.data = [short.data[0][1..12].to_vec()]
+    assert upside_down([short, looks[0].clone()], lib, 9.0) { jobs => standing_out(jobs) }[0].passed == 2
+    // No planet left: no control, instead of none found in none.
+    assert upside_down([other], lib, 9.0) { jobs => standing_out(jobs) }.is_empty()
+}
+
+test "a point is dropped, and a segment of two with it" {
+    let v = seen_with(0.0, 0.0, 1)
+    let data: Vec<Vec<Bin>> = [v[0..3].to_vec(), v[3..5].to_vec()]
+    let a = drop_point(data, (0, 1))
+    assert a.len() == 2 && a[0] == [v[0], v[2]] && a[1] == data[1]
+    assert drop_point(data, (1, 0)) == [data[0].clone()]
+}

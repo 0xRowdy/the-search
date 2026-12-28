@@ -1,0 +1,229 @@
+namespace radio
+
+// From the first byte of an HDF5 file to the messages about /data: superblocks and object headers of the oldest
+// format and of HDF5 1.8, and the links and attributes of 1.8. The oldest kind of group is in hdf5.blood. Section
+// numbers are those of the HDF5 File Format Specification, version 3.0 (address in hdf5.blood). Which program
+// writes what is in docs/research/01-technosignature-landscape.md, section 8. The rest is `Unsupported`.
+
+/// The "undefined address", for something that was never stored.
+const NOWHERE: u64 = 0xffff_ffff_ffff_ffff
+/// The most bytes one object header may take. Breakthrough Listen's take under 2 kB.
+const MAX_HEADER: u64 = 1 << 20
+
+/// Bob Jenkins' lookup3, `hashlittle` starting from 0 (https://burtleburtle.net/bob/c/lookup3.c): the checksum
+/// of every structure of HDF5 1.8. Each step changes one of three words by the two others, then the three swap names.
+priv fn checksum(d: [u8]) -> u32 {
+    let a: u32 = std.u32.wrapping_add(0xdead_beef, (d.len() & 0xffff_ffff).to_u32())
+    let b = a
+    let c = a
+    let p: u64 = 0
+    while p + 12 < d.len() {
+        a = std.u32.wrapping_add(a, std.bytes.load_u32_le(d, p))
+        b = std.u32.wrapping_add(b, std.bytes.load_u32_le(d, p + 4))
+        c = std.u32.wrapping_add(c, std.bytes.load_u32_le(d, p + 8))
+        for turn in [4u32, 6, 8, 16, 19, 4] {
+            let x = std.u32.wrapping_sub(a, c) ^ std.u32.rotate_left(c, turn)
+            let z = std.u32.wrapping_add(c, b)
+            a = b
+            b = z
+            c = x
+        }
+        p += 12
+    }
+    // The last 1 to 12 bytes, filled up with zeros.
+    let rest: [u32; 3] = [0; 3]
+    for i in 0..d.len() - p { rest[i / 4] |= d[p + i].to_u32() << (i % 4 * 8).to_u32() }
+    a = std.u32.wrapping_add(a, rest[0])
+    b = std.u32.wrapping_add(b, rest[1])
+    c = std.u32.wrapping_add(c, rest[2])
+    for turn in [14u32, 11, 25, 16, 4, 14, 24] {
+        let x = std.u32.wrapping_sub(c ^ b, std.u32.rotate_left(b, turn))
+        c = a
+        a = b
+        b = x
+    }
+    b
+}
+
+/// `part`, for a structure whose last 4 bytes are a checksum. That is checked and left out.
+priv fn checksummed(file: [u8], at: u64, len: u64) -> [u8] fails { Bad } {
+    let d = part(file, at, len)?
+    if len < 8 { fail Bad.Header("a structure of $len bytes at byte $at") }
+    if le(d, len - 4, 4)? != checksum(d[0..len - 4]).to_u64() { fail Bad.Header("wrong checksum at byte $at") }
+    d[0..len - 4]
+}
+
+/// Both `signed` and `checksummed`.
+priv fn sealed(file: [u8], at: u64, len: u64, signature: str) -> [u8] fails { Bad } {
+    let _ = signed(file, at, 4, signature)?
+    checksummed(file, at, len)?
+}
+
+/// Whether this is what HDF5 data starts with.
+priv fn is_signature(d: [u8]) -> bool { std.bytes.eq(d, b"\x89HDF\r\n\x1a\n") }
+
+/// The address of the root group's object header (section II.A).
+priv fn root_group(file: [u8]) -> u64 fails { Bad } {
+    if !is_signature(part(file, 0, 8)?) { fail Bad.Header("no HDF5 signature") }
+    let version = le(file, 8, 1)?
+    if version == 3 { fail Bad.Unsupported("superblock version 3, of files written with libver=\"latest\"") }
+    let modern = version == 2
+    if version != 0 && !modern { fail Bad.Unsupported("superblock version $version") }
+    let top = if modern { checksummed(file, 0, 48)? } else { part(file, 0, 96)? }
+    let (sizes, base, root) = if modern { (9u64, 12u64, 36u64) } else { (13u64, 24u64, 64u64) }
+    if top[sizes] != 8 || top[sizes + 1] != 8 {
+        fail Bad.Unsupported("${top[sizes]}-byte offsets, ${top[sizes + 1]}-byte lengths")
+    }
+    // Where the data started when it was written. All addresses but that of the end count from its start, wherever that
+    // is now: h5py 3.16.0 reads files that were moved.
+    let (start, end) = (le(top, base, 8)?, le(top, base + 16, 8)?)
+    if end < start || end - start > file.len() { fail Bad.Truncated }
+    // An extension may hold a "metadata cache image" (message 0x18, H5Cimage.c in the HDF5 library; the specification
+    // leaves it out). That replaces older headers and indexes which are still in the file, so reading on could give
+    // samples that were overwritten since.
+    if modern && le(top, 20, 8)? != NOWHERE { fail Bad.Unsupported("a superblock with an extension") }
+    le(top, root, 8)?
+}
+
+/// Messages in the object header at `at`, of either version (sections IV.A.1.a, IV.A.1.b and IV.A.2.q).
+/// Continuation blocks may point at each other, so what they add up to is limited.
+priv fn messages(file: [u8], at: u64) -> Vec<Message> fails { Bad } {
+    let modern = std.bytes.eq(part(file, at, 4)?, "OHDR")
+    let version = le(file, if modern { at + 4 } else { at }, 1)?
+    if version != (if modern { 2 } else { 1 }) { fail Bad.Unsupported("object header version $version") }
+    // In version 2 the flags say which fields there are; in version 1 they are all there.
+    let flags = if modern { le(file, at + 5, 1)? } else { 0 }
+    let size_at = if modern { 6 + (flags >> 5 & 1) * 16 + (flags >> 4 & 1) * 4 } else { 8 }
+    let start = if modern { size_at + (1 << (flags & 3)) } else { 16 }
+    let size = std.num.min(le(file, at + size_at, if modern { start - size_at } else { 4 })?, MAX_HEADER)
+    let count = if modern { std.u64.MAX } else { le(file, at + 2, 2)? }
+    let kind_len: u64 = if modern { 1 } else { 2 }
+    let head_len: u64 = if modern { 4 + (flags >> 2 & 1) * 2 } else { 8 }
+
+    let found: Vec<Message> = []
+    let blocks: Vec<(u64, u64)> = [(at, start + size + (if modern { 4 } else { 0 }))]
+    let next: u64 = 0
+    let left = MAX_HEADER
+    while next < blocks.len() {
+        let (block_at, len) = blocks[next]
+        if len > left { fail Bad.Header("an object header of over $MAX_HEADER bytes") }
+        left -= len
+        let name = if next == 0 { "OHDR" } else { "OCHK" }
+        let block = if modern { sealed(file, block_at, len, name)? } else { part(file, block_at, len)? }
+        let p = if next == 0 { start } else { if modern { 4u64 } else { 0u64 } }
+        while p + head_len <= block.len() && found.len() < count {
+            let kind = le(block, p, kind_len)?
+            let body = part(block, p + head_len, le(block, p + kind_len, 2)?)?
+            let marks = le(block, p + kind_len + 2, 1)?
+            if marks & 2 != 0 { fail Bad.Unsupported("a shared message of type $kind") }
+            // "Always fail if you do not know this" (section IV.A.1.a). HDF5 sets it on no message that is read here.
+            if marks & 0x80 != 0 { fail Bad.Unsupported("a message of type $kind that must not be ignored") }
+            if kind == 0x10 { blocks.push((le(body, 0, 8)?, le(body, 8, 8)?)) }
+            found.push(Message { kind, body })
+            p += head_len + body.len()
+        }
+        next += 1
+    }
+    found
+}
+
+/// Where the links in a group's own header say /data is, or `.None` if the group has a symbol table instead
+/// (sections IV.A.2.c and IV.A.2.g).
+priv fn linked_data(all: [Message]) -> Option<u64> fails { Bad } {
+    let modern = false
+    for m in all {
+        if m.kind == 0x02 {
+            modern = true
+            let heap = le(m.body, if le(m.body, 1, 1)? & 1 != 0 { 10 } else { 2 }, 8)?
+            if heap != NOWHERE { fail Bad.Unsupported("a root group with its links in a heap, as over 8 links are") }
+        }
+        if m.kind != 0x06 { continue }
+        let version = le(m.body, 0, 1)?
+        if version != 1 { fail Bad.Unsupported("link version $version") }
+        let flags = le(m.body, 1, 1)?
+        let soft = flags >> 3 & 1
+        let len_at = 2 + soft + (flags >> 2 & 1) * 8 + (flags >> 4 & 1)
+        let len_len = 1 << (flags & 3)
+        let name = part(m.body, len_at + len_len, le(m.body, len_at, len_len)?)?
+        if !std.bytes.eq(name, "data") { continue }
+        if soft != 0 { fail Bad.Unsupported("/data is a link of type ${m.body[2]} to somewhere else") }
+        return .Some(le(m.body, len_at + len_len + 4, 8)?)
+    }
+    if modern { fail Bad.Header("no /data") }
+    .None
+}
+
+/// The messages `all`, and those attributes that are not in the object header but in a fractal heap, as over 8
+/// attributes are. The message of section IV.A.2.v leads to the heap and to a B-tree of names (section III.A.2).
+priv fn all_attributes(file: [u8], all: [Message]) -> Vec<Message> fails { Bad } {
+    let found = all.to_vec()
+    for m in all {
+        if m.kind != 0x15 { continue }
+        if le(m.body, 0, 1)? != 0 { fail Bad.Unsupported("attribute info version ${m.body[0]}") }
+        let p: u64 = if le(m.body, 1, 1)? & 1 != 0 { 4 } else { 2 }
+        let heap_at = le(m.body, p, 8)?
+        if heap_at == NOWHERE { break }
+        let heap = heap_blocks(file, heap_at)?
+        let tree = sealed(file, le(m.body, p + 8, 8)?, 38, "BTHD")?
+        if tree[4] != 0 || tree[5] != 8 || le(tree, 10, 2)? != 17 { fail Bad.Header("bad index of attributes") }
+        // One node holds 29 names. Breakthrough Listen's files have about 20.
+        if le(tree, 12, 2)? != 0 { fail Bad.Unsupported("more attributes than fit in one B-tree node") }
+        let count = le(tree, 24, 2)?
+        let leaf = sealed(file, le(tree, 16, 8)?, 6 + count * 17 + 4, "BTLF")?
+        if leaf[4] != 0 || leaf[5] != 8 { fail Bad.Header("bad index of attributes") }
+        for i in 0..count {
+            let record = part(leaf, 6 + i * 17, 17)?
+            // Only "managed" objects (type 0) are in the heap's blocks; those over 4096 bytes are elsewhere.
+            if record[0] != 0 || record[8] & 2 != 0 { fail Bad.Unsupported("an attribute stored apart from the others") }
+            found.push(Message { kind: 0x0C, body: heap_object(heap, le(record, 1, 5)?, le(record, 6, 2)?)? })
+        }
+        // This message may not be repeated. A file that does it a thousand times gets no more work out of us.
+        break
+    }
+    found
+}
+
+/// 1024 bytes of a fractal heap, from its offset `at` on.
+@derive(Copy) priv struct HeapBlock { at: u64, bytes: [u8] }
+
+/// The blocks of the fractal heap at `at` (section III.G): one, or a table of up to four.
+priv fn heap_blocks(file: [u8], at: u64) -> Vec<HeapBlock> fails { Bad } {
+    let head = sealed(file, at, 146, "FRHP")?
+    // HDF5 makes all its attribute heaps alike (H5O_FHEAP_* in its H5Oprivate.h): 8-byte ids, no filters, a checksum in
+    // each block, objects up to 4096 bytes, 4 blocks to a row, blocks of 1024 to 65536 bytes, 40-bit offsets.
+    let usual = std.bytes.eq(head[4..14], b"\0\x08\0\0\0\x02\0\x10\0\0")
+        && std.bytes.eq(head[110..130], b"\x04\0\0\x04\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\x28\0")
+    if !usual { fail Bad.Unsupported("an unusual fractal heap at byte $at") }
+    let root = le(head, 132, 8)?
+    let rows = le(head, 140, 2)?
+    if rows == 0 { return [heap_block(file, at, root, 0)?] }
+    // Breakthrough Listen's files need under 2 kB.
+    if rows > 1 { fail Bad.Unsupported("over 4 kB of attributes") }
+    let table = sealed(file, root, 54, "FHIB")?
+    if table[4] != 0 || le(table, 5, 8)? != at { fail Bad.Header("a heap block at byte $root that belongs elsewhere") }
+    let found: Vec<HeapBlock> = []
+    for i in 0..4 {
+        let block_at = le(table, 18 + i * 8, 8)?
+        if block_at != NOWHERE { found.push(heap_block(file, at, block_at, i * 1024)?) }
+    }
+    found
+}
+
+priv fn heap_block(file: [u8], heap: u64, at: u64, start: u64) -> HeapBlock fails { Bad } {
+    let bytes = signed(file, at, 1024, "FHDB")?
+    // The checksum is at 18 and covers the whole block, with zeros in its own place.
+    let zeroed = bytes.to_vec()
+    for i in 18..22 { zeroed[i] = 0 }
+    if le(bytes, 18, 4)? != checksum(zeroed).to_u64() { fail Bad.Header("wrong checksum at byte $at") }
+    if bytes[4] != 0 || le(bytes, 5, 8)? != heap || le(bytes, 13, 5)? != start {
+        fail Bad.Header("a heap block at byte $at that belongs elsewhere")
+    }
+    HeapBlock { at: start, bytes }
+}
+
+priv fn heap_object(heap: [HeapBlock], at: u64, len: u64) -> [u8] fails { Bad } {
+    for b in heap {
+        if at >= b.at && at - b.at < b.bytes.len() { return part(b.bytes, at - b.at, len)? }
+    }
+    fail Bad.Header("no heap block holds offset $at")
+}

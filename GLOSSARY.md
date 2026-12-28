@@ -28,6 +28,44 @@ false-alarm probability into a search-wide one, so it is never smaller than the 
 **Control**: the same search done where nothing real can be found, such as looking for what appears only
 when the telescope points *away* from the star. Whatever passes is a false alarm.
 
+**Cadence**: radio scans, some that point at the target and some away from it. A signal from the target is there
+each time the telescope points at it (**ON**) and never when it does not (**OFF**).
+
+**Band**: the stretch of frequencies that one file holds. A scan may be recorded in several bands at once.
+
+**Track**: a radio signal followed from one ON scan to the next. A track is not a detection until its checks
+have been written down.
+
+**Copy**: a tone at another frequency that moves as a track does. One that is also there in the OFF scans
+explains the track as interference. The papers on blc1 call it a lookalike.
+
+**Other drift**: a control for copies. The track is made to move less or more than the tone does. If the band follows such a
+track as well, a copy says nothing.
+
+**Burst**: what a transmitter sends in one go, a few thousandths of a second long and many channels wide. A straight line
+through several of them can look like a **track**.
+
+**Level**: the mean power of the noise, from which everything else is counted. It is the **response** at a place times the
+**gain** of a spectrum. Where **bursts** fill the band, the quietest channels of a spectrum hold bursts too. So the spectra of
+all scans are compared, and if too few of them agree, the level cannot be told.
+
+**Gain**: how much a receiver amplifies everything. It drifts within minutes, and by the same all over a band. We measure it in
+each spectrum where hardly anybody sends.
+
+**Response**: how much a receiver makes of the noise at one place in the band. It is the same in all scans.
+
+**Wrong time**: a control for satellites. They are moved to where they were some minutes before or after a scan. What fits as
+well then says nothing.
+
+**Turned code**: a control for GPS satellites. Each line of a satellite's code gets the strength of the line some places
+further. If the lines in a scan fit that as well, they do not show that the satellite is there.
+
+**S/N**: how far a signal stands above the noise, in standard deviations of that noise. Tools measure the
+noise differently, so S/N values from two tools are not comparable (docs/adr/0004).
+
+**Log score**: how far a star's dips stand out from its usual flicker, from Tzanidakis et al. 2025 (arXiv:2508.03964, Eq. 2). It grows with
+how deep and how long they are and with how many nights show them. It is not the chance that they are real.
+
 **Known answer**: a published result from real data that a channel must reproduce.
 _Avoid_: smoke test, demo.
 
@@ -37,8 +75,25 @@ _Avoid_: smoke test, demo.
 
 **Limit**: what a null result rules out, such as the weakest transmitter that would have been seen.
 
+**EIRP**: the power of a transmitter that sends equally in all directions and is as loud here as the one in question. One that aims
+at us needs less. It is what limits from radio searches are given in.
+
 **Light curve**: the brightness of one star or other point of light over time, one point for each exposure
 that saw it.
+
+**Run**: exposures of one field that follow each other without a wait of more than six hours. The search of Roman's light
+curves compares a star with itself only within a run, and leaves out a run with too few measurements for a dip to stand out from
+chance.
+
+**Missing point**: an exposure in which a light curve has no measurement. The star was _seen, not measured_ (its row has
+no usable fit), or something was _measured off its place_, which is nearly always the star itself, or it was _not
+covered_, or it was _not listed_, or the exposure cannot tell (_not known_). Not listed also says whether the star's pixel was
+given to a _neighbour's_ row or to none. None of these says that the star is gone. _Avoid_: vanished.
+
+**Neighbour**: a source whose light curve has a point in some exposure in which the star has one too. A row that is never
+seen beside the star can be the star itself, measured off its place.
+
+**Segmentation map**: the file that says which row of a catalogue each pixel of an exposure belongs to, if any.
 
 **Habitable zone**: the range of starlight in which a rocky planet with the right air could have liquid water
 on its surface. The _narrow_ limits come from climate models, the _wide_ ones from what Venus and Mars were once
@@ -46,4 +101,15 @@ like.
 
 **Source**: the URL and SHA-256 of the exact bytes a number came from.
 
+**Reduction**: one team's way of turning a telescope's raw data into a spectrum. Two reductions of the same
+transits share their noise. A second transit does not.
+
 **Technosignature**: evidence of technology. **Biosignature**: evidence of biology.
+
+**ln B**: the natural log of a Bayes factor: how many times better one model explains the data than another, averaged
+over everything each allows. If both were equally likely before, the worse one keeps a chance of 1 in 1 + B. It is not a
+chance of life, and it is never turned into sigma.
+
+**Look**: one version of each of a planet's transits, fitted together. Every version of every transit is in some look.
+Several looks are several answers to one question, not several chances. So the mean of their Bayes factors decides
+whether a gas counts as found, and more looks are not more trials.
