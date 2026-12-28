@@ -642,7 +642,7 @@ the 50 elsewhere.
 | Stars searched | 3,278 | 3,276 |
 | Dips | 18 | 16 |
 | Dips that no check explains | 10 | 8 |
-| The same with the nights shuffled | 11.94 and 7.06 | 10.68 and 6.32 |
+| The same with the nights shuffled | 11.94 and 7.10 | 10.68 and 6.32 |
 | Made-up dips of 40% that come back, of 12,800 | 3,226 | 3,256 |
 | Made-up fades of 40% that come back, of 1,600 | 1,070 | 1,087 |
 
