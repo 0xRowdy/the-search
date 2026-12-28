@@ -27,11 +27,14 @@ Catalog. A row that fails this can be of another star, so its motion and numbers
 | Star | TESS Input Catalog | Known to be |
 |---|---|---|
 | Luhman 16, the third nearest system | 2244.64 ± 1640.61 parsecs, and a motion of 9 mas a year: a faint star behind it. NASA's lookup gives that star's Gaia numbers too | 2.0 parsecs, 2.8 arcseconds a year ([Luhman 2013](https://arxiv.org/abs/1303.2401)) |
+| Lalande 21185 | 5.68 ± 0.006 parsecs, beside a parallax of 392.4 ± 0.9 mas from Hipparcos. NASA's table of planets has copied both | 2.546 parsecs (Gaia DR3, 392.75 ± 0.03 mas) |
 | Sirius | 1.63 parsecs, without an error | 2.64 parsecs ([Hipparcos](https://arxiv.org/abs/0708.1752)) |
 | VB 10 | no distance, and a motion of -739 and -1529 mas a year | -599 and -1366 in Gaia DR3. The catalogue's place for 2000 is 3.3 arcseconds off for that reason, so Gaia's row is found by its number |
 
-So the page has no distance and no motion for Luhman 16, and no distance for Sirius. A star that is truly far away, such
-as S Doradus, loses its motion by the same rule.
+So a parallax of the catalogue at least 20 times its error counts, and not the distance beside it. Of the nine other
+stars that we recorded six have such a parallax, and for them the two agree to 0.03%. The page has no distance and no
+motion for Luhman 16, and no distance for Sirius. A star that is truly far away, such as S Doradus, loses its motion by
+the same rule.
 
 **Stars move.** Ross 128 moves 1.4 arcseconds a year, so in 2026 it is 36 arcseconds from its J2000 place. Every
 question covers where the star was over the years in which that archive looked. James Webb's rows are then compared with
