@@ -29,7 +29,17 @@ test "a spectrum that reaches no band of a gas is not a search" {
             std.sys.write_text("made-up.csv", csv)?
             assert guarded(["air", "made-up.csv"]) == ended
         }
-        assert std.sys.Fs.read_text("out")?.split("Nothing was searched").len() == 2
+        // One sentence for the first, without the numbers that would look like a result, and the whole report for the second. The bands
+        // go from that of CH4, 3.30 µm, to that of CO2, 4.39 µm: docs/research/02, section 4.4.
+        let out = std.sys.Fs.read_text("out")?
+        let first = out.split("\n")[0]
+        let second = out[first.len()..out.len()]
+        assert first == "the-search: nothing was searched. The spectrum has too few points from 3.3 to 4.4 µm, where CO2, CH4, SO2 absorb"
+        assert second.contains("chance that a flat planet") && !second.contains("othing was searched")
+        // The report that --json saves says so itself.
+        std.sys.Fs.remove("out")?
+        std.sys.write_text("made-up.csv", "#central_wavelength(um),rp^2/rs^2,rp^2/rs^2 err\n20.0,0.0016,0.00003\n20.1,0.0016,0.00003\n")?
+        assert guarded(["air", "made-up.csv", "--json"]) == 1 && std.sys.Fs.read_text("out")?.contains("\"targets\":0")
     }
 }
 
@@ -108,6 +118,18 @@ test "a spectrum from the user is named without the folders of this computer" {
         assert given.planet.target.ra is .None && given.planet.target.dec is .None
         let source = given.versions[0].sources[0].clone()
         assert source.url == "file:wasp-39b-prism.csv" && source.sha256 == "dd6d808a931fbb55ea4377f76a9bac8765d5b2af55d63914c68a5c23a154e422"
+    }
+}
+
+test "a search of a spectrum from the user says when it was made, printed and saved" {
+    let spectrum = provide { std.sys.Host } { std.sys.Fs.read("air/data/wasp-39b-prism.csv")? }
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), ThatDay, std.tasks.PoolTasks } {
+        std.sys.Fs.write("a.csv", spectrum)?
+        assert guarded(["air", "a.csv"]) == 0
+        assert std.sys.Fs.read_text("out")?.ends_with("\nRun on 2026-12-27 (UTC) with version $VERSION of the program.\n")
+        std.sys.Fs.remove("out")?
+        assert guarded(["air", "a.csv", "--json"]) == 0
+        assert std.sys.Fs.read_text("out")?.contains(",\"made\":{\"on\":\"2026-12-27\",\"version\":\"$VERSION\"},\"measured\":")
     }
 }
 
