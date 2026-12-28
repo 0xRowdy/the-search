@@ -7,12 +7,16 @@ pub enum Place {
     Nasa { path: str, sha256: str }
     /// (file, SHA-256) in `air/data`, copied from this Zenodo record. One file per detector.
     Stored { record: str, files: Vec<(str, str)> }
+    /// (first byte, length, SHA-256) of compressed files inside the zip at `url`, for `read_zipped`. One file per detector. They
+    /// are fetched and not kept in `air/data`, because their authors do not say that they may be passed on.
+    Zipped { url: str, files: Vec<(u64, u64, str)> }
 }
 
 @derive(Eq, Show)
 pub struct Listed {
     pub name: str
     pub transits: str
+    pub visits: u64 = 1
     pub detectors: Detectors
     pub place: Place
     /// What a reader must know before believing this version. Empty if nothing is.
@@ -29,9 +33,12 @@ pub struct Listing {
 /// 3.82 µm.
 const G395H: Detectors = .MeetAt(3.77)
 
-/// Every spectrum the `air` channel searches: docs/research/02, sections 4.1 and 4.2. Positions, sizes, masses and
+/// Every spectrum the `air` channel searches: docs/research/02, sections 4.1, 4.2 and 4.5. Positions, sizes, masses and
 /// temperatures: NASA Exoplanet Archive table `ps`, default rows, 2026-12-27. The TRAPPIST-1 rows have no temperature, so it
-/// is 278.3 K times the fourth root of the starlight they get (Agol et al. 2021, arXiv:2010.01074).
+/// is 278.3 K times the fourth root of the starlight they get (Agol et al. 2021, arXiv:2010.01074). K2-18 b is Benneke et al. 2019
+/// (arXiv:1909.04642), table 2, with the mass of Cloutier et al. 2019 (arXiv:1810.04731), as in the papers on its Webb spectra: the
+/// default row, Sarkis et al. 2018, has a star measured before Gaia's distance, 8% smaller. Its 254.9 K is for a planet that
+/// reflects 0.3 of the light, so 254.9 / 0.7^(1/4) here.
 pub fn catalog() -> Vec<Listing> {
     [
         listing("WASP-39 b", 217.3266477, -3.4444994, .Some("arXiv:2208.11692"), body(0.939, 5485.0, 14.336311, 89.31023, 1166.0), [
@@ -48,7 +55,7 @@ pub fn catalog() -> Vec<Listing> {
                 "39/42/53/41/WASP_39_b_3.11466_5352_1.tbl",
                 "51285c7a53b75ae15125f14f9ca6f4937f64a3358986c8f768bc3d627a1e38b6"),
         ]),
-        listing("K2-18 b", 172.5601410, 7.5878315, .Some("arXiv:2309.05566"), body(0.411, 3457.0, 2.37, 8.92, 284.0), [
+        listing("K2-18 b", 172.5601410, 7.5878315, .Some("arXiv:2309.05566"), body(0.4445, 3457.0, 2.61, 8.63, 278.7), [
             nasa("G395H, Madhusudhan 2023", "G395H", G395H,
                 "53/95/71/99/K2_18_b_3.11793_5255_1.tbl",
                 "38f3d22ca12bf7a41206929ab1aa5d909918df80ceaff17eb5d668687b207a84"),
@@ -57,6 +64,15 @@ pub fn catalog() -> Vec<Listing> {
                     "fa73e452d4b3b4d52d3706f2eccf6b64226116ea7d01574d4a5b152d341de83c"),
                 ("k2-18b-nrs2.csv",
                     "25b3235a5a0b911f3e37116bdff6d5fe6a9a8555d929c60cc9111606e065728d"),
+            ]),
+            // The transit of 2023 is one of the three, so this takes the place of the two above and never joins them.
+            hu("G395H, three transits, Hu 2025", "G395H", 3, G395H, [
+                (194581, 7422, "3316d12701f48f533e81f552962e53bcbd9fc2d8b037ebe08b083d76a450254b"),
+                (202213, 11655, "9796a195eb3c033b4351b29bdbc5d49c7b4375b70212705e52ee17baa0b08748"),
+            ]),
+            hu("G235H, two transits, Hu 2025", "G235H", 2, .MeetAt(2.25), [
+                (233169, 4684, "8ad1b19126d36a527a1a3190fa1475327615b4331134b8b4644b75713cec88de"),
+                (225797, 7162, "0b73510de7ed655357513279f4d5f940714280e878f8d6468c94fb88c98ca3e6"),
             ]),
             nasa("NIRISS, Madhusudhan 2023", "NIRISS", .One,
                 "42/18/18/80/K2_18_b_3.11793_5255_2.tbl",
@@ -184,4 +200,10 @@ priv fn doubted(l: Listed) -> Listed {
 priv fn zenodo(name: str, transits: str, detectors: Detectors, record: str, move files: Vec<(str, str)>) -> Listed {
     let place = Place.Stored { record: record.clone(), files: move files }
     Listed { name: name.clone(), transits: transits.clone(), detectors, place, caution: "" }
+}
+
+/// Hu et al. 2025 (arXiv:2507.12622), the averages that they fit: `K2_*_shifted.dat`.
+priv fn hu(name: str, transits: str, visits: u64, detectors: Detectors, move files: Vec<(u64, u64, str)>) -> Listed {
+    let place = Place.Zipped { url: "https://osf.io/download/j6p7r/", files: move files }
+    Listed { name: name.clone(), transits: transits.clone(), visits, detectors, place, caution: "" }
 }

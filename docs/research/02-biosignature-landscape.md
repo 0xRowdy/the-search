@@ -375,8 +375,7 @@ byte range:
 
 Also useful: [14735689](https://zenodo.org/records/14735689) (K2-18 b, Schmidt: several pipelines and
 binnings, 448 MB) and [16125662](https://zenodo.org/records/16125662) (TRAPPIST-1 e, per visit and
-per reduction, 51.9 MB). We did not find reduced spectra from Hu et al. 2025 (UNVERIFIED). Zenodo is
-not peer review: check that a record belongs to a published paper.
+per reduction, 51.9 MB). Zenodo is not peer review: check that a record belongs to a published paper.
 
 ### 4.3 MAST, for raw and calibrated data
 
@@ -416,6 +415,8 @@ use any planet, but whoever wrote it had seen the earlier table. The change matt
 | WASP-39 b PRISM, Rustamkulov | 20.02 | 0 | +1207.3 ± 60.9 | +135.3 ± 65.3 | +168.6 ± 59.5 |
 | WASP-39 b G395H, Alderson | 4.95 | 7e-178 | +1125.0 ± 55.2 | +253.3 ± 62.0 | +275.5 ± 52.6 |
 | K2-18 b NIRSpec, M23 | 1.07 | 2.5e-3 | +60.8 ± 32.4 | -4.2 ± 38.3 | +0.7 ± 30.7 |
+| K2-18 b G395H, three transits, Hu | 1.40 | 1.3e-9 | +31.4 ± 15.9 | +24.2 ± 19.9 | -15.6 ± 15.1 |
+| K2-18 b G235H, two transits, Hu | 1.62 | 7.4e-12 | n/a | n/a | n/a |
 | K2-18 b MIRI JExoRES | 1.06 | 0.38 | n/a | n/a | n/a |
 | K2-18 b MIRI JexoPipe | 1.16 | 0.26 | n/a | n/a | n/a |
 | TOI-270 d, Holmberg | 3.90 | 3e-13 | +34.0 ± 24.2 | +123.0 ± 29.5 | -22.4 ± 23.0 |
@@ -438,6 +439,43 @@ use any planet, but whoever wrote it had seen the earlier table. The change matt
 - Among the rocky planets in this table (L 98-59 c, LHS 1140 b and TRAPPIST-1), no contrast is above 1.4 sigma.
 - WASP-39 b's CH4 contrast is not evidence for CH4. Water absorbs there too. Band contrasts flag a
   bump; only Stage B can name the gas.
+
+### 4.5 OSF: K2-18 b by Hu et al. 2025, without a licence
+
+[Hu et al.](https://arxiv.org/abs/2507.12622) name [osf.io/hpu8g](https://osf.io/hpu8g/) (doi:10.17605/OSF.IO/HPU8G)
+as the place of their spectra. It holds one zip of 275,602 bytes, `https://osf.io/download/j6p7r/`. OSF publishes its
+SHA-256, `4ee5cb6ad42015bd8fb10f64e54329d250137ab1fa129c89a14830946adc8f18`, and ours is the same. An earlier version
+of this note said that there were no such spectra: we had looked on Zenodo and at NASA only, and at NASA there still
+are none (2026-12-28).
+
+| File in `spectra/nirspec_combined/` | Bytes in the zip | Size | SHA-256 of these bytes, then after inflating |
+|---|---|---|---|
+| `K2_G395H_NRS1_ave3_shifted.dat` | 194581-202002 | 26,249 | `3316d12701f48f533e81f552962e53bcbd9fc2d8b037ebe08b083d76a450254b` `0837913712ef6aee5df328a7632b6ae2e918972a11a88c8a211c04890a7dfae8` |
+| `K2_G395H_NRS2_ave3_shifted.dat` | 202213-213867 | 41,874 | `9796a195eb3c033b4351b29bdbc5d49c7b4375b70212705e52ee17baa0b08748` `dae57f569166ab12caa81ddcbf571bd17a313f1fdde6dc96e2c7d34ab3e837e5` |
+| `K2_G235H_NRS1_ave2_shifted.dat` | 233169-237852 | 16,249 | `8ad1b19126d36a527a1a3190fa1475327615b4331134b8b4644b75713cec88de` `9cdebd5fa35881c42547f02e44a82eb05be26200a161fad66e24053c49241729` |
+| `K2_G235H_NRS2_ave2_shifted.dat` | 225797-232958 | 25,000 | `0b73510de7ed655357513279f4d5f940714280e878f8d6468c94fb88c98ca3e6` `4e8f0c73570661c7a3d285aa6e3fa0bf0b52d2e62b89849187b5043b456a7323` |
+
+- **No licence is stated**, on the page or in OSF's own field for it (`node_license` is empty). Without one all rights
+  stay with the authors. We may read and cite what they published, and nothing says that we may pass it on. So the
+  program fetches these bytes and checks them, and no copy is in this repository or in a release.
+- **OSF is the only source, and it can be down.** On 2026-12-28 it answered with error 500 for some minutes. Then
+  `air` and `verify` say so and stop, unless the files are in `data/` from an earlier run.
+- **Format.** Five columns without names: both edges and the centre of a bin (µm), depth and error. The depth is the
+  share of the light, not the radius ratio: it is 0.0030, and the ratio in table 2 of the paper is 0.0545, the root of
+  that. Bins are 0.004 µm wide.
+- **Which visits.** Reduced with Eureka!. G395H is the average of 2023-01-20, 2024-05-28 and 2024-12-12, and G235H
+  that of 2024-01-18 and 2025-01-14. We averaged the spectra of the single visits in the same zip: three visits give
+  the published errors to 0.5 ppm in the median, any two miss them by 8 to 26. The first G395H visit is that of
+  [Madhusudhan et al.](https://arxiv.org/abs/2309.05566), so the average takes the place of their spectrum and never
+  stands beside it.
+- The average is not quite that of the published visits: single bins differ by up to 262 ppm. The median differs by 1
+  to 6. We do not know why.
+- **Offsets.** Before averaging, the authors moved the second detector of 2025-01-14 by +60 ppm and that of 2024-05-28
+  by -50, then each visit to the common mean (their appendix B). The zip also has averages without that (`direct`).
+  Within one detector the two differ by a constant, give or take 5 ppm. Our fits free the offset of each detector, as
+  for every other spectrum here, and that takes up the constant.
+- The zip also holds every visit alone, from two pipelines, and their own reduction of the NIRISS transit. We do not
+  read those.
 
 ---
 
@@ -870,7 +908,6 @@ Rathcke et al. (section 2.2) do. Results are in section 6.8.
 - Whether Aurora and SCARLET have public code.
 - An explicit licence for NASA Exoplanet Archive spectra, petitRADTRANS tables, DACE tables or HITRAN
   files.
-- Reduced spectra from Hu et al. 2025.
 - The MAST product-listing service, which timed out.
 - H2 collision opacity below 1 µm, and Rayleigh sources for gases other than H2.
 - Our reading that R = 15,000 sampling, not the k-table, causes the CO2 mismatch in section 5.1.
