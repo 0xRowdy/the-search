@@ -113,37 +113,70 @@ pub fn Star.measured(s: Star, band: Band) -> Vec<Point> {
     out
 }
 
-/// The star without the exposures that failed: over half of its light in that band is gone, and another exposure minutes
-/// away, in any band, lost less than a quarter as much. Dust between the stars does not do that: where it takes half of the
-/// light in one band, it takes at least 26% as much in any other (Schlafly & Finkbeiner 2011, Table 6, R_V = 2.1). Both losses
-/// have to be certain. Only for forced photometry, which measures at the edges of the chips and on dead amplifiers too, and
-/// does not say so (docs/research/16-rubin-dips-by-hand.md).
-pub fn Star.without_failed(s: Star) -> Star {
-    if !s.forced { return s.clone() }
+/// Three or more measurements in a row in one band that lost over half of the star's light.
+@derive(Copy, Eq, Show)
+pub struct Dark {
+    pub band: Band
+    pub from: f64
+    pub to: f64
+    /// Whether the star may have been too bright for the camera in one of them (`full_at`).
+    pub full: bool
+}
+
+/// The measurements of forced photometry in which over half of the star's light in that band is gone although another one
+/// minutes away, in any band, lost less than a quarter as much. Both losses have to be certain. Dust between the stars does
+/// not do that: where it takes half of the light in one band, it takes at least 26% as much in any other (Schlafly &
+/// Finkbeiner 2011, Table 6, R_V = 2.1).
+///
+/// First the dates of those that are alone, or two in a row. Most of them failed: forced photometry measures at the edges of
+/// the chips and on dead amplifiers too, and does not say so (docs/research/16-rubin-dips-by-hand.md). Then the longer rows
+/// with any of them. A failed exposure is hardly ever in one, and an eclipse of minutes is.
+pub fn Star.losses(s: Star) -> (Vec<f64>, Vec<Dark>) {
+    if !s.forced { return ([], []) }
     // When, the share of the light lost, and its error.
     let shares: Vec<(f64, f64, f64)> = []
+    let rows: Vec<(Band, f64, Vec<Point>)> = []
     for band in BANDS {
         let all = s.measured(band)
         if all.is_empty() { continue }
         let usual = median([p.flux for p in all])
         if usual <= 0.0 { continue }
-        for p in all { shares.push((p.mjd, 1.0 - p.flux / usual, p.err / usual)) }
-    }
-    shares.sort_by { a, b => a.0.cmp(b.0) }
-    let failed: Vec<f64> = []
-    let from: u64 = 0
-    for (mjd, lost, err) in shares {
-        while shares[from].0 < mjd - TOGETHER { from += 1 }
-        if lost <= 0.5 || DETECTED * err > 0.5 * lost { continue }
-        let i = from
-        while i < shares.len() && shares[i].0 <= mjd + TOGETHER {
-            if shares[i].1 < 0.25 * lost && DETECTED * shares[i].2 <= 0.5 * lost {
-                failed.push(mjd)
-                break
+        let row: Vec<Point> = []
+        for p in all {
+            let lost = 1.0 - p.flux / usual
+            shares.push((p.mjd, lost, p.err / usual))
+            let deep = lost > 0.5 && DETECTED * p.err / usual <= 0.5 * lost
+            if !row.is_empty() && (!deep || p.mjd - row[row.len() - 1].mjd > TOGETHER) {
+                rows.push((band, usual, row.clone()))
+                row = []
             }
-            i += 1
+            if deep { row.push(p) }
+        }
+        if !row.is_empty() { rows.push((band, usual, row.clone())) }
+    }
+    let failed: Vec<f64> = []
+    let dark: Vec<Dark> = []
+    for (band, usual, row) in rows {
+        let contradicted: Vec<f64> = []
+        for p in row {
+            let lost = 1.0 - p.flux / usual
+            if shares.any({ o => (o.0 - p.mjd).abs() <= TOGETHER && o.1 < 0.25 * lost && DETECTED * o.2 <= 0.5 * lost }) { contradicted.push(p.mjd) }
+        }
+        if row.len() < IN_A_ROW { failed.append_move(contradicted) }
+        else if !contradicted.is_empty() {
+            dark.push(Dark { band, from: row[0].mjd, to: row[row.len() - 1].mjd, full: row.any({ p => pixel(band, usual, p.seeing) == .Some(.MaybeFull) }) })
         }
     }
+    (move failed, move dark)
+}
+
+/// As many losses in a row in one band, each at most 15 minutes after the one before, are not taken to have failed. Ours: of
+/// the 8,088 rows in the deep fields 17 are as long (docs/research/10).
+const IN_A_ROW: u64 = 3
+
+/// The star without the measurements that most likely failed.
+pub fn Star.without_failed(s: Star) -> Star {
+    let (failed, _) = s.losses()
     let out = s.clone()
     out.points = [p for p in s.points if !failed.contains(p.mjd)]
     out

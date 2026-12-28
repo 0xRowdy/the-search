@@ -18,12 +18,32 @@ pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report
     let seen = with_seeing(stars)
     let known = [s.without_failed() for s in seen]
     let (r, quiet) = found(known, limits, about)
-    let failed: u64 = 0
-    for i in 0..seen.len() { failed += seen[i].points.len() - known[i].points.len() }
-    if failed > 0 { r.searched.push(" $failed exposure(s) were left out: over half of the star's usual light was gone in them, and less than a quarter as much in another one at most 15 minutes away.") }
+    r.searched.push(left_out(seen, known))
     if r.targets > 0 { r.controls.push(by_chance(known, r.detections, limits)) }
     r.recovered = completeness(quiet, known, limits, .AnyDay)
     r
+}
+
+/// How many measurements were left out because they most likely failed, and the stars that may really go dark for minutes. Empty
+/// if there are none.
+priv fn left_out(seen: Vec<Star>, known: Vec<Star>) -> str {
+    let out = ""
+    let (failed, stars): (u64, u64) = (0, 0)
+    for i in 0..seen.len() {
+        let n = seen[i].points.len() - known[i].points.len()
+        failed += n
+        if n > 0 { stars += 1 }
+    }
+    if failed > 0 { out.push(" In $failed measurement(s) of $stars star(s) over half of the light was gone, and at most 15 minutes away it was not. They were left out, because most such measurements failed at the edge of a chip. An eclipse of minutes looks the same if it is measured only once or twice, and is left out too.") }
+    let dark: Vec<str> = []
+    for s in seen {
+        let (_, rows) = s.losses()
+        if rows.is_empty() { continue }
+        let when = std.text.join(["${d.band.name()} from MJD ${places(d.from, 4)} to ${places(d.to, 4)}${if d.full { ", maybe too bright for the camera" } else { "" }}" for d in rows], "; ")
+        dark.push("${s.id} ($when)")
+    }
+    if !dark.is_empty() { out.push(" In ${dark.len()} star(s) that happened three or more times in a row. Those measurements were kept, and no check has looked at them. A person should look at each star, because a short eclipse looks like this: ${std.text.join(dark, ", ")}.") }
+    out
 }
 
 /// The report before its slowest parts, the shuffled nights and what the search would have missed, and the light curves

@@ -177,9 +177,54 @@ test "report: failed exposures make no dip, and it says how many were left out" 
     assert look(stars[0], Limits.published()).len() == 1
     let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }) }
     assert r.targets == 2 && r.detections.is_empty()
-    assert r.searched.contains(" 6 exposure(s) were left out: ")
+    assert r.searched.contains(" In 6 measurement(s) of 1 star(s) over half of the light was gone, and at most 15 minutes away it was not. ")
+    assert r.searched.contains("An eclipse of minutes looks the same") && !r.searched.contains("in a row")
     let none = provide { std.tasks.PoolTasks } { report([stars[1].clone()], Limits.published(), About { searched: "", terms: [], sources: [] }) }
-    assert !none.searched.contains("left out")
+    assert !none.searched.contains("left out") && !none.searched.contains("in a row")
+    // The other star goes dark in g for three exposures in a row, and in r a minute later it does not. A person has to hear of it.
+    let p = stars[1].points[21]
+    for k in 1..4 { stars[1].points.push(Point { mjd: p.mjd + 0.001 * k.to_f64(), flux: 0.1 * p.flux, ..p }) }
+    stars[1].points.push(Point { mjd: p.mjd + 0.004, ..stars[1].points[20] })
+    let said = left_out(stars, [s.without_failed() for s in stars])
+    assert said.contains(" In 6 measurement(s) of 1 star(s) over half") && said.contains(" In 1 star(s) that happened three or more times in a row. ")
+    assert said.contains("a short eclipse looks like this: ${stars[1].id} (g from MJD ${places(p.mjd + 0.001, 4)} to ${places(p.mjd + 0.003, 4)}).")
+}
+
+// The review of #135: the search did not see the failed exposures, but nothing held the controls and the made-up signals to that.
+test "report: everything in it is the same with failed exposures and without them" {
+    let clean = simulated(6, 60)
+    for k in 0..6 {
+        clean[k].points = made_up(60, []).points
+        clean[k].forced = true
+    }
+    let bad = clean.clone()
+    // On 20 nights the first exposure in both bands and in every star failed.
+    for k in 0..6 { for i in 40..80 {
+        let p = clean[k].points[i]
+        bad[k].points.push(Point { mjd: p.mjd - 0.001, flux: 0.1 * p.flux, err: 0.3 * p.err, ..p })
+    } }
+    let about = About { searched: "", terms: [], sources: [] }
+    let a = provide { std.tasks.PoolTasks } { report(clean, Limits.published(), about) }
+    let b = provide { std.tasks.PoolTasks } { report(bad, Limits.published(), about) }
+    assert a.targets == 6 && rate_of(a, "even dip, 40% deep, 50 days wide") > 0.3
+    assert b.targets == a.targets && b.detections == a.detections && b.controls == a.controls && b.recovered == a.recovered
+}
+
+// In each night the first exposure has 52% of the light and stays. With 4 to 12% less it is under half, and the next one has lost less
+// than a quarter as much. So it would be left out in a real dip, and that night would look bright.
+test "completeness: a made-up signal loses the same exposures as a real one" {
+    let steady = made_up(120, [])
+    steady.forced = true
+    let uneven = steady.clone()
+    for p in steady.points {
+        uneven.points.push(Point { mjd: p.mjd - 0.002, flux: 0.52 * p.flux, err: 0.52 * p.err, ..p })
+        uneven.points.push(Point { mjd: p.mjd - 0.001, ..p })
+    }
+    assert uneven.without_failed() == uneven
+    for (s, least, most) in [(steady, 0.3f64, 1.0f64), (uneven, 0.0, 0.0)] {
+        let found = provide { std.tasks.PoolTasks } { completeness([s.clone()], [s.clone()], Limits.published(), .MeasuredNight) }
+        for r in found { if r.signal == "even dip, 10% deep, 50 days wide" { assert r.rate.hits.to_f64() >= least * r.rate.n.to_f64() && r.rate.hits.to_f64() <= most * r.rate.n.to_f64() } }
+    }
 }
 
 // The second review of #107: more tests give more false dips, and no control said how many.
