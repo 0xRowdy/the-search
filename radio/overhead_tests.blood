@@ -71,6 +71,20 @@ priv struct Made {
     aimed: bool = true
     /// Spectra in each scan. Bursts can only be in the first 16.
     rows: [u64; 3] = [16, 16, 16]
+    /// What the noise around the line is multiplied by in each spectrum of a scan; 1 if nothing is said. So do bursts that leave no gap: raised cosines
+    /// 25 kHz apart, as wide as Iridium's, add up to the same power everywhere.
+    level: [Vec<f64>; 3] = [[], [], []]
+    /// What everything is multiplied by in each spectrum of a scan, in all bands, because the receiver drifts; 1 if nothing is said.
+    gain: [Vec<f64>; 3] = [[], [], []]
+    /// Whether the scans have a band at 1628 MHz too, where nobody sends. It is left out for lines above it.
+    quiet: bool = true
+    /// How much more power somebody has who sends in four ninths of that band, in the first eight spectra of each scan.
+    sender: f64 = 0.0
+    /// A spectrum of the first scan that lost data, and what the file holds then, from the first of these channels to the last: around the line, and at 1628 MHz.
+    dead: u64 = 6
+    dead_value: f64 = 0.0
+    dead_line: [u64; 2] = [0, 0]
+    dead_quiet: bool = false
     /// Polarisations added up. Breakthrough Listen adds two (Lebofsky et al. 2019, arXiv:1906.07391).
     polarisations: f64 = 2.0
     /// From one channel to the next, MHz.
@@ -90,8 +104,9 @@ priv fn made(m: Made, scan: u64) -> std.bytes.Bytes {
     for row in 0..m.rows[scan] {
         let lit = m.lit[scan].contains(row)
         let line = m.chan + (row + 17 * scan) * m.slope
+        let level = times(m.level[scan], row)
         for c in 0..CHANNELS {
-            let x = 1000.0 + scatter * rng.normal()
+            let x = level * (1000.0 + scatter * rng.normal())
             if lit {
                 // A raised cosine from 7.5 to 17.5 kHz.
                 let away = ((c.to_f64() - 16_384.0) * -2.835503418 - CENTRES[scan][row] - m.off[scan]).abs()
@@ -109,17 +124,27 @@ priv fn made(m: Made, scan: u64) -> std.bytes.Bytes {
             }
             // The lines are spread evenly over the channels that they cross.
             if c >= line && c < line + m.slope { x += (if lit && scan >= m.thin_from { 4.0 * m.thin } else { 0.0 } + m.steady / 4.0 / std.f64.sqrt(m.slope.to_f64())) * scatter }
-            v.push(x.to_f32())
+            let lost = scan == 0 && row == m.dead && c >= m.dead_line[0] && c < m.dead_line[1]
+            v.push((if lost { m.dead_value } else { x * times(m.gain[scan], row) }).to_f32())
         }
     }
     recorded(m, scan, m.mhz - 16_384.0 * m.step, v)
 }
 
+priv fn times(v: Vec<f64>, row: u64) -> f64 { if row < v.len() { v[row] } else { 1.0 } }
+
 /// The same scan in another band of `QUIET` channels, `at` channels after the first of `made`, that holds noise alone.
 priv fn quiet_band(m: Made, scan: u64, at: f64) -> std.bytes.Bytes {
     let rng = std.rand.seeded(200 + scan)
     let scatter = 1000.0 / std.f64.sqrt(m.polarisations * 10.0 * 2.835503418)
-    recorded(m, scan, m.mhz + (at - 16_384.0) * STEP_MHZ, Vec.from_fn(QUIET * m.rows[scan]) { _ => (1000.0 + scatter * rng.normal()).to_f32() })
+    let v: Vec<f32> = []
+    for row in 0..m.rows[scan] {
+        for c in 0..QUIET {
+            let x = (1000.0 + scatter * rng.normal()) * (if row < 8 && c * 9 < QUIET * 4 { 1.0 + m.sender } else { 1.0 })
+            v.push((if m.dead_quiet && scan == 0 && row == m.dead { m.dead_value } else { x * times(m.gain[scan], row) }).to_f32())
+        }
+    }
+    recorded(m, scan, m.mhz + (at - 16_384.0) * m.step, v)
 }
 const QUIET: u64 = 8192
 
@@ -155,9 +180,15 @@ priv fn told(m: Made, lists: Vec<Orbits>) -> (evidence.Report, evidence.Check) n
     told_of(m, [made(m, i) for i in 0..3], lists)?
 }
 
-/// The same for these files.
+/// The same for these files, and a band at 1628 MHz in front of those of each scan.
 priv fn told_of(m: Made, files: Vec<std.bytes.Bytes>, lists: Vec<Orbits>) -> (evidence.Report, evidence.Check) needs { std.tasks.Tasks } fails { Bad } {
-    let r = survey([f.view_of() for f in files], [x for x in m.on], [source() for _ in files], .Simulated, Limits { max_steps: std.num.max(40, 16 * m.slope), ..EASY }, lists)?
+    let all: Vec<std.bytes.Bytes> = []
+    for i in 0..files.len() {
+        if m.quiet && m.mhz < 1627.0 && i % (files.len() / 3) == 0 { all.push(quiet_band(m, i / (files.len() / 3), std.f64.round((1628.0 - m.mhz) / m.step) + 16_384.0)) }
+        all.push(files[i].clone())
+    }
+    let from = [source() for _ in all]
+    let r = survey([f.view_of() for f in all], [x for x in m.on], from, .Simulated, Limits { max_steps: std.num.max(40, 16 * m.slope), ..EASY }, lists)?
     let said: Vec<evidence.Check> = []
     for d in r.detections { for c in d.checks { if c.name == "known-transmitters" { said.push(c.clone()) } } }
     if said.len() != 1 { return (r.clone(), evidence.Check { name: "", outcome: .NotRun("${said.len()} detections"), detail: "" }) }
@@ -179,7 +210,8 @@ test "what is only there in bursts on a satellite's channels is explained by it"
         // skyfield: the list is from 14.47 days later, and in the middle of the first scan the satellite is 26.66 degrees
         // high and 86.49 from GJ 447.
         assert c.detail.contains("Orbits from a list, 14 days after the scans. In scan 1 of the target 1 were up, the nearest IRIDIUM 98 [S], 27 degrees high and 86 from where it pointed.")
-        assert r.sources.len() == 4 && r.detections[0].sources.len() == 4 && r.terms.len() == 2
+        // Three scans in two bands, and the list.
+        assert r.sources.len() == 7 && r.detections[0].sources.len() == 7 && r.terms.len() == 2
     }
 }
 
@@ -200,6 +232,11 @@ test "a narrow line that is on only during a satellite's bursts is not explained
         // One scan is enough, and it need not be the first.
         assert why(Made { thin: 20.0, thin_from: 2 }, [list(IRIDIUM_98)])?.starts_with("in scan 3 of the target the tone lies in bursts of satellites that were up, but it is a line too narrow for them")
     }
+}
+
+/// One spectrum in bins of 64 channels, against the noise that it has by itself.
+priv fn by_itself(power: [f32], from: u64, to: u64, half: u64, shape: Vec<f64>, h: Header) -> Option<Spot> {
+    spot(power, from, to, 64, half, shape, h, 0, level(calm(power, bins_from(from, to, 64, half), 64, 2 * half + 1)))
 }
 
 test "a line is compared with the channels 17 to 40 Hz beside it, and strays by the noise and by all of the burst's power" {
@@ -230,11 +267,9 @@ test "a line is compared with the channels 17 to 40 Hz beside it, and strays by 
         }
         // 14 Hz away a tone spills over, and 45 Hz away a burst may differ. Neither counts.
         for c in [mid - 5, mid - 16, to + 5, to + 16] { power[c] = 50.0 }
-        let .Some(s) = spot(power, mid, to, 64, half, shape, h, 0) else { assert false; return }
+        let .Some(s) = by_itself(power, mid, to, half, shape, h) else { assert false; return }
         assert (s.narrow - narrow).abs() < 1.0e-4 && (s.strays - strays).abs() < 1.0e-4
         assert (s.above - above).abs() < 0.001 && (s.beside - beside).abs() < 0.001
-        // Where nothing scatters there is no data.
-        assert spot([1.0f32 for _ in power], mid, to, 64, half, shape, h, 0) is .None
     }
 }
 
@@ -275,8 +310,8 @@ test "a line with nothing on it has S/N 0 and scatters by 1, however many channe
             // Lines that share no channel.
             for k in 0..14 {
                 let part = power.view_of()[k * 28..k * 28 + (2 * half + 1) * 64]
-                let .Some(narrow) = spot(part, mid, mid, 64, half, shape, h, 0) else { assert false; return }
-                let .Some(steep) = spot(part, mid - 13, mid + 13, 64, half, shape, h, 0) else { assert false; return }
+                let .Some(narrow) = by_itself(part, mid, mid, half, shape, h) else { assert false; return }
+                let .Some(steep) = by_itself(part, mid - 13, mid + 13, half, shape, h) else { assert false; return }
                 let got = [narrow.above, narrow.beside, steep.above, steep.beside]
                 for i in 0..4 {
                     sums[i] += got[i]
@@ -369,7 +404,7 @@ test "a tone that another check explains says so, and not that a list is missing
         let (r, c) = told(Made { lit: [[], [], []], steady: 40.0, on: [true, false, true] }, [list(IRIDIUM_98)])?
         assert r.status(r.detections[0]) == .Rejected
         assert c.outcome == .NotRun("another check explains the tone, so nobody asked which of them were overhead")
-        assert r.detections[0].sources.len() == 3
+        assert r.detections[0].sources.len() == 6
     }
 }
 
@@ -377,7 +412,7 @@ test "without a list nothing is said about satellites" {
     provide { std.tasks.PoolTasks } {
         let (r, c) = told(Made {}, [])?
         assert c.outcome == .NotRun("no list of which of them were overhead at the time")
-        assert r.sources.len() == 3 && r.terms.len() == 1 && !r.searched.contains("atellite")
+        assert r.sources.len() == 6 && r.terms.len() == 1 && !r.searched.contains("atellite")
     }
 }
 
@@ -385,12 +420,12 @@ test "the report names a list that could not be fetched, and says what completen
     provide { std.tasks.PoolTasks } {
         let gone = Orbits { what: "a lost list", system: .Iridium, got: .None }
         let (r, c) = told(Made {}, [gone.clone(), list(IRIDIUM_98)])?
-        assert c.outcome == .Explained && r.sources.len() == 4 && r.terms.len() == 2
+        assert c.outcome == .Explained && r.sources.len() == 7 && r.terms.len() == 2
         assert r.searched.contains(" Satellites may be missing, because a list of their orbits could not be fetched: a lost list.")
-        assert r.searched.contains(" no tone reaches FollowUp. Satellites may be missing,") && r.searched.ends_with(" Nor does completeness tell how often satellites explain a steady tone by mistake.")
+        assert r.searched.contains(" no tone reaches FollowUp. Satellites may be missing,") && r.searched.contains(" Nor does completeness tell how often satellites explain a steady tone by mistake. Where Iridium's bursts hide the level of the noise a tone stays open, whoever sent it: on ")
         let (none, open) = told(Made {}, [gone])?
         assert open.outcome == .NotRun("no list of the Iridium satellites from within 20 days, but these could not be fetched: a lost list")
-        assert none.sources.len() == 3 && none.terms.len() == 1 && none.searched.contains("a lost list")
+        assert none.sources.len() == 6 && none.terms.len() == 1 && none.searched.contains("a lost list")
         let (all, _) = told(Made {}, [list(IRIDIUM_98)])?
         assert !all.searched.contains("could not be fetched")
     }
@@ -401,9 +436,9 @@ test "a tone in Iridium's band is not held against a list of geostationary satel
         let gone = Orbits { what: "a lost list of others", system: .Geostationary, got: .None }
         let (r, c) = told(Made {}, [gone])?
         assert c.outcome == .NotRun("no list of the Iridium satellites from within 20 days") && r.searched.contains("a lost list of others")
-        // The three scans, and not the list, which the report still names.
+        // The three scans in two bands, and not the list, which the report still names.
         let (other, _) = told(Made {}, [list(GOES_13)])?
-        assert other.detections[0].sources.len() == 3 && other.sources.len() == 4
+        assert other.detections[0].sources.len() == 6 && other.sources.len() == 7
     }
 }
 
@@ -460,6 +495,182 @@ test "a line is counted in the noise that the file has, whether it adds up one p
         // The files have the same draws of noise, once 1.41 times as far from the mean. So a check that takes one number of polarisations for
         // granted would be off by 1.41 times in one of them.
         assert (both[0] / both[1] - 1.0).abs() < 0.1
+    }
+}
+
+/// A scan in which some spectra are multiplied by `by`.
+priv fn lifted(rows: Vec<u64>, by: f64) -> Vec<f64> { Vec.from_fn(24) { i => if rows.contains(i) { by } else { 1.0 } } }
+
+/// The first number after `text` in what the check says.
+priv fn number_after(said: str, text: str) -> f64 {
+    let parts = said.split(text)
+    if parts.len() < 2 { return std.f64.NAN }
+    std.num.parse_f64(parts[1].split(" ")[0].replace(",", "")) ?? std.f64.NAN
+}
+
+/// A line that crosses ten channels, in a scan of which bursts fill the whole band in these spectra and add 0.6 of the noise.
+priv fn in_a_full_band(rows: Vec<u64>) -> Made { Made { slope: 10, high: 0.4, hump: 3.0, level: [lifted(rows, 1.6), [], []] } }
+
+test "bursts that leave no gap in the band are not taken for noise" {
+    provide { std.tasks.PoolTasks } {
+        // In these four spectra the satellite has no burst. Of the line eleven channels are counted. `tools/check/empty_lines.py tests`: S/N 16.6 ± 1.2.
+        // Each spectrum by itself would say 0.
+        let w = why(in_a_full_band([4, 5, 10, 11]), [list(IRIDIUM_98)])?
+        assert w.starts_with("in scan 1 of the target the power on its line has S/N") && w.contains("in the 13 of 16 spectra")
+        assert (number_after(w, "satellite that was up it has ") - 16.6).abs() < 3.3
+    }
+}
+
+test "if bursts fill the band in every spectrum of a scan, the other scans tell the level" {
+    provide { std.tasks.PoolTasks } {
+        // `tools/check/empty_lines.py tests`: S/N 54.0 ± 1.6 in the 13 spectra that are left.
+        let w = why(in_a_full_band(Vec.from_fn(16) { i => i }), [list(IRIDIUM_98)])?
+        assert w.starts_with("in scan 1 of the target the power on its line has S/N") && w.contains("in the 13 of 16 spectra")
+        assert (number_after(w, "satellite that was up it has ") - 54.0).abs() < 4.8
+    }
+}
+
+test "bursts that fill the band in the spectra with the satellite's own bursts change nothing" {
+    provide { std.tasks.PoolTasks } {
+        assert why(in_a_full_band([2, 8, 14]), [list(IRIDIUM_98)])? == "explained"
+    }
+}
+
+/// Ten times as many samples as the files of Breakthrough Listen have, and bursts that fill the band in all but `free` of the 48 spectra and add 1.5% to the noise.
+/// `tools/check/empty_lines.py tests`: that leaves S/N 2.6 of the 10 allowed.
+priv fn hardly_free(free: u64) -> Made {
+    let all = Vec.from_fn(16) { i => i }
+    Made { polarisations: 20.0, hump: 25.0, level: [lifted(all.clone(), 1.015), lifted(Vec.from_fn(16 - free) { i => i }, 1.015), lifted(all, 1.015)] }
+}
+
+test "where fewer than an eighth of the spectra agree on the level of the noise, satellites explain nothing" {
+    provide { std.tasks.PoolTasks } {
+        assert why(hardly_free(6), [list(IRIDIUM_98)])? == "explained"
+        assert why(hardly_free(5), [list(IRIDIUM_98)])? == "only 5 of the 48 spectra of the target agree on the level of the noise around the tone, and it takes 6. In the others bursts may fill the whole band there. So nobody can tell how much is left without the satellites that were up"
+    }
+}
+
+test "spectra agree on the level of the noise if they differ by 0.6%" {
+    provide { std.tasks.PoolTasks } {
+        // The receiver's response at one place differs by 0.25% from scan to scan, and by chance a level strays by 0.3%.
+        let m = hardly_free(6)
+        for i in 13..16 { m.level[1][i] = 1.006 }
+        assert why(m, [list(IRIDIUM_98)])? == "explained"
+    }
+}
+
+test "the level of the noise is taken around the place that the line has in each spectrum" {
+    provide { std.tasks.PoolTasks } {
+        // The line moves by 100 channels a spectrum. The band is full of bursts but for 45 bins of 64 channels, which move with it at the upper end of the 421
+        // around it. The quietest tenth are 43. At the place that the line has in the first spectrum, 22 of the 45 would be left in the last one.
+        let rng = std.rand.seeded(4)
+        let v: Vec<f32> = []
+        for row in 0..16u64 {
+            let end = 15_000 + 100 * row + 210 * 64 + 32
+            for c in 0..34_000u64 { v.push(((if c + 45 * 64 >= end && c < end { 1.0f64 } else { 1.6 }) * (1000.0 + 133.0 * rng.normal())).to_f32()) }
+        }
+        let bytes = recorded(Made {}, 0, 1622.0, v)
+        let f = File.open(bytes.view_of())?
+        let line = Hit { chan: 15_000, steps: 1500, wide: 101, snr: 20.0 }
+        let .Some(p) = look_at(f, f.header(), line, [.Some(1.0) for _ in 0..16u64], 15)? else { assert false; return }
+        for x in p.noise { assert x is .Some((_, own, _)) && (own / 1000.0 - 1.0).abs() < 0.02 }
+    }
+}
+
+test "a spectrum without data agrees with nobody on the level of the noise" {
+    provide { std.tasks.PoolTasks } {
+        let w = why(Made { dead_line: [0, CHANNELS], ..hardly_free(5) }, [list(IRIDIUM_98)])?
+        assert w.starts_with("only 5 of the 47 spectra of the target agree on the level of the noise around the tone, and it takes 6.")
+    }
+}
+
+test "of short scans at least four spectra have to agree on the level of the noise" {
+    provide { std.tasks.PoolTasks } {
+        // An eighth of 26 spectra would be four, and of 24 three. The last eight or six of each scan are not there.
+        let all: Vec<f64> = [1.015 for _ in 0..8]
+        for (free, fits) in [(4u64, true), (3, false)] {
+            let w = why(Made { rows: [8, 8, 8], lit: [[2, 6], [1, 5], [0, 3, 6]], polarisations: 20.0, level: [all.clone(), lifted(Vec.from_fn(8 - free) { i => i }, 1.015), all.clone()] }, [list(IRIDIUM_98)])?
+            assert (w == "explained") == fits && w.starts_with("only 3 of the 24 spectra of the target agree on the level of the noise around the tone, and it takes 4.") == !fits
+        }
+    }
+}
+
+/// A receiver that is up to 7% higher from the ninth spectrum on. It does as much in scans of Wolf 359.
+priv fn higher_later() -> Vec<f64> { [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.04, 1.065, 1.062, 1.058, 1.07, 1.07, 1.07, 1.07] }
+
+test "a receiver that drifts by 7% within a scan changes nothing" {
+    provide { std.tasks.PoolTasks } {
+        // A hundred times as many samples as the files of Breakthrough Listen have, so that 7% is much: taken for bursts it
+        // would be S/N 54 over eleven channels.
+        // `tools/check/empty_lines.py tests`: the steady line of S/N 20 over ten of them has 19.1 ± 1.0.
+        let w = why(Made { slope: 10, lit: [[], [], []], steady: 20.0, polarisations: 200.0, gain: [higher_later(), higher_later(), higher_later()] }, [list(IRIDIUM_98)])?
+        assert (number_after(w, "the power on its line has S/N ") - 19.1).abs() < 3.0
+    }
+}
+
+test "the level of the noise is the mean of the spectra that agree, and not the lowest" {
+    provide { std.tasks.PoolTasks } {
+        // The other two scans have 0.6% more noise, so the level is 0.4% above that of the first. `tools/check/empty_lines.py tests`: the same line has 15.1 ± 1.0
+        // then, and not 19.1.
+        let more = lifted(Vec.from_fn(16) { i => i }, 1.006)
+        let w = why(Made { slope: 10, lit: [[], [], []], steady: 20.0, polarisations: 200.0, level: [[], more.clone(), more] }, [list(IRIDIUM_98)])?
+        assert (number_after(w, "the power on its line has S/N ") - 15.1).abs() < 2.0
+    }
+}
+
+test "the drift of the receiver is taken out of the spectrum that has it" {
+    provide { std.tasks.PoolTasks } {
+        // It is 20% higher in the second half of the first scan, and all bursts are in the first. So if it were taken out of other spectra, the errors would not
+        // cancel. 13 of 16 equal parts of S/N 20 over the two channels that are counted: 20 * sqrt(13 / 16) / sqrt(2) = 12.7. Noise scatters by 1.
+        let later = lifted(Vec.from_fn(8) { i => 8 + i }, 1.2)
+        let w = why(Made { lit: [[2, 5, 7], [1, 8, 15], [0, 3, 6]], hump: 0.0, thin: 10.0, steady: 20.0, high: 0.5, polarisations: 200.0, gain: [later, [], []] }, [list(IRIDIUM_98)])?
+        assert w.contains("in the 13 of 16 spectra") && (number_after(w, "satellite that was up it has ") - 12.7).abs() < 3.0
+    }
+}
+
+test "somebody who sends in a part of the band where the gain is measured does no harm" {
+    provide { std.tasks.PoolTasks } {
+        assert why(Made { sender: 0.5 }, [list(IRIDIUM_98)])? == "explained"
+    }
+}
+
+test "without a band where hardly anybody sends nobody can tell noise from bursts" {
+    provide { std.tasks.PoolTasks } {
+        assert why(Made { quiet: false }, [list(IRIDIUM_98)])? == "the files hold nothing from 1627.6 to 1631.5 MHz, where hardly anybody sends. So nobody can tell how the receiver's gain drifted, and what is noise and what are bursts"
+    }
+}
+
+test "the gain is measured in whichever band reaches there, if it holds 8192 channels of it" {
+    provide { std.tasks.PoolTasks } {
+        let m = Made { quiet: false }
+        // The first band ends far above 1631.5 MHz. The second holds 8192 channels from 1628 MHz down, or the last 8000 above 1627.6.
+        for (second, said) in [(1628.0f64, "explained"), (1627.6 - 8000.0 * STEP_MHZ, "the files hold nothing from 1627.6 to 1631.5 MHz")] {
+            let files: Vec<std.bytes.Bytes> = []
+            for i in 0..3 {
+                for mhz in [1640.0f64, second] { files.push(quiet_band(m, i, std.f64.round((mhz - m.mhz) / m.step) + 16_384.0)) }
+                files.push(made(m, i))
+            }
+            let (_, c) = told_of(m, files, [list(IRIDIUM_98)])?
+            assert (match c.outcome { .NotRun { why } => why.clone(), .Explained => "explained", .Survived => "survived" }).starts_with(said)
+        }
+    }
+}
+
+test "a spectrum without data is left out and does not spoil its scan" {
+    provide { std.tasks.PoolTasks } {
+        // All of it one value, a hole of 960 channels near the line, and nothing where the gain is measured. The receiver is 10% lower in the last, so
+        // with a gain of 1 it would hold the least noise of all, and no other would agree with it.
+        let lost = [Made { dead_line: [0, CHANNELS], dead_value: 1000.0 }, Made { dead_line: [18_000, 18_960] }, Made { dead_quiet: true, gain: [lifted([6], 0.9), [], []] }]
+        for m in lost { assert why(m, [list(IRIDIUM_98)])? == "explained" }
+    }
+}
+
+test "the report counts only the spectra with data" {
+    provide { std.tasks.PoolTasks } {
+        // 16 equal parts of S/N 20 over the two channels that are counted, and the three with bursts and the lost one are left out: 20 * sqrt(12 / 16) / sqrt(2) = 12.2.
+        let w = why(Made { hump: 0.0, thin: 10.0, steady: 20.0, dead_line: [0, CHANNELS], dead_value: 1000.0 }, [list(IRIDIUM_98)])?
+        assert w.starts_with("in scan 1 of the target the power on its line has S/N") && w.contains("in the 12 of 15 spectra")
+        assert (number_after(w, "satellite that was up it has ") - 12.2).abs() < 3.0
     }
 }
 

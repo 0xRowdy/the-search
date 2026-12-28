@@ -88,7 +88,7 @@ frequency count in a tone's favour. In a band used by satellites, aircraft or th
 `NotRun`, because we do not know who was there, with the two exceptions that follow. In the bands for deep space a tone is explained by a
 spacecraft: the ON-OFF test cannot tell one from a star.
 
-**A satellite explains a tone only by its own bursts.** For Iridium, old public lists of orbits say who was up, and we know
+**An Iridium satellite explains a tone only by its own bursts.** Old public lists of orbits say who was up, and we know
 which channels each of them has. A list can miss a satellite or put it in the wrong place, so it never says that nobody was up. A
 tone is explained if no scan of the target would have shown it without the spectra
 where it lies in a burst that is centred on a channel of a satellite above the horizon, moved as its motion moves it, and
@@ -96,13 +96,25 @@ if satellites at wrong times hardly ever do as well. That a satellite was up is 
 or if the tone in those spectra is a line too narrow for a burst of 20 ms, which something else may have sent at the same moments,
 the check stays `NotRun`, never `Survived`: a satellite missing from our list must not make a tone look better.
 What is left is weighed against noise that is measured in the file, where the fewest bursts are: how far it scatters, and its mean. A line with
-nothing on it must get S/N 0 and scatter by 1, however many channels it crosses, as long as a tenth of the band is free of bursts. That is a
-test, because we broke it twice. The noise was worked out from time and width, as if the files held one polarisation. They add up two, and no
-header says so ([issue 64](https://github.com/0xRowdy/the-search/issues/64)). And its level came from the channels that are lowest, which lies
-below the mean. The first made tones too easy to explain and the second too hard. In the real scans less than a tenth of the band is often free,
-and there the check still explains too easily ([issue 76](https://github.com/0xRowdy/the-search/issues/76)). Of the five tones that we published
-as explained, three still are, all of them narrowly and only for that reason, so the number of explained tones is nothing to lean on. Where
-channels are too wide to tell a line from a burst, the check is `NotRun`.
+nothing on it must get S/N 0 and scatter by 1, however many channels it crosses. That is a test, because we broke it three times. The noise
+was worked out from time and width, as if the files held one polarisation. They add up two, and no header says so
+([issue 64](https://github.com/0xRowdy/the-search/issues/64)). Its level came from the channels that are lowest, which lies below the mean. And each
+spectrum was asked by itself, so where bursts fill the band around the tone, their power passed for noise
+([issue 76](https://github.com/0xRowdy/the-search/issues/76)). The first and the last made tones too easy to explain, the second too hard.
+
+**So the spectra of all scans of the target are compared, and a check that cannot tell does not explain.** The receiver's gain drifts by up to
+8.7% within a scan, but by the same everywhere from 1610 to 1632 MHz. So the check measures it just above Iridium's band, where hardly
+anybody sends, and takes it out. Then the noise at one place is the same in all scans, and bursts can only add to it. The lowest spectra and
+those up to 1% above them are noise, and an eighth of all, at least four, have to be. If fewer are, nobody can tell noise from bursts there,
+and the check is `NotRun`. The same goes for files that do not hold that quiet band. Of the six tones that satellites alone explained in the
+reports we published, one still is, at 1622.140830 MHz.
+
+A first version of this rule compared only the spectra of one scan, and took up to 2% for drift. We had measured the drift in three
+scans of one star, where it is 1.7% at most, and wrote it as if it held for all. The review of
+[pull request 95](https://github.com/0xRowdy/the-search/pull/95) found up to 8.7% in others. There the rule took the receiver for bursts. The new one
+needs a quiet band near by, which not every file has. What it cannot see is bursts that lift nearly all spectra of all scans by the same.
+
+Where channels are too wide to tell a line from a burst, the check is `NotRun` too.
 [Research note 07](../research/07-satellites-overhead.md) has the measurements and what the check gets wrong.
 
 **A GPS satellite explains a tone only by the other lines of its code.** The civil code of each satellite repeats every millisecond, so its power is
