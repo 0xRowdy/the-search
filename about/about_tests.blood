@@ -128,6 +128,27 @@ test "the TESS Input Catalog places Ross 128" {
     }
 }
 
+test "a distance that the parallax beside it contradicts is not used" {
+    provide { std.sys.Host } {
+        // The catalogue has 5.68 parsecs for Lalande 21185, with an error of 0.006. The star is 2.546 away: Gaia DR3, 392.7529 ± 0.0321 mas
+        // (source 762815470562110464).
+        let .Some(c) = read_tic(recorded("tic-lalande21185.json")?)? else { fail Bad { why: "no star" } }
+        assert c.parsecs is .None && c.no_distance == "TESS Input Catalog has 5.68 parsecs, and beside it a parallax of 392.4 mas, which makes 2.55"
+        assert c.names == ["TIC 166646191", "2MASS 11032027+3558203"] && c.place.motion.is_some()
+        // Kepler-714 is far away. The catalogue has 2083 parsecs, and 1/parallax is 2219. Gaia DR3 has 2044 (Bailer-Jones et al. 2021,
+        // arXiv:2012.05220, `r_med_geo`), so the catalogue's is the better one.
+        let .Some(far) = read_tic(recorded("tic-kepler714.json")?)? else { fail Bad { why: "no star" } }
+        assert near(far.parsecs ?? 0.0, 2083.37, 0.01) && far.no_distance == ""
+        // 10 parsecs is 100 mas. A tenth apart is the limit, and only a parallax that is positive and known to a twentieth can contradict.
+        for (parallax, error, stays) in [("91.0", "1.0", true), ("90.8", "1.0", false), ("111.0", "1.0", true), ("111.2", "1.0", false), ("50.0", "2.5", false), ("50.0", "2.6", true), ("50.0", "null", true), ("null", "1.0", true), ("0.0", "0.0", true), ("-50.0", "-3.0", true)] {
+            let .Some(x) = read_tic(bytes(one_row("[1,10.0,20.0,1.0,1.0,10.0,0.1,null,null,null,$parallax,$error]")))? else { fail Bad { why: "no star" } }
+            assert x.parsecs == (if stays { .Some(10.0) } else { .None })
+        }
+    }
+}
+
+priv fn one_row(row: str) -> str { "{\"info\":[${std.text.join(["{\"name\":\"$c\"}" for c in TIC_COLUMNS], ",")}],\"data\":[$row]}" }
+
 test "a row with a useless distance tells nothing but a place, and one without an error tells no distance" {
     provide { std.sys.Host } {
         // NASA's number for Luhman 16 A leads to a star of magnitude 19.6. The real one is 2.0 parsecs away and moves 2.8 arcsec
@@ -144,8 +165,7 @@ test "a row with a useless distance tells nothing but a place, and one without a
         assert s.place.motion == .Some(Motion { ra: -546.0, dec: -1223.0 }) && s.names[0] == "TIC 322899250"
         // Five times its error is enough, and a little less is not.
         for (error, enough) in [("2.0", true), ("2.1", false)] {
-            let row = "[1,10.0,20.0,1.0,1.0,10.0,$error,null,null,null]"
-            let .Some(x) = read_tic(bytes("{\"info\":[${std.text.join(["{\"name\":\"$c\"}" for c in TIC_COLUMNS], ",")}],\"data\":[$row]}"))? else { fail Bad { why: "no star" } }
+            let .Some(x) = read_tic(bytes(one_row("[1,10.0,20.0,1.0,1.0,10.0,$error,null,null,null,null,null]")))? else { fail Bad { why: "no star" } }
             assert x.parsecs.is_some() == enough && x.place.motion.is_some() == enough
         }
         // VB 10 is where the catalogue has it only if it moves as the catalogue says, 0.2 arcsec a year from the truth. So its number
