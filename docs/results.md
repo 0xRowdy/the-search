@@ -94,9 +94,11 @@ here that such a planet makes the gas without life.
 
 - **Found:** nine detections of gases, on two planets. Two are not fully checked: water on WASP-39 b, which is known
   from the papers, and a bump there at the wavelengths of methane that water can make too.
-- **K2-18 b:** papers found methane there. One group also reported hints of DMS and DMDS, gases that living things
-  make on Earth, and [others did not find them](research/02-biosignature-landscape.md). This search cannot tell the
-  three apart on these data, and finds none of them.
+- **K2-18 b:** other searches found methane there, and this one does not. That says something about this search, not
+  about the planet: it lacks two public spectra, and with them its own fit finds methane too ([issue
+  91](https://github.com/0xRowdy/the-search/issues/91)). One group also reported hints of DMS and DMDS, gases that living
+  things make on Earth, and [others did not find them](research/02-biosignature-landscape.md). Without the two spectra
+  this search cannot tell the three gases apart.
 - **How many come up where nothing can be?** Dips in place of bumps, which no gas can make: 0 in 52 tests. The 20
   gases in 8 spectra turned upside down: 0.
 - **What would have been missed:** methane on K2-18 b whose bump is 120 parts per million high was found in 25% of
