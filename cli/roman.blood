@@ -16,6 +16,8 @@ struct RomanRun {
     /// The catalogue of each of `field.frames`.
     files: Vec<archive.Remote> = []
     sources: Vec<evidence.Source>
+    /// What was read of each exposure in `field.frames`.
+    parts: Vec<Vec<evidence.Source>> = []
     skipped: Vec<str>
 }
 
@@ -25,6 +27,14 @@ priv fn roman_join(files: Vec<archive.Remote>, filter: str) -> RomanRun
     fails { RomanFailure }
 {
     let run = RomanRun { field: roman.Field.new(filter, ROMAN_RADIUS_MAS), files: [], sources: [], skipped: [] }
+    roman_add(mut run, files)?
+    run
+}
+
+priv fn roman_add(mut run: RomanRun, files: Vec<archive.Remote>)
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { RomanFailure }
+{
     let from: u64 = 0
     while from < files.len() {
         let batch = files.slice(from, std.num.min(from + 16, files.len()))
@@ -36,6 +46,7 @@ priv fn roman_join(files: Vec<archive.Remote>, filter: str) -> RomanRun
                     match e {
                         .Ok(e) => {
                             run.field.add(e) catch { roman.Bad.Catalogue { detail } => fail RomanFailure { what: detail.clone() } }
+                            run.parts.push(sources.clone())
                             run.files.push(batch[k].clone())
                         }
                         .Err(why) => run.skipped.push(why.clone())
@@ -46,7 +57,6 @@ priv fn roman_join(files: Vec<archive.Remote>, filter: str) -> RomanRun
         }
         from += batch.len()
     }
-    run
 }
 
 /// One catalogue, or why it cannot be used, and the parts that were read.
@@ -172,9 +182,12 @@ priv fn roman_part(of: archive.Remote, at: u64, len: u64, mut sources: Vec<evide
 const ROMAN_USAGE: str = """
     usage: the-search roman PROGRAMME [--detector N] [--filter NAME] [--exposures N] [--json]
 
-      Joins the catalogues of one Roman detector (1 to 18, default 1) into light curves. Reads N
-      exposures (default 100), spread evenly over those STScI recommends: up to about 6 MB each, and up to
-      about 10 MB more to say why a star shown has no measurement in one. They are kept in data/.
+      Joins the catalogues of one Roman detector (1 to 18, default 1) into light curves and searches
+      them for stars that dim for hours. Reads N exposures (default 100), spread evenly over those
+      STScI recommends: up to about 6 MB each, and up to about 10 MB more to say why a star shown has
+      no measurement in one. They are kept in data/. A run of exposures needs about 32 for a dip to
+      stand out from chance. In programme 1018 the default reaches that in the longer of two runs, and
+      200 in both. The report says which runs were searched.
     """
 
 /// What `the-search roman` found out, as printed by --json.
@@ -215,6 +228,9 @@ struct RomanSummary {
     most_steady: Vec<RomanCurve>
     citation: str
     read: Vec<evidence.Source>
+    /// The search of these light curves for stars that dim, and the status of each of its detections in the same order.
+    report: Option<evidence.Report> = .None
+    statuses: Vec<evidence.Status> = []
 }
 
 /// What the catalogue of one exposure holds. The rows without a usable fit of a point source are in no light curve.
@@ -264,7 +280,7 @@ struct RomanPoint {
 }
 
 /// Printed with every result, as text and as JSON.
-const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. A star that gives no light in an exposure is not listed there, or its row has no usable measurement, so it shows here at most as a missing point. For each missing point of the stars shown, the report says what the exposure has at that place: the star, seen and not measured; a measurement less than 0.2 arcseconds off, which is nearly always the star itself; or nothing (not listed). An exposure that did not cover the place says nothing about the star. Not listed does not mean gone. STScI's pipeline gives each pixel with light to one row at most. If the star's pixel was given to a neighbour's row, most of the star's light usually went there too in programme 1018. If it was given to a row that is never seen beside the star, that can be a neighbour or the star itself, measured further off. If it was given to no row, the catalogue does not say why. In programme 1018 most such stars of AB 21 to 22 still have their light in the pixel. Brighter ones are missing in that way too, with light in the pixel or with a gap in the image. A star can also have moved by more than 0.2 arcseconds. Some changes come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole. In programme 1018 (filter F146, two runs 12 days apart) that leaves false steps of up to about 1%. It can be more: in programme 1043, over about a month, one well measured star in ten differs by more than 2% through F146, 3% through F087 and 4% to 7% through F062."
+const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Those that dim for hours are searched for by themselves, below. The scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. A star that gives no light in an exposure is not listed there, or its row has no usable measurement, so it shows here at most as a missing point. For each missing point of the stars shown, the report says what the exposure has at that place: the star, seen and not measured; a measurement less than 0.2 arcseconds off, which is nearly always the star itself; or nothing (not listed). An exposure that did not cover the place says nothing about the star. Not listed does not mean gone. STScI's pipeline gives each pixel with light to one row at most. If the star's pixel was given to a neighbour's row, most of the star's light usually went there too in programme 1018. If it was given to a row that is never seen beside the star, that can be a neighbour or the star itself, measured further off. If it was given to no row, the catalogue does not say why. In programme 1018 most such stars of AB 21 to 22 still have their light in the pixel. Brighter ones are missing in that way too, with light in the pixel or with a gap in the image. A star can also have moved by more than 0.2 arcseconds. Some changes come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole. In programme 1018 (filter F146, two runs 12 days apart) that leaves false steps of up to about 1%. Single stars change by more from the one run to the other, one in 13 by over 5%, and the telescope had turned by 13 degrees in between. In other programmes ice does more: in programme 1043, over about a month, one well measured star in ten differs by more than 2% through F146, 3% through F087 and 4% to 7% through F062."
 
 /// The text STScI asks for (roman-docs.stsci.edu, "Roman Acknowledgements and Citation Guidelines").
 priv fn roman_citation(programme: u64) -> str {
@@ -377,13 +393,78 @@ priv fn roman_command(args: Vec<str>, json: bool) -> u8
     if !wanted.is_empty() { std.sys.Stdio.eprintln("looking closer at ${wanted.len()} of them, in which a star to be shown has no point: about ${bytes / 1_000_000} MB") }
     for why in roman_closer(mut run, wanted, false) { std.sys.Stdio.eprintln(harmless(flat("cannot say why stars are missing in an exposure: $why"))) }
     run.sources.append_cloned(lists)
-    let summary = roman_summary(run, ask.programme, ask.detector, listed, recommended)
+    let report = roman_report(run, ask, recommended)?
+    let summary = RomanSummary { report: .Some(report.clone()), statuses: statuses_of(report), ..roman_summary(run, ask.programme, ask.detector, listed, recommended) }
     if json {
         std.sys.Stdio.write_out("${std.json.encode(summary)}\n")?
     } else {
-        std.sys.Stdio.write_out(roman_text(summary))?
+        std.sys.Stdio.write_out("${roman_text(summary)}\n\nThese light curves searched for stars that dim for hours\n\n${text_of(report)}")?
     }
-    0
+    ended(report)
+}
+
+/// Searches the light curves for stars that dim.
+priv fn roman_report(run: RomanRun, ask: RomanAsk, recommended: Option<u64>) -> evidence.Report
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { std.sys.IoError }
+{
+    let (_, levels, ranked) = roman_ranking(run.field)
+    let sources = run.sources.clone()
+    let variables: Option<Vec<roman.Variable>> = .None
+    let terms: Vec<str> = [roman_citation(ask.programme)]
+    if run.field.curves.len() > 0 && in_lmc(run.field.curves[0].ra, run.field.curves[0].dec) {
+        match roman_variables()? {
+            .Ok((v, s)) => { variables = .Some(v.clone()); sources.append_cloned(s); terms.push(OGLE_TERMS.clone()) }
+            .Err(why) => std.sys.Stdio.eprintln(harmless(flat("cannot read OGLE's lists of variable stars: $why")))
+        }
+    }
+    run.field.dimming(levels, ranked, roman.Context {
+        about: sky.About { searched: "Light curves of stars from ${run.field.frames.len()} exposures of programme ${ask.programme} of the Roman Space Telescope, detector ${ask.detector}, filter ${run.field.filter}, searched for stars that dim for hours.", terms, sources }
+        parts: run.parts.clone(), variables, advised: roman_advised(recommended)
+    })
+}
+
+/// STScI lists the visits it recommends, and only those are read if there are any.
+priv fn roman_advised(recommended: Option<u64>) -> evidence.Check {
+    let name = "exposures STScI advises against"
+    match recommended {
+        .None => sky.check(name, sky.not_run("its lists of recommended visits could not be read"), "")
+        .Some(0) => sky.check(name, sky.not_run("none of the exposures is on its lists of recommended visits"), "")
+        .Some(_) => sky.check(name, .Survived, "every exposure read is on its lists of recommended visits")
+    }
+}
+
+/// The OGLE Collection of Variable Stars of the Large Magellanic Cloud, one folder for each kind of star.
+const OGLE_LMC: str = "https://www.astrouw.edu.pl/ogle/ogle4/OCVS/lmc/"
+/// Those that change within a day: pairs that eclipse, and stars that pulsate.
+const OGLE_KINDS: [str; 6] = ["ecl", "rrlyr", "cep", "dsct", "t2cep", "acep"]
+/// The papers its files ask to be cited.
+const OGLE_TERMS: str = "OGLE Collection of Variable Stars, Large Magellanic Cloud: cite Glowacki et al. 2024, Acta Astron. 74, 241 (pairs of stars that eclipse), Soszynski et al. 2015, Acta Astron. 65, 297 and 2017, 67, 103 (Cepheids), 2015, 65, 233 (anomalous Cepheids), 2016, 66, 131 (RR Lyrae stars), 2018, 68, 89 (type II Cepheids), 2019, 69, 87 (RR Lyrae stars and anomalous Cepheids added in that year) and 2023, 73, 105 (delta Scuti stars)"
+
+/// Whether a place lies well within the part of the sky that OGLE's lists cover.
+priv fn in_lmc(ra: f64, dec: f64) -> bool { ra > 72.0 && ra < 88.0 && dec > -72.0 && dec < -66.0 }
+
+/// OGLE's variable stars and the files that list them, 13 MB, or why they could not be read.
+priv fn roman_variables() -> Result<(Vec<roman.Variable>, Vec<evidence.Source>), str>
+    needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError }
+{
+    try {
+        let all: Vec<roman.Variable> = []
+        let sources: Vec<evidence.Source> = []
+        for kind in OGLE_KINDS {
+            let got = archive.fetch_live(CACHE, "$OGLE_LMC$kind/ident.dat", 30_000_000, true)?
+            all.append_cloned(roman.variables(std.sys.Fs.read_text(got.path) ?? "")?)
+            sources.push(got.source.clone())
+        }
+        .Ok((all, sources))
+    } catch {
+        roman.Bad.Catalogue { detail } => .Err(detail.clone())
+        archive.Error.Transfer { url, detail } => .Err("$url: $detail")
+        archive.Error.Digest { url, .. } => .Err("$url changed")
+        archive.Error.Changed { url, .. } => .Err("$url changed")
+        _ => ?
+    }
 }
 
 /// Every catalogue of a programme. The list is asked for anew each time, since the archive adds to it.
