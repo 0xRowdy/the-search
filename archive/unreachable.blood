@@ -1,0 +1,67 @@
+namespace archive
+
+/// How long an archive that could not be reached is left alone. Ours: the tries of one question take about two minutes, so
+/// this wastes less than a third of the time, and an archive that comes back is missed for five minutes at most.
+const LEFT_ALONE: u64 = 5 * 60_000_000_000
+const NOT_ASKED: str = "not asked, because it could not be reached a short while ago: "
+
+/// Where `SkipUnreachable` says what it leaves out: this package prints nothing itself.
+pub shareable service Notice {
+    fn say(what: str)
+}
+
+/// Runs curl for every question, except to a host that could not be reached a short while ago: such a question fails at
+/// once. `Notice` hears of a host the first time, with what curl said. An answer of any kind, an error too, shows that the
+/// host is there. `always` is a host that is asked every time, because the run cannot do without it.
+///
+/// What is known of the hosts is shared by all tasks. Questions already on their way are not called back, so an archive
+/// that goes down is tried once by each task that was asking it.
+pub layer SkipUnreachable(move always: str): std.sys.Process needs { std.sys.Process, std.sys.Clock, Notice } {
+    /// The hosts that could not be reached, and when, on the clock that is never set back.
+    let down: std.sync.Shared<std.sync.Mutex<std.Map<str, u64>>> = std.sync.Shared.new_mutex<std.Map<str, u64>>(std.Map.new<str, u64>())
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let host = if cmd.program == "curl" && !cmd.args.is_empty() { host_of(cmd.args[cmd.args.len() - 1]) } else { "" }
+        if host.is_empty() || host == always { return std.sys.Process.run_status(cmd)? }
+        let since = std.sync.Shared.with_mutex<std.Map<str, u64>, Option<u64>>(down) { m => m.lookup(host) }
+        if since is .Some(t) && std.sys.Clock.now() - t < LEFT_ALONE {
+            return std.sys.Output { status: .Code(7), stdout: "", stderr: "$NOT_ASKED$host" }
+        }
+        let out = std.sys.Process.run_status(cmd)?
+        let why = unreached(out)
+        if why.is_empty() {
+            let _ = std.sync.Shared.with_mutex<std.Map<str, u64>, Option<u64>>(down) { m => m.remove(host) }
+            return out
+        }
+        let now = std.sys.Clock.now()
+        let first = std.sync.Shared.with_mutex<std.Map<str, u64>, bool>(down) { m => { let new = !m.contains(host); m.insert(host.clone(), now); new } }
+        if first { Notice.say("$host cannot be reached: $why. Until it can, it is asked only every ${LEFT_ALONE / 60_000_000_000} minutes, and what needs it goes without an answer") }
+        out
+    }
+    fn pid() -> u32 { std.sys.Process.pid() }
+    fn self_path() -> str fails { std.sys.IoError } { std.sys.Process.self_path()? }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { std.sys.Process.kill(pid, sig)? }
+    fn ignore_sigpipe() { std.sys.Process.ignore_sigpipe() }
+    fn exit(code: u8) { std.sys.Process.exit(code) }
+}
+
+/// Whether a question was not put at all, from the `detail` of its `Error.Transfer`. The user has been told why.
+pub fn left_alone(detail: str) -> bool { detail.starts_with(NOT_ASKED) }
+
+/// The host in an address, with its port if it names one.
+priv fn host_of(url: str) -> str {
+    let from = url.find("://") ?? return ""
+    let rest = url[from + 3..url.len()].clone()
+    rest.split("/")[0].split("?")[0].split("#")[0].clone()
+}
+
+/// What curl said last, if it tried more than once and never got a connection; otherwise "". It says a line for each try, and
+/// writes the status 000 if no server answered at all, not even to point elsewhere. Of its exit codes, 6 is a name that nobody
+/// knows, 7 a connection refused, and 28 too long a wait. That may also be for the answer, and then curl says "Operation timed out".
+///
+/// A question that is put only once does not count: who asks so has a rule of its own for when to stop.
+priv fn unreached(out: std.sys.Output) -> str {
+    let tries = [l.trim().clone() for l in out.stderr.split("\n") if l.starts_with("curl: (")]
+    let connected = tries.any { l => !(l.starts_with("curl: (6) ") || l.starts_with("curl: (7) ") || l.starts_with("curl: (28) ")) || l.contains("Operation timed out") }
+    if tries.len() < 2 || connected || !out.stdout.starts_with("000") { return "" }
+    tries[tries.len() - 1].clone()
+}

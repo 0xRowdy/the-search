@@ -1,0 +1,114 @@
+namespace archive
+
+/// How often curl was run for an address with certain words in it.
+service Asked { fn times(words: str) -> u64 }
+
+/// Stands in for curl. The file `says` holds what curl prints as errors, or nothing if the server answers with "abc", and
+/// the file `status` the status it writes.
+layer Curl(): std.sys.Process, Asked needs { std.sys.Fs } {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex<Vec<str>, ()>(asked) { v => v.push(cmd.args[cmd.args.len() - 1].clone()) }
+        let stderr = std.sys.Fs.read_text("says") ?? ""
+        if !stderr.is_empty() { return std.sys.Output { status: .Code(28), stdout: std.sys.Fs.read_text("status") ?? "", stderr } }
+        for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], "abc")? } }
+        std.sys.Output { status: .Code(0), stdout: "200", stderr: "" }
+    }
+    fn times(words: str) -> u64 { std.sync.Shared.with_mutex<Vec<str>, u64>(asked) { v => v.count { a => a.contains(words) } } }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+/// Keeps what is said in the file `out`.
+layer Heard: Notice needs { std.sys.Fs } {
+    fn say(what: str) { let _ = try std.sys.write_text("out", "${std.sys.Fs.read_text("out") ?? ""}$what\n") }
+}
+
+/// What went wrong with a question, or "" if it was answered.
+priv fn asking(url: str, seconds: u64 = 100) -> str needs { std.sys.Fs, std.sys.Process } {
+    try { let _ = fetch_live("c", url, 100, false, seconds)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" }
+}
+
+// As curl said it on 2026-12-28, in https://github.com/0xRowdy/the-search/actions/runs/52285040417.
+const SILENT: str = "curl: (28) Failed to connect to a.example port 443 after 20002 ms: Timeout was reached\n"
+
+test "an archive that cannot be reached is named once and left alone for five minutes, and others are not" {
+    provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Test, SkipUnreachable("") } {
+        std.sys.write_text("status", "000\n\n")?
+        std.sys.write_text("says", SILENT.repeat(5))?
+        assert asking("https://a.example/1") == SILENT.trim() && !left_alone(SILENT)
+        for i in 2..50 {
+            let why = asking("https://a.example/$i?at=https://b.example/")
+            assert left_alone(why) && why.ends_with(": a.example")
+        }
+        assert Asked.times("a.example") == 1
+        // The same name with another port is another server.
+        std.sys.write_text("says", "")?
+        assert asking("https://b.example/1") == "" && asking("https://a.example:8443/") == ""
+
+        std.sys.Clock.TestControl.advance(std.time.seconds(299))
+        assert left_alone(asking("https://a.example/1"))
+        // Then one more question is put. Still nothing: another five minutes, and no second message.
+        std.sys.Clock.TestControl.advance(std.time.seconds(1))
+        std.sys.write_text("says", SILENT.repeat(5))?
+        assert !left_alone(asking("https://a.example/1")) && left_alone(asking("https://a.example/2")) && Asked.times("a.example/") == 2
+        assert std.sys.Fs.read_text("out")? == "a.example cannot be reached: ${SILENT.trim()}. Until it can, it is asked only every 5 minutes, and what needs it goes without an answer\n"
+
+        // It is back, and every question is put. When it goes away again, that is news.
+        std.sys.Clock.TestControl.advance(std.time.seconds(300))
+        std.sys.write_text("says", "")?
+        for i in 1..4 { assert asking("https://a.example/$i") == "" }
+        std.sys.write_text("says", SILENT.repeat(5))?
+        let _ = asking("https://a.example/1")
+        assert std.sys.Fs.read_text("out")?.split("cannot be reached").len() == 3
+    }
+}
+
+test "an archive that answers, if only with an error, is asked the next question too" {
+    let refused = "curl: (7) Failed to connect to a.example port 443 after 1 ms: Couldn't connect to server\n"
+    let slow = "curl: (28) Operation timed out after 100001 milliseconds with 0 bytes received\n"
+    let full = "curl: (22) The requested URL returned error: 503\n"
+    // What curl says about the first question, its status, the host that is always asked, and whether the second is put.
+    let cases: Vec<(str, str, str, bool)> = [
+        // An error about one place, a full queue, a slow answer, and a server that was reached in one of its tries.
+        ("curl: (22) The requested URL returned error: 404\n", "404", "", true), (full.repeat(5), "503", "", true), (slow.repeat(5), "000", "", true),
+        ("${SILENT.repeat(4)}$slow", "000", "", true), ("$full${SILENT.repeat(4)}", "000", "", true),
+        // Tried once only, as brokers are, and no curl at all.
+        (SILENT, "000", "", true), ("no such program", "", "", true),
+    ]
+    for says in [SILENT.repeat(5), refused.repeat(5), "curl: (6) Could not resolve host: a.example\n".repeat(5), "curl: (28) SSL connection timeout\n".repeat(5), "$refused$SILENT"] {
+        cases.push((says.clone(), "000", "", false))
+        cases.push((says.clone(), "000", "b.example", false))
+        cases.push((says.clone(), "000", "a.example", true))
+        // It was there, and pointed to a server that was not.
+        cases.push((says.clone(), "302", "", true))
+    }
+    for (says, status, always, again) in cases {
+        provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Fixed, SkipUnreachable(always.clone()) } {
+            std.sys.write_text("says", says)?
+            std.sys.write_text("status", "$status\n\n")?
+            let _ = asking("https://a.example/1")
+            assert left_alone(asking("https://a.example/2")) != again
+            assert Asked.times("a.example") == (if again { 2 } else { 1 })
+        }
+    }
+}
+
+test "what the real curl says about a port where nothing listens is understood" {
+    provide { std.sys.Host } {
+        let whys = std.test.with_temp_dir("the-search") { dir =>
+            provide { std.sys.Clock.Fixed, std.sys.MemFs, Heard, SkipUnreachable("") } {
+                // One second is enough for two tries.
+                let v: Vec<str> = []
+                for i in 0..2 {
+                    v.push(try { let _ = fetch_live(dir, "https://127.0.0.1:1/$i", 100, false, 1)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" })
+                }
+                v
+            }
+        }?
+        assert whys[0].starts_with("curl: (7) ") && whys[1] == "${NOT_ASKED}127.0.0.1:1"
+    }
+}

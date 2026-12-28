@@ -188,16 +188,27 @@ priv fn from_cache(fresh: bool) -> Vec<bool> { if fresh { [false] } else { [true
 priv fn ask<T>(url: str, fresh: bool, mut sources: Vec<evidence.Source>, parse: |[u8]| -> std.Result<T, heat.Bad>) -> Option<T>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
 {
+    let told = false
     for reuse in from_cache(fresh) {
-        let got = archive.fetch_live(CACHE, url, 10_000_000, reuse) ?? continue
+        let got = answer(url, reuse, mut told) ?? continue
         let file = std.sys.Fs.read(got.path) ?? continue
         match parse(file) {
             .Ok(read) => { sources.push(got.source.clone()); return .Some(read) }
             .Err(_) => {}
         }
     }
-    std.sys.Stdio.eprintln("  no usable answer from $url")
+    if !told { std.sys.Stdio.eprintln("  no usable answer from $url") }
     .None
+}
+
+/// `told` becomes whether the question was not put, because its archive could not be reached. The user has been told that
+/// once, and is not told again for every star.
+priv fn answer(url: str, reuse: bool, mut told: bool) -> Option<archive.Fetched> needs { std.sys.Fs, std.sys.Process } {
+    told = false
+    try { .Some(archive.fetch_live(CACHE, url, 10_000_000, reuse)?) } catch {
+        archive.Error.Transfer { detail, .. } => { told = archive.left_alone(detail); .None }
+        archive.Error.Digest { .. } | archive.Error.Changed { .. } | std.sys.IoError { .. } => .None
+    }
 }
 
 /// Two copies of VizieR, the steadier one first: on 2026-12-27 IDIA's gave 386 whole answers out of 386, and
@@ -210,16 +221,17 @@ priv fn ask_vizier(question: str, fresh: bool, mut sources: Vec<evidence.Source>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
 {
     let near = heat.nothing_searched()
+    let told = [false, false]
     for reuse in from_cache(fresh) {
-        for host in VIZIERS {
-            let got = archive.fetch_live(CACHE, "$host$question", 10_000_000, reuse) ?? continue
+        for i in 0..VIZIERS.len() {
+            let got = answer("${VIZIERS[i]}$question", reuse, mut told[i]) ?? continue
             let file = std.sys.Fs.read(got.path) ?? continue
             let read = try heat.read_near(std.text.from_utf8_lossy(file))
             if read is .Ok(more) && near.fill(more) { sources.push(got.source.clone()) }
             if near.missing().is_empty() { return near }
         }
     }
-    std.sys.Stdio.eprintln("  VizieR did not search ${std.text.join(near.missing(), ", ")} for $question")
+    if !(told[0] && told[1]) { std.sys.Stdio.eprintln("  VizieR did not search ${std.text.join(near.missing(), ", ")} for $question") }
     near
 }
 
@@ -250,6 +262,14 @@ priv fn through_checks(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
     let asked: u64 = 0
     for b in back { if b is .Some(through) { asked += 1; if through { hits += 1 } } }
     evidence.Recovery { signal: "swarm at 200 K taking 50% of the light, through the checks too (except the pictures)$unsure", rate: evidence.Rate.of(hits, asked) }
+}
+
+/// What the report says instead of `how_rare` if the archives gave no answer about most of the stars with a made-up swarm.
+/// Those left are no fair sample: a star that the cuts miss or that lies behind bright dust needs fewer answers to be
+/// counted, and is always missed.
+priv fn too_few(tried: u64, counted: u64) -> str {
+    if 2 * counted >= tried { return "" }
+    " Too few stars are left to measure how many swarms come through the checks: an archive gave no answer about ${tried - counted} of $tried. So this search does not say how rare swarms are. Run it again when the archives answer."
 }
 
 /// Around how many places we ask for everything WISE sees, to put it beside stars, and how many pairs we try.
@@ -413,6 +433,7 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
 
     let through = through_checks(random, tools, usual, searched, tiles)
     recovered.push(through.clone())
+    let gap = too_few(std.num.min(CHECKED, random.len()), through.rate.n)
     let n = last.kept.len()
     let looks = std.tasks.for_n_bounded(n, 5) { i =>
         let c = last.kept[i]
@@ -437,7 +458,7 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
     evidence.Report {
         channel: .Heat,
         origin: .Real,
-        searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. $stars_searched. Of these $steps. $gaps rows of Gaia's answers lack a value we need and were left out.${as_a_group(looks)}${if by_chance is .None { " There was nothing to measure chance alignments with." } else { "" }}${how_rare(detections.count { d => !(d.status() is .Rejected) }, searched, through.rate)}",
+        searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. $stars_searched. Of these $steps. $gaps rows of Gaia's answers lack a value we need and were left out.${as_a_group(looks)}${if by_chance is .None { " There was nothing to measure chance alignments with." } else { "" }}${if gap.is_empty() { how_rare(detections.count { d => !(d.status() is .Rejected) }, searched, through.rate) } else { gap }}",
         targets: searched.to_u64(),
         detections: move detections,
         controls: move controls,

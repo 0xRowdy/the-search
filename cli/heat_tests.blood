@@ -148,6 +148,86 @@ test "a swarm counts as found only if the checks do not explain it away, and not
     }
 }
 
+/// How often questions with certain words in them were put.
+service Tried { fn times() -> u64 }
+
+/// Every question with `words` in its address goes wrong as `says`, which is what curl says about one of its five tries. All
+/// others are passed on.
+layer Failing(move words: str, move says: str): std.sys.Process, Tried needs { std.sys.Process } {
+    let tried: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if !cmd.args[cmd.args.len() - 1].contains(words) { return std.sys.Process.run_status(cmd)? }
+        std.sync.Shared.with_mutex<u64, ()>(tried) { n => n += 1 }
+        std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr: "$says\n".repeat(5) }
+    }
+    fn times() -> u64 { std.sync.Shared.with_mutex<u64, u64>(tried) { n => n } }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+/// Every archive that is asked about a star, each with an ordinary answer.
+priv fn all_answer(vizier: str) -> Vec<(str, str)> {
+    and([("nph-dust", DUST.clone()), ("vizier", vizier.clone()), ("legacysurvey", NOT_COVERED.clone())], gaia("$PLACES\n", "never"))
+}
+
+const NO_CONNECTION: str = "curl: (28) Failed to connect to a host port 443 after 20002 ms: Timeout was reached"
+
+test "an archive that cannot be reached is tried once and not once per star, and stars that needed it are not counted" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let whole = std.sys.Fs.read_text(VIZIER)?
+        let (stars, _) = heat.read_stars(suns(20))?
+        let tools = tools_of(stars[0])
+        let usual = heat.usual_flicker(stars)
+        for host in ["irsa.ipac.caltech.edu", "www.legacysurvey.org"] {
+            provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("") } {
+                // One star after the other, first for completeness and then for the control, which asks for dust again.
+                provide { std.tasks.Tasks.Deterministic } {
+                    let made_up = through_checks(stars, tools, usual, 5.0e6, [])
+                    assert made_up.rate.n == 0 && made_up.signal.ends_with(". Not counted: 20 that the cuts found but an archive gave no answer about")
+                    if host == "irsa.ipac.caltech.edu" { assert chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7 }, mut [])? is .None }
+                    assert Tried.times() == 1
+                }
+                // The other archives were asked, and nothing else is said.
+                let (around, _) = look_around(stars[0], [], false)
+                assert around.near.missing().is_empty() && (around.haze is .None) == (host == "irsa.ipac.caltech.edu") && (around.survey is .None) == (host == "www.legacysurvey.org")
+                let out = std.sys.Fs.read_text("out")?
+                assert out.split("$host cannot be reached: $NO_CONNECTION. ").len() == 2 && !out.contains("no usable answer")
+            }
+            // Five stars at a time: by then each may have put its question.
+            provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("") } {
+                assert through_checks(stars, tools, usual, 5.0e6, []).rate.n == 0 && Tried.times() >= 1 && Tried.times() <= 5
+                assert std.sys.Fs.read_text("out")?.split("cannot be reached").len() == 2
+            }
+            // One that answers, if only with an error, is there: each star's question is put, and once more, as ever.
+            provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), "curl: (22) The requested URL returned error: 503"), SayUnreachable, archive.SkipUnreachable("") } {
+                assert through_checks(stars, tools, usual, 5.0e6, []).rate.n == 0 && Tried.times() == 40
+            }
+        }
+        // Both copies of VizieR are named, and no star is.
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(all_answer(whole)), Failing("vizier", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("") } {
+            for s in stars { assert ask_vizier(near_question(s), false, mut []) == heat.nothing_searched() }
+            assert Tried.times() == 2 && std.sys.Fs.read_text("out")?.split("\n").len() == 3
+        }
+        // If only one is out of reach, what the other leaves out is still said.
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl([("vizier", whole.replace("#Name: VIII/65/nvss\n", ""))]), Failing("idia", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("") } {
+            assert ask_vizier("/q", false, mut []).missing() == ["VIII/65/nvss"]
+            assert std.sys.Fs.read_text("out")?.contains("VizieR did not search VIII/65/nvss for /q")
+        }
+        // No search can do without Gaia, so a question to it is still put six times.
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl([]), Failing(GAIA_HOST.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable(GAIA_HOST.clone()) } {
+            assert ask_and_tell(["select 1"]) == NO_CONNECTION && Tried.times() == 6
+        }
+    }
+}
+
+test "a search in which archives said nothing about most made-up swarms says so, and does not say how rare swarms are" {
+    assert too_few(300, 150) == "" && too_few(0, 0) == ""
+    assert too_few(300, 149).starts_with(" Too few stars are left to measure how many swarms come through the checks: an archive gave no answer about 151 of 300.")
+}
+
 test "how far off centre the open stars are as a group is always said, with how often chance does that" {
     let open = detection("nebula", .Survived)
     let explained = detection("nebula", .Explained)
@@ -485,7 +565,20 @@ test "the whole search, from the archives' answers to what it reports" {
             std.sys.write_text("picked", "$picked\n")?
             let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
             let r = search(tools_of(stars[0]), [answer], tiles, 40.0)?
-            assert r.controls.len() == 1 && r.searched.ends_with("There was nothing to measure chance alignments with.") && r.recovered[16].rate.n == 0
+            assert r.controls.len() == 1 && r.searched.contains(" There was nothing to measure chance alignments with. Too few stars are left") && r.searched.contains("an archive gave no answer about 8 of 8.")
+            assert r.recovered[16].rate.n == 0 && !r.searched.contains("Fewer than 1 star")
+        }
+        // Without the Legacy Surveys the check that needs them is not run, and says why. All others are.
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(web.clone()), Failing("legacysurvey", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("") } {
+            std.sys.write_text("picked", "$picked\n")?
+            let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
+            let r = search(tools_of(stars[0]), [answer], tiles, 40.0)?
+            for i in [0u64, 3] {
+                assert [k.name.clone() for k in r.detections[i].checks if k.outcome == .NotRun("the DESI Legacy Surveys did not answer")] == ["galaxy in sharper pictures"]
+                assert [k.name.clone() for k in r.detections[i].checks if k.name == "heat beside the star" && k.outcome is .Survived].len() == 1
+            }
+            // Four stars behind bright dust need no survey, and count as missed. The other four do not count.
+            assert r.recovered[16].rate.hits == 0 && r.recovered[16].rate.n == 4 && Tried.times() <= 5
         }
     }
 }
