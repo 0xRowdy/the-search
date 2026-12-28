@@ -137,7 +137,7 @@ here that such a planet makes the gas without life.
 - **What would have been missed:** a small amount of methane on K2-18 b, with a band 120 parts per million high, was
   found in 97% of trials (95% range 92 to 99%), and one of 60 in 11% (6 to 19%), in the air that fits the planet best.
   In four other airs that also fit it is 99 to 100% and 11 to 90%. The methane that was found is a different case:
-  there is much more of it, and its band is about 85 high. DMS with a band of 60 was found in 4%. We did not run the
+  there is much more of it, and its band is about 80 high. DMS with a band of 60 was found in 4%. We did not run the
   checks on these, so fewer would really be left.
 - **What it cannot say:** the model takes the rest of the air to be hydrogen and helium. So where it finds no gas, the
   air may still be mostly nitrogen. LHS 1140 b and TRAPPIST-1 e may have such air.
