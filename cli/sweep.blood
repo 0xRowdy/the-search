@@ -7,6 +7,8 @@ struct Sweep {
     radius: f64
     /// Whether to look only at tonight's strips, so that the next nights look at others.
     by_night: bool
+    /// The strips to look at in place of tonight's, counted from 0.
+    strip: Option<u64> = .None
     most: u64
 }
 
@@ -52,8 +54,8 @@ const FINK: str = "https://api.lsst.fink-portal.org/api/v1"
 const ALERCE: str = "https://tap.alerce.online/tap/sync"
 
 /// Reads `[RA DEC ARCSEC [MOST]]`. `.None` if it is something else.
-priv fn sweep_of(args: Vec<str>) -> Option<Sweep> {
-    if args.is_empty() { return .Some(Sweep { fields: FIELDS.clone(), radius: FIELD_RADIUS, by_night: true, most: MOST_STARS }) }
+priv fn sweep_of(args: Vec<str>, strip: Option<u64> = .None) -> Option<Sweep> {
+    if args.is_empty() { return .Some(Sweep { fields: FIELDS.clone(), radius: FIELD_RADIUS, by_night: true, strip, most: MOST_STARS }) }
     if args.len() < 3 || args.len() > 4 { return .None }
     let ra = std.num.parse_f64(args[0]) ?? return .None
     let dec = std.num.parse_f64(args[1]) ?? return .None
@@ -62,6 +64,15 @@ priv fn sweep_of(args: Vec<str>) -> Option<Sweep> {
     let ok = ra >= 0.0 && ra < 360.0 && dec >= -90.0 && dec <= 90.0 && arcsec > 0.0 && arcsec <= WIDEST_ARCSEC && most > 0 && most <= MOST_STARS
     if !ok { return .None }
     .Some(Sweep { fields: [Field { name: "RA ${args[0]}, Dec ${args[1]}", ra, dec }], radius: arcsec / 3600.0, by_night: false, most })
+}
+
+/// Which strips a run by night looks at, counted from 0.
+priv fn Sweep.strips(s: Sweep, night: u64) -> u64 { s.strip ?? night % sky.STRIPS }
+
+/// Reads the N of `--strip N`, which counts from 1.
+priv fn strip_number(word: str) -> Option<u64> {
+    let n = std.num.parse_u64(word) ?? return .None
+    if n >= 1 && n <= sky.STRIPS { .Some(n - 1) } else { .None }
 }
 
 /// What one run has asked of the brokers.
@@ -167,7 +178,7 @@ priv fn star_list(sweep: Sweep, night: u64, min_nights: u64, cache: str, mut ask
     fails { archive.Error, std.sys.IoError, sky.Bad }
 {
     let circles = [sky.Circle { ra: f.ra, dec: f.dec, radius: sweep.radius } for f in sweep.fields]
-    let strip: Option<u64> = if sweep.by_night { .Some(night % sky.STRIPS) } else { .None }
+    let strip: Option<u64> = if sweep.by_night { .Some(sweep.strips(night)) } else { .None }
     let url = "$ALERCE$QUESTION"
     std.enc.push_percent(mut url, sky.star_query(circles, strip, (night - RECENT_DAYS).to_f64(), min_nights), .Component)
     // As for a page of light curves.
@@ -225,7 +236,7 @@ priv fn searched(sweep: Sweep, night: u64, found: Vec<sky.Found>, ready: Vec<sky
     for f in found { all[nearest(sweep.fields, f)] += 1 }
     for f in ready { enough[nearest(sweep.fields, f)] += 1 }
     let counts = Vec.from_fn(all.len()) { i => "${sweep.fields[i].name}: ${enough[i]} with at least $min nights in two bands, ${all[i] - enough[i]} without" }
-    let strip = if sweep.by_night { ", in strip ${night % sky.STRIPS + 1} of ${sky.STRIPS} by declination: each night looks at another" } else { "" }
+    let strip = if sweep.by_night { ", in strip ${sweep.strips(night) + 1} of ${sky.STRIPS} by declination${if sweep.strip is .Some(_) { ", which was asked for" } else { ": each night looks at another" }}" } else { "" }
     "Public alerts from the Vera Rubin Observatory. ALeRCE lists the stars that sent one since MJD ${night - RECENT_DAYS} and were measured at least ${2 * min} times, within ${fixed(sweep.radius, 2)} degrees of ${if sweep.by_night { "the centre of each deep drilling field" } else { "one place" }}$strip. Only what Gaia knows for certain to be a star counts, so nothing fainter than about magnitude 21. ${std.text.join(counts, "; ")}."
 }
 
