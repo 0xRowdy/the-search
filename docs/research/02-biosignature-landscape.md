@@ -940,8 +940,9 @@ last column is false alarms: how often any of the 20 gases passed with nothing a
   the same air and the same random numbers in every look of a planet (2026-12-28). Found of 100 in the main look, then
   for the mean: CH4 at 60 ppm on L 98-59 c 28 and 40; on TOI-270 d DMS at 120 ppm 20 and 23, CO2 at 120 ppm 27 and 31,
   CH4 at 120 ppm 94 and 98; DMS at 60 ppm on K2-18 b 4 and 5. So the mean lost nothing in these five. But the height of
-  a band is measured at the points of a spectrum. If each look on L 98-59 c gets its own 60 ppm, two of the three hold
-  half as much CH4, and the mean finds 18. And a gas that only one look shows is missed more often than the table says.
+  a band is measured at the points of a spectrum. If each look on L 98-59 c gets its own 60 ppm in its own best air, the
+  two others hold less CH4 than the main one: 55 and 84% of its share, and 45 and 41% of what it has above the clouds.
+  Then the mean finds 18. And a gas that only one look shows is missed more often than the table says.
 - **One fit for 100 noises.** The spectrum without noise is fitted once, and the guesses on the way are scored again
   for each noise. Against full fits of 324 spectra on six planets this gave the same answer, found or not, every time.
   With 400 more, in the five airs of K2-18 b, TOI-270 d and LHS 1140 b, 19 of 20 counts were the same and one was 9
@@ -960,17 +961,23 @@ sigma](https://arxiv.org/abs/2406.15136), section 2.3) and TRAPPIST-1 e ([nitrog
 CH4](https://arxiv.org/abs/2509.05407)) still allow it. The report says so in every run.
 
 The three planets with a find are another matter: their bands are too high for air that heavy. We gave the fits of the
-main set of each planet an invisible gas of mass 28 beside the gases of its best model, and weighed "more than half of
-the air is that gas" against "less than half", in a changed copy of the program (2026-12-28). The gas has the mass of
-nitrogen, and not its scattering or collisions. The reviewer of pull request 120 found the same before us: -83, -13 and
--16, and 0.2 to 0.9 on the four others that they tried.
+main set of each planet an invisible gas of mass 28, and weighed "more than half of the air is that gas" against "less
+than half", in a changed copy of the program (2026-12-28). The gas has the mass of nitrogen, and not its scattering or
+collisions. The answer depends on which gases stand beside it, so here are both: only those that were found, and all of
+the best model.
 
-| Planet | ln B for more than half |
-|---|---|
-| WASP-39 b | -88 |
-| TOI-270 d | -14 |
-| K2-18 b | -15 |
-| the seven others | +0.2 to +0.3 each |
+| Planet | ln B for more than half, beside the found gases | Beside the best model's gases |
+|---|---|---|
+| WASP-39 b | -75 (CO2, H2O, SO2) | -88 (and CO, H2CO) |
+| TOI-270 d | -9 (CH4) | -14 (and CO2) |
+| K2-18 b | -11 (CH4) | -15 (and CO2, DMS) |
+| TRAPPIST-1 e | +0.3 (none) | +1.8 (H2CO) |
+| the six others | +0.2 to +0.3 each (none) | not tried |
+
+With other random draws and up to four times the live points, the numbers of these three planets that we ran again moved
+by less than 2. The reviewer of pull request 120 did the same with a driver of their own, and found -83, -13 and -16
+beside the found gases, -147, -27 and -24 beside the best model's, and the same +0.3 and +1.8 on TRAPPIST-1 e. So how
+large these numbers are is uncertain. That heavy air fits the three planets with a find far worse is not.
 
 Nitrogen as a second filler would need its collisions, its Rayleigh scattering, line widths in nitrogen, one more
 unknown in every fit and all of this section measured again. And a search that asks which gas is needed would still
