@@ -86,6 +86,8 @@ if __name__ == "__main__":
         most = np.sort(fair[0].max(1)[wrong])[::-1]
         print(f"{name}: {len(v)} empty lines. The reference explains {right.sum()}, the check {ours.sum()}, of these {(ours & right).sum()} rightly and {wrong.sum()} by mistake"
               f" ({wrong.mean():.2%} of all lines), with S/N left of at most {np.round(most[:3], 1)}. In {(~told).any(1).mean():.0%} of the lines the level cannot be told in some scan")
+        high = np.median(level / truth, -1)[np.arange(len(v)), fair[0].argmax(1)][wrong] - 1
+        print(f"   in the scan with the most left, the level of those by mistake is {high.min(initial=9):+.1%} to {high.max(initial=-9):+.1%} above the reference")
         noise = truth * v[..., 5] / v[..., 4]
         for snr in (6, 8, 10, 15, 30):
             steady = explained(left(v, level, snr * noise / np.sqrt(ROWS * v[..., 6])), snr) & told
