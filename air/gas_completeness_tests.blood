@@ -9,6 +9,10 @@ test "the likelihood of a segment, by brute force" {
     assert_near(ln_likelihood(e, depths, [400.0, 430.0, 410.0, 470.0]), -15.059838, 1.0e-5)
     assert_near(ln_likelihood(e, depths, [0.0, 0.0, 0.0, 0.0]), -17.103956, 1.0e-5)
     assert_near(ln_likelihood(e, depths, [400.0, 300.0, 410.0, 470.0]), -19.594316, 1.0e-5)
+    // Without extra noise.
+    let bare = errors_with(points, true)
+    assert_near(ln_likelihood(bare, depths, [400.0, 430.0, 410.0, 470.0]), -14.339251, 1.0e-5)
+    assert_near(ln_likelihood(bare, depths, [0.0, 0.0, 0.0, 0.0]), -16.825507, 1.0e-5)
     // The first two as guesses that stand for a third of all guesses each, by hand.
     let third: f64 = -1.0986122886681098
     let models: Vec<Vec<Vec<f64>>> = [[[400.0, 430.0, 410.0, 470.0]], [[0.0, 0.0, 0.0, 0.0]]]
@@ -95,7 +99,7 @@ test "the bands of other gases are not the height of the one that is added" {
 test "other airs that fit are drawn as often as they fit" {
     let lib = toy()?
     // With a found band of 200 ppm in it, most of the airs one could guess do not fit at all.
-    let l = Look { used: [0], ln_b: [50.0, 0.0, 0.0, 0.0], ..looking([version("a", "1", seen_with(200.0, 0.0, 3))], lib)[0].clone() }
+    let l = Look { used: [0], ln_mean_b: [50.0, 0.0, 0.0, 0.0], ..looking([version("a", "1", seen_with(200.0, 0.0, 3))], lib)[0].clone() }
     let airs = airs_of(l, lib, 9.0, AIRS)
     assert airs.len() == 1 + AIRS
     let best = airs[0].whole.best_ln_l
@@ -137,11 +141,11 @@ test "only a gas that was found is taken out of the noise" {
     // Noise of 3 ppm has a mean square of 9. A band of 200 ppm on 4 of 12 points that nobody found has 200² * 2/9 = 8900.
     let missed = mean_square(noises_of(l, lib, NOISES))
     assert missed > 4000.0 && missed < 14000.0
-    let found = Look { used: [0], ln_b: [50.0, 0.0, 0.0, 0.0], whole: weigh(lib, l.body, l.data, job(l, [0]).family), ..l }
+    let found = Look { used: [0], ln_mean_b: [50.0, 0.0, 0.0, 0.0], whole: weigh(lib, l.body, l.data, job(l, [0]).family), ..l }
     let square = mean_square(noises_of(found, lib, NOISES))
     assert square > 3.0 && square < 27.0
     // In the best model but under the line of 9 is not found.
-    assert found_in(found, 9.0) == [0] && found_in(Look { ln_b: [8.5, 0.0, 0.0, 0.0], ..found }, 9.0).is_empty()
+    assert found_in(found, 9.0) == [0] && found_in(Look { ln_mean_b: [8.5, 0.0, 0.0, 0.0], ..found }, 9.0).is_empty()
 }
 
 priv fn mean_square(noises: Vec<Vec<Vec<f64>>>) -> f64 {
@@ -153,8 +157,8 @@ priv fn mean_square(noises: Vec<Vec<Vec<f64>>>) -> f64 {
 test "completeness is measured with each planet's own air and noise" {
     let lib = Library { gases: [Gas { name: "CO2", ..band("A", 100) }], ..toy()? }
     // A band of 100 ppm that was found on X b, and one that nobody found of 300 ppm on Y b: in the best model, but under the line.
-    let found = Look { used: [0], ln_b: [50.0], ..fitted_planet(lib, 100.0, 4) }
-    let missed = Look { data: [seen_with(300.0, 0.0, 4)], ln_b: [2.5], ..found.clone() }
+    let found = Look { used: [0], ln_mean_b: [50.0], ..fitted_planet(lib, 100.0, 4) }
+    let missed = Look { data: [seen_with(300.0, 0.0, 4)], ln_mean_b: [2.5], ..found.clone() }
     missed.subject.planet.target.name = "Y b"
     provide { std.tasks.PoolTasks, Quiet } {
         let rows = found_again([found, missed.clone()], lib, 3.0, [60.0], 40, 1)
@@ -166,7 +170,7 @@ test "completeness is measured with each planet's own air and noise" {
         assert rows[2].rate.hits > 0 && rows[3].rate.hits < 40
         // A gas of another name gets no heights.
         let unnamed = Library { gases: [band("A", 100)], ..lib }
-        assert found_again([Look { ln_b: [8.5], ..missed }], unnamed, 9.0, [60.0], 1, 1).len() == 1
+        assert found_again([Look { ln_mean_b: [8.5], ..missed }], unnamed, 9.0, [60.0], 1, 1).len() == 1
     }
 }
 
@@ -238,10 +242,14 @@ test "gas on a spectrum turned upside down is a false alarm" {
     let other = looks[0].clone()
     other.subject.planet.target.name = "Y b"
     other.used = [0]
-    other.ln_b[0] = 9.5
+    other.ln_mean_b[0] = 9.5
     let both = upside_down([looks[0].clone(), other.clone()], lib, 9.0) { jobs => standing_out(jobs) }
     assert both[0].what.contains("on each of 1 spectra") && both[0].what.ends_with(". Left out, because gas was found there: Y b")
     assert upside_down([looks[0].clone(), other.clone()], lib, 9.6) { jobs => standing_out(jobs) }[0].what.contains("on each of 2 spectra")
+    // Found in another look and not in this one, which has the most points, is found all the same.
+    let elsewhere = other.clone()
+    elsewhere.used = []
+    assert upside_down([looks[0].clone(), elsewhere], lib, 9.0) { jobs => standing_out(jobs) }[0].what.ends_with(": Y b")
     // Each planet is compared with its own fit without gas, here one of 11 points and one of 12.
     let short = looks[0].clone()
     short.subject.planet.target.name = "Z b"

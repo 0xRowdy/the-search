@@ -15,6 +15,9 @@ pub struct Family {
     pub haze: bool
     /// Spots and bright patches on the star, outside the path of the planet.
     pub spots: bool
+    /// Takes the published error bars as all the noise there is, as most papers do. The search never does: see `ln_likelihood`.
+    /// This is for comparing with such a paper.
+    pub trusted: bool = false
 }
 
 /// The published points as the model can use them: one segment for each detector on each visit, because those share
@@ -65,7 +68,7 @@ pub fn weigh(lib: Library, body: Body, data: Vec<Vec<Bin>>, f: Family) -> Eviden
 priv fn weigh_steps(lib: Library, body: Body, data: Vec<Vec<Bin>>, f: Family) -> (Evidence, Vec<Step>) {
     let view = sight_of(data)
     let gases = f.gases.map { i => lib.gases[i].clone() }
-    let errors = data.map { part => errors_of(part) }
+    let errors = data.map { part => errors_with(part, f.trusted) }
     let depths = data.map { part => part.map { b => b.depth } }
     let dims = 2 + f.gases.len() + if f.haze { 2 } else { 0 } + if f.spots { 4 } else { 0 }
     nested_steps(dims, LIVE, 1) { u =>
@@ -159,13 +162,15 @@ priv struct Errors {
     ln_norm: Vec<f64>
 }
 
-priv fn errors_of(points: Vec<Bin>) -> Errors {
+priv fn errors_of(points: Vec<Bin>) -> Errors { errors_with(points, false) }
+
+priv fn errors_with(points: Vec<Bin>, trusted: bool) -> Errors {
     let weight: Vec<f64> = []
     let sum = Vec.from_fn(EXTRAS) { _ => 0.0f64 }
     let ln_norm = Vec.from_fn(EXTRAS) { _ => 0.0f64 }
     for b in points {
         for k in 0..EXTRAS {
-            let extra = log_between(1.0, 1000.0, k.to_f64() / (EXTRAS - 1).to_f64())
+            let extra = if trusted { 0.0 } else { log_between(1.0, 1000.0, k.to_f64() / (EXTRAS - 1).to_f64()) }
             let w = 1.0 / (b.err * b.err + extra * extra)
             weight.push(w)
             sum[k] += w

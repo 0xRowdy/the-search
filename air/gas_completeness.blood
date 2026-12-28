@@ -4,7 +4,7 @@ namespace air
 /// and never smaller, so whatever is found there is a false alarm. Empty if there is no such planet.
 priv fn upside_down(looks: Vec<Look>, lib: Library, line: f64, weigh: Vec<Job> -> Vec<Evidence>) -> Vec<evidence.Control> {
     let all = main_looks(looks)
-    let spectra = all.filter { l => found_in(l, line).is_empty() }
+    let spectra = all.filter { l => !found_any(l, line) }
     if spectra.is_empty() { return [] }
     let jobs: Vec<Job> = []
     for l in spectra {
@@ -21,12 +21,12 @@ priv fn upside_down(looks: Vec<Look>, lib: Library, line: f64, weigh: Vec<Job> -
     let each = lib.gases.len() + 1
     for i in 0..got.len() { if got[i].ln_z - got[i - i % each].ln_z >= line { passed += 1 } }
     let what = "gases found, of ${lib.gases.len()} tried on each of ${spectra.len()} spectra turned upside down, where no gas can be"
-    let out = all.filter { l => !found_in(l, line).is_empty() }
+    let out = all.filter { l => found_any(l, line) }
     if !out.is_empty() { what.push(". Left out, because gas was found there: ${std.text.join(out.map { l => l.subject.planet.target.name.clone() }, ", ")}") }
     [evidence.Control { what, passed }]
 }
 
-/// One look for each planet, the one with the most points.
+/// One look for each planet: the first, which has the versions made from the most transits (`version_sets`).
 priv fn main_looks(looks: Vec<Look>) -> Vec<Look> {
     let out: Vec<Look> = []
     for l in looks {
@@ -36,8 +36,15 @@ priv fn main_looks(looks: Vec<Look>) -> Vec<Look> {
     out
 }
 
-priv fn found_in(l: Look, line: f64) -> Vec<u64> { l.used.filter { g => l.ln_b[g] >= line } }
+/// The gases found on the planet that the best model of this look holds.
+priv fn found_in(l: Look, line: f64) -> Vec<u64> { l.used.filter { g => l.ln_mean_b[g] >= line } }
 
+/// Whether any gas was found on the planet, in whichever look.
+priv fn found_any(l: Look, line: f64) -> bool { l.ln_mean_b.any({ b => b >= line }) }
+
+/// Around the name of a planet, for how often a gas is found with none added.
+const ANY_GAS: str = "Any gas on "
+const NOT_ADDED: str = ", nothing added"
 /// Gases that are added to see whether they are found.
 const MEASURED: [str; 4] = ["CO2", "CH4", "DMS", "DMDS"]
 /// How much more the gas blocks at one point than at another, ppm.
@@ -71,7 +78,7 @@ priv fn found_again(looks: Vec<Look>, lib: Library, line: f64, heights: Vec<f64>
         let name = planets[p][0].subject.planet.target.name
         let bare: Vec<Vec<bool>> = []
         for i in 0..jobs.len() { if jobs[i].0 == p && jobs[i].3 == 0.0 && !got[i].is_empty() { bare.push(got[i].clone()) } }
-        out.push(evidence.Recovery { signal: "Any gas on $name, nothing added", rate: evidence.Rate.of(any_found(bare), noises) })
+        out.push(evidence.Recovery { signal: "$ANY_GAS$name$NOT_ADDED", rate: evidence.Rate.of(any_found(bare), noises) })
         for i in 0..jobs.len() {
             let (at, air, g, height) = jobs[i]
             if at != p || air > 0 || height == 0.0 || got[i].is_empty() { continue }

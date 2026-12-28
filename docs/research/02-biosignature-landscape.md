@@ -375,8 +375,7 @@ byte range:
 
 Also useful: [14735689](https://zenodo.org/records/14735689) (K2-18 b, Schmidt: several pipelines and
 binnings, 448 MB) and [16125662](https://zenodo.org/records/16125662) (TRAPPIST-1 e, per visit and
-per reduction, 51.9 MB). We did not find reduced spectra from Hu et al. 2025 (UNVERIFIED). Zenodo is
-not peer review: check that a record belongs to a published paper.
+per reduction, 51.9 MB). Zenodo is not peer review: check that a record belongs to a published paper.
 
 ### 4.3 MAST, for raw and calibrated data
 
@@ -416,6 +415,8 @@ use any planet, but whoever wrote it had seen the earlier table. The change matt
 | WASP-39 b PRISM, Rustamkulov | 20.02 | 0 | +1207.3 ± 60.9 | +135.3 ± 65.3 | +168.6 ± 59.5 |
 | WASP-39 b G395H, Alderson | 4.95 | 7e-178 | +1125.0 ± 55.2 | +253.3 ± 62.0 | +275.5 ± 52.6 |
 | K2-18 b NIRSpec, M23 | 1.07 | 2.5e-3 | +60.8 ± 32.4 | -4.2 ± 38.3 | +0.7 ± 30.7 |
+| K2-18 b G395H, three transits, Hu | 1.40 | 1.3e-9 | +31.4 ± 15.9 | +24.2 ± 19.9 | -15.6 ± 15.1 |
+| K2-18 b G235H, two transits, Hu | 1.62 | 7.4e-12 | n/a | n/a | n/a |
 | K2-18 b MIRI JExoRES | 1.06 | 0.38 | n/a | n/a | n/a |
 | K2-18 b MIRI JexoPipe | 1.16 | 0.26 | n/a | n/a | n/a |
 | TOI-270 d, Holmberg | 3.90 | 3e-13 | +34.0 ± 24.2 | +123.0 ± 29.5 | -22.4 ± 23.0 |
@@ -438,6 +439,46 @@ use any planet, but whoever wrote it had seen the earlier table. The change matt
 - Among the rocky planets in this table (L 98-59 c, LHS 1140 b and TRAPPIST-1), no contrast is above 1.4 sigma.
 - WASP-39 b's CH4 contrast is not evidence for CH4. Water absorbs there too. Band contrasts flag a
   bump; only Stage B can name the gas.
+
+### 4.5 OSF: K2-18 b by Hu et al. 2025, without a licence
+
+[Hu et al.](https://arxiv.org/abs/2507.12622) name [osf.io/hpu8g](https://osf.io/hpu8g/) (doi:10.17605/OSF.IO/HPU8G)
+as the place of their spectra. It holds one zip of 275,602 bytes, `https://osf.io/download/j6p7r/`. OSF publishes its
+SHA-256, `4ee5cb6ad42015bd8fb10f64e54329d250137ab1fa129c89a14830946adc8f18`, and ours is the same. An earlier version
+of this note said that there were no such spectra: we had looked on Zenodo and at NASA only, and at NASA there still
+are none (2026-12-28).
+
+| File in `spectra/nirspec_combined/` | Bytes in the zip | Size | SHA-256 of these bytes, then after inflating |
+|---|---|---|---|
+| `K2_G395H_NRS1_ave3_shifted.dat` | 194581-202002 | 26,249 | `3316d12701f48f533e81f552962e53bcbd9fc2d8b037ebe08b083d76a450254b` `0837913712ef6aee5df328a7632b6ae2e918972a11a88c8a211c04890a7dfae8` |
+| `K2_G395H_NRS2_ave3_shifted.dat` | 202213-213867 | 41,874 | `9796a195eb3c033b4351b29bdbc5d49c7b4375b70212705e52ee17baa0b08748` `dae57f569166ab12caa81ddcbf571bd17a313f1fdde6dc96e2c7d34ab3e837e5` |
+| `K2_G235H_NRS1_ave2_shifted.dat` | 233169-237852 | 16,249 | `8ad1b19126d36a527a1a3190fa1475327615b4331134b8b4644b75713cec88de` `9cdebd5fa35881c42547f02e44a82eb05be26200a161fad66e24053c49241729` |
+| `K2_G235H_NRS2_ave2_shifted.dat` | 225797-232958 | 25,000 | `0b73510de7ed655357513279f4d5f940714280e878f8d6468c94fb88c98ca3e6` `4e8f0c73570661c7a3d285aa6e3fa0bf0b52d2e62b89849187b5043b456a7323` |
+
+- **No licence is stated**, on the page or in OSF's own field for it (`node_license` is empty). Without one all rights
+  stay with the authors. We may read and cite what they published, and nothing says that we may pass it on. So the
+  program fetches these bytes and checks them, and no copy is in this repository or in a release.
+- **OSF is the only source, and it can be down.** On 2026-12-28 it answered with error 500 for some minutes. Then
+  `air` and `verify` say so and stop, unless the files are in `data/` from an earlier run.
+- **Format.** Five columns without names: both edges and the centre of a bin (µm), depth and error. The depth is the
+  share of the light, not the radius ratio: it is 0.0030, and the ratio in table 2 of the paper is 0.0545, the root of
+  that. Bins are 0.004 µm wide.
+- **Which visits.** Reduced with Eureka!. G395H is the average of 2023-01-20, 2024-05-28 and 2024-12-12, and G235H
+  that of 2024-01-18 and 2025-01-14. We averaged the spectra of the single visits in the same zip: three visits give
+  the published errors to 0.5 ppm in the median, any two miss them by 8 to 26. The first G395H visit is that of
+  [Madhusudhan et al.](https://arxiv.org/abs/2309.05566), so the average takes the place of their spectrum and never
+  stands beside it.
+- The average is not quite that of the published visits: single bins differ by up to 262 ppm. The median differs by 1
+  to 6. We do not know why.
+- **Offsets: the visits did not agree at first.** Against the second visit with the same grating, the reduced
+  chi-squared was 1.97 (G235H), 1.34 and 1.79 (G395H). So before averaging the authors moved the second detector of
+  2025-01-14 by +60 ppm and that of 2024-05-28 by -50, both chosen by hand, then each visit to the common mean. After
+  that it was 1.05, 1.06 and 1.15 (their appendix B). They fitted spots on the star to each visit and think it unlikely
+  that these are the reason. With averages without the shifts (`direct`, also in the zip) they get nearly the same gases.
+  Within one detector the two differ by a constant, give or take 5 ppm. Our fits free the offset of each detector, as
+  for every other spectrum here, and that takes up the constant.
+- The zip also holds every visit alone, from two pipelines, and their own reduction of the NIRISS transit. We do not
+  read those.
 
 ---
 
@@ -738,10 +779,31 @@ needed: a made-up spectrum by TauREx with CO2 and CH4 equally strong showed neit
 every gas in the model is weighed again against the best model without it.
 
 **The line.** By Markov's inequality, noise that the model describes gives a Bayes factor above k in at most one case in k. With N
-weighings, a gas therefore counts as found from ln B = ln(100 N). N counts every gas on every planet and every version of its
-spectra. It holds for noise of the kind the model allows, so false alarms are also counted with each planet's own noise.
-The re-weighing at the end of a search and the checks of a find are not counted: they ask again what was counted already. With
-the re-weighing the line would go from 11.63 to 11.64.
+tests, a gas therefore counts as found from ln B = ln(100 N). What a test is was written down before it was tried
+([issue 92](https://github.com/0xRowdy/the-search/issues/92#issuecomment-8146546679)):
+
+- **One question is one gas on one planet.** Several reductions of the same transits are several answers to it, not
+  several chances. So the answer is the mean of the Bayes factors over all looks at the planet (of B, not of ln B). If
+  the gas is not there, B is 1 on average in each look, and so is the mean, however much noise the looks share ([Vovk
+  & Wang 2021](https://arxiv.org/abs/1912.06116), section 3). That pays for the choice: a gas that only one of K looks
+  shows loses ln K, and one that all show equally loses nothing. The best look is the one that is shown and checked,
+  but it does not decide.
+- **A gas weighed again beside other gases is another test.** Noise can pass in any of these tries. A planet counts as
+  many tests as one of its looks has weighings: the mean over its looks, rounded up.
+
+Until 2026-12-28 every weighing of every version counted. That would be 1,296 now and a line of 11.8, and each new
+reduction of one planet would make the line stricter for all others. Now there are 525 tests and the line is 10.9.
+
+**Second tries are not fully paid for.** The gas that all others are tried beside is the best of 20 on the same data, and
+the 19 tries beside it count as 19 tests. Strictly each pair of gases is a test: 190, so 210 with the 20 alone on each
+planet, and not 39.
+That would put the line at about 12.3. It would change no verdict: the weakest find has a mean of 14.4 (SO2 on
+WASP-39 b), and the strongest gas that is not found 8.5. The report says this too.
+
+The line holds for noise of the kind the model allows, on average over the ranges of its unknowns (Vovk & Wang, appendix
+A.1). So false alarms are also counted with each planet's own noise (section 6.8), and the report gives the highest of these
+counts beside the promise of 1 in 100. The re-weighing at the end of a search and the checks of a find are not counted:
+they ask again what was counted already. With the re-weighing the line would go from 10.87 to 10.88.
 
 **Gases that one spectrum cannot tell apart.** A gas in the model is weighed beside the others in it, so two gases that do the
 same work both look weak. The program therefore also lists, for every set of spectra, the ln B of each gas alone beside the
@@ -756,39 +818,68 @@ height of the gas: what it called 240 ppm of CO2 on TOI-270 d was 142 ppm of CO2
 
 ### 6.8 What Stage B finds
 
-One run of `the-search air`: 1,122 weighings, so the line is ln B 11.6. It takes about 130 minutes of processor time, or 22 minutes on
-six threads, most of it for WASP-39 b.
+One run of `the-search air`: 525 tests, so the line is ln B 10.9. It takes about 210 minutes on one thread. The
+numbers are those of the best look. Where a planet has more than one look, the brackets hold the lowest and the highest
+of them, then the mean (the ln of the mean B), which decides. The mean is never far below the highest, so it does not
+show whether the looks agree.
 
 | Planet | Found | In the model but below the line, or next best | Status | Published |
 |---|---|---|---|---|
-| WASP-39 b | CO2 120.1, H2O 88.3, SO2 15.0 | CO 9.0, H2CO 6.9 | CO2 and SO2 `Rejected`: such a planet makes them without life. H2O `Unvetted` | CO2 [26 sigma](https://arxiv.org/abs/2208.11692), SO2 [2.7 and 4.5 sigma](https://arxiv.org/abs/2211.10490), H2O seen |
-| TOI-270 d | CH4 23.9 | CO2 9.2 | `Rejected`: such a planet makes it without life | CH4 [9.4 sigma](https://arxiv.org/abs/2403.03325) and CO2 4.8, or [6.4](https://arxiv.org/abs/2511.13830) and 3.9 |
-| K2-18 b | nothing | CH4 6.5 (5.3 to 7.3 over six looks; in the seventh 4.0 alone, and 0.9 beside DMDS), CO2 2.2, DMS 0.9, DMDS 0.5 | none | CH4 [5 sigma](https://arxiv.org/abs/2309.05566), DMS disputed (section 2.1) |
+| WASP-39 b | CO2 120.1 (116.7 to 120.1, mean 119.4), H2O 88.3 (86.4 to 88.3, mean 87.7), SO2 15.0 (12.6 to 15.0, mean 14.4) | CO 9.0 (4.1 to 9.0, mean 8.3), H2CO 6.9 (5.6 to 6.9, mean 6.5) | `Rejected`: such a planet makes all three without life | CO2 [26 sigma](https://arxiv.org/abs/2208.11692), SO2 [2.7 and 4.5 sigma](https://arxiv.org/abs/2211.10490), H2O seen |
+| TOI-270 d | CH4 23.9 (17.3 to 23.9, mean 23.2) | CO2 9.2 (1.5 to 9.2, mean 8.5) | `Rejected`: such a planet makes it without life | CH4 [9.4 sigma](https://arxiv.org/abs/2403.03325) and CO2 4.8, or [6.4](https://arxiv.org/abs/2511.13830) and 3.9 |
+| K2-18 b | CH4 29.7 (17.8 to 29.7, mean 28.0) | CO2 4.8 (1.1 to 4.9, mean 4.2), DMS 1.5 (0.5 to 2.0, mean 1.4), DMDS 0.6 (-0.1 to 0.9, mean 0.3) | `Rejected`: such a planet makes it without life | CH4 [5 sigma](https://arxiv.org/abs/2309.05566), [four fits](https://arxiv.org/abs/2507.12622) at ln B 26.6 to 34.4; DMS disputed (section 2.1) |
 | L 98-59 c | nothing | CH3Cl 0.1 | none | [nothing](https://arxiv.org/abs/2409.07552) |
 | LHS 1140 b | nothing | N2O 0.5 | none | section 2.3 |
 | TRAPPIST-1 b, c, d, f | nothing | H2O 2.2 on c, 0.2 or less on the others | none | a false H2O signal on c (section 2.2) |
 | TRAPPIST-1 e | nothing | H2CO 8.5 | none | section 2.2 |
 
-- **K2-18 b.** The data favour CH4: ln B 6.5 is odds of 660 to 1 for one question. The whole search asks 1,122, so CH4 does not count as
-  found. **No version tells CH4 from DMDS.** Alone, DMDS gives 4.3 and DMS 3.7 in the main version, so CH4 leads by only 2.2. With the
-  G395H spectrum of Luque et al. (exoTEDRF, R = 200) CH4 alone gives 4.0 and DMDS alone 4.3; both together give 5.5, so each adds
-  about 1 to the other. The program says so for all seven versions. The 0.9 and 0.5 above are what DMS and DMDS add beside
-  CH4. Beside the best model of the air DMS never gets above 1.8, and DMDS never above 1.2.
-- **K2-18 b against Luque et al.** They write that all their reductions prefer much CH4. In our fits with their G395H spectrum CH4 and
-  DMDS do equally well. Their baseline model always holds CH4, so they ask how much of it there is, and not whether DMDS could stand in its place.
-- **K2-18 b against the paper.** Its 5 sigma for CH4 is about ln B 10.7 by the usual formula. Ours is lower because our fits allow for
-  error bars that are too small: the reviewer of pull request 13 got 11.0 without that and 5.8 with it, for NIRSpec and NIRISS.
+- **The rule for the line changed no verdict.** On 2026-12-28 it went from 11.8 to 10.9 (section 6.7). The strongest
+  gases that are not found are CO2 on TOI-270 d, H2CO on TRAPPIST-1 e and CO on WASP-39 b, with means of 8.5, 8.5 and
+  8.3.
+- **K2-18 b.** CH4 is over the line in all eight looks, at 17.8 to 29.7. With one G395H, one NIRISS and one MIRI
+  transit it was not: ln B 6.5, under the line of 11.6. Four more transits, in the two averages of Hu et al., made the
+  difference. The two of G235H alone, beside the G395H spectrum of 2023, give 21.5.
+- **CH4 or DMDS?** The old spectra could not tell, for DMDS alone did nearly as well (4.3 against 6.6). Now CH4 alone
+  gives 26.1, DMDS 12.1 and DMS 11.3 with the main set, and 18.8, 8.2 and 7.2 with the G395H spectrum of Luque et al.
+  in it. A search for DMDS only would have passed the line with it. DMS and DMDS add at most 2.0 and 0.9 to the best
+  model. In six of the eight looks the program still says that it cannot tell which gas comes second: beside CH4, CO2
+  leads DMS by 0.7 to 2.4 only.
+- **K2-18 b against Luque et al.** They write that all their reductions prefer much CH4. Without the spectra of Hu et
+  al., CH4 and DMDS do equally well in our fits with their G395H spectrum (4.0 and 4.2, which `verify` repeats). Their
+  baseline model always holds CH4, so they ask how much of it there is, and not whether DMDS could stand in its place.
+- **K2-18 b against Hu et al.** Their table 4 weighs each gas in a model with nine of them, in three programs and four
+  fits. `verify` does the same with eight, for our library has no CH3SH, and with their two NIRSpec averages and the
+  published NIRISS spectrum. Two more things differ. Three of the four fits in the paper also allow spots on the star,
+  and the paper has its own reduction of the NIRISS transit, where ours is that of Madhusudhan et al.:
+
+  | Taken out | Table 4, ln B | Ours, error bars trusted as there | Ours with the extra noise of every other fit here |
+  |---|---|---|---|
+  | CH4 | 26.6 to 34.4 | 33.7 | 20.7 |
+  | CO2 | 4.9 to 7.3 | 5.3 | 3.6 |
+  | DMS | -0.1 to 0.7 | -0.4 | -0.2 |
+
+  The margin, within 2 of the paper's range, was set before the first of these fits. With the extra noise CH4 does not
+  keep it. That is why the fits without it were run, and there all three do. So the extra noise makes our answer
+  lower, and not the model of the air.
+- **The size and mass of K2-18 b.** Until 2026-12-28 they were those of Sarkis et al. 2018, with a star 8% too small.
+  The values of Benneke et al. 2019 and Cloutier et al. 2019 change little here: CH4 on the spectra of 2023 goes from
+  6.9 to 7.0, and on those of Hu et al. from 28.6 to 29.0, with six gases in the model.
+- **K2-18 b against the paper of 2023.** Its 5 sigma for CH4 is about ln B 10.7 by the usual formula. Ours, 7.0, is
+  lower for the same reason: the reviewer of pull request 13 got 11.0 without the extra noise and 5.8 with it, for
+  NIRSpec and NIRISS.
 - **TOI-270 d.** G395H alone fits CH3F better than CH4 (ln B 22.8 against 16.9, each with CO2 beside it). [Felix et al.](https://arxiv.org/abs/2504.13039)
   met the same trap. With their NIRISS spectrum CH4 wins, 29.7 against 19.8. That is why every find is also tried against pairs of
   stand-ins, and why CH3F, 9.6 worse, still leaves "Another gas" at `NotRun`.
-- **TOI-270 d's CO2** at 9.2 also depends on where the 1% bins start: the reviewer got 5.0, 6.0, 6.9 and 8.4 for four starts. The printed
+- **TOI-270 d's CO2** is in one reduction only: 9.2 with the G395H spectrum of Felix et al., and 1.5 with that of Holmberg et al.
+  It also depends on where the 1% bins start: the reviewer got 5.0, 6.0, 6.9 and 8.4 for four starts. The printed
   error, 0.4, is the sampler's alone. The gas is under the line each time.
 - **TRAPPIST-1 e.** Formaldehyde at 8.5 is no find, and should not be read as one. The same bump alone gives CH3F 4.8, C2H6 4.3, DMS 4.2 and
   DMDS 3.9, and beside H2CO all four are below 0. The star alone puts slopes of 500 to
   1000 ppm into spectra of TRAPPIST-1 d (section 2.2), and the model holds no spectra of spots.
-- **WASP-39 b's SO2** is stronger than published because three spectra are fitted together. Alone, PRISM gives 3.7, G395H 7.1 and MIRI 2.5.
-  The other reduction of PRISM, alone, gives 1.2. Without its best point SO2 falls to 11.3, and in points twice as wide to 10.7: neither would
-  count as found. [Powell et al.](https://arxiv.org/abs/2407.07965) detect it in the MIRI spectrum itself.
+- **WASP-39 b's SO2** is stronger than published because three spectra are fitted together. Alone, PRISM gives 3.7,
+  G395H 7.1 and MIRI 2.5. The other reduction of PRISM, alone, gives 1.2. Without its best point SO2 falls to 11.3,
+  and in points twice as wide to 10.7: the second would not count as found. [Powell et
+  al.](https://arxiv.org/abs/2407.07965) detect it in the MIRI spectrum itself.
 
 **How much it would have missed.** Each gas was mixed into the best model of each planet's air until its own band had this height (section 6.7).
 That spectrum got the planet's own noise, 100 times over. The first number says how often the gas passed the line. The numbers in
@@ -798,44 +889,100 @@ last column is false alarms: how often any of the 20 gases passed with nothing a
 
 | Planet | CO2 60, 120, 240 ppm | CH4 60, 120, 240 ppm | DMS 60, 120, 240 ppm | DMDS 60, 120, 240 ppm | Nothing added |
 |---|---|---|---|---|---|
-| WASP-39 b | 0 (0-1), 3 (1-6), 42 (27-41) | 0, 0, 4 (2-8) | 0, 0, 56 (41-49) | 0, 0, 51 (31-51) | 0 |
-| K2-18 b | 0, 0 (1), 77 (88)''' | 0 (0-5), 25 (44-84), 100'' | 0, 20 (21-28), 88 (91-99) | 0, 17 (18-33), 95 (96-100) | 0 |
-| TOI-270 d | 10 (10-11), 25 (20-25), – | 1 (0-2), 93 (64-96), 100' | 0 (0-1), 16 (9-41), 100 (98-100) | 1 (0-1), 25 (11-37), 98 (98-100) | 6 |
-| LHS 1140 b | 0, 0 (0-7), 84 (76-96)' | 0 (0-37), 60 (34-100), 100' | 0, 11 (8-43), 97 (95-100) | 0, 20 (15-75), 99 (98-100) | 0 |
-| L 98-59 c | 7 (2-5), 98 (97), 100 | 21 (21-30), 100, 100 | 29 (36-43), 100, 100 | 5 (6-15), 99 (98-100), 100 | 0 |
-| TRAPPIST-1 b | 0, 0, 0 | 0, 1 (1-2), 4 (4-6) | 0, 0, 4 | 0, 0, 4 | 0 |
-| TRAPPIST-1 c | 0, 0, 4 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 | 0 |
-| TRAPPIST-1 d | 0, 0, 0 | 0, 0, 0 (0-5) | 0, 0, 0 | 0, 0, 0 | 0 |
-| TRAPPIST-1 e | 0, 0, 30 (29-34) | 0, 18 (2-11), 99 (75-98) | 0, 6 (5-6), 48 (43-45) | 0, 6, 64 (44-59) | 0 |
-| TRAPPIST-1 f | 0, 0, 0 | 0, 0, 2 (12-24) | 0, 0, 5 (6-8) | 0, 0, 9 (10-14) | 0 |
+| WASP-39 b | 0 (0-1), 5 (1-9), 45 (30-46) | 0, 0, 10 (5-11) | 0, 0, 65 (50-57) | 0, 0, 58 (41-58) | 0 |
+| K2-18 b | –, –, – | 11 (11-90), 97 (99-100), – | 4 (2-5), –, – | 3 (0-3), –, – | 0 |
+| TOI-270 d | 10 (10-12), 27 (24-28), – | 2 (1-4), 94 (71-97), 100' | 0 (0-1), 20 (15-45), 100 (99-100) | 1 (0-1), 29 (15-42), 98 (98-100) | 7 |
+| LHS 1140 b | 0, 0 (0-12), 89 (82-98)' | 0 (0-42), 66 (46-100), 100' | 0, 22 (18-50), 98 (97-100) | 0, 29 (21-79), 99 (99-100) | 0 |
+| L 98-59 c | 9 (4-6), 98 (97-98), 100 | 28 (26-33), 100, 100 | 38 (44-48), 100, 100 | 6 (10-22), 100 (99-100), 100 | 0 |
+| TRAPPIST-1 b | 0, 0, 0 | 0, 2, 4 (4-7) | 0, 0, 4 (4-5) | 0, 0, 4 (4-5) | 0 |
+| TRAPPIST-1 c | 0, 1, 4 (4-5) | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 | 0 |
+| TRAPPIST-1 d | 0, 0, 0 | 0, 0, 0 (0-8) | 0, 0, 0 | 0, 0, 0 | 0 |
+| TRAPPIST-1 e | 0, 0, 35 (35-37) | 0, 21 (5-12), 99 (78-98) | 0, 6, 50 (46-49) | 0, 7 (6), 68 (50-62) | 1 |
+| TRAPPIST-1 f | 0, 0, 0 | 0, 0, 2 (15-29) | 0, 0, 7 (8-10) | 0, 0, 10 (13-18) | 0 |
 
 - **The other 16 gases have no such number.** For them, finding nothing means nothing.
-- **DMS and DMDS on K2-18 b.** A band of 60 ppm is always missed, and one of 120 ppm at least two times in three. So "not identified" rules out strong
-  bands only.
-- On TRAPPIST-1 b, c and d even 240 ppm is missed at least nine times in ten, and on f at least three times in four. Finding nothing there says little.
-- **One rate holds for one air.** The best air of K2-18 b has 424 K, and the planet about 284 K. Cooler air fits as well, and
-  there CH4 at 120 ppm is found 44 to 84 times, not 25. The best air is also at 1.48 times the planet's temperature or more on
-  L 98-59 c and TRAPPIST-1 b, c, d and f. The 95% limits that the program prints count only the 100 noises, not the choice of the air.
-- **The added spectrum is one that such air makes.** Temperature, cloud and the other gases are those of the best model. A cloud too high for the
-  gas to show that much comes down until it can. An earlier version shrank the spectrum of 1% gas to the height wanted. No air looks like
-  that, and it was found far too often: CO2 at 120 ppm on TOI-270 d 61 times, not 25.
-- **How the noise is made.** The best model with only the gases that were *found* is taken away. What is left is multiplied by random numbers, in blocks
-  of five points. So a band that nobody found stays in the noise and can raise a false alarm. All six on TOI-270 d are CO2, whose own band (9.2)
-  is there. With CO2 in the model there are none.
-- **What "0 false alarms" does not show.** Noise that keeps its shape over more than five points is broken up, so it is not counted. The
-  reviewer added smooth noise to flat spectra: up to twice the error bars nothing passed, and at three times 4 of 15 did on L 98-59 c and 1 of 15 on
-  LHS 1140 b. They also counted with longer blocks. False alarms of 100, for blocks of 5, 10 and 20 points: TRAPPIST-1 c 0, 2, 3; TRAPPIST-1 e
-  0, 0, 1; TOI-270 d 6, 1, 0; none on six others (WASP-39 b was not tried). And the count uses one set of versions for each planet, while
-  the search tries up to seven and takes the best.
-- **One fit for 100 noises.** The spectrum without noise is fitted once, and the guesses on the way are scored again for each noise. Against
-  full fits of 324 spectra on six planets this gave the same answer, found or not, every time. With 400 more, in the five airs of K2-18 b, TOI-270 d and
-  LHS 1140 b, 19 of 20 counts were the same and one was 9 instead of 10 of 20. All 100 share the error of that one fit. On
-  WASP-39 b, where it is largest, earlier runs gave CO2 40, DMS 63 and DMDS 43 at 240 ppm where the table has 42, 56 and 51. The count asks only whether the
-  gas itself passes, not whether another gas would take its place.
-- Turned upside down, the spectra of the eight planets without a find give none either (20 gases each). WASP-39 b and TOI-270 d are left out.
+- **DMS and DMDS on K2-18 b.** A band of 60 ppm is missed at least 95 times in 100. The air that fits best cannot show
+  one of 120 ppm: it has 200 K and 31% CH4, which makes it nearly three times as heavy as hydrogen and helium, so all
+  bands in it are low. Only one of the four other airs can, and there DMS is found 94 times in 100. So "not
+  identified" says very little about a weak band of DMS. CO2 is the same: even 60 ppm shows in one of the five airs
+  only, and is found 8 times in 100 there.
+- **How much CH4 K2-18 b has is not measured here.** 31% is the best single guess of one fit. The four other airs, drawn
+  from the same fit, have 1 to 40%. Hu et al. get 7 to 10% in three programs, with errors that reach from 3 to 15%.
+- **"CH4 60 ppm" is not the CH4 that was found.** Two amounts of CH4 make a band of the same height, because much of it
+  makes the air heavy, and that flattens every band. The program always adds the smaller. In the best air of K2-18 b,
+  60 ppm is 0.7 parts of CH4 in a million: 60 ppm high at 3.3 µm and at most 16 in any other band. The air that was
+  found, with 31%, has a band of 85 ppm (75 with CO2 in the model) and 57 or more in every other. Of 100 noises, 85 ppm
+  as the program adds it (6 parts in a million) is found 64 times, and the best air as it is 98 times. We counted these
+  two with the program's own code in a changed copy, for the table has fixed heights.
+- On TRAPPIST-1 b, c and d even 240 ppm is missed at least nine times in ten, and on f at least seven times in ten.
+  Finding nothing there says little.
+- **One rate holds for one air.** CH4 at 60 ppm on K2-18 b is found 11 times in the best air and 90 times in another
+  that fits. The best air is at 1.48 times the planet's temperature or more on L 98-59 c and TRAPPIST-1 b, c, d and f.
+  The 95% limits that the program prints count only the 100 noises, not the choice of the air.
+- **The added spectrum is one that such air makes.** Temperature, cloud and the other gases are those of the best
+  model. A cloud too high for the gas to show that much comes down until it can. An earlier version shrank the
+  spectrum of 1% gas to the height wanted. No air looks like that, and it was found far too often: CO2 at 120 ppm on
+  TOI-270 d 61 times where the right way gave 25 at the line of that time.
+- **How the noise is made.** The best model with only the gases that were *found* is taken away. What is left is
+  multiplied by random numbers, in blocks of five points. So a band that nobody found stays in the noise and can raise
+  a false alarm.
+- **7 of 100 on TOI-270 d is more than the 1 in 100 that the line promises.** All seven are CO2, from the bump that
+  gives 9.2 there. With CO2 in the model there are none. In the other reduction there is 1 of 100, and it is H2O. So a
+  bump in one reduction raises these alarms, and that does not show that it is a band of CO2. The one on TRAPPIST-1 e is
+  H2CO, the bump of 8.5, and with H2CO in the model it is gone. These three counts are from a changed copy of the program.
+- **What "0 false alarms" does not show.** Noise that keeps its shape over more than five points is broken up, so it
+  is not counted. The reviewer added smooth noise to flat spectra: up to twice the error bars nothing passed, and at
+  three times 4 of 15 did on L 98-59 c and 1 of 15 on LHS 1140 b. They also counted with longer blocks, at a line of
+  11.6. False alarms of 100, for blocks of 5, 10 and 20 points: TRAPPIST-1 c 0, 2, 3; TRAPPIST-1 e 0, 0, 1; TOI-270 d
+  6, 1, 0; none on six others (WASP-39 b was not tried). And the count uses one set of versions for each planet, while
+  the search takes the mean over up to eight.
+- **One look in the table, the mean in the search.** We tried what that changes, in a changed copy of the program with
+  the same air and the same random numbers in every look of a planet (2026-12-28). Found of 100 in the main look, then
+  for the mean: CH4 at 60 ppm on L 98-59 c 28 and 40; on TOI-270 d DMS at 120 ppm 20 and 23, CO2 at 120 ppm 27 and 31,
+  CH4 at 120 ppm 94 and 98; DMS at 60 ppm on K2-18 b 4 and 5. So the mean lost nothing in these five. But the height of
+  a band is measured at the points of a spectrum. If each look on L 98-59 c gets its own 60 ppm in its own best air, the
+  two others hold less CH4 than the main one: 55 and 84% of its share, and 45 and 41% of what it has above the clouds.
+  Then the mean finds 18. And a gas that only one look shows is missed more often than the table says.
+- **One fit for 100 noises.** The spectrum without noise is fitted once, and the guesses on the way are scored again
+  for each noise. Against full fits of 324 spectra on six planets this gave the same answer, found or not, every time.
+  With 400 more, in the five airs of K2-18 b, TOI-270 d and LHS 1140 b, 19 of 20 counts were the same and one was 9
+  instead of 10 of 20. All 100 share the error of that one fit. On WASP-39 b, where it is largest, earlier runs at a
+  line of 11.6 gave CO2 40, DMS 63 and DMDS 43 at 240 ppm where this one gives 42, 56 and 51 at that line. The count
+  asks only whether the gas itself passes, not whether another gas would take its place.
+- Turned upside down, the spectra of the seven planets without a find give none either (20 gases each). WASP-39 b,
+  K2-18 b and TOI-270 d are left out.
 
 **What it cannot see.** Temperature and mixture that change with height, patchy clouds, heavy air other than by a large share of
 one of the 20 gases, night and day sides, lines of cool star spots, and every gas that is not in the library. DMS and DMDS rest on one laboratory spectrum each.
+
+**Nitrogen is not in the model.** Hydrogen and helium fill up what the 20 gases leave. So where no gas is found, air that
+is mostly nitrogen can be neither shown nor ruled out. The spectra of LHS 1140 b ([a hint at 2.3
+sigma](https://arxiv.org/abs/2406.15136), section 2.3) and TRAPPIST-1 e ([nitrogen with traces of CO2 and
+CH4](https://arxiv.org/abs/2509.05407)) still allow it. The report says so in every run.
+
+The three planets with a find are another matter: their bands are too high for air that heavy. We gave the fits of the
+main set of each planet an invisible gas of mass 28, and weighed "more than half of the air is that gas" against "less
+than half", in a changed copy of the program (2026-12-28). The gas has the mass of nitrogen, and not its scattering or
+collisions. The answer depends on which gases stand beside it, so here are both: only those that were found, and all of
+the best model.
+
+| Planet | ln B for more than half, beside the found gases | Beside the best model's gases |
+|---|---|---|
+| WASP-39 b | -75 (CO2, H2O, SO2) | -88 (and CO, H2CO) |
+| TOI-270 d | -9 (CH4) | -14 (and CO2) |
+| K2-18 b | -11 (CH4) | -15 (and CO2, DMS) |
+| TRAPPIST-1 e | +0.3 (none) | +1.8 (H2CO) |
+| the six others | +0.2 to +0.3 each (none) | not tried |
+
+With other random draws and up to four times the live points, the numbers of these three planets that we ran again moved
+by less than 2. The reviewer of pull request 120 did the same with a driver of their own, and found -83, -13 and -16
+beside the found gases, -147, -27 and -24 beside the best model's, and the same +0.3 and +1.8 on TRAPPIST-1 e. So how
+large these numbers are is uncertain. That heavy air fits the three planets with a find far worse is not.
+
+Nitrogen as a second filler would need its collisions, its Rayleigh scattering, line widths in nitrogen, one more
+unknown in every fit and all of this section measured again. And a search that asks which gas is needed would still
+not show it, for nitrogen [has no strong lines of its own](https://arxiv.org/abs/1507.07945), only a band of colliding
+pairs near 4.15 µm.
 
 ---
 
@@ -870,7 +1017,6 @@ Rathcke et al. (section 2.2) do. Results are in section 6.8.
 - Whether Aurora and SCARLET have public code.
 - An explicit licence for NASA Exoplanet Archive spectra, petitRADTRANS tables, DACE tables or HITRAN
   files.
-- Reduced spectra from Hu et al. 2025.
 - The MAST product-listing service, which timed out.
 - H2 collision opacity below 1 µm, and Rayleigh sources for gases other than H2.
 - Our reading that R = 15,000 sampling, not the k-table, causes the CO2 mismatch in section 5.1.
