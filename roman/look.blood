@@ -1,0 +1,171 @@
+namespace roman
+
+/// Where the rows of a catalogue are, for a closer look at the few exposures in which a star has no point.
+pub struct Rows {
+    /// The number of each row in the exposure's segmentation map.
+    pub label: Vec<i64>
+    /// The middle of the light, not from the fit (`ra_centroid` is the same as `ra`). NaN if the row has none, which no
+    /// real one is known to do.
+    pub ra: Vec<f64>
+    pub dec: Vec<f64>
+    /// The same in pixels of the detector. The middle of the first pixel is 0.
+    pub x: Vec<f64>
+    pub y: Vec<f64>
+}
+
+const PLACES: Vec<Vec<str>> = [["label", "x_centroid", "y_centroid"], ["ra", "dec"]]
+
+/// The byte ranges of a catalogue that `Rows.read` needs, as `ranges` gives those of `Exposure.read`.
+pub fn row_ranges(f: parquet.File) -> Vec<(u64, u64)> fails { Bad, parquet.Bad } { spans(f, PLACES)? }
+
+pub fn Rows.read(f: parquet.File, parts: Vec<Vec<u8>>) -> Rows fails { Bad, parquet.Bad } {
+    let cols = columns(f, PLACES, parts)?
+    let n = cols[0].rows
+    let place = Vec.from_fn(4) { k => Vec.from_fn(n) { i => cols[k + 1].float(i) ?? std.f64.NAN } }
+    Rows { label: Vec.from_fn(n) { i => cols[0].int(i) ?? 0 }, x: place[0].clone(), y: place[1].clone(), ra: place[2].clone(), dec: place[3].clone() }
+}
+
+/// Whose pixel a star falls on. STScI's pipeline gives each pixel with light to one row of the catalogue at most, and the
+/// row's `segment_flux` is the light of its pixels.
+@derive(Copy, Eq, Show)
+pub enum Owner {
+    /// The segmentation map could not be read, or too few rows say where they are.
+    Unread
+    /// No row has it. That is not the same as no light: it is so for 8 in 10 of the stars brighter than AB 18 that are not
+    /// listed in an exposure of programme 1018 (docs/research/03-data-access.md).
+    Nobody
+    /// This row of the catalogue has it.
+    Row(u32)
+}
+
+/// What a catalogue and its segmentation map have where a star should be.
+@derive(Copy, Eq, Show)
+pub struct Look {
+    /// What is wrong with the nearest row without a usable fit, if one is near enough to be the star's.
+    pub left_out: Option<Missing>
+    /// Whether all such rows say where they are.
+    pub placed: bool
+    pub owner: Owner
+}
+
+/// The curves, of those given, to look for in each exposure before `Field.missing` can say why they have no point there.
+/// Left out are the exposures without a level, which cannot tell, and those that clearly did not cover the place.
+pub fn Field.unexplained(f: Field, curves: Vec<u64>, levels: Vec<Option<f64>>) -> Vec<(u64, Vec<u64>)> requires levels.len() == f.frames.len() {
+    let out: Vec<(u64, Vec<u64>)> = []
+    for i in 0..f.frames.len() {
+        if levels[i] is .None { continue }
+        let here = [k for k in curves if !far(f.frames[i], f.curves[k]) && !(f.curves[k].points.any { p => p.frame.to_u64() == i })]
+        if !here.is_empty() { out.push((i, here)) }
+    }
+    out
+}
+
+/// Looks for a curve's star in an exposure. `map` is the part of the exposure's segmentation map that `label_range`
+/// names, or empty if there is none.
+pub fn Field.look(f: Field, frame: u64, curve: u64, rows: Rows, map: Vec<u8>) -> Look {
+    let c = f.curves[curve]
+    let look = Look { left_out: .None, placed: true, owner: .Unread }
+    let nearest = SAME_MAS
+    for r in f.frames[frame].left_out {
+        let i = r.row.to_u64()
+        let (east, north) = offset(c, rows.ra.get_cloned(i) ?? std.f64.NAN, rows.dec.get_cloned(i) ?? std.f64.NAN)
+        let apart = std.f64.hypot(east, north)
+        if !apart.is_finite() { look.placed = false }
+        if apart <= nearest { nearest = apart; look.left_out = .Some(r.why) }
+    }
+    if pixel(rows, c) is .Some((x, y)) && label(map, x, y) is .Some(of) {
+        let row = rows.label.find_index { l => l == of.to_i64() }
+        look.owner = if of == 0 { .Nobody } else if row is .Some(row) { .Row(row.to_u32()) } else { .Unread }
+    }
+    look
+}
+
+/// The width of a pixel of the detector (0.11 arcseconds). It is added to every distance, in squares, in the fit of `pixel`:
+/// beside a row 0.001 mas from the star the others would have next to no weight, and rounding could then move the pixel. In
+/// 400 made-up cases it did so by up to 0.4 pixels, and by less than 1e-11 with this.
+const PIXEL_MAS: f64 = 110.0
+
+/// Pixels along each side of a detector.
+const SIDE: u64 = 4088
+
+/// The pixel, across and up, that a curve's place falls on. It comes from the rows around it, by a linear fit in which a
+/// row counts by one over its distance to the sixth power. The images are bent, but not over a few arcseconds:
+/// `docs/research/03-data-access.md` says how well this agrees with another fit.
+priv fn pixel(rows: Rows, c: LightCurve) -> Option<(u64, u64)> {
+    // Weight, east, north, x and y.
+    let all: Vec<[f64; 5]> = []
+    let mean: [f64; 5] = [0.0; 5]
+    for i in 0..rows.ra.len() {
+        let (east, north) = offset(c, rows.ra[i], rows.dec[i])
+        let d = east * east + north * north + PIXEL_MAS * PIXEL_MAS
+        let r = [1.0 / (d * d * d), east, north, rows.x[i], rows.y[i]]
+        if !(r[0] * r[3] * r[4]).is_finite() { continue }
+        mean[0] += r[0]
+        for k in 1..5 { mean[k] += r[0] * r[k] }
+        all.push(r)
+    }
+    for k in 1..5 { mean[k] /= mean[0] }
+    // Sums over east or north, times each of the four.
+    let sums: [[f64; 5]; 3] = [[0.0; 5]; 3]
+    for r in all { for a in 1..3 { for b in 1..5 { sums[a][b] += r[0] * (r[a] - mean[a]) * (r[b] - mean[b]) } } }
+    let area = sums[1][1] * sums[2][2] - sums[1][2] * sums[2][1]
+    // Fewer than three rows, or all on one line, do not tell.
+    if !(area > 1.0e-6 * sums[1][1] * sums[2][2]) { return .None }
+    let at: [f64; 2] = [0.0; 2]
+    for k in 0..2 {
+        let (e, n) = (sums[1][k + 3], sums[2][k + 3])
+        at[k] = mean[k + 3] - mean[1] * (e * sums[2][2] - n * sums[1][2]) / area - mean[2] * (n * sums[1][1] - e * sums[1][2]) / area
+        if !(at[k] >= -0.5 && at[k] < SIDE.to_f64() - 0.5) { return .None }
+    }
+    .Some(((at[0] + 0.5).to_u64(), (at[1] + 0.5).to_u64()))
+}
+
+/// Bytes to read from the start and from the end of a segmentation map for `label_range`. The headers seen take 6.8 KB.
+pub const MAP_HEAD: u64 = 16_000
+pub const MAP_END: u64 = 1_000
+/// The most bytes that packed labels may take: LZ4 makes what it cannot pack longer by less than 1%. The real ones take 0.4 to 5 MB.
+const MOST_LABELS: u64 = SIDE * SIDE * 4 + 1_000_000
+
+/// Where the labels are in a segmentation map (`_segm.asdf`) of `size` bytes: the first byte, and how many. `.None` if
+/// it is not laid out as those of the 43 programmes that had one on 2026-12-28. They hold two images, the labels
+/// and the light, and 1008 has them in another order than the rest. The end lists where each block of data starts
+/// (ASDF Standard 1.6.0, "Block Index").
+pub fn label_range(head: Vec<u8>, end: Vec<u8>, size: u64) -> Option<(u64, u64)> {
+    let before = std.bytes.of_str("\n  data: !core/ndarray-1.1.0\n    source: ")
+    let after = std.bytes.of_str("\n    datatype: uint32\n    byteorder: little\n    shape: [$SIDE, $SIDE]\n")
+    let at = std.bytes.find(head, 0, head.len(), before) + before.len()
+    if at + 1 + after.len() > head.len() || head.slice(at + 1, at + 1 + after.len()) != after { return .None }
+    let source = std.num.parse_u64(std.text.from_utf8_lossy(head.view_of()[at..at + 1])) ?? return .None
+    let index = std.bytes.find(end, 0, end.len(), std.bytes.of_str("#ASDF BLOCK INDEX"))
+    let starts: Vec<u64> = []
+    for line in std.text.from_utf8_lossy(end.view_of()[index..end.len()]).lines() {
+        if line.starts_with("- ") { starts.push(std.num.parse_u64(line[2..]) ?? return .None) }
+    }
+    if source >= starts.len() || size < end.len() { return .None }
+    let to = starts.get_cloned(source + 1) ?? size - end.len() + index
+    if to <= starts[source] || to > size || to - starts[source] > MOST_LABELS { return .None }
+    .Some((starts[source], to - starts[source]))
+}
+
+/// The label of a pixel, 0 if it belongs to no row. `map` is a block of ASDF: a header of 54 bytes, then pieces of LZ4, each
+/// after its length (big-endian) and the length of what it unpacks to (little-endian, and part of the first length).
+priv fn label(map: Vec<u8>, x: u64, y: u64) -> Option<u32> {
+    let r = std.bytes.Reader.new(map)
+    // ASDF Standard 1.6.0, "Blocks": token, header size, flags, compression, allocated, used and unpacked size, checksum.
+    if r.u32_be()? != 0xd342_4c4b || r.u16_be()? != 48 || r.u32_be()? != 0 || r.u32_be()? != 0x6c7a_3400 { return .None }
+    let _ = r.take(16)?
+    if r.u64_be()? != SIDE * SIDE * 4 { return .None }
+    let _ = r.take(16)?
+    let left = (y * SIDE + x) * 4
+    loop {
+        let len = r.u32_be()?.to_u64()
+        let whole = r.u32_le()?.to_u64()
+        if len < 4 || whole == 0 || whole > MAX_COLUMN { return .None }
+        let packed = r.take(len - 4)?
+        if left >= whole { left -= whole; continue }
+        let out: Vec<u8> = Vec.filled(whole, 0)
+        if (lz4.decompress_block_slice(packed, mut out) ?? 0) != whole || left + 4 > whole { return .None }
+        let four = std.bytes.Reader.new(out.view_of()[left..left + 4])
+        return four.u32_le()
+    }
+}

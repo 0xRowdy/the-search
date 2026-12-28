@@ -18,6 +18,8 @@ pub struct Seen {
     pub image_flags: i32
     pub psf_flags: i32
     pub warning_flags: i32
+    /// Its row in the catalogue, counted from 0.
+    pub row: u32 = 0
 }
 
 /// One level-4 catalogue: everything one detector saw in one exposure.
@@ -30,18 +32,17 @@ pub struct Exposure {
     pub seen: Vec<Seen>
     /// The rows that are not in `seen`.
     pub left_out: Vec<LeftOut>
-    /// The corners of the detector on the sky, in order: right ascension and declination in degrees.
+    /// The corners of the detector on the sky, in order: right ascension and declination in degrees. Empty if the
+    /// catalogue does not say them in a way that can be read.
     pub outline: Vec<(f64, f64)>
 }
 
 /// A row of a catalogue without a usable fit of a point source. That says nothing about the star: most of the rows
-/// with a flux below zero in programme 1018 are of stars of about AB 19.
+/// with a flux below zero in programme 1018 are of stars of about AB 19. `Rows` says where it is.
 @derive(Copy)
 pub struct LeftOut {
-    /// The middle of the light (`ra` and `dec` in the catalogue, the same as `ra_centroid` and `dec_centroid`), not
-    /// from the fit. NaN if the row has none, which no real one is known to do.
-    pub ra: f64
-    pub dec: f64
+    /// Counted from 0.
+    pub row: u32
     /// The first thing that is wrong with the fit: `NoPosition`, `NoLight` or `NoError`.
     pub why: Missing
 }
@@ -51,18 +52,19 @@ const WANTED: Vec<Vec<str>> = [
     ["ra_psf", "dec_psf"]
     ["psf_flux", "psf_flux_err"]
     ["warning_flags", "image_flags", "psf_flags"]
-    ["ra", "dec"]
 ]
 
 /// Most bytes one column may unpack to. The largest seen is 1 MB.
 const MAX_COLUMN: u64 = 10_000_000
 
 /// The byte ranges `(at, len)` of a catalogue that `Exposure.read` needs, in this order. None is empty.
-pub fn ranges(f: parquet.File) -> Vec<(u64, u64)> fails { Bad, parquet.Bad } {
+pub fn ranges(f: parquet.File) -> Vec<(u64, u64)> fails { Bad, parquet.Bad } { spans(f, WANTED)? }
+
+priv fn spans(f: parquet.File, wanted: Vec<Vec<str>>) -> Vec<(u64, u64)> fails { Bad, parquet.Bad } {
     // Every catalogue seen has one row group.
     if f.groups.len() != 1 { fail Bad.Catalogue("${f.groups.len()} row groups instead of 1") }
     let out: Vec<(u64, u64)> = []
-    for names in WANTED {
+    for names in wanted {
         let from = std.u64.MAX
         let to: u64 = 0
         for name in names {
@@ -80,9 +82,26 @@ pub fn ranges(f: parquet.File) -> Vec<(u64, u64)> fails { Bad, parquet.Bad } {
 priv fn column(f: parquet.File, name: str) -> u64 fails { parquet.Bad } {
     f.find(name, match name {
         "ra_psf" | "dec_psf" | "ra" | "dec" => .F64
-        "psf_flux" | "psf_flux_err" => .F32
+        "psf_flux" | "psf_flux_err" | "x_centroid" | "y_centroid" => .F32
         _ => .I32
     })?
+}
+
+/// The columns of `wanted`, one after the other, from the bytes of their `spans`.
+priv fn columns(f: parquet.File, wanted: Vec<Vec<str>>, parts: Vec<Vec<u8>>) -> Vec<parquet.Column> fails { Bad, parquet.Bad } {
+    let want = spans(f, wanted)?
+    if parts.len() != want.len() { fail Bad.Catalogue("${parts.len()} parts instead of ${want.len()}") }
+    let cols: Vec<parquet.Column> = []
+    for i in 0..want.len() {
+        let (from, len) = want[i]
+        if parts[i].len() != len { fail Bad.Catalogue("a part of ${parts[i].len()} bytes instead of $len") }
+        for name in wanted[i] {
+            let leaf = column(f, name)?
+            let (at, n) = f.span(0, leaf)
+            cols.push(f.read(0, leaf, parts[i].view_of()[at - from..at - from + n], MAX_COLUMN)?)
+        }
+    }
+    cols
 }
 
 /// Reads a catalogue from its footer and the bytes of its `ranges`.
@@ -96,18 +115,7 @@ pub fn Exposure.read(f: parquet.File, parts: Vec<Vec<u8>>) -> Exposure fails { B
     let start = mjd(note(f, "roman.meta.exposure.start_time")?)?
     let end = mjd(note(f, "roman.meta.exposure.end_time")?)?
 
-    let spans = ranges(f)?
-    if parts.len() != spans.len() { fail Bad.Catalogue("${parts.len()} parts instead of ${spans.len()}") }
-    let cols: Vec<parquet.Column> = []
-    for i in 0..spans.len() {
-        let (from, len) = spans[i]
-        if parts[i].len() != len { fail Bad.Catalogue("a part of ${parts[i].len()} bytes instead of $len") }
-        for name in WANTED[i] {
-            let leaf = column(f, name)?
-            let (at, n) = f.span(0, leaf)
-            cols.push(f.read(0, leaf, parts[i].view_of()[at - from..at - from + n], MAX_COLUMN)?)
-        }
-    }
+    let cols = columns(f, WANTED, parts)?
     let e = Exposure {
         at: (start + end) / 2.0
         program: note(f, "roman.meta.observation.program")?
@@ -115,12 +123,12 @@ pub fn Exposure.read(f: parquet.File, parts: Vec<Vec<u8>>) -> Exposure fails { B
         filter: note(f, "roman.meta.instrument.optical_element")?
         seen: []
         left_out: []
-        outline: outline(note(f, "roman.meta.wcsinfo.s_region")?)?
+        outline: outline(f.note("roman.meta.wcsinfo.s_region") ?? "")
     }
     for row in 0..cols[0].rows {
         match seen(cols, row) {
             .Ok(s) => e.seen.push(s)
-            .Err(why) => e.left_out.push(LeftOut { ra: cols[7].float(row) ?? std.f64.NAN, dec: cols[8].float(row) ?? std.f64.NAN, why })
+            .Err(why) => e.left_out.push(LeftOut { row: row.to_u32(), why })
         }
     }
     e
@@ -137,7 +145,7 @@ priv fn seen(cols: Vec<parquet.Column>, row: u64) -> Result<Seen, Missing> {
     let (.Some(warning), .Some(image), .Some(psf)) = (cols[4].int(row), cols[5].int(row), cols[6].int(row)) else { return .Err(.NoError) }
     .Ok(Seen {
         ra, dec, flux: flux.to_f32(), err: err.to_f32()
-        image_flags: image.to_i32(), psf_flags: psf.to_i32(), warning_flags: warning.to_i32()
+        image_flags: image.to_i32(), psf_flags: psf.to_i32(), warning_flags: warning.to_i32(), row: row.to_u32()
     })
 }
 
@@ -146,13 +154,12 @@ priv fn note(f: parquet.File, key: str) -> str fails { Bad } {
 }
 
 /// The corners in `POLYGON ICRS  80.28 -69.54 80.62 -69.58 ..`. All 44 programmes that have catalogues of single
-/// exposures on 2026-12-27 write four of them.
-priv fn outline(text: str) -> Vec<(f64, f64)> fails { Bad } {
+/// exposures on 2026-12-27 write four of them. Anything else gives none: the measurements are good without them.
+priv fn outline(text: str) -> Vec<(f64, f64)> {
     let words = [w.clone() for w in text.split(" ") if !w.is_empty()]
-    let bad = Bad.Catalogue("$text is not the outline of a detector")
-    if words.len() != 10 || words[0] != "POLYGON" || words[1] != "ICRS" { fail bad }
+    if words.len() != 10 || words[0] != "POLYGON" || words[1] != "ICRS" { return [] }
     let out = Vec.from_fn(4) { i => (number(words[2 * i + 2]), number(words[2 * i + 3])) }
-    for (ra, dec) in out { if !(ra >= 0.0 && ra < 360.0 && dec.abs() <= 90.0) { fail bad } }
+    for (ra, dec) in out { if !(ra >= 0.0 && ra < 360.0 && dec.abs() <= 90.0) { return [] } }
     out
 }
 

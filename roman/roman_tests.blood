@@ -45,15 +45,9 @@ priv fn check_sources(e: Exposure) {
     assert (e.at - 61361.67638962384).abs() < 1.0e-8
     // Left out: no position, flux or error; a flux of -5 or 0; an error of 0; an infinite flux or error; and
     // places that do not exist, at RA 360 and -0.1 and at Dec 90.1.
-    // Each with the place of its light, which is 80.label and -69.label in the list of made-up rows.
-    let left = [(3u64, Missing.NoError), (4, .NoLight), (5, .NoError), (8, .NoPosition), (9, .NoLight), (10, .NoError), (11, .NoError), (12, .NoError), (13, .NoPosition), (14, .NoPosition)]
-    assert e.seen.len() == 3 && e.left_out.len() == 11 && e.left_out[0].why == .NoPosition && e.left_out[0].ra == 80.2 && e.left_out[0].dec == -69.2
-    for i in 0..10 {
-        let (r, (label, why)) = (e.left_out[i + 1], left[i])
-        assert r.why == why && (r.dec + 69.0 + label.to_f64() / 10.0).abs() < 1.0e-9
-        // The tenth row has no place in one of the two.
-        assert if label == 10 { r.ra.is_nan() } else { (r.ra - 80.0 - label.to_f64() / 10.0).abs() < 1.0e-9 }
-    }
+    // Each with its row, which is one less than its label in the list of made-up ones.
+    let left = [(2u32, Missing.NoPosition), (3, .NoError), (4, .NoLight), (5, .NoError), (8, .NoPosition), (9, .NoLight), (10, .NoError), (11, .NoError), (12, .NoError), (13, .NoPosition), (14, .NoPosition)]
+    assert [(r.row + 1, r.why) for r in e.left_out] == left && [x.row for x in e.seen] == [0, 5, 6]
     assert e.outline == [(80.313466772, -69.558686724), (80.664446041, -69.566228796), (80.686278965, -69.440987170), (80.337479154, -69.434162509)]
     let s = e.seen[0]
     assert s.ra == 80.41302732 && s.dec == -69.49338359 && s.flux == 734290.25 && s.err == 1017.3791
@@ -72,8 +66,10 @@ test "what is not a good Roman image is refused with a reason" {
         }
         assert refusal(d, "engineering_quality", "OK", "NO")? == "the exposure's quality is NO, not OK"
         assert refusal(d, "start_time", "2026-11", "2026-13")? == "2026-13-17T16:13:25.276 is not a time"
-        for (from, to) in [("POLYGON", "ELLIPSE"), ("ICRS", "FK5 "), ("80.664446041", "380.66444604"), ("-69.434162509", "-99.434162509"), (" -69.434162509", "0-69.434162509"), ("80.664446041", "eighty point")] {
-            assert refusal(d, "s_region", from, to)?.ends_with(" is not the outline of a detector")
+        // An outline that cannot be read takes nothing else away.
+        for (from, to) in [("POLYGON", "ELLIPSE"), ("ICRS", "FK5 "), ("80.664446041", "380.66444604"), ("-69.434162509", "-99.434162509"), (" -69.434162509", "0-69.434162509"), ("80.664446041", "eighty point"), ("s_region", "s_legion")] {
+            let e = read_catalogue(changed(d, "roman.meta.wcsinfo.", from, to))?
+            assert e.outline.is_empty() && e.seen.len() == 3 && e.left_out.len() == 11
         }
         assert refusal(d, "roman.meta.telescope", "telescope", "telescape")? == "no roman.meta.telescope in the file"
         assert refusal(d, "schema", "psf_flux_err", "psf_flux_bad")? == "no column psf_flux_err"
@@ -102,8 +98,8 @@ test "parts that do not fit the file are refused" {
         // Only what is needed: not the columns that lie between.
         let total: u64 = 0
         for p in parts { total += p.len() }
-        assert parts.len() == 4 && total < d.len() / 2
-        assert refused(f, parts.slice(0, 2))? == "2 parts instead of 4"
+        assert parts.len() == 3 && total < d.len() / 2
+        assert refused(f, parts.slice(0, 2))? == "2 parts instead of 3"
         let _ = parts[1].pop()?
         assert refused(f, parts)?.starts_with("a part of ")
     }
@@ -431,45 +427,69 @@ test "no period without variation, time or points, and none from times that cann
     assert p.left > 0.0 && p.left <= 1.000001
 }
 
-/// A row without a usable fit, some mas east and north of RA 10, Dec 0.
-priv fn row(east: f64, north: f64, why: Missing) -> LeftOut { LeftOut { ra: 10.0 + east / MAS, dec: north / MAS, why } }
+/// SYNTHETIC: rows at these mas east and north of RA 10, Dec 0, and at these pixels across and up. Their labels count from 101.
+priv fn rows(at: Vec<(f64, f64, f64, f64)>) -> Rows {
+    Rows {
+        label: Vec.from_fn(at.len()) { i => 101 + i.to_i64() }
+        ra: [10.0 + r.0 / MAS for r in at], dec: [r.1 / MAS for r in at], x: [r.2 for r in at], y: [r.3 for r in at]
+    }
+}
 
-/// SYNTHETIC: why a star at RA 10, Dec 0 has no point in an exposure that holds only this. It has one in the exposure before.
-priv fn told(e: Exposure) -> Missing fails { Bad } {
+/// SYNTHETIC: why a star at RA 10, Dec 0 has no point in an exposure that holds only this and rows without a usable fit
+/// at these mas east and north. It has one in the exposure before. There is no segmentation map.
+priv fn told(e: Exposure, out: Vec<(f64, f64, Missing)>) -> Missing fails { Bad } {
     let f = Field.new("F146", 50.0)
     f.add(exposure(1.0, [(10.0, 0.0, 100.0)]))?
-    f.add(e)?
-    let all = f.missing(0, [.Some(1.0), .Some(1.0)])
-    assert all.len() == 1 && all[0].0 == 1
+    f.add(Exposure { left_out: Vec.from_fn(out.len()) { i => LeftOut { row: i.to_u32(), why: out[i].2 } }, ..e.clone() })?
+    let levels: Vec<Option<f64>> = [.Some(1.0), .Some(1.0)]
+    // Nothing is claimed before somebody has looked, except of a place that is clearly not covered.
+    let wanted = f.unexplained([0], levels)
+    assert f.missing(0, levels) == [(1, if wanted.is_empty() { Missing.NotCovered } else { .NotKnown })]
+    // The map is asked for only if nothing else says why.
+    let open = false
+    for (frame, curves) in wanted {
+        assert frame == 1 && curves == [0]
+        let look = f.look(1, 0, rows([(east, north, 0.0, 0.0) for (east, north, _) in out]), [])
+        f.frames[1].looks.insert(0, look)
+        open = f.unlisted(1, 0, look)
+        assert f.unlisted(1, 0, Look { owner: .Nobody, ..look }) == open
+    }
+    let all = f.missing(0, levels)
+    assert all.len() == 1 && all[0].0 == 1 && open == (all[0].1 == .NotListed)
     all[0].1
 }
 
 test "a star that was seen and not measured is told from one that is not listed" {
-    let empty = exposure(2.0, [])
-    assert told(empty)? == .NotListed
+    assert told(exposure(2.0, []), [])? == .NotListed
     for why in [Missing.NoPosition, .NoLight, .NoError] {
-        for (east, north) in [(199.0f64, 0.0f64), (0.0, -199.0), (-140.0, 140.0)] { assert told(Exposure { left_out: [row(east, north, why)], ..exposure(2.0, []) })? == why }
+        for (east, north) in [(199.0f64, 0.0f64), (0.0, -199.0), (-140.0, 140.0)] { assert told(exposure(2.0, []), [(east, north, why)])? == why }
         // Too far off to be the star's.
-        for (east, north) in [(201.0f64, 0.0f64), (0.0, -201.0), (-150.0, 150.0)] { assert told(Exposure { left_out: [row(east, north, why)], ..exposure(2.0, []) })? == .NotListed }
+        for (east, north) in [(201.0f64, 0.0f64), (0.0, -201.0), (-150.0, 150.0)] { assert told(exposure(2.0, []), [(east, north, why)])? == .NotListed }
     }
     // The nearest one counts, wherever it stands.
-    let rows: Vec<LeftOut> = [row(150.0, 0.0, .NoLight), row(0.0, 120.0, .NoError), row(-160.0, 0.0, .NoPosition)]
-    assert told(Exposure { left_out: rows, ..exposure(2.0, []) })? == .NoError
+    assert told(exposure(2.0, []), [(150.0, 0.0, .NoLight), (0.0, 120.0, .NoError), (-160.0, 0.0, .NoPosition)])? == .NoError
     // A row without a place could be any star's, but it does not hide one that is there.
-    let lost = LeftOut { ra: std.f64.NAN, dec: 0.0, why: .NoPosition }
-    assert told(Exposure { left_out: [lost], ..exposure(2.0, []) })? == .NotKnown
-    assert told(Exposure { left_out: [row(9.0, 0.0, .NoLight), lost], ..exposure(2.0, []) })? == .NoLight
+    let nan = std.f64.NAN
+    assert told(exposure(2.0, []), [(nan, 0.0, .NoPosition)])? == .NotKnown && told(exposure(2.0, []), [(0.0, nan, .NoPosition)])? == .NotKnown
+    assert told(exposure(2.0, []), [(9.0, 0.0, .NoLight), (nan, 0.0, .NoPosition)])? == .NoLight
+    // So could one that the list of places does not have.
+    let f = Field.new("F146", 50.0)
+    f.add(exposure(1.0, [(10.0, 0.0, 100.0)]))?
+    f.add(Exposure { left_out: [LeftOut { row: 7, why: .NoLight }], ..exposure(2.0, []) })?
+    assert !f.look(1, 0, rows([(0.0, 0.0, 1.0, 1.0)]), []).placed
 }
 
 test "a star that may have been taken for another source is not called unlisted" {
     // Measured 190 and 210 mas away.
-    assert told(exposure(2.0, [(10.0, 190.0 / MAS, 100.0)]))? == .Other && told(exposure(2.0, [(10.0, 210.0 / MAS, 100.0)]))? == .NotListed
+    assert told(exposure(2.0, [(10.0, 190.0 / MAS, 100.0)]), [])? == .Other && told(exposure(2.0, [(10.0, 210.0 / MAS, 100.0)]), [])? == .NotListed
     // A row without a fit says more, even if it is further off.
-    assert told(Exposure { left_out: [row(0.0, 190.0, .NoPosition)], ..exposure(2.0, [(10.0, 60.0 / MAS, 100.0)]) })? == .NoPosition
+    assert told(exposure(2.0, [(10.0, 60.0 / MAS, 100.0)]), [(0.0, 190.0, .NoPosition)])? == .NoPosition
+    let bare = Look { left_out: .None, placed: true, owner: .Unread }
     // The same to the east.
     let e = Field.new("F146", 50.0)
     e.add(exposure(1.0, [(10.0, 0.0, 100.0), (10.0 + 240.0 / MAS, 0.0, 100.0)]))?
     e.add(exposure(2.0, [(10.0 + 195.0 / MAS, 0.0, 100.0)]))?
+    e.frames[1].looks.insert(0, bare)
     assert e.missing(0, [.Some(1.0), .Some(1.0)]) == [(1, Missing.Other)]
     // Known from elsewhere, 240 mas away, and measured at 235. Something at 195 mas was dropped for it, whichever came first.
     for side in [1.0f64, -1.0] {
@@ -480,26 +500,34 @@ test "a star that may have been taken for another source is not called unlisted"
         // That source moves 45 mas towards the star.
         f.add(exposure(4.0, [(10.0, side * 195.0 / MAS, 100.0)]))?
         let first = f.curves.find_index { c => c.dec == 0.0 } ?? 9
+        for i in 1..4 { f.frames[i].looks.insert(first, bare) }
         assert f.missing(first, Vec.filled(4, .Some(1.0))) == [(1, Missing.Other), (2, .NotListed), (3, .Other)]
     }
 }
 
 test "an exposure that did not cover a star does not call it unlisted" {
-    // One side is a meridian, 501 or 499 mas from the star, or 1 mas on the wrong side of it.
-    for (away, want) in [(501.0f64, Missing.NotListed), (499.0, .NotCovered), (-1.0, .NotCovered)] {
+    // One side is a meridian, 501 or 499 mas from the star, or on the wrong side of it.
+    for (away, want) in [(501.0f64, Missing.NotListed), (499.0, .NotCovered), (-1.0, .NotCovered), (-499.0, .NotCovered), (-501.0, .NotCovered)] {
         for side in [1.0f64, -1.0] {
             let (near, far) = (10.0 + side * away / MAS, 10.0 - side * 0.5)
-            assert told(Exposure { outline: [(near, -0.25), (far, -0.25), (far, 0.25), (near, 0.25)], ..exposure(2.0, []) })? == want
+            let e = Exposure { outline: [(near, -0.25), (far, -0.25), (far, 0.25), (near, 0.25)], ..exposure(2.0, []) }
+            assert told(e, [])? == want
+            // What is listed there comes first, but further out nothing can be, and nobody looks.
+            assert told(e, [(9.0, 0.0, .NoError)])? == (if away < -500.0 { .NotCovered } else { Missing.NoError })
         }
     }
-    // What is listed there comes first.
-    let away: Vec<(f64, f64)> = [(20.0, 0.0), (20.1, 0.0), (20.1, 0.1), (20.0, 0.1)]
-    assert told(Exposure { outline: away.clone(), ..exposure(2.0, []) })? == .NotCovered
-    assert told(Exposure { outline: away, left_out: [row(9.0, 0.0, .NoError)], ..exposure(2.0, []) })? == .NoError
+    // Without an outline, or with one that has no inside, only a row says something.
+    let none: Vec<Vec<(f64, f64)>> = [[], [(9.75, -0.25), (9.75, -0.25), (10.25, 0.25), (9.75, 0.25)]]
+    for outline in none {
+        let e = Exposure { outline: outline.clone(), ..exposure(2.0, []) }
+        assert told(e, [])? == .NotKnown && told(e, [(9.0, 0.0, .NoError)])? == .NoError
+        assert told(Exposure { outline: outline.clone(), ..exposure(2.0, [(10.0, 190.0 / MAS, 100.0)]) }, [])? == .Other
+    }
 
     // By hand: in the middle between two corners at Dec 70 and RA 9.5 and 10.5, the side runs atan(tan 70 / cos 0.5) - 70
     // = 2.524 arcseconds further north. So 2 arcseconds north of 70 is 524 mas inside, and 2.1 is too near the edge. The
     // same holds across 0h, and with the corners the other way round.
+    let bare = Look { left_out: .None, placed: true, owner: .Unread }
     for ra in [10.0f64, 0.0] {
         let (west, east) = ((ra + 359.5) % 360.0, ra + 0.5)
         for (north, want) in [(2.0f64, Missing.NotListed), (2.1, .NotCovered)] {
@@ -507,6 +535,7 @@ test "an exposure that did not cover a star does not call it unlisted" {
                 let f = Field.new("F146", 50.0)
                 f.add(exposure(1.0, [(ra, 70.0 + north / 3600.0, 100.0)]))?
                 f.add(Exposure { outline: [(west, first), (east, first), (east, last), (west, last)], ..exposure(2.0, []) })?
+                f.frames[1].looks.insert(0, bare)
                 assert f.missing(0, [.Some(1.0), .Some(1.0)]) == [(1, want)]
             }
         }
@@ -515,6 +544,7 @@ test "an exposure that did not cover a star does not call it unlisted" {
     let f = Field.new("F146", 50.0)
     f.add(exposure(1.0, [(33.0, 90.0, 100.0)]))?
     f.add(Exposure { outline: [(0.0, 89.9), (90.0, 89.9), (180.0, 89.9), (270.0, 89.9)], ..exposure(2.0, []) })?
+    f.frames[1].looks.insert(0, bare)
     assert f.missing(0, [.Some(1.0), .Some(1.0)]) == [(1, Missing.NotListed)]
 }
 
@@ -525,18 +555,196 @@ test "only the exposures without a point are named, also those before the first 
     let there: Vec<(f64, f64, f64)> = [(0.00001, 60.0, 100.0)]
     f.add(Exposure { outline: around.clone(), ..exposure(1.0, []) })?
     f.add(exposure(2.0, there))?
-    for east in [-300.0f64, -420.0] {
-        f.add(Exposure { outline: around.clone(), left_out: [LeftOut { ra: 360.00001 + east / MAS, dec: 60.0, why: .NoLight }], ..exposure(3.0, []) })?
-    }
+    for _ in 0..2 { f.add(Exposure { outline: around.clone(), left_out: [LeftOut { row: 0, why: .NoLight }], ..exposure(3.0, []) })? }
     f.add(exposure(5.0, there))?
     f.add(Exposure { outline: around, ..exposure(6.0, []) })?
     let levels: Vec<Option<f64>> = [.Some(1.0), .Some(1.0), .Some(1.0), .Some(1.0), .Some(1.0), .None]
+    // Not the last one: without a level it cannot tell.
+    assert f.unexplained([0], levels) == [(0, [0]), (2, [0]), (3, [0])]
+    for (i, east) in [(0u64, 0.0f64), (2, -300.0), (3, -420.0)] {
+        f.frames[i].looks.insert(0, f.look(i, 0, Rows { label: [1], ra: [360.00001 + east / MAS], dec: [60.0], x: [1.0], y: [1.0] }, []))
+    }
     assert f.missing(0, levels) == [(0, Missing.NotListed), (2, .NoLight), (3, .NotListed), (5, .NotKnown)]
     // Nothing in an exposure without a level can be trusted, not even its outline or a row at the star's place.
     let g = Field.new("F146", 50.0)
     g.add(exposure(1.0, [(10.0, 0.0, 100.0)]))?
     g.add(Exposure { outline: [(20.0, 0.0), (20.1, 0.0), (20.1, 0.1), (20.0, 0.1)], ..exposure(2.0, []) })?
     g.add(exposure(3.0, [(10.0, 190.0 / MAS, 100.0)]))?
-    g.add(Exposure { left_out: [row(9.0, 0.0, .NoError)], ..exposure(4.0, []) })?
+    g.add(exposure(4.0, []))?
+    g.frames[3].looks.insert(0, Look { left_out: .Some(.NoError), placed: true, owner: .Nobody })
     assert g.missing(0, [.Some(1.0), .None, .None, .None]) == [(1, Missing.NotKnown), (2, .NotKnown), (3, .NotKnown)]
+}
+
+test "only the curves that an exposure lacks are looked for" {
+    let f = Field.new("F146", 50.0)
+    f.add(exposure(1.0, [(10.0, 0.0, 100.0), (10.0, 0.01, 100.0), (10.0, 0.02, 100.0)]))?
+    f.add(exposure(2.0, [(10.0, 0.01, 100.0)]))?
+    f.add(exposure(3.0, [(10.0, 0.0, 100.0), (10.0, 0.01, 100.0), (10.0, 0.02, 100.0)]))?
+    // This one reaches as far as Dec 0.015.
+    f.add(Exposure { outline: [(9.75, -0.25), (10.25, -0.25), (10.25, 0.015), (9.75, 0.015)], ..exposure(4.0, []) })?
+    let levels: Vec<Option<f64>> = Vec.filled(4, .Some(1.0))
+    let at = [f.curves.find_index { c => (c.dec - dec).abs() < 1.0e-9 } ?? 9 for dec in [0.0f64, 0.01, 0.02]]
+    assert f.unexplained(at, levels) == [(1, [at[0], at[2]]), (3, [at[0], at[1]])]
+    assert f.unexplained([at[1]], levels) == [(3, [at[1]])] && f.unexplained([], levels).is_empty()
+}
+
+/// SYNTHETIC: a map of labels made by the asdf library, see make_map.py.
+priv fn map_file() -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.read("roman/testdata/synthetic_segm.asdf")? }
+
+/// The block of labels in it.
+priv fn labels(d: Vec<u8>) -> Vec<u8> {
+    let (at, len) = label_range(d.slice(0, 16_000), d.slice(d.len() - 1000, d.len()), d.len()) ?? (0, 0)
+    d.slice(at, at + len)
+}
+
+/// Whose pixel a star at RA 10, Dec 0 falls on.
+priv fn owner(r: Rows, map: Vec<u8>) -> Owner fails { Bad } {
+    let f = Field.new("F146", 50.0)
+    f.add(exposure(1.0, [(10.0, 0.0, 100.0)]))?
+    f.look(0, 0, r, map).owner
+}
+
+/// SYNTHETIC: four rows around a star that is at this pixel, on a detector that is turned, bent and mirrored: 1 mas east is
+/// 0.008 pixels across and 0.002 up, and 1 mas north is -0.003 across and 0.009 up.
+priv fn four(x: f64, y: f64) -> Vec<(f64, f64, f64, f64)> {
+    [(e, n, x + 0.008 * e - 0.003 * n, y + 0.002 * e + 0.009 * n) for (e, n) in [(1000.0f64, 2000.0f64), (-3000.0, 500.0), (400.0, -2500.0), (5000.0, 5000.0)]]
+}
+
+test "the pixel of a star, and whose it is" {
+    let map = provide { std.sys.Host } { labels(map_file()?) }
+    // The labels of make_map.py at the first and the last pixel, and on both sides of where a piece ends.
+    for (x, y, label) in [(0.0f64, 0.0f64, 5i64), (2047.0, 256.0, 6), (2048.0, 256.0, 7), (1234.0, 2222.0, 70000), (4087.0, 4087.0, 9)] {
+        let r = rows(four(x, y))
+        assert owner(r, map)? == .Unread
+        // The third row has it.
+        r.label[2] = label
+        assert owner(r, map)? == .Row(2)
+        // From the middle of a pixel to its edges is half of one.
+        for (dx, dy) in [(0.49f64, 0.0f64), (-0.49, 0.0), (0.0, 0.49), (0.0, -0.49)] { assert owner(Rows { label: r.label.clone(), ..rows(four(x + dx, y + dy)) }, map)? == .Row(2) }
+        for (dx, dy) in [(0.51f64, 0.0f64), (-0.51, 0.0), (0.0, 0.51), (0.0, -0.51)] {
+            let (a, b) = (x + dx, y + dy)
+            let on = a > -0.5 && a < 4087.5 && b > -0.5 && b < 4087.5
+            let next = Rows { label: r.label.clone(), ..rows(four(a, b)) }
+            // Label 7 lies beside label 6, and the third row is not the one with that. Next to the others is nothing.
+            let want: Owner = if !on || (y == 256.0 && ((x == 2047.0 && dx > 0.5) || (x == 2048.0 && dx < -0.5))) { .Unread } else { .Nobody }
+            assert owner(next, map)? == want
+        }
+    }
+    assert owner(rows(four(300.0, 300.0)), map)? == .Nobody && owner(rows(four(300.0, 300.0)), [])? == .Unread
+}
+
+test "the pixel comes from the rows around the star" {
+    let map = provide { std.sys.Host } { labels(map_file()?) }
+    // Rows without a place say nothing. One 100 arcseconds away may be 40 pixels off, as in a bent image. One can lie
+    // almost exactly where the star does.
+    let nan = std.f64.NAN
+    for side in [0.499f64, -0.499] {
+        for more in [
+            (nan, 0.0f64, 9.0f64, 9.0f64), (0.0, nan, 9.0, 9.0), (10.0, 10.0, nan, 9.0), (10.0, 10.0, 9.0, nan)
+            (100_000.0, 0.0, 1234.0 + 840.0, 2222.0 + 160.0), (100_000.0, 0.0, 1234.0 + 760.0, 2222.0 + 240.0)
+            (0.0001, 0.0, 1234.0 + side, 2222.0 + side)
+        ] {
+            let at = four(1234.0 + side, 2222.0 + side)
+            at.push(more)
+            let r = rows(at)
+            r.label[0] = 70000
+            assert owner(r, map)? == .Row(0)
+        }
+    }
+    // The pixel after the last one of a row is not the first of the next.
+    assert owner(rows(four(4087.6, 2222.0)), map)? == .Unread
+    // Two rows, or more on one line, leave open which way the detector is turned.
+    let line = [(k * 1000.0, k * 500.0, 1234.0 + k * 6.5, 2222.0 + k * 6.5) for k in [-2.0f64, -1.0, 1.0, 2.0]]
+    for n in [0u64, 1, 2, 4] { assert owner(rows(line.slice(0, n)), map)? == .Unread }
+    for tilt in [0.1f64, 0.3, 0.7, 1.1, 1.3, 1.7, 1.9, 2.3] {
+        let all = [(k * 1000.0, k * tilt * 1000.0, 1234.0 + k * (8.0 - 3.0 * tilt), 2222.0 + k * (2.0 + 9.0 * tilt)) for k in [-1.7f64, -0.9, 0.3, 1.1]]
+        assert owner(rows(all), map)? == .Unread
+    }
+    line.push((300.0, 900.0, 1234.0 - 0.3, 2222.0 + 8.7))
+    let r = rows(line)
+    r.label[0] = 70000
+    assert owner(r, map)? == .Row(0)
+}
+
+test "a map that is laid out in another way is not read" {
+    let d = provide { std.sys.Host } { map_file()? }
+    let (head, end, size) = (d.slice(0, 16_000), d.slice(d.len() - 1000, d.len()), d.len())
+    // The offsets are in the index at the end of the file: 862, 942, and the index itself is 57 bytes long.
+    let index = size - 1000 + std.bytes.find(end, 0, 1000, std.bytes.of_str("#ASDF BLOCK INDEX"))
+    assert label_range(head, end, size) == .Some((942, index - 942))
+    // In programme 1008 the labels come first.
+    assert label_range(changed(head, "  data:", "source: 1", "source: 0"), end, size) == .Some((862, 80))
+    for (from, to) in [("source: 1", "source: 2"), ("source: 1", "source: x"), ("uint32", "uint16"), ("little", "bigger"), ("4088, 4088", "4088, 4096"), ("data: ", "date: ")] {
+        assert label_range(changed(head, "\n  data:", from, to), end, size) is .None
+    }
+    // By hand: 4088 * 4088 * 4 bytes and a million are allowed. A map that claims more is not read, however large it is.
+    for (len, read) in [(67_846_976u64, true), (67_846_977, false), (1_000_000_000_000, false)] {
+        assert label_range(head, end, 942 + len + (size - index)) == (if read { .Some((942, len)) } else { .None })
+    }
+    // A block that ends before it starts.
+    assert label_range(changed(head, "  data:", "source: 1", "source: 0"), changed(end, "#ASDF", "- 942", "- 842"), size) is .None
+    for (from, to) in [("- 942", "- 9x2"), ("INDEX", "INDIA")] { assert label_range(head, changed(end, "#ASDF", from, to), size) is .None }
+    let none: Vec<u8> = []
+    assert label_range(none, end, size) is .None && label_range(head, none, size) is .None && label_range(head, end, 900) is .None
+    assert label_range(head.slice(0, std.bytes.find(head, 0, 16_000, std.bytes.of_str("source: 1")) + 9), end, size) is .None
+
+    let r = rows(four(4087.0, 4087.0))
+    r.label[1] = 9
+    let map = labels(d)
+    assert owner(r, map)? == .Row(1)
+    // What comes first, the length of the header, its flags, how it is packed, the unpacked size, and the lengths of a piece.
+    for at in [0u64, 5, 9, 12, 37, 55, 61] {
+        let bad = map.clone()
+        bad[at] ^= 0x41
+        assert owner(r, bad)? == .Unread
+    }
+    // Cut off anywhere, the last pixel is not there.
+    for n in [0u64, 3, 53, 54, 57, 61, 70, 40_000, map.len() - 1] { assert owner(r, map.slice(0, n))? == .Unread }
+}
+
+test "a catalogue says where its rows are" {
+    provide { std.sys.Host } {
+        for name in ["catalogue", "reversed"] {
+            let d = std.sys.Fs.read("roman/testdata/synthetic_$name.parquet")?
+            let f = parquet.File.open(d, d.len())?
+            let parts: Vec<Vec<u8>> = [d.slice(at, at + len) for (at, len) in row_ranges(f)?]
+            assert parts.len() == 2
+            let r = Rows.read(f, parts)?
+            assert r.label == Vec.from_fn(14) { i => i.to_i64() + 1 }
+            // By hand from make_catalogue.py: 2048 - 2000 x 0.3001 + 300 x 0.3 and 256 - 500 x 0.3001 - 3000 x 0.3.
+            assert (r.ra[0], r.dec[0]) == (80.1, -69.1) && (r.x[0] - 1537.8).abs() < 0.001 && (r.y[0] + 794.05).abs() < 0.001
+            assert (r.ra[13], r.dec[13]) == (81.4, -70.4)
+            // The tenth has no right ascension, and so no pixel.
+            assert r.ra[9].is_nan() && r.dec[9] == -70.0 && r.x[9].is_nan() && r.y[9].is_nan()
+        }
+    }
+}
+
+test "a pixel is a neighbour's only if its row is a source that is seen beside the star" {
+    // SYNTHETIC: the star is row 0. Another is 300 mas north of it, and row 5 of the second exposure, which lacks the star.
+    for (beside, want) in [(true, Missing.Neighbour), (false, .Unclear)] {
+        let f = Field.new("F146", 50.0)
+        f.add(exposure(1.0, if beside { [(10.0, 0.0, 100.0), (10.0, 300.0 / MAS, 100.0)] } else { [(10.0, 0.0, 100.0)] }))?
+        let e = exposure(2.0, [(10.0, 300.0 / MAS, 100.0), (10.0, 0.1, 100.0)])
+        e.seen[0].row = 5
+        e.seen[1].row = 6
+        f.add(e)?
+        // What was dropped elsewhere in it says nothing of this star.
+        f.frames[1].crowded.push((10.0, 0.05))
+        // It is seen without the star too, and that proves nothing.
+        f.add(exposure(3.0, [(10.0, 300.0 / MAS, 100.0)]))?
+        let star = f.curves.find_index { c => c.dec == 0.0 } ?? 9
+        let levels: Vec<Option<f64>> = Vec.filled(3, .Some(1.0))
+        for (owner, says) in [(Owner.Row(5), want), (.Row(6), .Unclear), (.Row(4), .Unclear), (.Nobody, .Unclaimed), (.Unread, .NotListed)] {
+            let look = Look { left_out: .None, placed: true, owner }
+            f.frames[1].looks.insert(star, look)
+            f.frames[2].looks.insert(star, Look { owner: .Nobody, ..look })
+            assert f.missing(star, levels) == [(1, says), (2, .Unclaimed)]
+            // All else comes first.
+            for (first, why) in [(Look { left_out: .Some(.NoLight), ..look }, Missing.NoLight), (Look { placed: false, ..look }, .NotKnown)] {
+                f.frames[1].looks.insert(star, first)
+                assert f.missing(star, levels)[0].1 == why
+            }
+        }
+    }
 }
