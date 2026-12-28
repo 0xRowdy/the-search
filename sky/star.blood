@@ -113,6 +113,42 @@ pub fn Star.measured(s: Star, band: Band) -> Vec<Point> {
     out
 }
 
+/// The star without the exposures that failed: over half of its light in that band is gone, and another exposure minutes
+/// away, in any band, lost less than a quarter as much. Dust between the stars does not do that: where it takes half of the
+/// light in one band, it takes at least 26% as much in any other (Schlafly & Finkbeiner 2011, Table 6, R_V = 2.1). Both losses
+/// have to be certain. Only for forced photometry, which measures at the edges of the chips and on dead amplifiers too, and
+/// does not say so (docs/research/16-rubin-dips-by-hand.md).
+pub fn Star.without_failed(s: Star) -> Star {
+    if !s.forced { return s.clone() }
+    // When, the share of the light lost, and its error.
+    let shares: Vec<(f64, f64, f64)> = []
+    for band in BANDS {
+        let all = s.measured(band)
+        if all.is_empty() { continue }
+        let usual = median([p.flux for p in all])
+        if usual <= 0.0 { continue }
+        for p in all { shares.push((p.mjd, 1.0 - p.flux / usual, p.err / usual)) }
+    }
+    shares.sort_by { a, b => a.0.cmp(b.0) }
+    let failed: Vec<f64> = []
+    let from: u64 = 0
+    for (mjd, lost, err) in shares {
+        while shares[from].0 < mjd - TOGETHER { from += 1 }
+        if lost <= 0.5 || DETECTED * err > 0.5 * lost { continue }
+        let i = from
+        while i < shares.len() && shares[i].0 <= mjd + TOGETHER {
+            if shares[i].1 < 0.25 * lost && DETECTED * shares[i].2 <= 0.5 * lost {
+                failed.push(mjd)
+                break
+            }
+            i += 1
+        }
+    }
+    let out = s.clone()
+    out.points = [p for p in s.points if !failed.contains(p.mjd)]
+    out
+}
+
 /// One night in one band: what its measurements say together.
 @derive(Copy, Eq, Show)
 pub struct Night {

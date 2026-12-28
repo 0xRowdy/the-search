@@ -44,6 +44,58 @@ test "star: bands go by their own names" {
 
 // By hand: 10 +- 1, 20 +- 2 and 12 +- 1 weigh 1, 1/4 and 1, so the mean is 27 / 2.25 = 12 and its error
 // 1 / sqrt(2.25).
+/// A star at 100 in every band on ten other nights, and these exposures: day, band and share of the light left.
+priv fn at_hundred(also: Vec<(f64, Band, f64)>) -> Star {
+    let out = Star { id: "test", ra: 10.0, dec: 20.0, points: [], forced: true }
+    for n in 0..10 { for band in BANDS { out.points.push(Point { mjd: 61000.0 + n.to_f64(), band, flux: 100.0, err: 0.1 }) } }
+    for (mjd, band, left) in also { out.points.push(Point { mjd, band, flux: 100.0 * left, err: 0.1 }) }
+    out
+}
+
+/// The exposures of `also` that are left.
+priv fn kept(s: Star) -> Vec<f64> { [p.mjd for p in s.without_failed().points if p.mjd > 61010.0] }
+
+// Rubin's forced photometry as Fink gives it, as shares of the middle of all exposures in that band. LSST
+// 170028488501755932 lay 4 to 5 pixels from the edge of a chip on MJD 61343, and on a dead amplifier on MJD 61353
+// (docs/research/16-rubin-dips-by-hand.md, star 9). The only other exposure of that night was 54 minutes earlier.
+test "failed exposures: those of two real stars that minutes before or after were as bright as ever" {
+    let nine = at_hundred([
+        (61343.14107, .G, 0.1815), (61343.14130, .G, 0.0753), (61343.14335, .I, 1.3903), (61343.14357, .I, 1.4102),
+        (61353.21817, .I, 1.2209), (61353.25555, .R, 0.0087),
+    ])
+    assert kept(nine) == [61343.14335, 61343.14357, 61353.21817, 61353.25555]
+    // LSST 313985345560510491 (star 5): the first in r at the edge of a chip. In z it was too bright for the camera in both.
+    let five = at_hundred([(61172.00231, .R, 0.2778), (61172.00277, .R, 0.9731), (61172.00465, .Z, 0.4149), (61172.00512, .Z, 0.5227)])
+    assert kept(five) == [61172.00277, 61172.00512]
+}
+
+test "failed exposures: what another exposure cannot rule out stays" {
+    let near: f64 = 61100.0 + 10.0 / 1440.0
+    // By hand: 60% lost, so the other one has to have lost less than 15%.
+    for (lost, stays) in [(0.0f64, false), (0.14, false), (0.16, true), (0.6, true)] {
+        let before: Vec<f64> = kept(at_hundred([(61100.0, .G, 0.4), (near, .R, 1.0 - lost)]))
+        let after: Vec<f64> = kept(at_hundred([(61100.0, .G, 1.0 - lost), (near, .G, 0.4)]))
+        assert before == (if stays { [61100.0, near] } else { [near] }) && after == (if stays { [61100.0, near] } else { [61100.0] })
+    }
+    // Dust between the stars that takes 90% in u takes 45% in y: 1 - 0.1 ^ (1.088 / 4.145), Schlafly & Finkbeiner 2011, Table 6.
+    assert kept(at_hundred([(61100.0, .U, 0.1), (near, .Y, 0.546)])).len() == 2
+    // Less than half of the light, or 20 minutes apart.
+    assert kept(at_hundred([(61100.0, .G, 0.52), (near, .R, 1.0)])).len() == 2
+    assert kept(at_hundred([(61100.0, .G, 0.1), (61100.0 + 20.0 / 1440.0, .R, 1.0)])).len() == 2
+    // Too coarse to say so, the one or the other. Half of the loss of 60% is five times 6%.
+    for coarse in [60u64, 61] {
+        let s = at_hundred([(61100.0, .G, 0.4), (near, .R, 1.0)])
+        s.points[coarse].err = 7.0
+        assert kept(s).len() == 2
+        s.points[coarse].err = 5.0
+        assert kept(s).len() == 1
+    }
+    // A list of detections has its own flags, and no measurement where the star was not seen.
+    let list = at_hundred([(61100.0, .G, 0.1), (near, .R, 1.0)])
+    list.forced = false
+    assert list.without_failed() == list
+}
+
 test "star: the measurements of one night become one" {
     let p = Point { mjd: 60000.0, band: .R, flux: 10.0, err: 1.0, streak: .Some(false), saturated: .Some(true), place: .Some((10.0, 20.0)) }
     let s = Star { id: "test", ra: 10.0, dec: 20.0, points: [

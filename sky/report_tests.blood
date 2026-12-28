@@ -161,6 +161,27 @@ test "control: the first exposure of a night is searched against the others of t
     assert single.controls.len() == 2
 }
 
+// Issue 128. On three nights in a row the first exposure in either band failed. A minute later the star is there. Less
+// light has less noise, so a failed exposure outweighs the others of its night.
+test "report: failed exposures make no dip, and it says how many were left out" {
+    let stars = simulated(2, 120)
+    for k in 0..2 {
+        stars[k].points = made_up(120, []).points
+        stars[k].forced = true
+    }
+    for i in 0..240 {
+        let p = stars[0].points[i]
+        stars[0].points.push(Point { mjd: p.mjd + 0.001, ..p })
+        if i / 2 >= 60 && i / 2 < 63 { stars[0].points[i] = Point { flux: 0.1 * p.flux, err: 0.3 * p.err, ..p } }
+    }
+    assert look(stars[0], Limits.published()).len() == 1
+    let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }) }
+    assert r.targets == 2 && r.detections.is_empty()
+    assert r.searched.contains(" 6 exposure(s) were left out: ")
+    let none = provide { std.tasks.PoolTasks } { report([stars[1].clone()], Limits.published(), About { searched: "", terms: [], sources: [] }) }
+    assert !none.searched.contains("left out")
+}
+
 // The second review of #107: more tests give more false dips, and no control said how many.
 test "control: nights in another order show how often bad nights fall together" {
     let name = "dips with the nights shuffled, in 50 rounds together. In one search like this that is "
