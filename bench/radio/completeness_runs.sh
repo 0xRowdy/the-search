@@ -9,8 +9,6 @@ declare -A file=([inj]=$BENCH/data/power_law_blc73_guppi_58832_16209_MESSIER031_
                  [ctl]=$BENCH/data/blc73_guppi_58832_16209_MESSIER031_0057.gpuspec.0000.h5)
 for pair in "$@"; do
   tool=${pair%%=*} snr=${pair#*=}
-  # Same samples in a file The Search can open (plain_h5.py).
-  case $tool in the-search*) file[inj]=$BENCH/derived/power_law_blc73_0057.plain.h5;; esac
   for which in ${WHICH:-inj ctl}; do
     s=$(date +%s)
     timeout "${LIMIT:-900}" "$here/run.sh" "$tool" "${file[$which]}" "$snr" "$dir/$tool.$which" > "$BENCH/logs/comp-$tag-$tool-$which.log" 2>&1

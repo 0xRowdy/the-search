@@ -8,7 +8,7 @@ import csv, re, sys
 root = sys.argv[1]
 read = lambda n: list(csv.DictReader(open(f"{root}/{n}")))
 ORDER = ["seticore", "seticore2", "hyperseti", "turboseti-rs-gpu", "turboseti-rs-cpu", "turboseti-rs-compat-gpu", "turboseti-rs-compat-cpu",
-         "turboseti-gpu", "turboseti-cpu", "bliss", "bliss-nofilter", "the-search", "the-search-noinj", "the-search-digest", "the-search-cadence"]
+         "turboseti-gpu", "turboseti-cpu", "bliss", "bliss-nofilter", "the-search", "the-search-noinj", "the-search-hash", "the-search-cadence"]
 rank = lambda t: ORDER.index(t)
 
 
@@ -18,12 +18,13 @@ def md(head, rows):
 
 
 timing = {r["label"]: r for r in read("timing_summary.csv")}
+again = {r["label"]: r for r in read("timing_summary-kernel-7.3.11.csv")}
 comp = read("completeness.csv")
 checks = {(r["tag"], r["tool"]): r for r in read("checks.csv")}
 snr = {(r["tag"], r["tool"]): r["snr"] for r in read("threshold_runs.csv")}
 total = {(r["tag"], r["tool"], r["region"]): r for r in comp if r["binned_by"] == "total"}
-# The run that stands for "matched" per tool. the-search: the run of commit 5af2fd7 at 7.0. bliss: lowest threshold run, still under the limit. bliss-nofilter: lowest run under it.
-MTAG = {"bliss": "low4", "bliss-nofilter": "matched80", "the-search": "head5af"}
+# The run that stands for "matched" per tool. bliss: lowest threshold run, still under the limit. bliss-nofilter: lowest run under it.
+MTAG = {"bliss": "low4", "bliss-nofilter": "matched80"}
 mtag = lambda t: MTAG.get(t, "matched")
 RULE = {"bliss": "lowest run, limit not reached", "bliss-nofilter": "lowest run under the limit"}
 ci = lambda r: f"{float(r['fraction']):.3f} ({float(r['ci95_lo']):.3f} to {float(r['ci95_hi']):.3f})"
@@ -52,27 +53,36 @@ def totals(region):
 
 def headline():
     rows = []
-    for t in (t for t in ORDER if t + ":h5" in timing or t == "the-search"):
-        r, k = timing.get(t + ":h5"), gpu_name(t)
-        if not r:
-            r = dict.fromkeys(("wall_median_s", "wall_min_s", "wall_max_s", "max_other_cpu_cores", "cpu_cores_mean", "peak_rss_mib"), "not measured")
-            r["gpu_peak_minus_idle_mib"] = ""
+    for t in (t for t in ORDER if t + ":h5" in timing and t != "the-search-hash"):
+        r, k, busy = timing[t + ":h5"], gpu_name(t), timing.get(t + ":busy")
         g = mtag(k)
         fa = checks[g, k]["false_alarms_quiet"]
         assert int(fa) <= 14, (k, fa)
-        rows.append([t, r["wall_median_s"], f"{r['wall_min_s']} to {r['wall_max_s']}".replace("not measured to ", ""), r["max_other_cpu_cores"], r["cpu_cores_mean"], r["peak_rss_mib"],
+        rows.append([t, r["wall_median_s"], f"{r['wall_min_s']} to {r['wall_max_s']}", r["max_other_cpu_cores"], busy["wall_median_s"] if busy else "not measured", r["cpu_cores_mean"], r["peak_rss_mib"],
                      r["gpu_peak_minus_idle_mib"] or "n/a", ci(total["snr10", k, "quiet"]),
                      ci(total[g, k, "quiet"]), f"{snr[g, k]} / {fa}" + (f", {RULE[k]}" if k in RULE else "")])
-    return md(["Tool", "Median, s", "Range, s", "Load from others, cores", "CPU cores used", "Peak RSS, MiB", "Peak GPU memory, MiB", "Completeness at S/N 10 (95%)", "Completeness, matched (95%)", "Matched threshold / false alarms"], rows)
+    return md(["Tool", "Median, s", "Range, s", "Load from others, cores", "Median on the crowded scan, s", "CPU cores used", "Peak RSS, MiB", "Peak GPU memory, MiB", "Completeness at S/N 10 (95%)",
+               "Completeness, matched (95%)", "Matched threshold / false alarms"], rows)
+
+
+INPUT = {"h5": "0014 `.h5`", "fil": "0014 `.fil`", "busy": "crowded `.h5`"}
+
+
+def times(sel):
+    return md(["Tool", "Input", "S/N", "Median, s", "Range, s", "Runs", "Load from others, cores", "Repeated", "CPU cores used", "Peak RSS, MiB", "Peak GPU memory, MiB"],
+              [[l.split(":")[0], "a file of zeros" if "-hash" in l else "six scans, `.fil`" if "-cadence" in l else INPUT[l.split(":")[1]], "n/a" if "-hash" in l else (l + ":10").split(":")[2], r["wall_median_s"], f"{r['wall_min_s']} to {r['wall_max_s']}",
+                r["runs"], r["max_other_cpu_cores"], r["disturbed_and_repeated"], r["cpu_cores_mean"], r["peak_rss_mib"], r["gpu_peak_minus_idle_mib"] or "n/a"]
+               for l, r in sorted(timing.items(), key=lambda x: (rank(x[0].split(":")[0]), x[0])) if sel(l)])
 
 
 T = {
     "HEADLINE": headline(),
     "HASHES": md(["File", "Kind", "Bytes", "SHA-256"], [[f"`{r['file']}`", "simulated" if r["file"].startswith("gbt") else
                  "real + injected" if r["file"].startswith("power") else "real", f"{int(r['bytes']):,}", f"`{r['sha256']}`"] for r in read("hashes.csv")]),
-    "TIMING": md(["Tool", "Input", "S/N", "Median, s", "Range, s", "Runs", "Load from others, cores", "Repeated", "CPU cores used", "Peak RSS, MiB", "Peak GPU memory, MiB"],
-                 [[l.split(":")[0], "." + l.split(":")[1], (l + ":10").split(":")[2], r["wall_median_s"], f"{r['wall_min_s']} to {r['wall_max_s']}", r["runs"], r["max_other_cpu_cores"], r["disturbed_and_repeated"], r["cpu_cores_mean"],
-                   r["peak_rss_mib"], r["gpu_peak_minus_idle_mib"] or "n/a"] for l, r in sorted(timing.items(), key=lambda x: (rank(x[0].split(":")[0]), x[0]))]),
+    "TIMING": times(lambda l: ":busy" not in l), "BUSY": times(lambda l: ":busy" in l),
+    "KERNEL": md(["Tool", "Median before, s", "Median after, s", "Range after, s", "Runs after", "Load from others, cores", "Change"],
+                 [[l.split(":")[0], timing[l]["wall_median_s"], r["wall_median_s"], f"{r['wall_min_s']} to {r['wall_max_s']}", r["runs"], r["max_other_cpu_cores"],
+                   f"{100 * (float(r['wall_median_s']) / float(timing[l]['wall_median_s']) - 1):+.1f}%"] for l, r in again.items()]),
     "PHASES": md(["Tool", "Runs", "Start-up, s", "Reading, s", "Rest, s", "Total, s", "Load from others, cores"],
                  [[r["tool"], r["runs"], r["startup_s"] or "not measured", r["read_s"], r["rest_s"], r["total_s"], r["max_other_cpu_cores"]] for r in sorted(read("phases.csv"), key=lambda r: rank(r["tool"]))]),
     "CONVENTION": md(["Tool", "Fitted slope, s", "Convention"], [[t, f"{r['track_position_s'].replace('-0.0', '0.0')} ± {r['track_position_err_s']}",
@@ -82,6 +92,8 @@ T = {
                     checks["snr10", t]["reported_snr_over_snr_1ch_slow"]] for t in ORDER if (mtag(t), t) in checks]),
     "BLISSFA": md(["Threshold of the run", "False alarms, 14 quiet channels", "Recovered, quiet"],
                   [[snr[k], checks[k]["false_alarms_quiet"], frac(total[(*k, "quiet")])] for k in sorted((k for k in checks if k[1] == "bliss-nofilter"), key=lambda k: float(snr[k]))]),
+    "PAIRED": md(["Other tool", "Both", "Only The Search", "Only the other", "Neither", "p, sign test"],
+                 [[r["other"], r["both"], r["only_tool"], r["only_other"], r["neither"], r["p_sign_test"]] for r in read("paired.csv")]),
     "QTOTALS": totals("quiet"), "ATOTALS": totals("all"),
     "Z10": binned("zscore", False), "ZM": binned("zscore", True), "D10": binned("abs_drift", False), "DM": binned("abs_drift", True),
     "B10": binned("snr_box", False), "BM": binned("snr_box", True),

@@ -1,6 +1,6 @@
 """Second, fully simulated check: 80 equal chirps, -10 to +10 Hz/s, ideal S/N 103.9 (README_multichirp.txt on the server).
 
-    multichirp.py <dir with <tool>.{dat,csv}>  > multichirp.csv
+    multichirp.py <dir with <tool>.{dat,csv,json}>  > multichirp.csv
 
 Truth is not stored in the file. It is taken from the README: 80 chirps equally spaced over 6002.20-6003.80 MHz and
 -10 to +10 Hz/s. The README does not say where on the track the frequency is. A fit of (reported - truth) on drift gives
@@ -16,7 +16,7 @@ f = np.linspace(6002.20, 6003.80, 80)
 d = np.linspace(-10, 10, 80)
 w = csv.writer(sys.stdout, lineterminator="\n")
 w.writerow("tool,hits,recovered,total,recovered_abs_drift_le_1,total_le_1,recovered_gt_5,total_gt_5,median_snr_le_1,median_snr_gt_5".split(","))
-for p in sorted(glob.glob(sys.argv[1] + "/*.dat") + glob.glob(sys.argv[1] + "/*.csv")):
+for p in sorted(glob.glob(sys.argv[1] + "/*.dat") + glob.glob(sys.argv[1] + "/*.csv") + glob.glob(sys.argv[1] + "/*.json")):
     tool = os.path.basename(p).rsplit(".", 1)[0]
     h = hits.load(p, tool, (NT - 1) * DT / 2)
     best = np.full(80, np.nan)

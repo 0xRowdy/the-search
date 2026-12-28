@@ -45,7 +45,7 @@ run_bliss() {
 _the_search() { "$BENCH/envs/the-search/$1" radio "${@:3}" --json > "$2.json"; }
 run_the-search() { _the_search "the-search-$2" "$3" "$1"; }
 run_the-search-noinj() { _the_search "the-search-noinj-$2" "$3" "$1"; }
-# Start-up and SHA-256 only: PR #7 refuses the injected file, but hashes all 3.25 GB of it first. Exit code 1 is the refusal.
-run_the-search-digest() { "$BENCH/envs/the-search/the-search-$2" radio "$1" --json > "$3.json" || [ $? = 1 ]; }
+# Start-up and SHA-256 only. timing.sh gives it a file of zeros as long as scan 0014, which is hashed and then refused with exit code 1.
+run_the-search-hash() { "$BENCH/envs/the-search/the-search-$2" radio "$1" || [ $? = 1 ]; }
 run_the-search-cadence() { _the_search "the-search-$2" "$3" "${1%/*}"/blc44_guppi_59103_*.fil; }
 in_box() { case $1 in seticore|seticore2|bliss|bliss-nofilter) return 0;; *) return 1;; esac; }

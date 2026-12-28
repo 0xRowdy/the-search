@@ -1,7 +1,7 @@
 # Radio baselines: how fast existing tools run, and what they recover
 
-Measured 2026-12-27 on one machine. The existing tools and the scoring rules came first. The Search was then timed and scored by the same rules, at commit
-`5af2fd7` of [PR #7](https://github.com/0xRowdy/the-search/pull/7), which was not merged yet. Scripts and raw results: [`bench/radio/`](../../bench/radio).
+Measured on 2026-12-27 and 2026-12-28 on one machine. The existing tools and the scoring rules came first. The Search was then scored and timed by the same rules, as
+[released in version 0.2.0](https://github.com/0xRowdy/the-search/releases/tag/v0.2.0). Scripts and raw results: [`bench/radio/`](../../bench/radio).
 Background on the tools: [research note 01](../research/01-technosignature-landscape.md).
 
 "Hit" is one output row of a tool. In our [glossary](../../GLOSSARY.md) it is a **Detection**. Nothing here was vetted, and no hit in this note is
@@ -12,33 +12,65 @@ Labels: **real** = telescope data. **Real + injected** = telescope data with sim
 
 ## Headline
 
-Scan 0014 (real), 4.29 GB, ±4 Hz/s, S/N 10, `.h5` input already in the page cache, median of 5 runs. Completeness is on another file of the
-same shape (real + injected), over the 512 injections in 14 quiet coarse channels.
+Scan 0014 (real), 4.29 GB, ±4 Hz/s, S/N 10, `.h5` input already in the page cache, median of 5 runs. The crowded scan (real) has the same shape and far more interference ([below](#a-crowded-scan)).
+Completeness is on the crowded scan with signals added by the data's authors (real + injected), over the 512 injections in its 14 quiet coarse channels.
 
-| Tool | Median, s | Range, s | Load from others, cores | CPU cores used | Peak RSS, MiB | Peak GPU memory, MiB | Completeness at S/N 10 (95%) | Completeness, matched (95%) | Matched threshold / false alarms |
-|---|---|---|---|---|---|---|---|---|---|
-| seticore | 3.06 | 3.02 to 3.07 | 0.23 | 1.0 | 435 | 906 | 0.027 (0.016 to 0.045) | 0.117 (0.092 to 0.148) | 4.30 / 12 |
-| seticore2 | 4.28 | 4.26 to 4.36 | 0.07 | 1.0 | 457 | 908 | 0.557 (0.513 to 0.599) | 0.820 (0.785 to 0.851) | 6.21 / 14 |
-| hyperseti | 3.69 | 3.60 to 3.69 | 0.1 | 1.7 | 1077 | 988 | 0.654 (0.612 to 0.694) | 0.885 (0.854 to 0.910) | 6.43 / 13 |
-| turboseti-rs-gpu | 3.25 | 3.23 to 3.27 | 0.0 | 2.2 | 727 | 4762 | 0.156 (0.127 to 0.190) | 0.312 (0.274 to 0.354) | 6.53 / 14 |
-| turboseti-rs-cpu | 13.56 | 13.49 to 13.57 | 0.0 | 11.7 | 1382 | n/a | 0.156 (0.127 to 0.190) | 0.312 (0.274 to 0.354) | 6.53 / 14 |
-| turboseti-rs-compat-gpu | 5.12 | 5.11 to 5.14 | 0.02 | 1.9 | 1290 | 4730 | 0.027 (0.016 to 0.045) | 0.117 (0.092 to 0.148) | 4.30 / 12 |
-| turboseti-rs-compat-cpu | 13.84 | 13.82 to 13.85 | 0.31 | 10.1 | 1316 | n/a | 0.027 (0.016 to 0.045) | 0.117 (0.092 to 0.148) | 4.30 / 12 |
-| turboseti-gpu | 16.74 | 16.66 to 16.84 | 0.1 | 1.2 | 1976 | 874 | 0.027 (0.016 to 0.045) | 0.117 (0.092 to 0.148) | 4.30 / 12 |
-| turboseti-cpu | 86.88 | 86.76 to 88.13 | 0.18 | 1.1 | 1980 | n/a | 0.027 (0.016 to 0.045) | 0.117 (0.092 to 0.148) | 4.30 / 12 |
-| bliss | 26.77 | 26.75 to 26.86 | 0.19 | 1.0 | 5486 | 11140 | 0.088 (0.066 to 0.116) | 0.088 (0.066 to 0.116) | 4 / 0, lowest run, limit not reached |
-| bliss-nofilter | 26.88 | 26.82 to 26.91 | 0.41 | 1.0 | 5486 | 11148 | 0.518 (0.474 to 0.561) | 0.027 (0.016 to 0.045) | 80 / 0, lowest run under the limit |
-| the-search | not measured | not measured | not measured | not measured | not measured | n/a | 0.664 (0.622 to 0.704) | 0.850 (0.816 to 0.878) | 7.0 / 13 |
+| Tool | Median, s | Range, s | Load from others, cores | Median on the crowded scan, s | CPU cores used | Peak RSS, MiB | Peak GPU memory, MiB | Completeness at S/N 10 (95%) | Completeness, matched (95%) | Matched threshold / false alarms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| seticore | 3.06 | 3.02 to 3.07 | 0.23 | 3.08 | 1.0 | 435 | 906 | 0.027 (0.016 to 0.045) | 0.117 (0.092 to 0.148) | 4.30 / 12 |
+| seticore2 | 4.28 | 4.26 to 4.36 | 0.07 | 4.42 | 1.0 | 457 | 908 | 0.557 (0.513 to 0.599) | 0.820 (0.785 to 0.851) | 6.21 / 14 |
+| hyperseti | 3.69 | 3.60 to 3.69 | 0.1 | 8.00 | 1.7 | 1077 | 988 | 0.654 (0.612 to 0.694) | 0.885 (0.854 to 0.910) | 6.43 / 13 |
+| turboseti-rs-gpu | 3.25 | 3.23 to 3.27 | 0.0 | 8.11 | 2.2 | 727 | 4762 | 0.156 (0.127 to 0.190) | 0.312 (0.274 to 0.354) | 6.53 / 14 |
+| turboseti-rs-cpu | 13.56 | 13.49 to 13.57 | 0.0 | 17.81 | 11.7 | 1382 | n/a | 0.156 (0.127 to 0.190) | 0.312 (0.274 to 0.354) | 6.53 / 14 |
+| turboseti-rs-compat-gpu | 5.12 | 5.11 to 5.14 | 0.02 | not measured | 1.9 | 1290 | 4730 | 0.027 (0.016 to 0.045) | 0.117 (0.092 to 0.148) | 4.30 / 12 |
+| turboseti-rs-compat-cpu | 13.84 | 13.82 to 13.85 | 0.31 | not measured | 10.1 | 1316 | n/a | 0.027 (0.016 to 0.045) | 0.117 (0.092 to 0.148) | 4.30 / 12 |
+| turboseti-gpu | 16.74 | 16.66 to 16.84 | 0.1 | 18.98 | 1.2 | 1976 | 874 | 0.027 (0.016 to 0.045) | 0.117 (0.092 to 0.148) | 4.30 / 12 |
+| turboseti-cpu | 86.88 | 86.76 to 88.13 | 0.18 | not measured | 1.1 | 1980 | n/a | 0.027 (0.016 to 0.045) | 0.117 (0.092 to 0.148) | 4.30 / 12 |
+| bliss | 26.77 | 26.75 to 26.86 | 0.19 | 32.93 | 1.0 | 5486 | 11140 | 0.088 (0.066 to 0.116) | 0.088 (0.066 to 0.116) | 4 / 0, lowest run, limit not reached |
+| bliss-nofilter | 26.88 | 26.82 to 26.91 | 0.41 | not measured | 1.0 | 5486 | 11148 | 0.518 (0.474 to 0.561) | 0.027 (0.016 to 0.045) | 80 / 0, lowest run under the limit |
+| the-search | 13.85 | 13.70 to 14.03 | 0.15 | 106.20 | 14.2 | 5013 | n/a | 0.664 (0.622 to 0.704) | 0.854 (0.820 to 0.881) | 6.95 / 14 |
+| the-search-noinj | 5.93 | 5.92 to 5.95 | 0.08 | 49.48 | 12.4 | 4377 | n/a | 0.664 (0.622 to 0.704) | 0.854 (0.820 to 0.881) | 6.95 / 14 |
 
 - "Matched" means each tool's threshold was set to the lowest value that gives at most 14 false alarms in 14 quiet coarse channels
   ([definition](#false-alarms)). The two bliss rows are not at that value: see [bliss](#bliss-and-the-matched-threshold).
-- the-search is PR #7. **Its time is not measured yet**: the machine was in use each time it was looked at. It uses no GPU. See [The Search](#the-search-pr-7-at-5af2fd7).
+- the-search is version 0.2.0 at S/N 10. As released its threshold is 8: then it takes 14.77 s on scan 0014 and 148.06 s on the crowded scan, and recovers 400/512. It uses no GPU. the-search-noinj leaves out its own
+  injection test, which no other tool here has, and lists the same signals (compared on the crowded scan at S/N 10: 101,194, all fields equal).
+- **Where the other tools are better than The Search** has [its own section](#where-the-other-tools-are-better-than-the-search).
 - Completeness was measured on the GPU versions of turboSETI and turboSETI-rs and is repeated in their CPU rows: at S/N 10 on the injected file the CPU
   and GPU hit lists were identical. The CPU versions were not run at the matched thresholds.
 - An S/N of 10 is not the same quantity in each tool. turboSETI, seticore and turboSETI-rs `--compat-turboseti` report 0.24 of the single-channel
   local S/N, so their 10 is about 42 on this file.
 - 168 of the 512 injections have a best achievable local S/N below 10 after Doppler smearing, so 344/512 (0.672) is the most that a tool with
   a calibrated S/N and a threshold of 10 would recover if noise did not move signals across the threshold.
+
+## Where the other tools are better than The Search
+
+1. **They are faster.** On scan 0014 at S/N 10, seticore, turboSETI-rs, hyperseti and seticore2 need 3.06 to 4.28 s on the GPU. The Search needs 13.85 s on 14 of 16 hardware threads, 3.2 to 4.5 times as long. Without its own injection test it is
+   5.93 s, still 1.4 to 1.9 times as long. turboSETI-rs on the CPU takes about as long as The Search: 13.56 s, and 13.12 s when repeated under the
+   kernel that The Search ran under. Of the tools here, turboSETI (16.74 s on the GPU, 86.88 s on the CPU) and bliss (26.77 s) are slower.
+2. **They slow down much less where there is much interference.** On the crowded scan seticore needs 3.08 s and seticore2 4.42 s, within 4% of scan 0014, and no other tool timed on both needs more than 2.5 times as long. The Search needs 106.20 s, 7.7 times its time on scan 0014 and 34 times that of seticore. As released,
+   with its lower threshold, it needs 148.06 s. It used 5 of 16 threads there on average. Of its 101,194 signals 54% lie in 5 of the 64 coarse channels, which it searches as one piece of work each, so the last few probably keep the rest waiting. That was not tested. turboSETI-rs on the CPU needs 17.81 s.
+3. **hyperseti recovers more weak signals.** At matched thresholds it recovered 453 of 512 and The Search 437. The brackets in the headline overlap, but every tool saw the same 512 injections. 17 of them were recovered by hyperseti only and 1
+   by The Search only (p = 0.00014, below). The 17 have an `snr_box` of 4.7 to 8.6, and 12 of them drift faster than 1 Hz/s.
+4. **All but bliss-nofilter give fewer false alarms at the same nominal threshold.** At S/N 10 The Search gave 5 in the quiet channels, hyperseti and seticore2 1, turboSETI, seticore, turboSETI-rs and bliss 0. What S/N 10 means differs between them, which is why the
+   matched thresholds exist.
+5. **All but bliss need less main memory.** The Search used 5,013 MiB on scan 0014 and 33,212 MiB for six scans at once. seticore used 435 MiB, plus 906 MiB on the GPU.
+6. **They let the user choose.** Threshold and drift range are options in every other tool. In The Search they are constants.
+
+What The Search does better in these tests: at matched thresholds it recovered more than turboSETI, seticore, turboSETI-rs, bliss and seticore2, and it does so without a GPU. seticore2 is the closest: 420 of 512, 17 injections fewer. Of the 80 simulated chirps up to 10 Hz/s only The Search and seticore2 recovered all ([below](#second-check-simulated-chirps)).
+
+**The same 512 injections, tool against tool**, matched thresholds:
+
+| Other tool | Both | Only The Search | Only the other | Neither | p, sign test |
+|---|---|---|---|---|---|
+| hyperseti | 436 | 1 | 17 | 58 | 0.00014 |
+| seticore2 | 420 | 17 | 0 | 75 | 1.5e-05 |
+| turboseti-rs-gpu | 160 | 277 | 0 | 75 | 8.2e-84 |
+| turboseti-rs-compat-gpu | 60 | 377 | 0 | 75 | 6.5e-114 |
+| turboseti-gpu | 60 | 377 | 0 | 75 | 6.5e-114 |
+| seticore | 60 | 377 | 0 | 75 | 6.5e-114 |
+| bliss | 45 | 392 | 0 | 75 | 2e-118 |
+| bliss-nofilter | 14 | 423 | 0 | 75 | 9.2e-128 |
 
 ## Machine
 
@@ -48,14 +80,26 @@ same shape (real + injected), over the 512 injections in 14 quiet coarse channel
 | Memory | 64 GB (60 GiB visible) |
 | GPU | NVIDIA GeForce RTX 5090, 32,607 MiB, driver 620.85.02, power limit 600 W |
 | Disk | Samsung 9100 PRO 2 TB. Not measured: inputs were cached |
-| OS | Linux 7.3.10-5, glibc 2.44 |
+| OS | Linux 7.3.10-5 on 2026-12-27, 7.3.11-1 on 2026-12-28, glibc 2.44 |
 
 The machine is shared: it runs a desktop session on the same GPU, and other work of its owner was running on and off that day. Before each run the timer required that all other
 processes together used under 0.3 CPU cores and the GPU was at or below 3%, 5 samples in a row. During each run it measured the CPU time used by everything else. A run during which others used more than 0.5
 cores was discarded and repeated; the decision does not look at the wall time. Discarded runs stay in [`timing.csv`](../../bench/radio/results/timing.csv) as `disturbed`. A first series without this rule was
 stopped and replaced ([`timing-first-attempt.csv`](../../bench/radio/results/timing-first-attempt.csv), not used), because turboseti-rs-cpu took 14.8 s and then 24.8 s with the same CPU time (151 s and 150 s).
-turboseti-cpu was timed in two sittings, 1 run and then 4, because the machine became busy in between. From about 02:29 local time review and
-build agents of this project also worked on the machine. "Load from others" beside each number is the most CPU cores that everything else used during any accepted run, and "Repeated" counts the discarded ones.
+turboseti-cpu was timed in two sittings, 1 run and then 4, because the machine became busy in between. "Load from others" beside each number is the most CPU cores that everything else used during any accepted run, and "Repeated" counts the discarded ones.
+
+### Two kernels
+
+The other tools were timed on scan 0014 under the first kernel. The Search and all runs on the crowded scan were timed after a system update, under the second. Three of the earlier measurements were
+repeated under the second. The rule was set before the repeat: it agrees if the new median is within 5% of the old one.
+
+| Tool | Median before, s | Median after, s | Range after, s | Runs after | Load from others, cores | Change |
+|---|---|---|---|---|---|---|
+| seticore | 3.06 | 3.02 | 3.01 to 3.03 | 5 | 0.23 | -1.3% |
+| hyperseti | 3.69 | 3.57 | 3.57 to 3.62 | 6 | 0.32 | -3.3% |
+| turboseti-rs-cpu | 13.56 | 13.12 | 13.08 to 13.21 | 5 | 0.0 | -3.2% |
+
+All three agree, so the others were not repeated. All three are also faster than before, by 1.3 to 3.3%. A difference of a few percent between The Search and another tool on scan 0014 means nothing.
 
 ## Tools
 
@@ -69,7 +113,7 @@ build agents of this project also worked on the machine. "Load from others" besi
 | hyperseti | 2.0.0, commit `2967099`, its own `uv.lock`, extra `cuda13` | host, CUDA 13.5 libraries | preset `standard` |
 | bliss | commit `2b98afe`, C++ `bliss_find_hits` | container | `--nchan-per-coarse 1048576 --number-coarse 64` |
 | bliss-nofilter | same | same | adds `--nofilter-sigmaclip` |
-| the-search | PR #7, commit `5af2fd7`, Blood 0.0.24 | host, CPU only | see [The Search](#the-search-pr-7-at-5af2fd7) |
+| the-search | 0.2.0, the released Linux program, commit `cf994cc`, Blood 0.0.24 | host, CPU only | see [The Search](#the-search-020) |
 
 Container: `nvidia/cuda:12.9.1-devel-ubuntu22.04` (digest in the [Dockerfile](../../bench/radio/install/Dockerfile)), gcc 11.4.0, HDF5 1.10.7. Full package lists:
 `bench/radio/results/versions-*.txt`.
@@ -115,22 +159,48 @@ peaks shorter than 50 ms can be missed. Peak RSS counts memory-mapped file pages
 
 | Tool | Input | S/N | Median, s | Range, s | Runs | Load from others, cores | Repeated | CPU cores used | Peak RSS, MiB | Peak GPU memory, MiB |
 |---|---|---|---|---|---|---|---|---|---|---|
-| seticore | .h5 | 10 | 3.06 | 3.02 to 3.07 | 5 | 0.23 | 0 | 1.0 | 435 | 906 |
-| seticore2 | .h5 | 10 | 4.28 | 4.26 to 4.36 | 5 | 0.07 | 0 | 1.0 | 457 | 908 |
-| hyperseti | .fil | 10 | 3.62 | 3.58 to 3.64 | 5 | 0.29 | 0 | 1.5 | 4991 | 990 |
-| hyperseti | .h5 | 10 | 3.69 | 3.60 to 3.69 | 5 | 0.1 | 3 | 1.7 | 1077 | 988 |
-| turboseti-rs-gpu | .fil | 10 | 2.14 | 2.09 to 2.16 | 5 | 0.16 | 0 | 5.0 | 4815 | 4700 |
-| turboseti-rs-gpu | .h5 | 10 | 3.25 | 3.23 to 3.27 | 5 | 0.0 | 0 | 2.2 | 727 | 4762 |
-| turboseti-rs-cpu | .fil | 10 | 11.67 | 11.64 to 11.72 | 5 | 0.38 | 0 | 14.2 | 6224 | n/a |
-| turboseti-rs-cpu | .h5 | 10 | 13.56 | 13.49 to 13.57 | 5 | 0.0 | 1 | 11.7 | 1382 | n/a |
-| turboseti-rs-compat-gpu | .fil | 10 | 3.02 | 3.01 to 3.05 | 5 | 0.38 | 1 | 5.5 | 6079 | 4762 |
-| turboseti-rs-compat-gpu | .h5 | 10 | 5.12 | 5.11 to 5.14 | 5 | 0.02 | 0 | 1.9 | 1290 | 4730 |
-| turboseti-rs-compat-cpu | .fil | 10 | 10.85 | 10.82 to 10.89 | 5 | 0.38 | 1 | 13.9 | 6160 | n/a |
-| turboseti-rs-compat-cpu | .h5 | 10 | 13.84 | 13.82 to 13.85 | 5 | 0.31 | 0 | 10.1 | 1316 | n/a |
-| turboseti-gpu | .h5 | 10 | 16.74 | 16.66 to 16.84 | 5 | 0.1 | 0 | 1.2 | 1976 | 874 |
-| turboseti-cpu | .h5 | 10 | 86.88 | 86.76 to 88.13 | 5 | 0.18 | 6 | 1.1 | 1980 | n/a |
-| bliss | .h5 | 10 | 26.77 | 26.75 to 26.86 | 5 | 0.19 | 2 | 1.0 | 5486 | 11140 |
-| bliss-nofilter | .h5 | 10 | 26.88 | 26.82 to 26.91 | 5 | 0.41 | 1 | 1.0 | 5486 | 11148 |
+| seticore | 0014 `.h5` | 10 | 3.06 | 3.02 to 3.07 | 5 | 0.23 | 0 | 1.0 | 435 | 906 |
+| seticore2 | 0014 `.h5` | 10 | 4.28 | 4.26 to 4.36 | 5 | 0.07 | 0 | 1.0 | 457 | 908 |
+| hyperseti | 0014 `.fil` | 10 | 3.62 | 3.58 to 3.64 | 5 | 0.29 | 0 | 1.5 | 4991 | 990 |
+| hyperseti | 0014 `.h5` | 10 | 3.69 | 3.60 to 3.69 | 5 | 0.1 | 3 | 1.7 | 1077 | 988 |
+| turboseti-rs-gpu | 0014 `.fil` | 10 | 2.14 | 2.09 to 2.16 | 5 | 0.16 | 0 | 5.0 | 4815 | 4700 |
+| turboseti-rs-gpu | 0014 `.h5` | 10 | 3.25 | 3.23 to 3.27 | 5 | 0.0 | 0 | 2.2 | 727 | 4762 |
+| turboseti-rs-cpu | 0014 `.fil` | 10 | 11.67 | 11.64 to 11.72 | 5 | 0.38 | 0 | 14.2 | 6224 | n/a |
+| turboseti-rs-cpu | 0014 `.h5` | 10 | 13.56 | 13.49 to 13.57 | 5 | 0.0 | 1 | 11.7 | 1382 | n/a |
+| turboseti-rs-compat-gpu | 0014 `.fil` | 10 | 3.02 | 3.01 to 3.05 | 5 | 0.38 | 1 | 5.5 | 6079 | 4762 |
+| turboseti-rs-compat-gpu | 0014 `.h5` | 10 | 5.12 | 5.11 to 5.14 | 5 | 0.02 | 0 | 1.9 | 1290 | 4730 |
+| turboseti-rs-compat-cpu | 0014 `.fil` | 10 | 10.85 | 10.82 to 10.89 | 5 | 0.38 | 1 | 13.9 | 6160 | n/a |
+| turboseti-rs-compat-cpu | 0014 `.h5` | 10 | 13.84 | 13.82 to 13.85 | 5 | 0.31 | 0 | 10.1 | 1316 | n/a |
+| turboseti-gpu | 0014 `.h5` | 10 | 16.74 | 16.66 to 16.84 | 5 | 0.1 | 0 | 1.2 | 1976 | 874 |
+| turboseti-cpu | 0014 `.h5` | 10 | 86.88 | 86.76 to 88.13 | 5 | 0.18 | 6 | 1.1 | 1980 | n/a |
+| bliss | 0014 `.h5` | 10 | 26.77 | 26.75 to 26.86 | 5 | 0.19 | 2 | 1.0 | 5486 | 11140 |
+| bliss-nofilter | 0014 `.h5` | 10 | 26.88 | 26.82 to 26.91 | 5 | 0.41 | 1 | 1.0 | 5486 | 11148 |
+| the-search | 0014 `.fil` | 10 | 14.23 | 14.11 to 14.48 | 5 | 0.14 | 0 | 13.7 | 6080 | n/a |
+| the-search | 0014 `.h5` | 10 | 13.85 | 13.70 to 14.03 | 5 | 0.15 | 0 | 14.2 | 5013 | n/a |
+| the-search | 0014 `.h5` | 8.0 | 14.77 | 14.66 to 14.82 | 5 | 0.1 | 0 | 14.2 | 5270 | n/a |
+| the-search-noinj | 0014 `.h5` | 10 | 5.93 | 5.92 to 5.95 | 5 | 0.08 | 0 | 12.4 | 4377 | n/a |
+| the-search-hash | a file of zeros | n/a | 1.35 | 1.35 to 1.35 | 5 | 0.12 | 0 | 1.0 | 32 | n/a |
+| the-search-cadence | six scans, `.fil` | 8.0 | 50.18 | 50.05 to 50.37 | 3 | 0.12 | 0 | 15.3 | 33212 | n/a |
+
+The Search was given no warm-up run either: it is a compiled program and keeps nothing between runs. `the-search-cadence` was run 3 times.
+
+### A crowded scan
+
+`blc73 … gpuspec.0000.h5` (real), the control scan of the completeness test: 1501 to 1689 MHz, where satellites send. The Search counts 101,194 signals in it at S/N 10, against 159 in scan 0014. The Search was run 3 times, the others 5 times.
+The `--compat-turboseti` rows, turboseti-cpu and bliss-nofilter were not timed on it.
+
+| Tool | Input | S/N | Median, s | Range, s | Runs | Load from others, cores | Repeated | CPU cores used | Peak RSS, MiB | Peak GPU memory, MiB |
+|---|---|---|---|---|---|---|---|---|---|---|
+| seticore | crowded `.h5` | 10 | 3.08 | 3.07 to 3.09 | 5 | 0.23 | 0 | 1.0 | 433 | 906 |
+| seticore2 | crowded `.h5` | 10 | 4.42 | 4.41 to 4.44 | 5 | 0.43 | 0 | 1.0 | 452 | 907 |
+| hyperseti | crowded `.h5` | 10 | 8.00 | 7.94 to 8.03 | 5 | 0.05 | 0 | 1.3 | 1141 | 2312 |
+| turboseti-rs-gpu | crowded `.h5` | 10 | 8.11 | 8.10 to 8.19 | 5 | 0.0 | 0 | 1.5 | 3795 | 4761 |
+| turboseti-rs-cpu | crowded `.h5` | 10 | 17.81 | 17.79 to 17.86 | 5 | 0.0 | 0 | 9.1 | 4388 | n/a |
+| turboseti-gpu | crowded `.h5` | 10 | 18.98 | 18.55 to 19.52 | 5 | 0.03 | 0 | 1.3 | 1841 | 904 |
+| bliss | crowded `.h5` | 10 | 32.93 | 32.85 to 33.01 | 5 | 0.05 | 0 | 1.0 | 5459 | 11152 |
+| the-search | crowded `.h5` | 10 | 106.20 | 106.08 to 106.27 | 3 | 0.08 | 0 | 5.0 | 4767 | n/a |
+| the-search | crowded `.h5` | 8.0 | 148.06 | 147.87 to 148.18 | 3 | 0.04 | 0 | 4.5 | 4875 | n/a |
+| the-search-noinj | crowded `.h5` | 10 | 49.48 | 48.02 to 49.48 | 3 | 0.05 | 0 | 5.7 | 4762 | n/a |
 
 ### Start-up, reading and search
 
@@ -152,7 +222,7 @@ profile lines (turboSETI-rs GPU), or its reported search time minus its reported
 | bliss | 3 | 0.10 | 1.66 | 24.99 | 26.74 | 0.05 |
 | bliss-nofilter | 3 | 0.10 | 1.66 | 25.01 | 26.76 | 0.25 |
 
-turboseti-cpu is missing: its one instrumented run was disturbed (others used 5.5 cores). turboSETI and hyperseti read ahead on other threads while they search. Reading and searching then overlap, and *Rest* is a lower bound on the search time.
+The Search was not instrumented like this; [its section](#the-search-020) splits its time another way. turboseti-cpu is missing: its one instrumented run was disturbed (others used 5.5 cores). turboSETI and hyperseti read ahead on other threads while they search. Reading and searching then overlap, and *Rest* is a lower bound on the search time.
 
 ## Completeness
 
@@ -192,7 +262,7 @@ Frequency conventions, checked by fitting (reported − true start frequency) ag
 | the-search | 0.0 ± 0.1 | start of the scan |
 
 Taking the start of the scan predicts 0 s, the middle of the first spectrum 9.1 s, and the middle of the scan 146.0 s. The matcher treats The Search like the 9.1 s tools, which misplaces it by at most 18 Hz.
-Halving both tolerances changed the recovered count by at most 3 of 2,343 and doubling them by at most 7. Hits from the control scan alone matched at most 12 injections for The Search and at most 3 for every other tool, which is the chance rate.
+Halving both tolerances changed the recovered count by at most 3 of 2,343 and doubling them by at most 8. Hits from the control scan alone matched at most 12 injections for The Search and at most 3 for every other tool, which is the chance rate.
 
 ### False alarms
 
@@ -207,7 +277,7 @@ The band holds satellite and other interference, so most hits are real transmiss
 criterion. One is known to be the last kind: a zero-drift line at S/N 16 near a channel edge, reported by seticore2 and hyperseti.
 
 **Matched threshold:** the lowest at which a tool gives at most 14 false alarms, one per quiet coarse channel. This rule was fixed before any completeness was read. It was found from one run
-at a low threshold and confirmed by a rerun at the value shown. For The Search the first value, 6.95, gave 15 false alarms in the rerun, so the next one tried, 7.0, is used. Its report rounds S/N to 0.1.
+at a low threshold and confirmed by a rerun at the value shown. For The Search it is 6.95. Its report rounds S/N to 0.1, so that value lies between two steps of its list. A run at 7.0 gave 13.
 
 | Tool | Matched threshold | False alarms there | False alarms at S/N 10 | Reported S/N ÷ `snr_1ch` |
 |---|---|---|---|---|
@@ -219,7 +289,7 @@ at a low threshold and confirmed by a rerun at the value shown. For The Search t
 | turboseti-gpu | 4.30 | 12 | 0 | 0.241 |
 | bliss | 4 (lowest run, limit not reached) | 0 | 0 | 0.992 |
 | bliss-nofilter | 80 (lowest run under the limit) | 0 | 1229 | 0.965 |
-| the-search | 7.0 | 13 | 4 | 1.035 |
+| the-search | 6.95 | 14 | 5 | 1.035 |
 
 #### bliss and the matched threshold
 
@@ -259,9 +329,9 @@ Recovered / total. Brackets are 95% Wilson intervals.
 | bliss | 4 | lowest run, limit not reached | 45/512 = 0.088 (0.066 to 0.116) | 0 | 13409 / 13240 |
 | bliss-nofilter | 80 | lowest run under the limit | 14/512 = 0.027 (0.016 to 0.045) | 0 | 9590 / 9537 |
 | bliss-nofilter | 10 | S/N 10 | 265/512 = 0.518 (0.474 to 0.561) | 1229 | 55354 / 54315 |
-| the-search | 10 | S/N 10 | 340/512 = 0.664 (0.622 to 0.704) | 4 | 102535 / 101238 |
-| the-search | 8.0 | as shipped | 400/512 = 0.781 (0.743 to 0.815) | 5 | 122332 / 120810 |
-| the-search | 7.0 | matched | 435/512 = 0.850 (0.816 to 0.878) | 13 | 136612 / 134972 |
+| the-search | 10 | S/N 10 | 340/512 = 0.664 (0.622 to 0.704) | 5 | 102492 / 101194 |
+| the-search | 8.0 | as shipped | 400/512 = 0.781 (0.743 to 0.815) | 5 | 122079 / 120563 |
+| the-search | 6.95 | matched | 437/512 = 0.854 (0.820 to 0.881) | 14 | 136941 / 135261 |
 
 CPU and GPU runs of turboSETI gave the same hit list on the injected file at S/N 10, as did CPU and GPU runs of turboSETI-rs, so only GPU rows are shown.
 
@@ -291,7 +361,7 @@ CPU and GPU runs of turboSETI gave the same hit list on the injected file at S/N
 | turboseti-gpu | 4.30 | 0/122 | 0/80 | 3/104 | 6/85 | 13/62 | 21/40 | 17/19 |
 | bliss | 4 | 0/122 | 0/80 | 0/104 | 2/85 | 8/62 | 18/40 | 17/19 |
 | bliss-nofilter | 80 | 0/122 | 0/80 | 0/104 | 0/85 | 0/62 | 2/40 | 12/19 |
-| the-search | 7.0 | 84/122 | 58/80 | 89/104 | 83/85 | 62/62 | 40/40 | 19/19 |
+| the-search | 6.95 | 86/122 | 58/80 | 89/104 | 83/85 | 62/62 | 40/40 | 19/19 |
 
 **By |drift| in Hz/s, S/N 10** (one channel per spectrum is 0.153 Hz/s)
 
@@ -319,7 +389,7 @@ CPU and GPU runs of turboSETI gave the same hit list on the injected file at S/N
 | turboseti-gpu | 4.30 | 10/42 | 19/96 | 14/129 | 7/116 | 10/129 |
 | bliss | 4 | 7/42 | 15/96 | 9/129 | 6/116 | 8/129 |
 | bliss-nofilter | 80 | 0/42 | 3/96 | 2/129 | 3/116 | 6/129 |
-| the-search | 7.0 | 42/42 | 91/96 | 113/129 | 90/116 | 99/129 |
+| the-search | 6.95 | 42/42 | 91/96 | 113/129 | 91/116 | 100/129 |
 
 **By `snr_box`, the S/N that is left to find, S/N 10**
 
@@ -347,7 +417,7 @@ CPU and GPU runs of turboSETI gave the same hit list on the injected file at S/N
 | turboseti-gpu | 4.30 | 0/41 | 0/43 | 0/84 | 0/132 | 6/112 | 20/65 | 34/35 |
 | bliss | 4 | 0/41 | 0/43 | 0/84 | 0/132 | 2/112 | 10/65 | 33/35 |
 | bliss-nofilter | 80 | 0/41 | 0/43 | 0/84 | 0/132 | 0/112 | 0/65 | 14/35 |
-| the-search | 7.0 | 0/41 | 20/43 | 71/84 | 132/132 | 112/112 | 65/65 | 35/35 |
+| the-search | 6.95 | 0/41 | 21/43 | 72/84 | 132/132 | 112/112 | 65/65 | 35/35 |
 
 Of the 212 quiet-channel injections with `snr_box` of 15 or more, bliss-nofilter at S/N 10 missed 38, and 33 of those are in the outer 12.5% of a coarse channel on either side.
 hyperseti and seticore2 missed none.
@@ -374,9 +444,9 @@ All 2,343 injections, including those on top of interference. The last column is
 | bliss | 4 | lowest run, limit not reached | 180/2343 = 0.077 (0.067 to 0.088) | 0 | 13409 / 13240 |
 | bliss-nofilter | 80 | lowest run under the limit | 63/2343 = 0.027 (0.021 to 0.034) | 0 | 9590 / 9537 |
 | bliss-nofilter | 10 | S/N 10 | 967/2343 = 0.413 (0.393 to 0.433) | 1229 | 55354 / 54315 |
-| the-search | 10 | S/N 10 | 1366/2343 = 0.583 (0.563 to 0.603) | 4 | 102535 / 101238 |
-| the-search | 8.0 | as shipped | 1620/2343 = 0.691 (0.672 to 0.710) | 5 | 122332 / 120810 |
-| the-search | 7.0 | matched | 1772/2343 = 0.756 (0.739 to 0.773) | 13 | 136612 / 134972 |
+| the-search | 10 | S/N 10 | 1366/2343 = 0.583 (0.563 to 0.603) | 5 | 102492 / 101194 |
+| the-search | 8.0 | as shipped | 1622/2343 = 0.692 (0.673 to 0.711) | 5 | 122079 / 120563 |
+| the-search | 6.95 | matched | 1777/2343 = 0.758 (0.741 to 0.775) | 14 | 136941 / 135261 |
 
 The same breakdowns for the whole band are in [`completeness.csv`](../../bench/radio/results/completeness.csv).
 
@@ -389,7 +459,7 @@ dropping zero drift) would produce this, but it was not tested.
 ### Second check: simulated chirps
 
 `gbt-chirp80-…-45.81sec-….h5` (**simulated**): 80 signals of equal strength, −10 to +10 Hz/s, ideal S/N 103.9, 8 spectra of 5.7 s. Searched at ±10 Hz/s, S/N 10. Truth is not in the file. It was taken from
-the server's README (80 equal steps) and the start-of-scan convention was inferred from the tools' own hits, so this table is weaker evidence than the one above.
+the server's README (80 equal steps) and the start-of-scan convention was inferred from the tools' own hits, so this table is weaker evidence than the one above. The Search has no option for the drift range and searched ±27.3 Hz/s here, because its limit is a number of steps. Of its 89 signals 80 match a chirp.
 
 | Tool | Hits | Recovered of 80 | of 8 at up to 1 Hz/s | of 40 above 5 Hz/s | Median S/N, up to 1 Hz/s | Median S/N, above 5 Hz/s |
 |---|---|---|---|---|---|---|
@@ -401,30 +471,40 @@ the server's README (80 equal steps) and the start-of-scan convention was inferr
 | turboseti-cpu | 30 | 26 | 7 | 0 | 35.0 | n/a |
 | bliss | 67 | 62 | 8 | 22 | 76.3 | 34.5 |
 | bliss-nofilter | 82 | 75 | 8 | 35 | 76.3 | 32.6 |
+| the-search | 89 | 80 | 8 | 40 | 79.3 | 30.1 |
 
-## The Search, PR #7 at 5af2fd7
+## The Search, 0.2.0
 
-**How it was run.** `the-search radio FILE --json`. The command has no threshold option: `min_snr` is a constant, 8.0 as shipped. For S/N 10 and the matched threshold the same source was
-built again with only that constant changed ([`install/the-search.sh`](../../bench/radio/install/the-search.sh)). Its drift limit is built in at 392 steps of 0.0102 Hz/s, which is 4.0 Hz/s.
-`the-search verify` reproduced all its known answers on this machine before the runs.
+**What was run.** The released Linux program: `the-search radio FILE --json`. The package has SHA-256 `9f1ae72f71512f649d2490f25d9d78d3ef25a797508eb3b94535cbf0dd03393a`, and `gh attestation verify` says that it was built
+from the tag `v0.2.0`, commit `cf994cc`. On this machine it reproduced the known answers `verify radio`, `verify radio-limits` and `verify satellites`. It opens the injected file as published.
 
-**Time: not measured yet.** It needs all 16 hardware threads and the machine was in use by other work of this project each time it was looked at, so the timer refused to run. `timing.sh` already has the
-labels. Two things its time will include that no other tool here does: the SHA-256 of the whole input, and its own injection test, which repeats the search seven times in about 8 of the 64 windows. The label `the-search-noinj` leaves the second
-out, `the-search-digest` measures start-up and hashing alone, and `the-search-cadence` searches all six scans.
+**Thresholds.** The command has no option for it: `min_snr` is a constant, 8.0 as released. For S/N 10 and the matched threshold the tag was built again with only that constant changed
+([`install/the-search.sh`](../../bench/radio/install/the-search.sh)). A build with nothing changed gave the same report as the released program, byte for byte, on the injected scan. The drift limit is built in too: 392 steps of
+0.0102 Hz/s, which is 4.0 Hz/s.
 
-**What was scored.** With one scan the report lists every signal: the number of detections in the JSON equals the count in its `searched` text (102,535 and 101,238 at S/N 10, 122,332 and 120,810 at S/N 8, injected and control scan). The limit of 100 applies only to
+**What its time includes that no other tool here does.** It reads the whole input for its SHA-256, and it measures its own completeness, which repeats the search with simulated tones in about 8 of the 64 windows.
+`the-search-noinj` leaves the second out. `the-search-hash` is start-up and hashing alone, on a file of zeros of the same length, which is refused afterwards. On scan 0014 at S/N 10:
+
+| Part | Seconds |
+|---|---|
+| start-up and SHA-256 | 1.35 |
+| reading, searching, checking and writing the report | 4.58 |
+| its own injection test | 7.92 |
+| all | 13.85 |
+
+The parts are differences of medians. The first was measured alone, and in the full run it may take a little more or less.
+
+**What was scored.** With one scan the report lists every signal: the number of detections in the JSON equals the count in its `searched` text in all eight runs that were scored. The limit of 100 applies only to
 tones also heard in a scan that points elsewhere, so it does not affect the single-scan rows. The JSON rounds to 1 Hz, 0.001 Hz/s and 0.1 in S/N. A detection is a *signal*: lines whose areas touch for half the scan
 count once, with the place and drift of the brightest.
 
-**It could not open the injected file.** `the-search: not a filterbank file: no symbol table`. That file stores the links of its root group as HDF5 link messages, and the reader accepts only the older symbol table. The rows here use a
-copy of `/data` with the chunks unchanged and all samples checked identical ([`plain_h5.py`](../../bench/radio/plain_h5.py)).
+**Its own completeness figures are not comparable with these.** Its report defines strength as the S/N of a tone whose whole power falls in one channel. The file's `zscore` is per channel, for signals 1 to 3 channels wide, and the
+injected drifts stop at 2 Hz/s, not 4.
 
-**Its own completeness figures are not comparable with these.** Its report defines strength as the S/N of a tone whose whole power falls in one channel. The file's `zscore` is per channel, for signals 1 to 3 channels wide, and the injected drifts stop at 2 Hz/s, not 4.
+**What was not scored.** The checks that compare scans (`off-source`, `seen-every-time`, `lookalikes`) need a cadence, and the injected file has none. Nothing here measures them. `the-search-cadence` is the time for all six scans of
+scan 0014's cadence with these checks. turboSETI, turboSETI-rs and hyperseti have ON-OFF comparisons of their own, as separate steps on their hit lists. They were not run, so that row has nothing beside it.
 
-**Which commit.** The runs at S/N 7.0 are of `5af2fd7`. The runs at 8, 10, 6.95 and 6 are of the commit before it that was scored, `0655ef2`. The two commits gave the same 136,612 and 134,972 signals at 7.0 on the
-injected and control scans: same order, place, drift, S/N, chance and trials. Their code differs, for a single scan, only in how lost spectra and values no receiver can give are treated.
-
-**What was not scored.** The checks that compare scans (`off-source`, `seen-every-time`, `lookalikes`) need a cadence, and the injected file has none. Nothing here measures them.
+**Compared with the version scored before.** An earlier build (`0655ef2`, before the first release) recovered 340 at S/N 10 and 400 at 8, the same counts as 0.2.0. At 6.95 it gave 15 false alarms, and 0.2.0 gives 14. Most of what changed since is in the checks and in searches of several scans, which this test does not reach. Its time had not been measured.
 
 ## What this comparison cannot tell us
 
@@ -435,12 +515,13 @@ injected and control scans: same order, place, drift, S/N, chance and trials. Th
   this scan and should not be reused elsewhere.
 - **The quiet channels were chosen by our own statistic.** A tool that reacts to wideband structure is charged with false alarms there, as happened to bliss.
 - **Defaults, not best settings.** Each tool ran as shipped apart from drift range and threshold. Its authors might configure it differently.
-- **Speed on one input shape, one GPU and cached files.** Disk speed, longer scans, other GPUs, many files per process, and the RFI-heavy scans were not measured. One process start is charged to every scan; a survey that keeps the
+- **Speed on one input shape, one GPU and cached files.** Disk speed, longer scans, other GPUs and many files per process were not measured. One process start is charged to every scan; a survey that keeps the
   process alive would pay it once.
 - **Container and host runs are mixed.** seticore, seticore2 and bliss ran inside a container and the timer ran inside it too, so container start-up is not counted. Any other effect of the container was not measured.
-- **Time and completeness come from different files.** They share the same shape (16 × 67,108,864 samples) but not the same interference, and some tools slow down with the number of hits.
-- **No ON-OFF test.** The five other scans of the cadence were downloaded and hashed but not searched. The hit counts of single scans say nothing about what would be left after one.
-- **The Search is judged by its own project.** The rules were fixed before it was scored and its branch does not mention the injected file, but the people and agents overlap.
+- **Two scans were timed.** They have the same shape (16 × 67,108,864 samples) but not the same interference, and the time of some tools depends on it. How long another scan takes cannot be read off these two.
+- **No ON-OFF test.** The six scans of a cadence were searched together by The Search only, for its time. What its checks explain or leave was not compared with anything here. The hit counts of single scans say nothing about what would be left after such a test.
+- **The Search is judged by its own project.** The rules were fixed before any version of it was scored, but the people and agents overlap. An earlier version was scored on the same injected file while this one was being written, and the reader was
+  extended so that it can open that file. Only the commit about the reader names the file ([#15](https://github.com/0xRowdy/the-search/pull/15)), but nobody outside checked that the search was not tuned on it.
 - **Not independent.** The same agent chose the rules, wrote the matcher and ran the tools. The review should start with `truth.py` and `report.py`.
 
 ## Repeat it
@@ -459,28 +540,26 @@ in_container bash -c 'gcc -O2 -shared -fPIC $(pkg-config --cflags hdf5) -o scrip
 PY=envs/turboseti/bin/python
 S=blc44_guppi_59103_03070_DIAG_TIC159107668_0014.rawspec.0000; mkdir -p derived; $PY -I scripts/fil2h5.py data/$S.fil derived/$S.h5
 
+scripts/install/the-search.sh v0.2.0 9f1ae72f71512f649d2490f25d9d78d3ef25a797508eb3b94535cbf0dd03393a 10 6.0 6.95
+
 # speed
-scripts/timing.sh out/timing.csv        # build The Search first (last block). WAIT=seconds waits for a quiet machine
+WAIT=60 scripts/timing.sh out/timing.csv        # 5 runs of each. With RUNS=3 and labels: only these, 3 runs of each
 $PY scripts/timing_summary.py out/timing.csv
 scripts/phases.sh logs/phases seticore seticore2 hyperseti turboseti-gpu bliss bliss-nofilter turboseti-rs-gpu turboseti-rs-cpu turboseti-rs-compat-gpu turboseti-rs-compat-cpu turboseti-cpu;  $PY scripts/phases.py logs/phases
 
 # completeness
 I=data/power_law_blc73_guppi_58832_16209_MESSIER031_0057.rawspec.0000.h5  C=data/blc73_guppi_58832_16209_MESSIER031_0057.gpuspec.0000.h5
 mkdir -p out/completeness; $PY -I scripts/truth.py $I $C out/completeness/truth.csv out/completeness/quiet.csv
-scripts/completeness_runs.sh snr10 seticore=10 seticore2=10 turboseti-gpu=10 turboseti-rs-gpu=10 turboseti-rs-compat-gpu=10 hyperseti=10 bliss=10 bliss-nofilter=10
-scripts/completeness_runs.sh low seticore=1.5 seticore2=6 turboseti-gpu=1.5 turboseti-rs-gpu=6 turboseti-rs-compat-gpu=1.5 hyperseti=6
+scripts/completeness_runs.sh snr10 seticore=10 seticore2=10 turboseti-gpu=10 turboseti-rs-gpu=10 turboseti-rs-compat-gpu=10 hyperseti=10 bliss=10 bliss-nofilter=10 the-search=10
+scripts/completeness_runs.sh shipped the-search=8.0
+scripts/completeness_runs.sh low seticore=1.5 seticore2=6 turboseti-gpu=1.5 turboseti-rs-gpu=6 turboseti-rs-compat-gpu=1.5 hyperseti=6 the-search=6.0
 $PY scripts/report.py thresholds out/completeness low
-scripts/completeness_runs.sh matched seticore=4.30 seticore2=6.21 turboseti-gpu=4.30 turboseti-rs-gpu=6.53 turboseti-rs-compat-gpu=4.30 hyperseti=6.43 bliss-nofilter=41
+scripts/completeness_runs.sh matched seticore=4.30 seticore2=6.21 turboseti-gpu=4.30 turboseti-rs-gpu=6.53 turboseti-rs-compat-gpu=4.30 hyperseti=6.43 bliss-nofilter=41 the-search=6.95
 scripts/completeness_runs.sh low4 bliss=4; scripts/completeness_runs.sh matched12 bliss-nofilter=8.0
 scripts/completeness_runs.sh matched80 bliss-nofilter=80; scripts/completeness_runs.sh matched160 bliss-nofilter=160
-$PY scripts/report.py tables out/completeness snr10 matched matched12 low4 matched80 matched160   # and shipped head5af, for The Search
+$PY scripts/report.py tables out/completeness snr10 shipped matched matched12 low4 matched80 matched160
+$PY scripts/report.py paired out/completeness the-search=matched hyperseti=matched seticore2=matched turboseti-rs-gpu=matched turboseti-rs-compat-gpu=matched turboseti-gpu=matched seticore=matched bliss=low4 bliss-nofilter=matched80
 scripts/multichirp.sh
-
-# The Search. 6.95 is the threshold that report.py proposes and 7.0 the one that passes.
-scripts/install/the-search.sh 5af2fd7cdcd67841a6cc3a53c9fecf1ecd865025 10 6.0 6.95 7.0        # the last commit named is the one that runs
-$PY -I scripts/plain_h5.py $I derived/power_law_blc73_0057.plain.h5
-scripts/completeness_runs.sh low the-search=6.0; scripts/completeness_runs.sh snr10 the-search=10; scripts/completeness_runs.sh shipped the-search=8.0
-scripts/completeness_runs.sh matched the-search=6.95; scripts/completeness_runs.sh head5af the-search=7.0
 ```
 
 The exact command line of each tool is in [`tools.sh`](../../bench/radio/tools.sh). For scan 0014 at S/N 10:
@@ -489,6 +568,7 @@ The exact command line of each tool is in [`tools.sh`](../../bench/radio/tools.s
 turboSETI $S.h5 -M 4 -s 10 -g n -o DIR -l warning                 # -g y for the GPU
 seticore  $S.h5 --max_drift 4 --snr 10 --output OUT.dat           # seticore2 takes the same options
 turboSETI-rs $S.h5 1 10 4 OUT.dat [--gpu] [--compat-turboseti]
+the-search radio $S.h5 --json                                     # as released: S/N 8, no option for it
 findET $S.h5 --max-dd 4 --threshold 10 -o OUT.csv -t csv -l warning
 bliss_find_hits $S.h5 --nchan-per-coarse 1048576 -c 0 --number-coarse 64 -md -4 -MD 4 -s 10 [--nofilter-sigmaclip] -o OUT.dat dat
 ```

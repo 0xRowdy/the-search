@@ -2,12 +2,13 @@
 
     report.py thresholds <out/completeness>            lowest threshold per tool with <= 1 false alarm per quiet coarse channel
     report.py tables     <out/completeness> <tag>...   CSV of recovered/total for the runs in each tag, and the matching checks
+    report.py paired     <out/completeness> tool=tag... CSV of the quiet-channel injections that only the first tool, or only another, recovered
 
 False alarm: a hit in the control scan (no injections) inside a quiet coarse channel (quiet.csv).
 Recovered:   a hit in the injected scan within TOL_F of the injection at mid-track and TOL_D in drift, that is not also in
              the control scan (same frequency within 3 Hz, same drift within 1e-4 Hz/s, S/N within 1%).
 """
-import csv, glob, os, sys
+import csv, glob, math, os, sys
 import numpy as np
 import hits
 
@@ -84,6 +85,28 @@ def thresholds(root, tag="low"):
         w.writerow([t, round(h["snr"].min(), 2), len(s), cut, int((s >= cut).sum()), int((s >= 10).sum())])
 
 
+def recovered(root, tag, tool, tr):
+    h, c = find(root, tag, tool, "inj"), find(root, tag, tool, "ctl")
+    f_mid = tr["f_start_mhz"] + tr["drift_hz_s"] * hits.NT * hits.DT / 2 / 1e6
+    return match(h[~in_control(h, c)], f_mid, tr["drift_hz_s"]) >= 0
+
+
+def paired(root, runs):
+    """Every tool saw the same injections, so two tools are compared injection by injection. p: exact two-sided sign test
+    (McNemar) on those that only one of the two recovered."""
+    tr, q = table(f"{root}/truth.csv"), quiet(root)
+    in_q = np.isin(tr["coarse"], q)
+    got = [(*r.split("="), recovered(root, r.split("=")[1], r.split("=")[0], tr)[in_q]) for r in runs]
+    w = csv.writer(sys.stdout, lineterminator="\n")
+    w.writerow("tool,tag,other,other_tag,both,only_tool,only_other,neither,p_sign_test".split(","))
+    first, tag, a = got[0]
+    for other, other_tag, b in got[1:]:
+        x, y = int((a & ~b).sum()), int((b & ~a).sum())
+        n = x + y
+        p = min(1.0, 2 * sum(math.comb(n, i) for i in range(min(x, y) + 1)) / 2 ** n)
+        w.writerow([first, tag, other, other_tag, int((a & b).sum()), x, y, int((~a & ~b).sum()), f"{p:.2g}"])
+
+
 def tables(root, tags):
     tr, q = table(f"{root}/truth.csv"), quiet(root)
     f_mid = tr["f_start_mhz"] + tr["drift_hz_s"] * hits.NT * hits.DT / 2 / 1e6
@@ -131,4 +154,5 @@ def tables(root, tags):
 
 
 if __name__ == "__main__":
-    {"thresholds": lambda: thresholds(*sys.argv[2:]), "tables": lambda: tables(sys.argv[2], sys.argv[3:])}[sys.argv[1]]()
+    {"thresholds": lambda: thresholds(*sys.argv[2:]), "tables": lambda: tables(sys.argv[2], sys.argv[3:]),
+     "paired": lambda: paired(sys.argv[2], sys.argv[3:])}[sys.argv[1]]()
