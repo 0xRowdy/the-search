@@ -642,6 +642,105 @@ test "another reference image: it says why it was not run" {
     assert other_image(compared(dimmed(0.97), 1.0, 0.0)) == .NotRun { why: "the star itself lost too little to compare" }
 }
 
+// Expected magnitudes: the lines of `SaturationStacker._run` in Rubin's own rubin_sim (commit 173a90b), run in Python with
+// the zero points and the dark sky of SMTN-002, exposures of 29 s and 38 s in u, and 102,000 electrons to a pixel.
+test "saturation: the light that fills a pixel is that of Rubin's own formula" {
+    for (band, seeing, mag) in [
+        (Band.U, 0.7f64, 15.092f64), (.G, 0.7, 16.792), (.R, 0.7, 16.647), (.I, 0.7, 16.463), (.Z, 0.7, 16.081), (.Y, 0.7, 15.122),
+        (.R, 1.0, 15.872), (.Z, 0.85, 15.659),
+    ] {
+        assert close(31.4 + magnitude(full_at(band, seeing)), mag, 0.002)
+    }
+}
+
+/// `dimmed`, as bright as magnitude `r` in r and 0.8 fainter in g, in nJy, and measured by Rubin in images `seeing` wide.
+priv fn rubin_star(r: f64, left: f64, seeing: f64) -> Star {
+    let s = dimmed(left)
+    let scale = std.f64.pow(10.0, -0.4 * (r - 31.4)) / std.f64.pow(10.0, -0.4 * (15.0 - 23.9))
+    s.forced = true
+    for i in 0..s.points.len() { s.points[i] = Point { flux: scale * s.points[i].flux, err: scale * s.points[i].err, seeing: .Some(seeing), ..s.points[i] } }
+    s
+}
+
+/// With i measured this many days after every r. On the ten nights it has `left` of its light, and it is of magnitude `mag`.
+priv fn with_i(s: Star, mag: f64, left: f64, days: f64) -> Star {
+    let out = s.clone()
+    let flux = std.f64.pow(10.0, -0.4 * (mag - 31.4))
+    for i in 0..400 {
+        let there = flux * (if i >= 200 && i < 210 { left } else { 1.0 })
+        out.points.push(Point { mjd: s.points[2 * i].mjd + days, band: .I, flux: there, err: 0.01 * flux, seeing: s.points[2 * i].seeing })
+    }
+    out
+}
+
+priv fn too_bright(s: Star) -> evidence.Outcome { outcome(checks(s, ten_nights(), []), "saturation") }
+
+// Issue 126. In images 0.7 arcsec wide a pixel is full from magnitude 16.6 in r and 16.8 in g.
+test "saturation: a star too faint to fill a pixel did not, and a bright one is not explained by that alone" {
+    // 16.2 and 17.0: r may have been full and g was not.
+    for (r, seeing, clear) in [(17.0f64, 0.7f64, true), (16.2, 0.7, false), (16.2, 1.2, true), (15.0, 1.2, false)] {
+        let o = too_bright(rubin_star(r, 0.6, seeing))
+        if clear { assert o is .Survived } else { assert o is .NotRun(_) }
+    }
+    // Nobody says how sharp the images were. The flag of an alert says too little to pass it.
+    let unknown = rubin_star(17.0, 0.6, 0.7)
+    for i in 0..unknown.points.len() { unknown.points[i] = Point { seeing: .None, saturated: .Some(false), ..unknown.points[i] } }
+    assert too_bright(unknown) is .NotRun(_)
+    // Two nights in blurred images are too few to pass it, three are enough.
+    for (blurred, clear) in [(2u64, false), (3u64, true)] {
+        let s = rubin_star(16.2, 0.6, 0.7)
+        for i in 2 * 200..2 * (200 + blurred) { s.points[i].seeing = .Some(1.2) }
+        assert (too_bright(s) is .Survived) == clear
+        assert (too_bright(s) is .NotRun(_)) != clear
+    }
+}
+
+test "saturation: explained when a band that is not full shows no loss minutes away" {
+    let s = rubin_star(16.2, 0.6, 0.7)
+    let near = 0.004
+    assert too_bright(with_i(s, 18.0, 1.0, near)) is .Explained
+    assert too_bright(with_i(s, 18.0, 1.0, -near)) is .Explained
+    // It lost as much there: a real dip of a bright star, on nights with sharp images, survives.
+    assert too_bright(with_i(s, 18.0, 0.6, near)) is .Survived
+    // Dust between the stars takes 26% as much light in y as in u, so a loss of a quarter there bears nothing out and refutes
+    // nothing. Half as much bears it out. r lost 40%.
+    assert too_bright(with_i(s, 18.0, 0.92, near)) is .Explained && too_bright(with_i(s, 18.0, 0.78, near)) is .Survived
+    for left in [0.88f64, 0.82] { assert too_bright(with_i(s, 18.0, left, near)) is .NotRun(_) }
+    // An hour later an eclipse may be over. Too bright itself, it says nothing.
+    assert too_bright(with_i(s, 18.0, 1.0, 0.04)) is .NotRun(_)
+    assert too_bright(with_i(s, 16.0, 1.0, near)) is .NotRun(_)
+    // Nor does a measurement too coarse to show half of the loss, or one in images of unknown sharpness.
+    for coarse in [true, false] {
+        let other = with_i(s, 18.0, 1.0, near)
+        for i in 800..1200 { if coarse { other.points[i].err *= 10.0 } else { other.points[i].seeing = .None } }
+        assert too_bright(other) is .NotRun(_)
+    }
+    // Two faint nights in images too blurred to fill a pixel are more than this can explain.
+    let blurred = with_i(s, 18.0, 1.0, near)
+    for i in 0..blurred.points.len() { if blurred.points[i].mjd > 58599.0 && blurred.points[i].mjd < 58604.0 { blurred.points[i].seeing = .Some(1.2) } }
+    assert too_bright(blurred) is .NotRun(_)
+    // What i shows two hours later, beside an exposure that lost little, says nothing about the one that lost much.
+    let twice = with_i(rubin_star(16.2, 0.4, 0.7), 18.0, 1.0, 0.1)
+    for i in 200..210 {
+        let first = twice.points[2 * i]
+        twice.points.push(Point { mjd: first.mjd + 0.1, flux: 0.85 / 0.4 * first.flux, ..first })
+    }
+    assert too_bright(twice) is .NotRun(_)
+    // A star that no image could fill is not explained, whatever the other band shows.
+    assert too_bright(with_i(rubin_star(17.0, 0.6, 0.7), 18.0, 1.0, near)) is .Survived
+}
+
+test "saturation: half of the nights have to be contradicted, and none borne out" {
+    let s = rubin_star(16.2, 0.6, 0.7)
+    for (steady, dim, explained) in [(5u64, 0u64, true), (4, 0, false), (9, 1, false)] {
+        let other = with_i(s, 18.0, 1.0, 0.004)
+        for i in 0..dim { other.points[800 + 200 + steady + i].flux *= 0.6 }
+        other.points = [p for p in other.points if p.band != .I || p.mjd < 58600.0 + 3.0 * (steady + dim).to_f64() || p.mjd > 58630.0]
+        assert (too_bright(other) is .Explained) == explained
+        if !explained { assert too_bright(other) is .NotRun(_) }
+    }
+}
+
 /// `s` with a seeing of 1.5 arcsec on the ten nights and 1 arcsec on all others, but for nights 100 to 109, which have
 /// `seeing` and `left` of the light of the star.
 priv fn blurred(s: Star, seeing: f64, left: f64) -> Star {

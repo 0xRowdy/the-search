@@ -24,7 +24,7 @@ pub fn checks(s: Star, e: Event, field: [Star]) -> Vec<evidence.Check> {
         in_catalogue("known young star", s.catalogue.young),
         outburst(s, bands, e),
         moving(bands),
-        in_both("saturation", "nights too bright for the camera, of those that say so", bands, { b => saturation(b) }),
+        in_both("saturation", "nights too bright for the camera, of those that say so", bands, { b => saturation(s, b, e) }),
         in_both("high proper motion or off-centre measurement", "distance from its place at other times", bands, { b => off_centre(b) }),
         in_both("another reference image", "light on the reference image on the faint nights, compared with what it shows on the star at other times", bands, { b => new_image(s, b) }),
         in_catalogue("known galaxy or active nucleus", s.catalogue.galaxy),
@@ -314,11 +314,84 @@ priv fn moving(bands: [Side; 2]) -> evidence.Check {
     })
 }
 
-priv fn saturation(b: Side) -> (evidence.Outcome, str) {
+/// Rubin's camera, for u g r i z y. The magnitude that gives 1 electron a second, and the dark sky in magnitudes per
+/// square arcsec: Rubin's SMTN-002 (https://smtn-002.lsst.io/).
+const ONE_ELECTRON: [f64; 6] = [26.52, 28.51, 28.36, 28.17, 27.78, 26.82]
+const DARK_SKY: [f64; 6] = [23.05, 22.25, 21.2, 20.46, 19.61, 18.6]
+/// Electrons in a full pixel, measured on the sky: the lower of the values of its two kinds of detector (arXiv:2606.31806, Table 2).
+const FULL_PIXEL: f64 = 102000.0
+/// Its width in arcsec: Ivezic et al. 2019 (arXiv:0805.2366).
+const PIXEL: f64 = 0.2
+/// Seconds of one exposure: https://survey-strategy.lsst.io/baseline/changes.html
+const EXPOSED: [f64; 6] = [38.0, 29.0, 29.0, 29.0, 29.0, 29.0]
+
+/// The light, in nJy, of a star that just fills the middle pixel of Rubin's camera in one exposure, in images `seeing` arcsec
+/// wide. This is `SaturationStacker` of Rubin's own rubin_sim (rubin_sim/maf/stackers/general_stackers.py at 173a90b), for a
+/// star overhead under a dark sky.
+pub fn full_at(band: Band, seeing: f64) -> f64 {
+    let i = place(band)
+    let sky = std.f64.pow(10.0, 0.4 * (ONE_ELECTRON[i] - DARK_SKY[i])) * PIXEL * PIXEL
+    let sigma = seeing / 2.354 / PIXEL
+    let electrons = (FULL_PIXEL / EXPOSED[i] - sky) * 2.0 * std.f64.PI * sigma * sigma
+    electrons * std.f64.pow(10.0, 0.4 * (31.4 - ONE_ELECTRON[i]))
+}
+
+/// Two exposures this close, in days, are taken to show the star in the same state: 15 minutes. Ours.
+const TOGETHER: f64 = 15.0 / 1440.0
+
+/// Whether the light was really gone on this faint night, by exposures in other bands minutes away in which the star was too
+/// faint to fill a pixel. `others` holds those with the share of its light that the star kept, and the error of that.
+/// Half of the loss or more bears it out. Less than a quarter does not: dust between the stars takes at least 26% as much
+/// in any band as in any other (`REDDENING`). `.None` for what lies between, and if no exposure could show half of the loss.
+priv fn Night.borne_out_by(n: Night, own: Vec<Point>, usual: f64, others: Vec<(f64, f64, f64)>) -> Option<bool> {
+    let agree: Option<bool> = .None
+    for p in own {
+        if p.mjd < n.from || p.mjd > n.to { continue }
+        let half = 0.5 * (1.0 - p.flux / usual)
+        // Not one of the exposures that made the night faint.
+        if 2.0 * half < 0.5 * (1.0 - n.flux / usual) { continue }
+        for (mjd, kept, err) in others {
+            if (mjd - p.mjd).abs() > TOGETHER || DETECTED * err > half { continue }
+            if 1.0 - kept >= half { return .Some(true) }
+            if 1.0 - kept < 0.5 * half { agree = .Some(false) }
+        }
+    }
+    agree
+}
+
+/// A star that fills a pixel loses light in the measurement. The survey's flag says so for exposures with an alert, and
+/// is mostly clear even then (docs/research/16). So for Rubin this also asks whether the star was bright enough, which
+/// explains nothing by itself: bright stars have real dips too. It takes another band, minutes away, that shows no loss.
+priv fn saturation(s: Star, b: Side, e: Event) -> (evidence.Outcome, str) {
     let (said, bright) = tally([n.saturated for n in b.during])
-    let detail = "$bright of $said"
-    if said < MIN_NIGHTS { return (not_run("too few nights say whether they were too bright"), detail) }
-    (if 10 * bright >= said { .Explained } else { .Survived }, detail)
+    let flags = "$bright of $said"
+    if said >= MIN_NIGHTS && 10 * bright >= said { return (.Explained, flags) }
+    if !s.forced { return (if said < MIN_NIGHTS { not_run("too few nights say whether they were too bright") } else { .Survived }, flags) }
+    let (Some(usual), true) = (b.usual, b.faint.len() >= MIN_NIGHTS) else { return (not_run(b.why_not_lost()), flags) }
+    let others: Vec<(f64, f64, f64)> = []
+    for band in [Band.U, .G, .R, .I, .Z, .Y] {
+        if band == b.band { continue }
+        let normal = side(s, band, e).usual ?? continue
+        for q in s.measured(band) {
+            if q.seeing is .Some(w) && normal <= full_at(band, w) { others.push((q.mjd, q.flux / normal, q.err / normal)) }
+        }
+    }
+    let own = s.measured(b.band)
+    let told: u64 = 0
+    let full: u64 = 0
+    let confirmed: u64 = 0
+    let refuted: u64 = 0
+    for n in b.faint {
+        let seeing = n.seeing ?? continue
+        told += 1
+        if usual <= full_at(b.band, seeing) { continue }
+        full += 1
+        match n.borne_out_by(own, usual, others) { .Some(true) => { confirmed += 1 }, .Some(false) => { refuted += 1 }, .None => {} }
+    }
+    let detail = "$flags; on $full of $told faint night(s) it could fill a pixel, and minutes away another band lost light too on $confirmed of those and did not on $refuted"
+    if told - full + confirmed >= MIN_NIGHTS { return (.Survived, detail) }
+    if told == full && confirmed == 0 && 2 * refuted >= b.faint.len() { return (.Explained, detail) }
+    (not_run(if told < MIN_NIGHTS { "too few of the faint nights say how sharp the images were" } else { "bright enough to fill a pixel, and too few exposures in other bands to tell" }), detail)
 }
 
 /// Magnitudes of dimming per magnitude of reddening for u g r i z y: Schlafly & Finkbeiner 2011
