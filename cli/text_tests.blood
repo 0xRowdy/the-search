@@ -90,14 +90,14 @@ test "a detection that counts too few places is not printed or saved as worth a 
 test "a printed report never passes off a missing number or simulated data" {
     let r = a_report(.Survived, -20.0)
     let unmeasured = text_of(evidence.Report { recovered: [], detections: [], ..r.clone() })
-    assert unmeasured.contains("\nNothing found.\n") && unmeasured.contains("Completeness was not measured, so finding nothing means nothing.")
+    assert unmeasured.contains("\nNothing found. Nobody measured what would have been missed, so that means nothing.\n") && unmeasured.contains("Completeness was not measured, so finding nothing means nothing.")
     let untried = evidence.Recovery { signal: "CO2 band of p, 60 ppm", rate: evidence.Rate.of(0, 0) }
     assert text_of(evidence.Report { recovered: [untried.clone()], detections: [], ..r.clone() }) == unmeasured
     assert text_of(evidence.Report { controls: [], ..r.clone() }).contains("False alarms were not measured.")
     let empty = text_of(evidence.Report { targets: 0, detections: [], ..r.clone() })
     assert empty.contains("Nothing was searched") && !empty.contains("Nothing found.")
     // Such a command ends with 1, so that no script takes it for a search that found nothing.
-    provide { std.sys.MemFs, KeepOutput } { assert show(r, true)? == 0 && show(evidence.Report { targets: 0, ..r.clone() }, true)? == 1 }
+    provide { std.sys.MemFs, KeepOutput, std.sys.Clock.Fixed } { assert show(r, true)? == 0 && show(evidence.Report { targets: 0, ..r.clone() }, true)? == 1 }
 
     // One that was tried does not hide one that was not.
     let half = text_of(evidence.Report { recovered: [untried, r.recovered[0].clone()], ..r.clone() })
@@ -213,10 +213,38 @@ test "the JSON holds the report under its own name, with a status for each detec
     // A target without a place is read back as one.
     r.detections[0].target.ra = .None
     r.detections[0].target.dec = .None
-    provide { std.sys.MemFs, KeepOutput } {
+    provide { std.sys.MemFs, KeepOutput, ThatDay } {
         assert show(r, true)? == 0
         let text = std.sys.Fs.read_text("out")?
         assert std.json.decode<Reread>(text)?.report == r
-        assert text.ends_with("\"statuses\":[\"Rejected\"]}\n")
+        assert text.ends_with("\"statuses\":[\"Rejected\"],\"made\":{\"on\":\"2026-12-27\",\"version\":\"$VERSION\"}}\n")
+    }
+    provide { std.sys.MemFs, KeepOutput, ThatDay } {
+        assert show(r, false)? == 0 && std.sys.Fs.read_text("out")? == "${text_of(r)}Run on 2026-12-27 (UTC) with version $VERSION of the program.\n"
+    }
+}
+
+test "a page says when a report was made only if the report does, and names its file without the folder" {
+    let r = a_report(.Explained, -20.0)
+    let old = evidence.Report { searched: "An older search.", ..r.clone() }
+    provide { std.sys.MemFs, KeepOutput, ThatDay } {
+        let statuses = statuses_of(r)
+        std.sys.Fs.make_dir_all("home")?
+        std.sys.write_text("home/new.json", std.json.encode(Judged { report: r.clone(), statuses: statuses.clone(), made: .Some(made_now()) }))?
+        // As every report of results-1 and results-2 is saved, and before it once more the first one, made again.
+        std.sys.write_text("home/old.json", "{\"report\":${std.json.encode(old)},\"statuses\":[\"Rejected\"]}")?
+        std.sys.write_text("home/again.json", std.json.encode(Judged { report: r, statuses, made: .Some(page.Made { on: "2027-01-01", version: "9" }) }))?
+        assert show_page(["home/new.json", "home/again.json", "home/old.json"])? == 0
+        let html = std.sys.Fs.read_text("out")?
+        let (first, second) = (html.find("id=\"search-1\"")?, html.find("id=\"search-2\"")?)
+        assert html[first..second].contains("Run on <bdi>2026-12-27</bdi> (UTC) with version <bdi>$VERSION</bdi> of the program. It is in the file <bdi>new.json</bdi>.")
+        assert html[second..].contains("The report does not say when this was run, or with which version of the program. It is in the file <bdi>old.json</bdi>.")
+        assert html.split("Run on").len() == 2 && !html.contains("search-3") && !html.contains("again.json") && !html.contains("home/")
+    }
+    // A report that says only one of the two is still a report.
+    provide { std.sys.MemFs, KeepOutput } {
+        std.sys.write_text("half.json", "{\"report\":${std.json.encode(old)},\"made\":{\"on\":\"2026-12-27\"}}")?
+        assert show_page(["half.json"])? == 0
+        assert std.sys.Fs.read_text("out")?.contains("Run on <bdi>2026-12-27</bdi> (UTC). The report does not say with which version")
     }
 }

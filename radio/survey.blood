@@ -22,8 +22,9 @@ const LISTED: u64 = 100
 /// them. What lies between the bands is not searched, and the report says so.
 ///
 /// The scans need not be equally long. Windows of the band are searched side by side, each holding about 1.2 GB. `orbits`
-/// are lists of the satellites that could have been overhead; without any, tones in their bands stay unexplained.
-pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, origin: evidence.Origin, limits: Limits, orbits: Vec<Orbits> = []) -> evidence.Report
+/// are lists of the satellites that could have been overhead; without any, tones in their bands stay unexplained. `parsecs` is how far
+/// away the target is, if that is known.
+pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, origin: evidence.Origin, limits: Limits, orbits: Vec<Orbits> = [], parsecs: Option<f64> = .None) -> evidence.Report
     needs { std.tasks.Tasks }
     fails { Bad }
     requires sources.len() == files.len()
@@ -55,6 +56,8 @@ pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
         for i in 0..(x.nchans + window - 1) / window { windows.push((b, i)) }
     }
     let axis = plans[0].axis
+    let ends = [edges(x[0], 0, x[0].nchans) for x in heads]
+    let receiver = receiver_of(h.telescope, ends)
 
     let tracks: Vec<Track> = []
     let heard: Vec<Vec<Signal>> = [[] for _ in on]
@@ -63,12 +66,21 @@ pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
     let gaps: u64 = 0
     let swapped: Vec<Track> = []
     let places: Vec<Vec<evidence.Recovery>> = []
-    // Completeness is measured in every `apart`-th window, spread over the bands.
-    let apart = std.num.max(windows.len() / SAMPLED, 1)
+    // Completeness is measured in every `apart`-th of the windows that the receiver hears, spread over the bands.
+    let audible: Vec<u64> = []
+    for i in 0..windows.len() {
+        let (b, index) = windows[i]
+        let from = index * plans[b].window
+        let (lo, hi) = edges(heads[b][0], from, std.num.min(from + plans[b].window, plans[b].nchans))
+        if receiver is .Some(r) && !hears(r, lo, hi) { continue }
+        audible.push(i)
+    }
+    let apart = std.num.max(audible.len() / SAMPLED, 1)
+    let sampled = [audible[j] for j in 0..audible.len() if j % apart == apart / 2]
     let order = Vec.from_fn(windows.len()) { i => i }
     let parts = std.tasks.par_map_dynamic(order, 1) { i =>
         let (b, index) = windows[i]
-        let seed: Option<u64> = if i % apart == apart / 2 { .Some(1 + i) } else { .None }
+        let seed: Option<u64> = if sampled.contains(i) { .Some(1 + i) } else { .None }
         try search_window(files, plans[b], index, seed)
     }
     for part in parts {
@@ -88,14 +100,27 @@ pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
             passed: swapped.len(),
         })
     }
+    // Simulated tones are as strong as an S/N in the longest scan of the target.
+    let longest: u64 = 0
+    for i in 0..n { if on[i] { longest = std.num.max(longest, rows[i]) } }
+    let seconds = longest.to_f64() * h.tsamp
+    let kept = if sources.any({ s => s.url.contains("_2bit_") }) { TWO_BITS } else { 1.0 }
+    let recovered = over_places(places)
+    if receiver is .Some(r) {
+        for i in 0..recovered.len() {
+            if recovered[i].rate.n == 0 { continue }
+            let needs = strength(flux(LEVELS[i / KINDS], r.sefd, axis.width, seconds, kept), parsecs)
+            recovered[i].signal = recovered[i].signal.replace(" in the longest scan", " in the longest scan ($needs)")
+        }
+    }
     let report = evidence.Report {
         channel: .Radio,
         origin,
-        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${by_place(places)}$CHECKS_LEFT_OUT",
+        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}$CHECKS_LEFT_OUT",
         targets: if deaf == nchans { 0 } else { 1 },
-        detections: detections(worth_listing(tracks), swapped, heard, on, starts, rows, sources, origin, h, Axis { channels: axis.channels - dead.to_f64(), ..axis }, limits),
+        detections: detections(worth_listing(tracks), swapped, heard, on, starts, rows, sources, origin, h, Axis { channels: axis.channels - dead.to_f64(), ..axis }, limits, receiver),
         controls,
-        recovered: over_places(places),
+        recovered,
         terms: ["Breakthrough Listen states no data licence: link to the data, do not copy it."],
         sources: sources.clone(),
     }
@@ -105,6 +130,12 @@ pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
         recorded.push(BandFiles { first: firsts[b], files: [File.open(files[i * bands + b])? for i in target], heads: [heads[b][i].clone() for i in target] })
     }
     with_satellites(move report, worth_listing(tracks), recorded, counted_over(rows), limits.min_snr, orbits)?
+}
+
+/// The lowest and the highest frequency of channels `from..to`, MHz.
+priv fn edges(h: Header, from: u64, to: u64) -> (f64, f64) {
+    let (a, b) = (h.freq(from), h.freq(to - 1))
+    (std.f64.min(a, b), std.f64.max(a, b))
 }
 
 /// Channels to hold at once of scans with this many spectra each: `most`, or fewer if there are many spectra.
@@ -266,8 +297,7 @@ priv fn describe(bands: Vec<Header>, others: Vec<str>, plan: Plan, heard: Vec<Ve
     let s = "Narrow tones drifting up to ${fixed(hz, 1)} Hz/s"
     let deep = 0.0
     for i in 0..bands.len() {
-        let (a, b) = (bands[i].freq(0), bands[i].freq(bands[i].nchans - 1))
-        let (lo, hi) = (std.f64.min(a, b), std.f64.max(a, b))
+        let (lo, hi) = edges(bands[i], 0, bands[i].nchans)
         s.push("${if i == 0 { "" } else if i + 1 < bands.len() { "," } else { " and" }} between ${fixed(lo, 3)} and ${fixed(hi, 3)} MHz")
         deep += deep_space_share(lo, hi) * bands[i].nchans.to_f64() / axis.channels
     }
@@ -331,7 +361,7 @@ priv fn fixed(x: f64, decimals: u64) -> str { std.text.fmt_f64_fixed(x, decimals
 
 priv fn detections(
     tracks: Vec<Track>, swapped: Vec<Track>, heard: Vec<Vec<Signal>>, on: Vec<bool>, starts: Vec<f64>, rows: Vec<u64>,
-    sources: Vec<evidence.Source>, origin: evidence.Origin, h: Header, axis: Axis, limits: Limits,
+    sources: Vec<evidence.Source>, origin: evidence.Origin, h: Header, axis: Axis, limits: Limits, receiver: Option<Receiver>,
 ) -> Vec<evidence.Detection> {
     let over = counted_over(rows)
     let t = over.to_f64() * axis.tsamp
@@ -345,6 +375,8 @@ priv fn detections(
         let mhz = h.freq(g.line.chan)
         let summary = "A tone at ${fixed(mhz, 6)} MHz drifting by ${fixed(sign * g.line.steps.to_f64() * axis.width / t, 3)} Hz/s, S/N ${fixed(k.snr, 1)}"
         if g.high > g.low { summary.push(", part of a signal ${fixed((g.to - g.from).to_f64() * axis.width, 0)} Hz wide") }
+        let checks: Vec<evidence.Check> = [repeats(k), off_source(k, on, rows), stands_still(k, on, starts, axis, over), known_transmitters(mhz), lookalikes(k, heard, moving, on, starts, rows, axis, h, limits), false_alarms_nearby(k, mhz, on, rows, here, there, limits.min_snr)]
+        if receiver is .Some(r) && through_the_receiver(r, mhz) is .Some(c) { checks.push(c.clone()) }
         out.push(evidence.Detection {
             id: "radio-${fixed(h.tstart, 5)}-${fixed(mhz, 6)}",
             channel: .Radio,
@@ -353,7 +385,7 @@ priv fn detections(
             summary,
             ln_p_local: .Some(std.f64.min(k.ln_p, 0.0)),
             trials: std.f64.max(k.looks, 1.0),
-            checks: [repeats(k), off_source(k, on, rows), stands_still(k, on, starts, axis, over), known_transmitters(mhz), lookalikes(k, heard, moving, on, starts, rows, axis, h, limits), false_alarms_nearby(k, mhz, on, rows, here, there, limits.min_snr)],
+            checks,
             refute: "It is heard when the telescope points elsewhere, or not heard when the target is observed again with another telescope.",
             sources: sources.clone(),
         })

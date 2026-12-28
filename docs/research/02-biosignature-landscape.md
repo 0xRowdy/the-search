@@ -275,12 +275,13 @@ the non-living baseline.
 | PH3 | Needs 1e10 to 1e14 molecules/cm²/s. No known non-living source reaches that on rocky planets | [Sousa-Silva 2020](https://arxiv.org/abs/1910.05224) | Not hydrogen-rich planets |
 | DMS | Never sufficient by itself. Explained in a hydrogen-rich planet near 284 K, where a model of K2-18 b makes it without life | [Hu 2025](https://arxiv.org/abs/2507.12622), section 2.1 | 213 to 355 K |
 | CO2 | Explained in a hydrogen-rich planet near 1100 K, where heat alone makes it | [JWST ERS 2022](https://arxiv.org/abs/2208.11692) | 825 to 1375 K |
+| H2O | Explained in the same kind of planet: the same models have water, CO and H2S beside CO2 | same | 825 to 1375 K |
 | SO2 | Explained in the same kind of planet, where starlight makes it from H2S | [Tsai 2022](https://arxiv.org/abs/2211.10490) | 825 to 1375 K |
 | CH4 | Explained in a hydrogen-rich planet cooler than 700 K, where heat alone makes it | [Fortney 2020](https://arxiv.org/abs/2010.00146) | up to 700 K |
 
 **What `Explained` takes.** Something measured on this very planet: a published spectrum that shows its air is mostly
 hydrogen, a temperature in the range above, and a bump no higher than 5 scale heights of hydrogen. Without all three the
-check is `NotRun` with the reason. The papers for CO2 and SO2 model WASP-39 b only, and the one for DMS K2-18 b only, so a quarter either way
+check is `NotRun` with the reason. The papers for CO2, H2O and SO2 model WASP-39 b only, and the one for DMS K2-18 b only, so a quarter either way
 of their temperatures is our own choice, and so is the limit of 5 scale heights. For PH3, N2O and O3 the check is always
 `NotRun`: the rules above need gas flows from the ground, flares or other gases that these spectra do not give. A gas without
 a rule gets a `NotRun` that says so.

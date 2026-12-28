@@ -51,6 +51,9 @@ well then says nothing.
 **S/N**: how far a signal stands above the noise, in standard deviations of that noise. Tools measure the
 noise differently, so S/N values from two tools are not comparable (docs/adr/0004).
 
+**Log score**: how far a star's dips stand out from its usual flicker, from Tzanidakis et al. 2025 (arXiv:2508.03964, Eq. 2). It grows with
+how deep and how long they are and with how many nights show them. It is not the chance that they are real.
+
 **Known answer**: a published result from real data that a channel must reproduce.
 _Avoid_: smoke test, demo.
 
@@ -59,6 +62,9 @@ _Avoid_: smoke test, demo.
 **Completeness**: the fraction of injections recovered, with its interval.
 
 **Limit**: what a null result rules out, such as the weakest transmitter that would have been seen.
+
+**EIRP**: the power of a transmitter that sends equally in all directions and is as loud here as the one in question. One that aims
+at us needs less. It is what limits from radio searches are given in.
 
 **Light curve**: the brightness of one star or other point of light over time, one point for each exposure
 that saw it.
