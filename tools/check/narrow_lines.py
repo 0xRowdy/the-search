@@ -68,8 +68,16 @@ def quiet(bins):
     return middle + scatter ** 2 / 3 / middle, scatter  # the mean of a gamma distribution (Choi 1994)
 
 
+def one_scan(own):
+    """The level of the noise in each spectrum, and whether it can be told. More than 2% above the quietest spectrum of the scan are bursts,
+    and a quarter of the spectra, at least 4, have to be within that."""
+    alike = own <= 1.02 * own.min()
+    return np.where(alike, own, own.min()), alike.sum() >= max(len(own) // 4, 4)
+
+
 def look(k, chan, steps):
-    """In each spectrum: whether the line is in a satellite's burst, the mean on it, right beside it, further out, and the quiet band."""
+    """In each spectrum: whether the line is in a satellite's burst, the mean on it, right beside it, further out, the level of the noise and how
+    far it scatters, and the channels on the line. The last value is whether that level can be told in this scan."""
     power, fch1, foff, _, _ = S[k]
     out = []
     for r in range(ROWS):
@@ -87,13 +95,14 @@ def look(k, chan, steps):
         theirs = burst and any(off(shift) <= 1000 + hz * swing for shift, swing in UP[k][r])
         near, wider = sides(power[r], a, z, 6, 14).mean(), sides(power[r], a, z, 21, 21 + int(940 / WIDTH)).mean()
         out.append((theirs, power[r, a:z + 1].astype(float).mean(), near, wider, *quiet(channels), z - a + 1))
-    return out
+    level, told = one_scan(np.array([o[4] for o in out]))
+    return [(*o[:4], l, o[5] / o[4] * l, o[6]) for o, l in zip(out, level)], told
 
 
 def explained(looks, on, snr):
     """Without step 4 and with it."""
     before = after = True
-    for spectra, lit in zip(looks, on):
+    for (spectra, told), lit in zip(looks, on):
         above = beside = num = den = left = 0
         for r, (theirs, line, near, wider, level, scatter, n) in enumerate(spectra):
             clear = level / scatter * np.sqrt(n)
@@ -105,7 +114,7 @@ def explained(looks, on, snr):
             strays = max(near / level, 1) ** 2 * (1 + n / 18) / clear ** 2 + max(near / level - 1, 0) ** 2
             num, den = num + (line - near) / level / strays, den + 1 / strays
         root = np.sqrt(max(left, 1))
-        before &= above / root < 8 and beside / root < 3 and snr * np.sqrt(left / ROWS) - beside / root >= 3
+        before &= told and above / root < 8 and beside / root < 3 and snr * np.sqrt(left / ROWS) - beside / root >= 3
         after &= num / np.sqrt(den) < 3
     return before, before and after
 
@@ -119,7 +128,7 @@ def some(seed, places=60):
         for k, (_, fch1, foff, tsamp, tstart) in enumerate(S):
             chan = round((hz + drift * (tstart - S[0][4]) * 86400 - fch1) / foff)
             looks.append(look(k, chan, round(drift * (ROWS - 1) * tsamp / foff)))
-        on = [[r for r in range(ROWS) if spectra[r][0]] for spectra in looks]
+        on = [[r for r in range(ROWS) if spectra[r][0]] for spectra, _ in looks]
         if not all(on): continue
         if rng.random() < 0.5: on = [rng.choice(o, min(len(o), rng.integers(1, 4)), replace=False) for o in on]
         out.append([fast, *(explained(looks, on, snr) for snr in LEVELS)])
