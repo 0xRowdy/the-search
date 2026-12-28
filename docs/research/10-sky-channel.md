@@ -643,7 +643,7 @@ Nine of the 17 would have been cut. They are in six stars, and a person should l
 | LSST 313677516795543648 | g 61096.072 | 71 to 86% | goes dark within three minutes, and three minutes after the last of the six it has its usual light in z; no period known |
 | LSST 170028497739186335 | g 61096.069 | 64 to 68% | no period known |
 | LSST 313831458605105176 | g 61095.062, 61098.043, i 61096.034 | 50 to 58% | an eclipsing binary in VSX |
-| LSST 170028512648364075 | r 61179.982 | 60 to 70% | magnitude 15.7 in r, in sharp images: maybe too bright for the camera |
+| LSST 170028512648364075 | r 61179.982 | 60 to 70% | type RS in VSX, a close pair whose spots change its light, and magnitude 15.7 in r, in sharp images: maybe too bright for the camera |
 | LSST 170028488501755932 | i 61096.032 | 50 to 62% | magnitude 15.8 in i, and up and down from one minute to the next: maybe too bright for the camera |
 
 The search itself finds none of the first three, with this rule or without it: they are dark for too few nights. So the report naming them
@@ -671,12 +671,13 @@ out, and 44 of the 49 elsewhere.
 
 - **Short eclipses that were measured only once or twice in a row in a band.** They look like failures. Of 41 measurements in the eclipses of
   the first four stars above 12 are still left out (the same review), and one measurement is enough to contradict two that agree with
-  each other. The review also hid copies of the first star in others. Before the rows of three stayed in, 90% of the deep measurements of
-  those were left out. We have not measured it again.
+  each other. Copies of the first star, hidden in 500 others, lose 12% of their deep measurements, and 18 of 489 lose all of them without
+  being named ([the second review](https://github.com/0xRowdy/the-search/pull/135#issuecomment-8161864467); our own copies lose 11%).
 - **A change that is over half in one colour and hardly there in another,** also if it lasts for days: a made-up dip of 10 days that takes 90%
-  in g and 12% in z loses 71% of its deepest measurements. The search still finds it as often (the same review).
+  in g and 12% in z loses 9% of its deepest measurements (the second review; 8 to 11% in ours, by where the dip lies). Before the rows of
+  three stayed in it lost 71%, and even then the search found it as often (the first review).
 - **The usual light is the middle of all exposures, not of all nights.** In 80% of the bands half of the exposures or more are from three
-  nights or fewer (the same review). A dip on those nights becomes the usual light of that band, which then contradicts the others. The
+  nights or fewer (the first review). A dip on those nights becomes the usual light of that band, which then contradicts the others. The
   middle of the nights gives the same 16 dips, so we left it at that.
 - **What still gets through:** failures with no other exposure within 15 minutes, such as the one of LSST 170028488501755932 on a dead
   amplifier, those that take less than half of the light, and nights that are bad as a whole. The place on the chip would show most of the
