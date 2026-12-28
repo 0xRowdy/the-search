@@ -106,21 +106,25 @@ channels are too wide to tell a line from a burst, the check is `NotRun`.
 [Research note 07](../research/07-satellites-overhead.md) has the measurements and what the check gets wrong.
 
 **A GPS satellite explains a tone only by the other lines of its code.** The civil code of each satellite repeats every millisecond, so its power is
-in lines 1 kHz apart, some strong and some weak, in an order that is its own. About a dozen satellites are always up, so a steady tone from anywhere
-may lie on a line of one of them. That the satellite is there explains nothing yet. A tone is explained if, in every scan of the target, two things
-hold for one satellite that was up:
+in lines 1 kHz apart, some strong and some weak, in an order that is its own. From 10 to 12 satellites were up in each scan we looked at, so a
+steady tone from anywhere may lie on a line of one of them. That the satellite is there explains nothing yet. A tone is explained if, in every scan
+of the target, three things hold for one satellite that was up:
 
-- *Its other lines say that this one should be that strong.* We measure the 127 lines on each side as the search measures the tone. By them, the
+- *It is where the line is.* The whole signal lies within 100 Hz of the place that the orbit gives. What the search sees of a line of this code is no broader.
+- *The other lines say that this one should be that strong.* We measure the 127 lines on each side as the search measures the tone. By them, the
   tone's own line has to have at least half of the S/N that the tone was found with. So a signal that is stronger than the line it lies on is not
-  explained.
-- *They are its lines and no others.* The code has to fit better than the same code turned by any number of lines, 1 to 1022.
+  explained. A few loud signals on those lines change little, because we take a weighted median and not a fit.
+- *They are its lines and no others.* Their strengths have to follow the code better than the same code turned by any number of lines, 1 to 1022.
 
 Otherwise the check stays `NotRun` and says what was missing. It never says `Survived`: a list can miss a satellite here too, and GPS sends more than
-this code. The rule and both numbers were [written down](https://github.com/0xRowdy/the-search/issues/77#issuecomment-8140771468) before the program
-saw the two tones that it was made for. Of SIMULATED steady tones in the scans of Ross 128 it explains 1 of 3295 at random places, and 3 of 1694 on
-lines of satellites, moving as those do (95% limits 0.14% and 0.46%). Within 1.1 MHz of 1575.42 MHz, where the lines are strongest, it is 8 of 95. All
-12 lie on or beside a line that the satellite alone gives S/N 5.9 or more in every scan. That is the cost: a signal no stronger than such a line is
-lost. [Research note 11](../research/11-tones-from-gps.md) has the measurements.
+this code. Within 1.1 MHz of 1575.42 MHz it does not run, because there the lines of all satellites are strong and it was wrong too often.
+
+This is the second version of the rule. A review showed that one loud neighbour, or a signal broader than a line, got past the first. Both were written
+down before they were measured ([first](https://github.com/0xRowdy/the-search/issues/77#issuecomment-8140771468),
+[second](https://github.com/0xRowdy/the-search/issues/77#issuecomment-8144882264)), but the second after the first had met the two tones that the
+check was made for. We put SIMULATED steady tones into cuts of the scans of Ross 128, Wolf 359 and Lalande 21185. The search found 10,790 that no
+other check explains, and this one explains none of them. In no star and no kind of tone is the 95% limit above 0.9%.
+[Research note 11](../research/11-tones-from-gps.md) has the measurements.
 
 **Does interference pass the same test here?** With the roles of target and elsewhere swapped, `off-source` can pass nothing that comes
 from the target. So what passes is a false alarm, and `false-alarms-nearby` gives both numbers for the band around each tone. The

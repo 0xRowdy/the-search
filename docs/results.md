@@ -36,7 +36,7 @@ beside it. Of the other 38:
 - Of the 21, 17 lie where the satellites of Iridium, a phone network, send. Two more do not drift, so they do not move
   against the ground. The last two, from Lalande 21185, looked better than any other. By hand they turned out to be
   [lines of a GPS satellite](research/11-tones-from-gps.md). The table still counts them as not fully checked, as the
-  program does.
+  program did then. It now explains both by itself.
 - **How many come up where nothing can be?** The same searches with the scans of the star and those beside it swapped
   leave 65 tones, to be compared with the 38. From search to search the two numbers differ more than chance alone
   would make them ([issue 60](https://github.com/0xRowdy/the-search/issues/60)), so they only say that such tones are
