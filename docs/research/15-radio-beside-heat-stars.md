@@ -30,7 +30,7 @@ counts too.
 ## The limit for the misfit, fixed before the 16 open stars were judged
 
 The limit is 9, which is 3 errors, the same that the search asks of every other shift. It was written down in commit
-`c12a23c`, after the two measurements below and before the rule was run on the 16.
+`c12a23c` of the pull request, after the two measurements below and before the rule was run on the 16.
 
 **It is not fully blind.** [Note 13](13-heat-stars-by-hand.md) had already printed the misfit at 12 µm for the four radio
 sources near the 16: 12.5, 2.7, 2.8 and 0.2. Any limit from 3 to 12 gives the same answer for them. And the 5″ and the 5
@@ -73,9 +73,9 @@ The full search was run again on the recorded answers. **15 stars are left inste
 
 | | Before | Now |
 |---|---|---|
-| `326460090507878656` | open | explained: LoTSS source 2.2″ away, misfit 2.8 |
-| `1473407875425581312` | open | explained: LoTSS source 2.9″ away, misfit 0.2 |
-| `3496509309189181184`, candidate A | explained by a RACS source 3.6″ away | **open**: that is only 2.0 errors of its place |
+| `326460090507878656` | open | explained: LoTSS source 2.2″ away, at 10 times its error and 5.7 errors of its place from the star. Misfit 2.8 |
+| `1473407875425581312` | open | explained: LoTSS source 2.9″ away, at 31 times its error and 11 errors of its place from the star. Misfit 0.2 |
+| `3496509309189181184`, candidate A | explained by a RACS source 3.6″ away | **open**: its place is good to 1.4″ and 1.8″, so that is only 2.0 errors from the star |
 
 - **The first two are not proven.** The rule was made with them in view. By the rate above, 0.02 of the 16 would be
   explained by chance.
@@ -104,8 +104,9 @@ gave the same rows.
 - **Where LoTSS looked is worked out from its list.** A place counts if the survey has a source within 5′. Issue 104
   suggested 10′, but of 59 random stars that lie at the survey's edge, with every source on one side, 27 have none within
   5′. Inside the survey 17 have none, and for those the check says that it could not run.
-- **The rate for NVSS, VLASS and RACS was not measured on its own.** Of the 300 random stars 1 was explained by them
-  before, and none is now.
+- **The rate for NVSS, VLASS and RACS was not measured on its own.** The search asked them about 78 of the 300 random stars
+  (the others lie in dust, or their swarm does not pass the cuts). They explained 1 before, and none now. The rate can only have
+  gone down, because the rule asks for more than before.
 - **VLASS's list has entries of doubtful quality**, which its authors flag. The search does not read the flag.
 
 LoTSS DR3 is by the LOFAR Surveys Key Science Project, served by [ASTRON](https://vo.astron.nl/) under
