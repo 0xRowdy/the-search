@@ -104,6 +104,21 @@ test "a folder that may not be written to is told together with what to do" {
     }
 }
 
+test "--parsecs is refused before anything is read if it holds no distance, or if the command does not use it" {
+    // There is no file a.h5. A number that no star can have would only show after the search, which can take an hour.
+    let cases: Vec<Vec<str>> = [
+        ["radio", "a.h5", "--parsecs", "near"], ["radio", "a.h5", "--parsecs", "-3.37"], ["radio", "a.h5", "--parsecs", "0"], ["radio", "a.h5", "--parsecs", "nan"],
+        ["radio", "a.h5", "--parsecs", "1e-200"], ["radio", "a.h5", "--parsecs", "1e300"], ["radio", "--parsecs", "3.37", "--parsecs", "3.37"],
+        ["verify", "radio-limits", "--parsecs", "3.37"], ["targets", "x", "--parsecs", "3.37"], ["radio", "a.h5", "b.h5", "--parsecs"],
+    ]
+    for args in cases {
+        provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+            assert guarded(args) == 2
+            assert std.sys.Fs.read_text("out")?.starts_with("the-search: --parsecs goes with radio and its files, and takes a number from 1e-6 to 1e11\n")
+        }
+    }
+}
+
 test "a file that is no scan is named, and a long question is left out of what went wrong" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let said = try { let _ = radio_files(["radio/testdata/synthetic_bitshuffle.h5", "README.md"], .None, .Simulated)?; "" } catch {
@@ -121,4 +136,41 @@ test "a file that is no scan is named, and a long question is left out of what w
     }
     assert briefly("https://example.org/a?b=c") == "https://example.org/a?b=c"
     assert briefly("https://example.org/a?${std.text.repeat("b", 200)}") == "https://example.org/a?..."
+}
+
+/// A SIMULATED filterbank file of 16 spectra of noise around 1420 MHz, from telescope 6, Green Bank.
+priv fn small_scan() -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    put_word(mut b, "HEADER_START")
+    put_word(mut b, "source_name")
+    put_word(mut b, "SIMULATED")
+    for (key, x) in [("tstart", 59000.0f64), ("tsamp", 18.253611), ("fch1", 1420.0), ("foff", 2.7939677e-6)] { put_float(mut b, key, x) }
+    for (key, n) in [("telescope_id", 6u32), ("nchans", 8192), ("nbits", 32)] { put_count(mut b, key, n) }
+    put_word(mut b, "HEADER_END")
+    let rng = std.rand.seeded(1)
+    for _ in 0..16 * 8192 { b.push_u32_le((1000.0 + 30.0 * rng.normal()).to_f32().to_bits()) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "radio: the distance given with --parsecs reaches the report, wherever it stands" {
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.Fs.write("a.fil", small_scan())?
+        let orders: Vec<Vec<str>> = [["radio", "a.fil", "--parsecs", "3.37", "--simulated"], ["radio", "--parsecs", "3.37", "a.fil", "--simulated"]]
+        for args in orders {
+            assert guarded(args) == 0
+            // By hand, for channels of 2.7939677 Hz and 292.06 s: 6.92e-27 W/m2 for S/N 1, so 1.88e10 W at 3.37 parsecs for S/N 20.
+            let out = std.sys.Fs.read_text("out")?
+            assert out.contains(" the power (EIRP) that a transmitter at 3.37 parsecs, the distance given, needs for it.") && out.contains(", S/N 20 in the longest scan (1.9e10 W at the star): ")
+        }
+    }
+}
+
+test "verify: the published limits of three searches follow from their own numbers" {
+    let k = published_limits()
+    assert k.ok && k.detail.split("\n    same: ").len() == 4
+    // Table 3 of Enriquez et al. with 4% more, and with half: neither is the same.
+    for watts in [5.5e12f64, 2.6e12] {
+        let wrong = limits_again([("a wrong number", [25.0, 10.0, 3.0, 300.0, 1.0, 50.0], watts)])
+        assert !wrong.ok && wrong.detail.contains("DIFFERENT")
+    }
 }
