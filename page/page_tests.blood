@@ -37,11 +37,11 @@ test "nothing from outside can become markup, wherever it appears" {
         recovered: [evidence.Recovery { signal: bad.clone(), rate: evidence.Rate.of(1, 2) }],
         terms: [bad.clone()], sources: [source], ..report([d])
     }
-    let page = html([r])
+    let page = html([r], [File { name: bad.clone(), made: .Some(Made { on: bad.clone(), version: bad.clone() }) }])
     assert !page.contains("<script") && !page.contains("onload=\"")
     // Two names, a reason, two details, the target in the title and beside its summary, the summary, what would refute it, what was
-    // searched, the control, the simulated signal, the terms, and the source's address and digest.
-    assert page.split("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;&quot; onload=&quot; &amp;").len() - 1 == 15
+    // searched, the control, the simulated signal, the terms, the source's address and digest, and the file, its date and its version.
+    assert page.split("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;&quot; onload=&quot; &amp;").len() - 1 == 18
 }
 
 test "only web addresses become links" {
@@ -49,7 +49,7 @@ test "only web addresses become links" {
     let r = evidence.Report { sources: [evidence.Source { url: u.clone(), sha256: DIGEST, bytes: 1 } for u in links], ..report([]) }
     let page = html([r])
     assert page.contains("<a href=\"https://example.org/a?x=1&amp;y=2\">") && page.contains("<a href=\"http://example.org/b\">")
-    assert page.split("<a ").len() - 1 == 2
+    assert times(page, "<a ") - times(html([report([])]), "<a ") == 1
     assert page.contains("javascript:alert(1)<br>") && page.contains("file:/tmp/a.h5<br>")
 }
 
@@ -60,7 +60,7 @@ test "a long address is shown in part and leads to the whole, and many sources a
     url = "${url[0..159]}é$url"
     let source = evidence.Source { url: url.clone(), sha256: DIGEST, bytes: 1 }
     let page = html([evidence.Report { sources: [source.clone() for _ in 0..53], ..report([]) }])
-    assert times(page, "<a href=\"$url\">${url[0..159]}…</a><br>") == 50 && page.contains("<li>And 3 more, in the full report.</li>")
+    assert times(page, "<a href=\"$url\">${url[0..159]}…</a><br>") == 50 && page.contains("<li>And 3 more, in the report itself.</li>")
 }
 
 /// How often `part` occurs.
@@ -181,7 +181,7 @@ test "a report without completeness says that finding nothing means nothing" {
     // Rows that were never tried are no measurement.
     for none in [report([]), evidence.Report { recovered: [recovery(0, 0)], ..report([]) }] {
         let page = html([none.clone()])
-        assert page.contains("Nothing found.") && page.contains("finding nothing here means nothing")
+        assert page.contains("<p>Nothing found. Nobody measured what would have been missed, so that means nothing.</p>") && page.contains("finding nothing here means nothing")
         assert page.contains("In 1 of 1 searches nobody measured") && page.contains("false alarms were not measured.")
         assert !page.contains("<circle")
     }
@@ -202,9 +202,19 @@ test "a report without completeness says that finding nothing means nothing" {
 test "a long list is cut, and says so" {
     let d = detection_like([check(.Survived)])
     let page = html([report([d.clone() for _ in 0..53])])
-    assert page.contains("A person should look: 53</h3>") && page.contains("And 3 more, in the full report.")
+    assert page.contains("A person should look: 53</h3>") && page.contains("And 3 more, in the report itself.")
     assert times(page, "<bdi>a tone</bdi></summary>") == 50
-    assert !html([report([d.clone() for _ in 0..50])]).contains("more, in the full report")
+    assert page.contains("This page lists 50 of the 53, at most 50 of a kind from each search.")
+    let whole = html([report([d.clone() for _ in 0..50])])
+    assert !whole.contains("more, in the report") && !whole.contains("This page lists")
+    // The file is named if it is known.
+    let file = File { name: "r.json", made: .None }
+    assert html([report([d.clone() for _ in 0..53])], [file]).contains("And 3 more, in the file <bdi>r.json</bdi>.")
+    // What is made up is not counted, though it takes a place in the list.
+    let fake = evidence.Detection { origin: .Simulated, trials: 1.0, ..detection_like([check(.NotRun("no scan"))]) }
+    let mixed: Vec<evidence.Detection> = [fake.clone() for _ in 0..49]
+    for _ in 0..3 { mixed.push(detection_like([check(.NotRun("no scan"))])) }
+    assert html([report(mixed)]).contains("This page lists 1 of the 3, ")
 }
 
 test "a long list of explained detections is folded away, one without an explanation never" {
@@ -242,4 +252,70 @@ test "a name that writes backwards cannot reorder the text beside it" {
     let d = detection_like([check(.Survived)])
     let page = html([report([evidence.Detection { target: evidence.Target { name: turned.clone(), ra: .Some(0.0), dec: .Some(0.0) }, ..d }])])
     assert page.contains("<bdi>$turned</bdi>: <bdi>a tone</bdi>")
+}
+
+test "a zero on the highest rung is said to be one of the checks, if nothing could have got there" {
+    let (ran, stuck, explained) = (detection_like([check(.Survived)]), detection_like([check(.Survived), check(.NotRun("no scan"))]), detection_like([check(.NotRun("no scan")), check(.Explained)]))
+    let noise = evidence.Detection { ln_p_local: .Some(-0.5), ..stuck.clone() }
+    let none = "So none could get there: the first 0 tells how far the checks go, and nothing about what is there."
+    // Two that nothing explains, in two searches. Noise is one: its checks did not all run either.
+    let page = html([report([stuck.clone(), explained.clone()]), report([noise])])
+    assert page.contains("Of the 2 that none explains, every check ran for 0.") && page.contains(none)
+    // It stands before the first search.
+    assert (page.find(none) ?? 0) < (page.find("<h2>") ?? 0)
+    // One without any check, and made-up ones, do not count as checked.
+    let made_up = evidence.Detection { origin: .Simulated, ..ran.clone() }
+    assert html([report([detection_like([]), made_up])]).contains("Of the 1 that none explains, every check ran for 0.")
+    let one = html([report([stuck, ran])])
+    assert one.contains("Of the 2 that none explains, every check ran for 1.") && !one.contains(none)
+    // With an explanation for each there is nothing to say.
+    for r in [report([explained]), report([])] { assert !html([r.clone()]).contains("every check ran for") }
+}
+
+test "finding nothing is said together with what came back" {
+    let recovered: Vec<evidence.Recovery> = [recovery(3, 10), recovery(0, 0), recovery(8, 100), recovery(50, 10), recovery(9, 20)]
+    assert html([evidence.Report { recovered: recovered.clone(), ..report([]) }]).contains("<p>Nothing found. Of the simulated signals put in, the kind hardest to find came back 8 of 100 times and the easiest 9 of 20.</p>")
+    assert worth([recovery(0, 0)]) == worth([]) && worth([]).starts_with("Nobody measured")
+}
+
+test "a title says where was searched, so that two searches of one star can be told apart" {
+    // The words are those of the reports in results-2, and of radio's own test for two bands.
+    let sky = "Public alerts from the Vera Rubin Observatory. ALeRCE lists the stars that sent one since MJD 61366 and were measured at least 20 times, within"
+    let clear = "Only what Gaia knows for certain to be a star counts, so nothing fainter than about magnitude 21."
+    let cases: Vec<(evidence.Channel, str, str)> = [
+        (.Radio, "Narrow tones drifting up to 4.1 Hz/s between 1126.465 and 1876.465 MHz, in 3 scans of GJ699 and 3 scans of other places (GJ699_OFF). 1.1% of what lies between here and there.", " (<bdi>Star</bdi>, <bdi>1126.465 to 1876.465 MHz</bdi>)"),
+        (.Radio, "Narrow tones drifting up to 4.1 Hz/s between 1420.000 and 1420.183 MHz and between 1447.940 and 1448.123 MHz, in 3 scans of x", " (<bdi>Star</bdi>, <bdi>2 bands, the first 1420.000 to 1420.183 MHz</bdi>)"),
+        (.Radio, "Some tones, in 3 scans between 1 and 2 MHz", " (<bdi>Star</bdi>)"),
+        (.Radio, "Tones between here and there", " (<bdi>Star</bdi>)"),
+        (.Sky, "$sky 2.50 degrees of the centre of each deep drilling field, in strip 10 of 16 by declination: each night looks at another. $clear ELAIS-S1: 12 with", " (<bdi>Star</bdi>, <bdi>strip 10 of 16 of Rubin&#39;s deep fields</bdi>)"),
+        (.Sky, "$sky 0.08 degrees of one place. $clear RA 150.1, Dec 2.2: 3 with at least 10 nights", " (<bdi>Star</bdi>, <bdi>around RA 150.1, Dec 2.2</bdi>)"),
+        (.Sky, "ZTF's data release 24 has 385 measurements of the star.", " (<bdi>Star</bdi>)"),
+        (.Heat, "Stars between 1 and 2 MHz, in strip 1 of 2 by declination", " (<bdi>Star</bdi>)"),
+    ]
+    for (channel, searched, place) in cases {
+        let page = html([evidence.Report { channel, searched: searched.clone(), ..report([detection_like([check(.Explained)])]) }])
+        if !page.contains("$place</h2>") { std.test.fail_msg("no `$place` for $searched") }
+    }
+    // Without a target the place stands alone.
+    assert html([evidence.Report { searched: cases[0].1.clone(), ..report([]) }]).contains("tones (<bdi>1126.465 to 1876.465 MHz</bdi>)</h2>")
+}
+
+test "the program's own words stand beside plain ones" {
+    for name in ["seen-every-time", "off-source", "fixed-to-the-ground", "known-transmitters", "lookalikes", "false-alarms-nearby"] {
+        assert html([report([detection_like([evidence.Check { name: name.clone(), ..check(.Survived) }])])]).contains("<bdi>$name</bdi><br><span>")
+    }
+    let page = html([evidence.Report { searched: "No tone reaches FollowUp.", ..report([evidence.Detection { summary: "dims; log score 3.02", ..detection_like([evidence.Check { name: "dust", ..check(.Survived) }]) }]) }])
+    assert page.contains("reaches FollowUp (“A person should look”).") && page.contains("The log score grows with")
+    assert !page.contains("<br><span>") && !page.contains("A gas around a planet")
+    let air = html([evidence.Report { channel: .Air, ..report([]) }])
+    assert air.contains("A gas around a planet is no sign of life by itself.") && !air.contains("The log score")
+}
+
+test "the page says where it comes from and what to do next" {
+    let page = html([report([detection_like([check(.NotRun("no scan"))]), detection_like([check(.Explained)])])])
+    for link in ["", "/blob/main/GLOSSARY.md", "/blob/main/.claude/skills/verify-detection/SKILL.md", "/issues", "/releases?q=results"] {
+        assert times(page, "<a href=\"https://github.com/0xRowdy/the-search$link\">") == 1
+    }
+    // Beside what is open, and not beside what is explained.
+    assert times(page, "id=\"next\"") == 1 && times(page, "<a href=\"#next\">How to check one of these</a>") == 1
 }

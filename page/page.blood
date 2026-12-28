@@ -9,6 +9,19 @@ const FOLD: u64 = 20
 /// Bytes shown of an address. Some are whole questions to an archive, thousands of characters long.
 const ADDRESS: u64 = 160
 
+const PROJECT: str = "https://github.com/0xRowdy/the-search"
+
+/// Where the reports of the project's own searches are.
+pub const PUBLISHED: str = "https://github.com/0xRowdy/the-search/releases?q=results"
+
+/// When a search ended, in UTC, and the version of the program that ran it. It stands beside a report and not in it: a search sees no
+/// clock, and the same search on another day is still the same report.
+@derive(Eq, Show, std.Json)
+pub struct Made { pub on: str, pub version: str }
+
+/// The file that a report was read from. The first ones did not say when they were made.
+pub struct File { pub name: str, pub made: Option<Made> }
+
 /// The rungs of the ladder, highest first, in words a newcomer can follow.
 priv fn rungs() -> Vec<(evidence.Status, str, str)> {
     [
@@ -20,15 +33,25 @@ priv fn rungs() -> Vec<(evidence.Status, str, str)> {
 }
 
 /// One self-contained web page for all reports: what was searched, what was found and why it is or is
-/// not interesting, and what would have been missed. It loads nothing and runs no scripts.
-pub fn html(reports: Vec<evidence.Report>) -> str {
+/// not interesting, and what would have been missed. It loads nothing and runs no scripts. `files` says where each report came from, in
+/// the same order.
+pub fn html(reports: Vec<evidence.Report>, files: Vec<File> = []) -> str {
     let s = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>The Search</title>\n<style>$STYLE</style>\n</head>\n<body>\n<header>\n<h1>The Search</h1>\n"
-    s.push("<p class=\"lead\">Public telescope data, searched for signs of life. Nothing here is a claim that life was found. The most a result can say is that a person should look.</p>\n</header>\n<main>\n")
+    s.push("<p class=\"lead\">Public telescope data, searched for signs of life. Nothing here is a claim that life was found. The most a result can say is that a person should look.</p>\n")
+    s.push("<p class=\"small\"><a href=\"$PROJECT\">The project</a> · <a href=\"$PROJECT/blob/main/GLOSSARY.md\">What the words mean</a> · <a href=\"#next\">What you can do next</a></p>\n</header>\n<main>\n")
     counts(mut s, reports)
     contents(mut s, reports)
-    for i in 0..reports.len() { section(mut s, reports[i], i + 1, reports.len()) }
+    for i in 0..reports.len() { section(mut s, reports[i], i + 1, reports.len(), files.get_view(i)) }
+    next(mut s)
     s.push("</main>\n</body>\n</html>\n")
     s
+}
+
+priv fn next(mut s: str) {
+    s.push("<section id=\"next\">\n<h2>What you can do next</h2>\n<ul>\n")
+    s.push("<li><b>Check a detection that is not fully checked.</b> Open it, see what was not checked and why, and expect an ordinary cause. <a href=\"$PROJECT/blob/main/.claude/skills/verify-detection/SKILL.md\">These steps</a> help to find it.</li>\n")
+    s.push("<li><b>Tell somebody</b> if you found a cause or a mistake, or if something here is not clear: <a href=\"$PROJECT/issues\">open an issue</a>.</li>\n")
+    s.push("<li><b>Read the reports</b> that such a page is made from. Those of the project's own searches are <a href=\"$PUBLISHED\">published</a>.</li>\n</ul>\n</section>\n")
 }
 
 priv fn having(r: evidence.Report, status: evidence.Status) -> Vec<evidence.Detection> {
@@ -42,18 +65,48 @@ priv fn counts(mut s: str, reports: Vec<evidence.Report>) {
         s.push("<p class=\"simulated\">There is no real data on this page.</p>\n")
         return
     }
+    let all: u64 = 0
+    let listed: u64 = 0
     s.push("<dl class=\"counts\">\n")
     for (status, class, name) in rungs() {
         let n: u64 = 0
-        for r in real { for d in having(r, status) { if d.origin is .Real { n += 1 } } }
+        for r in real {
+            let some = having(r, status)
+            for i in 0..some.len() {
+                if some[i].origin is .Simulated { continue }
+                n += 1
+                if i < SHOWN { listed += 1 }
+            }
+        }
+        all += n
         s.push("<div><dt><i class=\"$class\"></i>$name</dt><dd>$n</dd></div>\n")
     }
-    s.push("</dl>\n<p class=\"small\">Detections listed below, from real data only.")
+    s.push("</dl>\n")
+    reach(mut s, real)
+    s.push("<p class=\"small\">Detections in the reports, from real data only.")
+    if listed < all { s.push(" This page lists $listed of the $all, at most $SHOWN of a kind from each search.") }
     let blind: u64 = 0
     for r in real { if !measured(r) { blind += 1 } }
     if blind > 0 { s.push(" In $blind of ${real.len()} searches nobody measured what would have been missed, so finding nothing there means nothing.") }
     let idle = real.count { r => r.targets == 0 }
     if idle > 0 { s.push(" $idle of ${real.len()} searches had nothing to search, and say nothing about any target.") }
+    s.push("</p>\n")
+}
+
+/// Whether anything could have got to the highest rung. That takes every check to run, so a 0 there can be a word about the checks only.
+priv fn reach(mut s: str, real: Vec<evidence.Report>) {
+    let left: u64 = 0
+    let whole: u64 = 0
+    for r in real {
+        for d in r.detections {
+            if d.origin is .Simulated || d.checks.any({ c => c.outcome is .Explained }) { continue }
+            left += 1
+            if !d.checks.is_empty() && !d.checks.any({ c => c.outcome is .NotRun(_) }) { whole += 1 }
+        }
+    }
+    if left == 0 { return }
+    s.push("<p>To get to “A person should look”, every check has to run and none may explain the detection. Of the $left that none explains, every check ran for $whole.")
+    if whole == 0 { s.push(" <b>So none could get there: the first 0 tells how far the checks go, and nothing about what is there.</b>") }
     s.push("</p>\n")
 }
 
@@ -78,14 +131,31 @@ priv fn contents(mut s: str, reports: Vec<evidence.Report>) {
 /// Whether completeness was measured: at least one signal was put in.
 priv fn measured(r: evidence.Report) -> bool { r.recovered.any { x => x.rate.n > 0 } }
 
+/// What finding nothing is worth, in a sentence to stand right behind it.
+pub fn worth(recovered: Vec<evidence.Recovery>) -> str {
+    let tried = recovered.filter { x => x.rate.n > 0 && x.rate.hits <= x.rate.n }
+    if tried.is_empty() { return "Nobody measured what would have been missed, so that means nothing." }
+    tried.sort_by { a, b => (a.rate.hits.to_f64() / a.rate.n.to_f64()).cmp(b.rate.hits.to_f64() / b.rate.n.to_f64()) }
+    let (hard, easy) = (tried[0].rate, tried[tried.len() - 1].rate)
+    "Of the simulated signals put in, the kind hardest to find came back ${hard.hits} of ${hard.n} times and the easiest ${easy.hits} of ${easy.n}."
+}
+
 /// `number` counts the reports from 1, as the links to them do. It is shown if there are more: two may have looked at the same star.
-priv fn section(mut s: str, r: evidence.Report, number: u64, of: u64) {
+priv fn section(mut s: str, r: evidence.Report, number: u64, of: u64, file: Option<view File>) {
     let shown = if of > 1 { "$number. " } else { "" }
     s.push("<section id=\"search-$number\">\n<h2>$shown${title_of(r)}</h2>\n")
     if r.origin is .Simulated { s.push("<p class=\"simulated\">Simulated data. Nothing below was seen in the sky.</p>\n") }
-    s.push("<p>${said(r.searched)}</p>\n")
+    // The program's own word for the highest rung stands in some reports.
+    s.push("<p>${said(r.searched).replace("FollowUp", "FollowUp (“A person should look”)")}</p>\n")
+    if file is .Some(f) {
+        let made = if f.made is .Some(m) { "Searched on ${said(m.on)} (UTC) with version ${said(m.version)} of the program." } else { "The report does not say when this was searched, or with which version of the program." }
+        s.push("<p class=\"small\">$made It is in the file ${said(f.name)}.</p>\n")
+    }
+    if r.channel is .Air { s.push("<p class=\"small\">A gas around a planet is no sign of life by itself. The last checks of each ask how it comes about without life.</p>\n") }
+    if r.detections.any({ d => d.summary.contains("log score") }) { s.push("<p class=\"small\">The log score grows with how deep and how long the dips are and with how many nights show them. It is not the chance that they are real.</p>\n") }
     if r.targets == 0 { s.push("<p>Nothing was searched, so this says nothing about any target.</p>\n") }
-    else if r.detections.is_empty() { s.push("<p>Nothing found.</p>\n") }
+    else if r.detections.is_empty() { s.push("<p>Nothing found. ${worth(r.recovered)}</p>\n") }
+    let whole = if file is .Some(f) { "in the file ${said(f.name)}" } else { "in the report itself" }
     for (status, class, name) in rungs() {
         let some = having(r, status)
         if some.is_empty() { continue }
@@ -94,8 +164,9 @@ priv fn section(mut s: str, r: evidence.Report, number: u64, of: u64) {
         if folded { s.push("<details class=\"group\"><summary>") }
         s.push("<h3><i class=\"$class\"></i>$name: ${some.len()}</h3>")
         s.push(if folded { "</summary>\n" } else { "\n" })
+        if !settled { s.push("<p class=\"small\"><a href=\"#next\">How to check one of these</a></p>\n") }
         for i in 0..std.num.min(some.len(), SHOWN) { detection(mut s, some[i], status, r.origin) }
-        if some.len() > SHOWN { s.push("<p class=\"small\">And ${some.len() - SHOWN} more, in the full report.</p>\n") }
+        if some.len() > SHOWN { s.push("<p class=\"small\">And ${some.len() - SHOWN} more, $whole.</p>\n") }
         if folded { s.push("</details>\n") }
     }
     completeness(mut s, r)
@@ -110,13 +181,13 @@ priv fn section(mut s: str, r: evidence.Report, number: u64, of: u64) {
         let x = r.sources[i]
         s.push("<li>${link(x.url)}<br><code>SHA-256 ${escaped(x.sha256)}</code></li>\n")
     }
-    if r.sources.len() > SHOWN { s.push("<li>And ${r.sources.len() - SHOWN} more, in the full report.</li>\n") }
+    if r.sources.len() > SHOWN { s.push("<li>And ${r.sources.len() - SHOWN} more, $whole.</li>\n") }
     for t in r.terms { s.push("<li>${said(t)}</li>\n") }
     s.push("</ul></details>\n</section>\n")
 }
 
 /// What a report looked for, and in brackets at what, if it had one target and found something there: a report names its targets only in
-/// what it found.
+/// what it found. Then where, so that two searches of one star can be told apart.
 priv fn title_of(r: evidence.Report) -> str {
     let what = match r.channel {
         .Radio => "Radio: looking for narrow tones"
@@ -125,7 +196,37 @@ priv fn title_of(r: evidence.Report) -> str {
         .Air => "Air: looking for gases around other planets"
     }
     let names = [d.target.name.clone() for d in r.detections if d.origin == r.origin]
-    if r.targets == 1 && !names.is_empty() && names.all({ n => !n.is_empty() && n == names[0] }) { "$what (${said(names[0])})" } else { what }
+    let inside: Vec<str> = []
+    if r.targets == 1 && !names.is_empty() && names.all({ n => !n.is_empty() && n == names[0] }) { inside.push(names[0].clone()) }
+    if where_of(r) is .Some(place) { inside.push(place.clone()) }
+    if inside.is_empty() { what } else { "$what (${std.text.join([said(x) for x in inside], ", ")})" }
+}
+
+/// The band of a radio search, or the part of the sky of one of Rubin's alerts, in the words of the report. No field holds them, and the
+/// reports of any age say them in the same way. If one does not, nothing is said.
+priv fn where_of(r: evidence.Report) -> Option<str> {
+    match r.channel {
+        .Radio => {
+            let bands = r.searched.split(", in ")[0].split(" between ")
+            if bands.len() < 2 { return .None }
+            let first = bands[1].replace(" and ", " to ")
+            let end = first.find(" MHz") ?? return .None
+            .Some("${if bands.len() > 2 { "${bands.len() - 1} bands, the first " } else { "" }}${first[0..end]} MHz")
+        }
+        .Sky => {
+            if part(r.searched, " in strip ", " by declination") is .Some(strip) { return .Some("strip $strip of Rubin's deep fields") }
+            if part(r.searched, ". RA ", ": ") is .Some(place) { return .Some("around RA $place") }
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// What stands between two pieces of a text.
+priv fn part(text: str, before: str, after: str) -> Option<str> {
+    let from = (text.find(before) ?? return .None) + before.len()
+    let to = text.find_from(after, from) ?? return .None
+    .Some(text[from..to].clone())
 }
 
 priv fn detection(mut s: str, d: evidence.Detection, status: evidence.Status, from: evidence.Origin) {
@@ -142,13 +243,27 @@ priv fn detection(mut s: str, d: evidence.Detection, status: evidence.Status, fr
         }
         if c.outcome is .NotRun(_) { open = true }
         let sep = if why.is_empty() || c.detail.is_empty() { "" } else { ". " }
-        s.push("<tr><th scope=\"row\">${said(c.name)}</th><td class=\"$class\">$word</td><td>${said(why)}$sep${said(c.detail)}</td></tr>\n")
+        s.push("<tr><th scope=\"row\">${said(c.name)}${plainly(c.name)}</th><td class=\"$class\">$word</td><td>${said(why)}$sep${said(c.detail)}</td></tr>\n")
     }
     s.push("</table>\n")
     if status is .Unvetted && !open && d.origin is .Real {
         s.push("<p class=\"small\">Not fully checked, because its checks, its false-alarm probability, its sources or a way to refute it are missing or incomplete.</p>\n")
     }
     s.push("<p class=\"small\">What would show it is ordinary: ${said(d.refute)}</p>\n</details>\n")
+}
+
+/// The ordinary cause that a check of the radio channel looks for. The other channels name theirs in plain words.
+priv fn plainly(check: str) -> str {
+    let cause = match check {
+        "seen-every-time" => "something that comes and goes"
+        "off-source" => "something also heard when the telescope points elsewhere"
+        "fixed-to-the-ground" => "a transmitter on the ground, which does not drift"
+        "known-transmitters" => "satellites and others who send at this frequency"
+        "lookalikes" => "interference that is also at other frequencies"
+        "false-alarms-nearby" => "interference that only seems to follow the telescope"
+        _ => return ""
+    }
+    "<br><span>$cause</span>"
 }
 
 /// One row for each kind of simulated signal: a dot for the share found again, and a line for its 95%
