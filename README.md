@@ -70,7 +70,7 @@ Two more tones of Ross 128 are no stronger than noise in a search this size, so 
 - **Explained** means that an ordinary cause fits, not that it is proven.
 - **Not fully checked** means that a check could not run. It does not mean that anything passed.
 - **The two tones that looked best**, from Lalande 21185, turned out to be [lines of a GPS
-  satellite](docs/research/11-tones-from-gps.md) when we checked them by hand.
+  satellite](docs/research/11-tones-from-gps.md) when we checked them by hand. The program now finds that by itself.
 - **A zero is not "nothing is there".** The program would have missed most weak signals, and many strong ones.
 
 ## Why believe any of it
