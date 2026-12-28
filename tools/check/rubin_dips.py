@@ -2,14 +2,15 @@
 
     python3 -I tools/check/rubin_dips.py chance REPORTS   # what chance alone gives in the 16 reports, a second
     python3 -I tools/check/rubin_dips.py dips   DIR       # the faint exposures of each star, and the periods, a minute
-    python3 -I tools/check/rubin_dips.py older  DIR       # the same stars in ZTF, half a minute
+    python3 -I tools/check/rubin_dips.py older  DIR       # the same stars in ZTF and Pan-STARRS, half a minute
     python3 -I tools/check/rubin_dips.py bright ANSWERS   # how much light stars lose by how bright they are, a minute
+    python3 -I tools/check/rubin_dips.py chips  ANSWERS DIR   # where on the camera's chips light is lost, three minutes
 
 REPORTS is a folder with sky-1.json to sky-16.json, from the release results-3. ANSWERS is the folder in which that search kept
 the answers of Fink (data/rubin-61402); `the-search sky` makes one for the day it runs. Every good answer is kept in DIR, so a
 second run asks nothing. An answer that is not what was asked for stops the script. It shares no code with the program.
 """
-import json, math, re, subprocess, sys, time, urllib.parse
+import cmath, json, math, random, re, subprocess, sys, time, urllib.parse
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
@@ -65,21 +66,19 @@ def poisson(k, mean):
 
 
 def chance(folder):
-    total, found, still, searched = [0.0] * 4, 0, 0, 0
-    print("strip  searched  dips  open | nights shuffled: dips, open | the same without the stars that had a dip")
+    total, found, still, searched = [0.0] * 2, 0, 0, 0
+    print("strip  searched  dips  open | nights shuffled: dips, open")
     for n in range(1, 17):
         file = json.loads((Path(folder) / f"sky-{n}.json").read_text())
         report, status = file["report"], file["statuses"]
         text = next(c["what"] for c in report["controls"] if "shuffled" in c["what"])
         both = [float(x) for x in re.search(r"that is (\d+\.\d+), of which no check explains (\d+\.\d+)", text).groups()]
-        rest = re.search(r"and (\d+\.\d+) and (\d+\.\d+) without the", text)
-        both += [float(x) for x in rest.groups()] if rest else both
         total = [a + b for a, b in zip(total, both)]
         searched, found, still = searched + report["targets"], found + len(status), still + status.count("Unvetted")
-        print(f"{n:5} {report['targets']:9} {len(status):5} {status.count('Unvetted'):5} | {both[0]:.2f} {both[1]:.2f} | {both[2]:.2f} {both[3]:.2f}")
-    print(f"  all {searched:9} {found:5} {still:5} | {total[0]:.2f} {total[1]:.2f} | {total[2]:.2f} {total[3]:.2f}")
-    for what, k, means in ("dips", found, (total[0], total[2])), ("open dips", still, (total[1], total[3])):
-        print(f"{k} {what}: the chance of so many or more is {poisson(k, means[0]):.3f}, and {poisson(k, means[1]):.4f} without those stars")
+        print(f"{n:5} {report['targets']:9} {len(status):5} {status.count('Unvetted'):5} | {both[0]:.2f} {both[1]:.2f}")
+    print(f"  all {searched:9} {found:5} {still:5} | {total[0]:.2f} {total[1]:.2f}")
+    for what, k, mean in ("dips", found, total[0]), ("open dips", still, total[1]):
+        print(f"{k} {what}: the chance of so many or more is {poisson(k, mean):.3f}")
 
 
 # ---- the light curves
@@ -184,7 +183,7 @@ def periods(points, shortest, longest, bins=25):
         fine = min((left_over(points, 1 / (1 / p + k * step / 8), bins), 1 / (1 / p + k * step / 8)) for k in range(-8, 9))
         if all(abs(fine[1] / q - 1) > 1e-3 for _, q in best):
             best.append(fine)
-    return sorted(best)[:4], median(x for x, _ in tried)
+    return sorted(best)[:4], median(x for x, _ in tried), len(tried)
 
 
 def show(i, light, sent, cut):
@@ -216,8 +215,8 @@ def dips(folder):
         print(f"\nLSST {i}, strip {strip}, open")
         show(i, stars[i], sent, cut)
         if search:
-            best, usual = periods(together(stars[i]), *search)
-            print(f"   periods from {search[0]} to {search[1]} days, share of the scatter left (a usual period leaves {usual:.2f}):", ", ".join(f"{p:.5f} d {x:.3f}" for x, p in best))
+            best, usual, tried = periods(together(stars[i]), *search)
+            print(f"   {tried} periods from {search[0]} to {search[1]} days, share of the scatter left (a usual period leaves {usual:.2f}):", ", ".join(f"{p:.5f} d {x:.3f}" for x, p in best))
     for i, (strip, cut, period) in KNOWN.items():
         print(f"\nLSST {i}, strip {strip}, explained")
         show(i, stars[i], sent, cut)
@@ -230,17 +229,24 @@ def dips(folder):
                 left.append(min(left_over(points, p * (1 + 0.02 * k * p / span), 12) for k in range(-25, 26)))
             usual = median(left_over(points, period * (1.1 + 0.0137 * k), 12) for k in range(60))
             print(f"   {b}, {len(points)} moments, share of the scatter left at the period in VSX, {period} d: {left[0]:.2f}, at twice that {left[1]:.2f}; a usual period leaves {usual:.2f}")
-    print("\nLSST 313875416100110385: the place at which Rubin measures it moved")
-    for b, (_, points) in stars[313875416100110385].items():
-        old = [p for p in points if p[0] > 61350 and p[4] > 0.05]
-        new = [p for p in points if p[4] < 0.05]
-        if len(old) > 4 and len(new) > 4:
-            print(f"   {b}: until {old[-1][0]:.4f} {median(p[4] for p in old):.3f} arcsec from where it is now, middle {100 * median(p[2] for p in old):+.1f}% ({len(old)});"
-                  f" from {new[0][0]:.4f} at the new place, {100 * median(p[2] for p in new):+.1f}% ({len(new)})")
+    print("\nLSST 313875416844075106: how far apart are its eclipses?")
+    every = [(t, c) for _, points in stars[313875416844075106].values() for t, _, c, _, _ in points if c > -0.7]
+    turn = sum(cmath.exp(2j * math.pi * t / 0.51924) for t, c in every if c < -0.35)
+    middle = cmath.phase(turn) / (2 * math.pi)
+    halfway = sorted(c for t, c in every if abs((t / 0.51924 - middle) % 1 - 0.5) * 0.51924 < 0.012)
+    print(f"   half a turn of 0.51924 d away: {len(halfway)} exposures, from {100 * halfway[0]:+.1f}% to {100 * halfway[-1]:+.1f}%")
+    for odd in 0, 1:
+        deep = {round(t / 0.51924 - middle): c for t, c in sorted(every, key=lambda x: -x[1]) if c < -0.3 and round(t / 0.51924 - middle) % 2 == odd}
+        print(f"   {'odd' if odd else 'even'} turns:", ", ".join(f"MJD {(n + middle) * 0.51924:.2f} {100 * c:+.0f}%" for n, c in sorted(deep.items())))
+    print("\nLSST 170028488501755932: every exposure from MJD 61343 to 61357")
+    for t, b, c in sorted((t, b, c) for b, (_, points) in stars[170028488501755932].items() for t, _, c, _, _ in points if 61343 < t < 61358):
+        print(f"   {t:.4f} {b} {100 * c:+.1f}%")
 
 
 # ---- the years before Rubin
 
+PANSTARRS = "https://catalogs.mast.stsci.edu/api/v0.1/panstarrs/dr2/mean.json"
+ALERCE = "https://api.alerce.online/"
 SNAD = "https://db.ztf.snad.space/api/v3/data/dr24/circle/full/json"
 NORTH = {
     313985345528004656: (149.00661, 1.40582), 170032912155541564: (149.23686, 1.77348), 313875416844075106: (151.05948, 1.68338),
@@ -261,22 +267,48 @@ def older(folder):
         for name, p in sorted(points.items()):
             m = sorted(x[1] for x in p)
             print(f"   {name}: {len(p)} good exposures over {(max(p)[0] - min(p)[0]) / 365.25:.1f} years, scatter {1.4826 * median(map(abs, m)):.3f} mag, usual error {median(x[2] for x in p):.3f}, faintest {m[-1]:+.2f}, over 0.12 fainter: {sum(x > 0.12 for x in m)}")
-        if i == 313985345528004656:
-            # 12 steps, for the dip lasts longer than an eighth of a turn. By hand all periods from 0.2 days up were tried.
-            flux = [(t, 10 ** (-0.4 * d), 1 / ((0.92 * e) ** 2 + 0.015**2)) for p in points.values() for t, d, e in p]
-            best, usual = periods(flux, 0.9, 2.1, 12)
-            print(f"   share of the scatter left (a usual period leaves {usual:.2f}):", ", ".join(f"{p:.5f} d {x:.3f}" for x, p in best))
-            for name, p in sorted(points.items()):
-                phase = defaultdict(list)
-                for t, d, _ in p:
-                    phase[int(t / best[0][1] % 1 * 20)].append(d)
-                print(f"   {name}, magnitudes fainter in 20 steps of {best[0][1]:.5f} d:", " ".join(f"{median(phase[k]):+.2f}" if len(phase[k]) > 2 else "?" for k in range(20)))
+    fading(folder)
+
+
+def fading(folder):
+    """Star 2 has been fainter in ZTF since 2024. Is it the star, or ZTF?"""
+    ra, dec = NORTH[313985345528004656]
+    filled = lambda a: isinstance(a, dict) and a
+    field = fetch(folder, "ztf-field.json", SNAD, filled, ra=ra, dec=dec, radius_arcsec=59)
+    columns = "[raMean,decMean,nDetections,gMeanPSFMag,rMeanPSFMag,rMeanPSFMagStd]"
+    old = fetch(folder, "panstarrs.json", PANSTARRS, lambda a: a.get("data"), ra=ra, dec=dec, radius=0.12, columns=columns, pagesize=2000, **{"nDetections.gte": 20, "rMeanPSFMag.lt": 18.5})
+    old = [dict(zip([c["name"] for c in old["info"]], row)) for row in old["data"]]
+    print("ZTF within an arcminute of 313985345528004656: the middle after MJD 60560 against that from 59450 to 60400, and what is left of Pan-STARRS' magnitude")
+    for x in sorted(field.values(), key=lambda x: (x["meta"]["filter"], len(x["lc"]))):
+        at, band = x["meta"]["coord"], x["meta"]["filter"][1]
+        before, after = ([p["mag"] for p in x["lc"] if a < p["mjd"] < b] for a, b in ((59450, 60400), (60560, 1e9)))
+        if band == "i" or len(before) < 20 or len(after) < 10 or median(before) > 18.5:
+            continue
+        same = min(old, key=lambda o: apart(at["ra"], at["dec"], o["raMean"], o["decMean"]))
+        colour = same["gMeanPSFMag"] - same["rMeanPSFMag"]
+        print(f"   {band} {median(before):.2f}, {apart(ra, dec, at['ra'], at['dec']):.0f} arcsec away, g - r {colour:.2f}: {median(after) - median(before):+.3f} ({len(before)} and {len(after)} exposures);"
+              f" ZTF minus Pan-STARRS {median(before) - same[band + 'MeanPSFMag']:+.3f} before, {median(after) - same[band + 'MeanPSFMag']:+.3f} after")
+        if apart(ra, dec, at["ra"], at["dec"]) < 2:
+            print("      from MJD 60400 to 60640:", " ".join(f"{p['mjd']:.0f} {p['mag'] - median(before):+.2f}" for p in x["lc"] if 60400 < p["mjd"] < 60640))
+            late = [(p["mjd"], p["mag"] - median(before)) for p in x["lc"] if p["mag"] - median(before) > 0.12]
+            print(f"      over 0.12 fainter: {sum(t < 60391 for t, _ in late)} of {sum(p['mjd'] < 60391 for p in x['lc'])} before MJD 60391, {sum(t >= 60391 for t, _ in late)} of {sum(p['mjd'] >= 60391 for p in x['lc'])} after")
+    like = sorted((o["rMeanPSFMagStd"], apart(ra, dec, o["raMean"], o["decMean"]) < 1) for o in old if 15 < o["rMeanPSFMag"] < 17)
+    print(f"   Pan-STARRS' scatter in r of the {len(like)} stars of 15 to 17 there:", " ".join(f"{x:.3f}{' (this star)' if own else ''}" for x, own in like))
+    alerts = fetch(folder, "ztf-alerts.json", ALERCE + "ztf/v1/objects/ZTF20aagwybg/lightcurve", lambda a: a.get("detections"))["detections"]
+    print("   ZTF's alerts of ZTF20aagwybg by half years, the star's magnitude, and the reference images they were compared with")
+    for band, fid in ("g", 1), ("r", 2):
+        half = defaultdict(list)
+        for a in alerts:
+            if a["fid"] == fid and (a.get("magpsf_corr") or 99) < 30:
+                half[int((a["mjd"] - 58849) / 182.625)].append(a)
+        print(f"      {band}:", " ".join(f"{2020 + k / 2:.1f} {median(a['magpsf_corr'] for a in v):.2f} ({len(v)})" for k, v in sorted(half.items())), "| images", sorted({a["rfid"] for v in half.values() for a in v if a.get("rfid")}))
 
 
 # ---- bright stars
 
 
-def bright(folder):
+def kept(folder):
+    """The answers that the search kept: {star: {visit: row}}, how blurred each exposure was, and the flag of each alert."""
     stars, blur, alerts = defaultdict(dict), defaultdict(list), {}
     for path in sorted(Path(folder).iterdir()):
         if not path.is_file():
@@ -292,8 +324,48 @@ def bright(folder):
                 x, y = r.get("r:ixxPSF"), r.get("r:iyyPSF")
                 if x and y and x > 0 and y > 0:
                     blur[r["r:visit"]].append(2.3548 * math.sqrt((x + y) / 2))
-    blur = {v: median(x) for v, x in blur.items()}
-    by_light, by_blur, exposure, curves = defaultdict(list), defaultdict(list), defaultdict(list), {}
+    return stars, {v: median(x) for v, x in blur.items()}, alerts
+
+
+def limit(band, width):
+    """The magnitude that fills the middle pixel, for a star overhead under a dark sky: `SaturationStacker` in Rubin's own rubin_sim
+    (rubin_sim/maf/stackers/general_stackers.py at 173a90b), with zero points and sky from https://smtn-002.lsst.io, 102,000 electrons
+    to a pixel (arXiv:2606.31806, Table 2) and the exposure times of https://survey-strategy.lsst.io/baseline/changes.html."""
+    zero = dict(u=26.52, g=28.51, r=28.36, i=28.17, z=27.78, y=26.82)[band]
+    sky = dict(u=23.05, g=22.25, r=21.2, i=20.46, z=19.61, y=18.6)[band]
+    seconds = 38 if band == "u" else 29
+    left = 102000 / seconds - 10 ** (0.4 * (zero - sky)) * 0.2**2
+    return zero - 2.5 * math.log10(left * 2 * math.pi * (width / 2.354 / 0.2) ** 2)
+
+
+def moved(rows, blur):
+    """Star 7: how much of its step comes from the place at which it is measured? Its own motion is that in Gaia DR3 (3846845977592299264).
+    The brightness is the light in one reference image plus a difference, both measured at that place, with Gaussian images."""
+    ra, dec, across, up = GAIA_7
+    shift = lambda r: ((r[2] - ra) * math.cos(math.radians(dec)) * 3600, (r[3] - dec) * 3600)
+    star = lambda t: (across * (t - 57389) / 365250, up * (t - 57389) / 365250)
+    seen = lambda at, t, width: math.exp(-(math.dist(at, star(t)) ** 2) / (4 * (width / 2.3548) ** 2))
+    newest = shift(max(rows.values(), key=lambda r: r[1]))
+    light, groups = curve(list(rows.values())), defaultdict(list)
+    for b in "gr":
+        for t, v, c, _, off in light[b][1]:
+            if t > 61350 and v in blur:
+                at = shift(rows[v])
+                groups[b, off < 0.05].append((c, seen(at, t, blur[v]) - seen(at, 61024, blur[v]), blur[v]))
+    print("LSST 313875416100110385 since MJD 61350: seen, and what its own motion predicts if the reference image is of MJD 61024")
+    for b in "gr":
+        (old, was), (new, now) = ([median(x[k] for x in groups[b, where]) for k in (0, 1)] for where in (False, True))
+        print(f"   {b}: {100 * old:+.1f}% at the old place and {100 * new:+.1f}% at the new one, a step of {100 * (new - old):+.1f}%; predicted {100 * (now - was):+.1f}%")
+        soft = [x for x in groups[b, True] if x[2] > 1.8]
+        if len(soft) > 4:
+            print(f"      in {len(soft)} images blurred to over 1.8 arcsec {100 * median(x[0] for x in soft):+.1f}%, predicted {100 * median(x[1] for x in soft):+.1f}%")
+
+
+def bright(folder):
+    stars, blur, alerts = kept(folder)
+    print("A pixel is full from, in images 0.7 and 1.0 arcsec wide:", ", ".join(f"{b} {limit(b, 0.7):.2f} {limit(b, 1.0):.2f}" for b in BANDS))
+    by_light, by_blur, exposure, curves, sharp = defaultdict(list), defaultdict(list), defaultdict(list), {}, defaultdict(list)
+    moved(stars[313875416100110385], blur)
     for i in list(stars):
         light = curve(list(stars.pop(i).values()))
         if i in OPEN or i in KNOWN:
@@ -309,6 +381,8 @@ def bright(folder):
                     group = "bright" if m < top else "faint" if m > top + 1.5 else None
                     if group:
                         by_blur[b, group, min(1.2, max(0.7, math.floor(10 * blur[v]) / 10))].append(c)
+                    if group == "bright" and blur[v] < 0.8:
+                        sharp[b, i].append(c)
     print("Share of the exposures that lose more than 10%, and more than 50%, by usual brightness")
     for (b, m), x in sorted(by_light.items(), key=lambda k: (BANDS.index(k[0][0]), k[0][1])):
         if b in "griz" and len(x) >= 1000 and m < 19:
@@ -321,6 +395,9 @@ def bright(folder):
     for b in "riz":
         for group in "bright", "faint":
             print(f"   {b}, {group}:", ", ".join(f"{s:.1f}{'+' if s == 1.2 else ''} {100 * sum(c < -0.1 for c in x) / len(x):.0f}%" for (q, g, s), x in sorted(by_blur.items()) if (q, g) == (b, group)))
+    for b in "riz":
+        lost = [min(c) < -0.1 for (q, _), c in sharp.items() if q == b and len(c) >= 5]
+        print(f"   {b}, bright, with five or more exposures sharper than 0.8 arcsec: {len(lost)} stars, {len(lost) - sum(lost)} of them never lost 10%")
     print("Stars about as bright (within half a magnitude) in the same exposure, for the faint exposures of these stars")
     for i, (_, cut, _) in {**OPEN, **KNOWN}.items():
         lines = []
@@ -347,6 +424,130 @@ def bright(folder):
                 print(f"      {t:.4f} {b} {m:.1f} {100 * c:+.0f}%, images {s or 0:.2f} arcsec: {k} of {n} like it, {k2} of {n2} fainter ones")
 
 
+# ---- where on a chip
+
+
+def places(rows):
+    """For each exposure and chip, how a place in the sky becomes one on the chip: turned, enlarged and moved, from at least two alerts."""
+    chips = defaultdict(list)
+    for visit, chip, ra, dec, x, y in rows:
+        chips[visit, chip].append((ra, dec, complex(x, y)))
+    out = defaultdict(dict)
+    for (visit, chip), alerts in chips.items():
+        ra, dec, _ = alerts[0]
+        narrow = math.cos(math.radians(dec))
+        points = [(complex((a - ra) * narrow, dec - d) * 3600, z) for a, d, z in alerts]
+        while len(points) > 1:
+            w0, z0 = (sum(p[k] for p in points) / len(points) for k in (0, 1))
+            wide = sum(abs(w - w0) ** 2 for w, _ in points)
+            if wide < 3600:
+                break
+            turn = sum((z - z0) * (w - w0).conjugate() for w, z in points) / wide
+            off = [abs(z - z0 - turn * (w - w0)) for w, z in points]
+            if max(off) < 3:
+                if abs(abs(turn) - 5) < 0.03:  # pixels per arcsecond
+                    out[visit][chip] = (turn, z0 - turn * w0, ra, dec, narrow, len(points))
+                break
+            points.pop(off.index(max(off)))
+    return out
+
+
+def on_chip(place, ra, dec):
+    turn, move, ra0, dec0, narrow, _ = place
+    return turn * complex((ra - ra0) * narrow, dec0 - dec) * 3600 + move
+
+
+def edge(chip, z):
+    """Pixels to the nearest edge. The two kinds of chip differ in size (https://rtn-115.lsst.io), and only the larger ones send alerts from x
+    over 4061."""
+    wide, high = (4096, 4004) if 36 <= chip <= 71 or 81 <= chip <= 161 else (4072, 4000)
+    return min(z.real, z.imag, wide - 1 - z.real, high - 1 - z.imag)
+
+
+def by_neighbours(fits, visit, chip, ra, dec):
+    """The place on a chip without alerts, from the other chips of that exposure and how they lie to it in other exposures."""
+    found = []
+    for other, place in fits[visit].items():
+        z = on_chip(place, ra, dec)
+        if place[5] < 3 or abs(z - 2000 * (1 + 1j)) > 9000:
+            continue
+        for around in fits.values():
+            if min(around.get(k, [0])[-1] for k in (chip, other)) > 4:
+                turn, move, ra0, dec0, narrow, _ = around[other]
+                w = (z - move) / turn / 3600
+                found.append(on_chip(around[chip], ra0 + w.real / narrow, dec0 - w.imag))
+    return complex(median(z.real for z in found), median(z.imag for z in found))
+
+
+def chips(folder, answers):
+    stars = kept(answers)[0]
+    lost, count = {}, defaultdict(int)
+    for i, rows in stars.items():
+        for b, (_, points) in curve(list(rows.values())).items():
+            for t, v, c, e, _ in points:
+                if e < 0.1:
+                    lost[i, v] = (c, b, t)
+                    count[v] += 1
+    # The question goes to ALeRCE, which hands out no more than 200,000 rows, and some exposures have 5,000 of them.
+    some = random.Random(129).sample(sorted(v for v, n in count.items() if n >= 50), 150)
+    groups = [sorted({v for i, visits in FAILED.items() for v in visits}), *(some[k : k + 30] for k in range(0, 150, 30))]
+    fits, nearest = {}, 9e9
+    for n, visits in enumerate(groups):
+        query = "SELECT l.visit, l.detector, d.ra, d.dec, l.x, l.y FROM alerce_tap.lsst_detection AS l JOIN alerce_tap.detection AS d"
+        query += f" ON d.oid = l.oid AND d.measurement_id = l.measurement_id AND d.sid = l.sid WHERE l.visit IN ({', '.join(map(str, visits))})"
+        whole = lambda a: 1000 < len(a["data"]) < 200000
+        rows = fetch(folder, f"alerts-{n}.json", TAP, whole, REQUEST="doQuery", LANG="ADQL", FORMAT="json", MAXREC=200000, QUERY=query)["data"]
+        fits.update(places(rows))
+        nearest = min([nearest] + [edge(r[1], complex(*r[4:])) for r in rows])
+    print("Failed exposures, and where on the chip the star was")
+    for i, visits in FAILED.items():
+        for v in visits:
+            ra, dec = stars[i][v][2:4]
+            c, b, t = lost[i, v]
+            on = {d: on_chip(p, ra, dec) for d, p in fits[v].items()}
+            chip = DETECTOR.get(v) or max(on, key=lambda d: edge(d, on[d]))
+            z = on[chip] if chip in on else by_neighbours(fits, v, chip, ra, dec)
+            print(f"   LSST {i} {t:.4f} {b} {100 * c:+.0f}%: chip {chip}, x {z.real:.0f}, y {z.imag:.0f}, {max(0, edge(chip, z)):.0f} pixels from the edge{', on a dead amplifier' if dead(chip, z) else ''}")
+    by_edge, on_dead, elsewhere, whole = defaultdict(list), [], [], []
+    for (i, v), (c, b, t) in lost.items():
+        if v not in some:
+            continue
+        ra, dec = stars[i][v][2:4]
+        on = [(edge(d, z), d, z) for d, p in fits.get(v, {}).items() if abs(dec - p[3]) < 0.4 for z in [on_chip(p, ra, dec)]]
+        far, chip, z = max(on, key=lambda x: x[0], default=(-99, 0, 0))
+        if far < -12:
+            continue
+        whole.append(c < -0.5)
+        by_edge[max(0, min(20, 2 * int(far // 2)))].append(c < -0.5)
+        (on_dead if far >= 10 and dead(chip, z) else elsewhere if far >= 10 else []).append(c < -0.5)
+    near = [x for k, v in by_edge.items() if k < 10 for x in v]
+    share = lambda x: f"{sum(x)} of {len(x)} ({100 * sum(x) / len(x):.2f}%)"
+    print(f"{len({v for v in some if v in fits})} exposures drawn by lot. Lost over half of the light: {share(whole)}")
+    print(f"   the alert nearest to an edge is {nearest:.0f} pixels from it")
+    print("   by pixels to the edge:", ", ".join(f"{k} to {k + 2}: {share(v)}" if k < 20 else f"more: {share(v)}" for k, v in sorted(by_edge.items())))
+    print(f"   less than 10 pixels from an edge {share(near)}, on the four dead amplifiers {share(on_dead)}, elsewhere {share(elsewhere)};"
+          f" the first two make {100 * (sum(near) + sum(on_dead)) / sum(whole):.0f}% of all")
+
+
+def dead(chip, z):
+    """Four of the 16 parts of a chip that are read out by themselves, and that give next to no light."""
+    left, top = DEAD.get(chip, (9e9, 0))
+    return left <= z.real < left + 512 and top * 2002 <= z.imag < (top + 1) * 2002
+
+
+# Star 7 in Gaia DR3: right ascension and declination in 2016.0, and its motion across and up in thousandths of an arcsec a year.
+GAIA_7 = 148.7236323119532, 2.556900468471118, 56.470997, -86.596131
+TAP = "https://tap.alerce.online/tap/sync"
+# Chip: where the dead amplifier begins in x, and whether it is in the upper half. Found from the losses themselves.
+DEAD = {22: (0, 0), 117: (0, 1), 178: (3563, 0), 186: (2036, 1)}
+# Exposures of these stars that failed, by the number of the exposure.
+FAILED = {
+    170028488501755932: [2026102900255, 2026102900256, 2026110800385], 313985345560510491: [2026051100067],
+    170032912155541564: [2026041100171, 2026051200126], 313761042215206924: [2026110400064, 2026021800111],
+}
+# The chip as Fink gives it in r:detector, where the place alone does not tell.
+DETECTOR = {2026041100171: 16, 2026051200126: 45, 2026102900255: 94, 2026102900256: 94, 2026110800385: 117, 2026110400064: 185}
+
 # The exposures that make the dips, for the stars whose dips are not eclipses.
 SHOW = {
     170028485864587376: [61371.267, 61375.162], 313985345528004656: [61172.003, 61178.003, 61179.995], 170032912155541564: [61151.028, 61172.003, 61178.98],
@@ -355,7 +556,7 @@ SHOW = {
 }
 
 if __name__ == "__main__":
-    todo = {"chance": chance, "dips": dips, "older": older, "bright": bright}
-    if len(sys.argv) != 3 or sys.argv[1] not in todo:
+    todo = {"chance": chance, "dips": dips, "older": older, "bright": bright, "chips": chips}
+    if len(sys.argv) != (4 if sys.argv[1:2] == ["chips"] else 3) or sys.argv[1] not in todo:
         sys.exit(__doc__)
-    todo[sys.argv[1]](sys.argv[2])
+    todo[sys.argv[1]](*sys.argv[:1:-1])
