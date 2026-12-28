@@ -146,11 +146,13 @@ one in the five fields that Rubin watches most closely, and looks for dips, slow
   They are not typical stars, for a star that does not change gets no alert. A light curve holds up to 300 days.
 - **Found:** 18 dips, no slow fades and no star that vanished. Six of the dips are at stars that are known to vary,
   and one looks like a badly subtracted image. Eleven are not fully checked.
-- **Looked at by hand, an ordinary cause fits each of the eleven** ([note 16](research/16-rubin-dips-by-hand.md)).
-  Five are most likely pairs of stars that eclipse each other, and three are too bright for the camera when the images
-  are sharp. The others are usual scatter, a place of measurement that moved, and failed exposures. The last is the
-  star that seemed to lose 99% of its light for 12 days. The table still counts all eleven as not fully checked, as
-  the program does.
+- **The eleven, looked at by hand** ([note 16](research/16-rubin-dips-by-hand.md)). Five are pairs of stars that
+  eclipse each other, four of them surely. Four are faults of the measurement: three stars are too bright for the
+  camera when the images are sharp, and one lay at the edge of a chip and on a dead part of another. That is the star
+  that seemed to lose 99% of its light for 12 days. One dip is no larger than such stars usually scatter, and one
+  stays open. The table still counts all eleven as not fully checked, as the program does.
+- **One of the stars that are too bright for the camera** has also been 0.1 to 0.2 magnitudes fainter since 2024, in
+  the older survey ZTF. We do not know why ([issue 130](https://github.com/0xRowdy/the-search/issues/130)).
 - **How many come up by chance?** With the nights in another order the same searches give 12 dips, and 7 that no check
   explains. So a dip that is not fully checked is no news by itself. With the light curves upside down 2 dips and 2
   fades pass. Comparing the first exposure of each night with the others of that night gives 1 dip. That cannot show a
@@ -183,9 +185,9 @@ This replaces [results-2](https://github.com/0xRowdy/the-search/releases/tag/res
   would be found. It was [18% and 14%](research/10-sky-channel.md#what-is-missed-on-rubin).
 
 **Still weak:** in sky the program cannot see that a star was too bright for the camera ([issue
-126](https://github.com/0xRowdy/the-search/issues/126)), that the place of measurement moved
-([127](https://github.com/0xRowdy/the-search/issues/127)), or that single exposures failed
-([128](https://github.com/0xRowdy/the-search/issues/128)). Such dips stay open until somebody looks at them.
+126](https://github.com/0xRowdy/the-search/issues/126)), that it lay at the edge or on a dead part of a chip
+([128](https://github.com/0xRowdy/the-search/issues/128)), or that the place of measurement moved
+([127](https://github.com/0xRowdy/the-search/issues/127)). Such dips stay open until somebody looks at them.
 
 [Results-1](https://github.com/0xRowdy/the-search/releases/tag/results-1) had wrong radio numbers. The search [made
 tones of its own](adr/0004-radio-noise-is-local.md) where it took bright lines out, and it [joined

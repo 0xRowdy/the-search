@@ -73,8 +73,8 @@ Two more tones of Ross 128 are no stronger than noise in a search this size, so 
 - **We looked at the 15 open heat stars by hand.** One is most likely noise, and two have a neighbour that may or may
   not give the heat. Twelve stay open ([note 13](docs/research/13-heat-stars-by-hand.md)). Made-up noise alone leaves
   0 to 8 such stars in one search.
-- **We looked at the 11 open Rubin dips by hand, and an ordinary cause fits each of them.** Five are most likely pairs
-  of stars that eclipse each other, the others faults of the measurement ([note
+- **We looked at the 11 open Rubin dips by hand.** Five are pairs of stars that eclipse each other, and four are
+  faults of the measurement. One is no larger than such stars usually scatter, and one stays open ([note
   16](docs/research/16-rubin-dips-by-hand.md)). Roman's open dips were not looked at one by one.
 - **A zero is not "nothing is there".** The program would have missed most weak signals, and many strong ones.
 
