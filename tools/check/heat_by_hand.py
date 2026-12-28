@@ -214,6 +214,28 @@ def pull(own, other, apart, s):
     return at
 
 
+def moved_since(r):
+    """How far the star was from its place of 2016.0 when WISE looked, arcsec east and north."""
+    years = (float(r["w3mjd_mean"]) - 57388.5) / 365.25
+    return float(r["pmra"]) * years / 1000, float(r["pmdec"]) * years / 1000
+
+
+def shift(raw, r, ra, dec, b, likes):
+    """Where a WISE picture shows the light: arcsec east and north of the star, the error of that, the extra light in errors and as a share, and S/N."""
+    beam, moved = BEAM[b], moved_since(r)
+    cards, im = pixels(raw)
+    width, scale = int(cards["NAXIS1"]), float(cards["CDELT2"]) * 3600
+    d, d0 = math.radians(dec + moved[1] / 3600), math.radians(float(cards["CRVAL2"]))
+    a = math.radians(ra + moved[0] / 3600 / math.cos(math.radians(dec)) - float(cards["CRVAL1"]))
+    x = float(cards["CRPIX1"]) - 1 + math.degrees(math.cos(d) * math.sin(a)) / float(cards["CDELT1"])
+    y = float(cards["CRPIX2"]) - 1 + math.degrees(math.sin(d) * math.cos(d0) - math.cos(d) * math.sin(d0) * math.cos(a)) / float(cards["CDELT2"])
+    sky = median(v for i, v in enumerate(im) if math.hypot(i % width - x, i // width - y) * scale > 2 * beam)
+    at = centre([v - sky for v in im], width, x, y, beam / 2.3548 / scale)
+    snr = 1.0857 / float(r[f"w{b}mpro_error"])
+    # The program's own error of a centre (heat/checks.blood), set by 180 ordinary stars
+    return ((x - at[0]) * scale, (at[1] - y) * scale, math.hypot(0.45, 1.6 * beam / 2.3548 / snr), *extra(r, likes, b), snr)
+
+
 def place(heat, folder):
     found = json.loads(Path(heat).read_text())
     pictures = {}
@@ -229,22 +251,10 @@ def place(heat, folder):
     print("Shifts are arcsec east and north of the star's place when WISE looked. chi2 is for 2 numbers in each band.")
     for number, (name, ra, dec) in enumerate(open_stars(heat), 1):
         r, seen, squeeze = rows[name], {}, math.cos(math.radians(dec))
-        years = (float(r["w3mjd_mean"]) - 57388.5) / 365.25  # from 2016.0
-        moved = (float(r["pmra"]) * years / 1000, float(r["pmdec"]) * years / 1000)
-        for b, beam in BEAM.items():
+        moved = moved_since(r)
+        for b in BEAM:
             source = pictures[name][b]
-            cards, im = pixels(fetch(folder, f"wise-{name}-w{b}.fits", source["url"], source["sha256"], b"SIMPLE"))
-            width, scale = int(cards["NAXIS1"]), float(cards["CDELT2"]) * 3600
-            d, d0 = math.radians(dec + moved[1] / 3600), math.radians(float(cards["CRVAL2"]))
-            a = math.radians(ra + moved[0] / 3600 / squeeze - float(cards["CRVAL1"]))
-            x = float(cards["CRPIX1"]) - 1 + math.degrees(math.cos(d) * math.sin(a)) / float(cards["CDELT1"])
-            y = float(cards["CRPIX2"]) - 1 + math.degrees(math.sin(d) * math.cos(d0) - math.cos(d) * math.sin(d0) * math.cos(a)) / float(cards["CDELT2"])
-            sky = median(v for i, v in enumerate(im) if math.hypot(i % width - x, i // width - y) * scale > 2 * beam)
-            at = centre([v - sky for v in im], width, x, y, beam / 2.3548 / scale)
-            snr = 1.0857 / float(r[f"w{b}mpro_error"])
-            errors, share = extra(r, likes, b)
-            # The program's own error of a centre (heat/checks.blood), set by 180 ordinary stars
-            seen[b] = ((x - at[0]) * scale, (at[1] - y) * scale, math.hypot(0.45, 1.6 * beam / 2.3548 / snr), errors, share, snr)
+            seen[b] = shift(fetch(folder, f"wise-{name}-w{b}.fits", source["url"], source["sha256"], b"SIMPLE"), r, ra, dec, b, likes)
 
         def misfit(east, north, error):
             out, apart = [], math.hypot(east, north)

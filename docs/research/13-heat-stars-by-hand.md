@@ -102,7 +102,7 @@ the error of the neighbour's place counts too.
 ## Noise at 22 µm: on average 5 to 8 stars, in one search 1 to 14
 
 The search looks at 326,455 stars and asks for S/N 3.5 at 22 µm. So many stars give noise many chances, and the program
-has no control for that: the one it has counts only [galaxies behind stars](05-reproducing-hephaistos.md).
+had no control for that then: the one it had counts only [galaxies behind stars](05-reproducing-hephaistos.md).
 
 We took the noise from AllWISE itself, at 6,953 stars like ours in 12 fields. Its fluxes can go below zero, and nothing
 but noise does that. 61 stars are below -2 errors where the catalogue's errors predict 158, so the noise is 0.92 times
@@ -123,6 +123,10 @@ is unlikely for 2, 3, 9 and 12 and ruled out for 10, 11 and 14.
 - **What this assumes.** Below the cut each star has only its own bare light at 22 µm. A faint galaxy of 1 to 3 errors
   that noise lifts over the cut is in neither this count nor the one for galaxies. And the noise above zero is taken to
   be like that below. So 10 to 16 is more likely too low than too high.
+- **Since then the search measures this itself:** where little dust glows, 0 to 12 stars through the cuts and 0 to 8 through the
+  checks, in one search ([note 05](05-reproducing-hephaistos.md#what-the-controls-measure-and-what-not)). All of the 16 lie in such
+  places. It is less than here for two reasons. In 20 places picked at random the middle of the noise is zero once the star's own light
+  is taken off, and not 0.18, as we took it above, if one leaves out faint galaxies. And the picture at 12 µm explains some of these stars too.
 - **Taking exposures away does not tell noise from steady light.** Both lose S/N when the strongest exposure goes. It
   only shows a single bad exposure or an asteroid.
 
@@ -227,8 +231,10 @@ pictures, for 3 and 4 to [Pan-STARRS](https://arxiv.org/abs/1612.05560).
 - **LoTSS told most.** It points at 9, 15 and, weakly, 14. As a check it would find about 5% of the blends that WISE
   shows, for 0.44% of ordinary stars lost. The three suggested the rule, so they are no test of it. What it needs
   before it may say `Explained` is in [issue 104](https://github.com/0xRowdy/the-search/issues/104).
-- **The report needs a control for noise.** It compares 30 stars with 15 to 26 galaxies by chance, and does not say
-  that noise adds some.
+  **Since then the search asks LoTSS itself**, and explains 9 and 15 by it, but not 14, whose source is too weak. It takes
+  0.12% of ordinary stars ([note 15](15-radio-beside-heat-stars.md)).
+- **The report needed a control for noise.** It compared 30 stars with 15 to 26 galaxies by chance, and did not say
+  that noise adds some. Since [issue 106](https://github.com/0xRowdy/the-search/issues/106) it does.
 
 [s1]: https://www.legacysurvey.org/viewer?ra=113.9307&dec=13.0551&layer=ls-dr11&zoom=16
 [s2]: https://www.legacysurvey.org/viewer?ra=235.8490&dec=34.1591&layer=ls-dr11&zoom=16
