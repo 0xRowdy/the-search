@@ -5,30 +5,34 @@ Some of the tones that nothing else explains lie between 1618 and 1627 MHz, wher
 note says whether old orbits can settle that (issue #18), how the check works, and what it said.
 
 **In short.** Orbits from the right weeks can be had without an account, and they are good enough: at 1622 MHz they
-give the Doppler shift of most Iridium satellites to a few hundred hertz, and the channels are 41.667 kHz apart.
-Five tones are left there. They do not look like tones that a satellite sends. They look like thin slices of bursts
-that are 35 kHz wide, one burst here and another there, which a straight line happens to cross. The check explains
-**one of the five**, 1619.361118 MHz, and only just. It does so only because bursts fill the whole band around it in
-two of the scans, and the check then takes their power for the level of the noise. Against the emptiest spectra of the
-same scans the tone has S/N 3.5, 23 and 47 left, where 8 is the limit. The same holds for the three published tones
-that it still explains, and for 23 of the 31 it explains if any three of the six scans are called the target
-([below](#where-bursts-fill-the-band-it-explains-too-easily)). In each of the other four tones, in at least one scan,
-far more is left than the limit allows that no satellite in our lists accounts for. In the control, the same scans
-with the roles of target and elsewhere swapped, it explains 4 of 9 tones. Outside Iridium's band the check cannot run.
-One tone is left there, and it is also there when the telescope points elsewhere.
+give the Doppler shift of most Iridium satellites to a few hundred hertz, and the channels are 41.667 kHz apart. Five
+tones are left there. They do not look like tones that a satellite sends. They look like thin slices of bursts that are
+35 kHz wide, one burst here and another there, which a straight line happens to cross. The check explains **none of the
+five**. Until 28 December 2026 it explained one, 1619.361118 MHz, but only because bursts fill the whole band around it
+in two of the scans, and the check took their power for noise. Now it compares the spectra of all three scans, with the
+receiver's drift taken out ([below](#where-bursts-fill-the-band)), and the tone has S/N 2.8, 24 and 53 left, where 8 is
+the limit. In each of the five, in at least one scan, more is left than the limit allows that no satellite in our lists
+accounts for. In the control, the same scans with the roles of target and elsewhere swapped, it explains none of 9
+tones, before 4. In all 20 ways to call three of the six scans the target it explains 6 of 121 tones, before 31. Of the
+six tones that satellites alone explained in our reports on Wolf 359 and Lalande 21185, one still is, at 1622.140830
+MHz, and five are open. What is left of the open ones is broad and most likely satellites' too, so this is no argument
+for them. **The check often cannot tell:** on 11% of empty lines in the scans of Ross 128, 36% in those of Wolf 359 and
+48% in those of Lalande 21185, bursts hide the level of the noise. A tone there stays open, whoever sent it. Outside
+Iridium's band this check cannot run, and GPS has [one of its own](11-tones-from-gps.md). One tone is left there, and
+it is also there when the telescope points elsewhere.
 
 **After that, the search changed once more.** All scans have to fit one drift now ([decision
 0005](../adr/0005-explaining-a-radio-tone.md)). Three of the five tones are left, at 1626.466, 1626.434 and 1623.798
 MHz, and the check explains none of them. Everything below is about the five.
 
-**Do not lean on the number of explained tones.** For the same scans it was 5 of 14, then 0 of 5 while we repaired
-this check, and now it is 1 of 5. Which tones the search leaves is partly luck: with its noise measured in slightly
-other blocks it is 11 or 3, mostly others, and the check explains none of those. And whether satellites sent
-1619.361118 MHz is open, whatever the check says. Without their bursts it has S/N 2.3, 2.7 and 2.6 left in a narrow
-line, where 3 is the limit, and chance alone moves such a number by 1. Added up over the three scans, that is 4.3. The
-search picks lines that are bright by chance, so this is no detection.
+**Do not lean on the number of explained tones.** For the same scans it was 5 of 14, then 0 of 5 and 1 of 5 while we
+repaired this check, and now it is 0 of 5. Which tones the search leaves is partly luck: with its noise measured in
+slightly other blocks it is 11 or 3, mostly others, and the check explains none of those. Whether satellites sent
+1619.361118 MHz is open. Without their bursts it has S/N 2.3, 2.7 and 2.6 left in a narrow line, where 3 is the limit,
+and chance alone moves such a number by 1. Added up over the three scans, that is 4.3. The search picks lines that are
+bright by chance, so this is no detection.
 
-**Until December 2026 this note said 5 of 14 tones, and 9 of 24 in the control. That was wrong three times over:**
+**Until December 2026 this note said 5 of 14 tones, and 9 of 24 in the control. That was wrong four times over:**
 
 - **Most of those tones were made by the search itself.** When it took a bright line out, it raised the quiet
   samples along that line to the mean of the scan. This gave S/N to whatever crossed there ([decision
@@ -38,12 +42,11 @@ search picks lines that are bright by chance, so this is no detection.
 - **It took the level of the noise too low**, by 1.6% where there are no bursts. This works the other way: a line
   with nothing on it had an S/N of up to 3.4 of the 8 allowed ([review of the repair of the
   noise](https://github.com/0xRowdy/the-search/pull/72#issuecomment-8132884358)).
+- **It took bursts for noise** where they fill the band ([issue 76](https://github.com/0xRowdy/the-search/issues/76)).
 
-With the noise put right, and no limit moved, the check explains 3 of those 14 and 7 of those 24. Of the five tones
-that we published as explained, 1623.849070, 1623.848787 and 1619.361115 MHz still are, and 1622.553741 and
-1622.455775 are not. All five are close: 1623.849070 and 1623.848787 have S/N 7.5 left where 8 is the limit,
-1622.455775 has 8.3 and 1622.553741 has 9.0, and 1619.361115 has 2.7 in a narrow line where 3 is. The repaired
-search finds only the last one, now at 1619.361118 MHz.
+With all of this put right, and no limit moved, the check explains none of the 14, and none in the control. With only
+the last mistake left it was 3 and 7. The repaired search finds only one of the five that we published as explained,
+now at 1619.361118 MHz.
 
 ## Where the orbits come from
 
@@ -128,7 +131,7 @@ Yes, once the Doppler shift is taken out, and not at other times:
 
 For each tone in a band of the table in `radio/overhead.blood` that nothing else explains, the radio channel now says
 which satellites of the systems there were up in each scan and which came nearest to where the telescope pointed. For
-Iridium it goes on:
+GPS it then looks for the other lines of a satellite's code ([note 11](11-tones-from-gps.md)). For Iridium it goes on:
 
 1. In every spectrum of every scan of the target, look for the shape of a burst around the tone and measure its
    centre.
@@ -138,16 +141,18 @@ Iridium it goes on:
 3. The tone is `Explained` if this holds in **every** scan of the target when those spectra are left out: the power
    on its line has an S/N below the search's limit, which is 8; no narrow line is left (S/N below 3 above the
    channels right beside it); and enough spectra are left that a steady tone as strong as the one found would have
-   shown. The first is stricter than the search. It counts all power above the level of the noise, taken where the
-   band around the tone is quietest, and the search takes broad power out first. So its numbers are not the S/N that
-   the search gives the tone.
+   shown. The first is stricter than the search. It counts all power above the level of the noise, and the search takes
+   broad power out first. So its numbers are not the S/N that the search gives the tone.
 4. In the spectra that were left out, the tone must not be narrower than a burst can be. In no scan may the power on
    its line have an S/N of 3 or more above the power 17 to 40 Hz beside it ([where this limit comes
    from](#how-narrow-a-line-can-a-burst-make)).
-5. The same is asked with the satellites at 40 wrong times. If more than 2 of them do as well, the fit says nothing.
+5. The level of the noise has to be known. If too few spectra of the target agree on it, nobody can tell noise from
+   bursts there, and nothing is explained. On empty lines that is so for 11% in the scans of Ross 128, 36% in
+   those of Wolf 359 and 48% in those of Lalande 21185.
+6. The same is asked with the satellites at 40 wrong times. If more than 2 of them do as well, the fit says nothing.
 
-**A line with nothing on it has to get S/N 0, and scatter by 1.** Both mistakes in this check broke that rule. It is
-now a test in `radio/overhead_tests.blood`, and [what empty lines get](#what-a-line-with-nothing-on-it-gets) is
+**A line with nothing on it has to get S/N 0, and scatter by 1.** Every mistake in this check broke that rule. It is
+a test in `radio/overhead_tests.blood`, and [what empty lines get](#what-a-line-with-nothing-on-it-gets) is
 measured below. It takes two things, the scatter of the noise and its level.
 
 - **The scatter is measured, not worked out.** It depends on how many samples were added up: 1 / √(18 s × 2.8 Hz) =
@@ -156,25 +161,49 @@ measured below. It takes two things, the scatter of the noise and its level.
   how many polarisations are kept apart, and not how many were added. So the check uses the function that the search
   uses, the median distance from the median. A copy of this in Python, around the 14 tones of the target and the
   control, gives 0.100 in the median and 0.096 to 0.105 for nine in ten.
-- **Both are taken where the fewest bursts are, and not from channels that were picked for being quiet.** That is
-  noise only if a tenth of the bins is free of bursts. In 29% of the real spectra it is not, and there the level is
-  16% too high in the median ([what that does](#where-bursts-fill-the-band-it-explains-too-easily)). The band around the
-  tone, some 27,000 channels, is cut into bins of 64. Every other channel says which tenth of the bins is the
-  quietest, and the channels between those are measured. Then the same with their parts swapped. Channels picked by
-  their own power lie below the level of the noise, and by how much depends on how many of the bins are free of
+- **Both are taken where the fewest bursts are, and not from channels that were picked for being quiet.** The band
+  around the tone, some 27,000 channels, is cut into bins of 64. Every other channel says which tenth of the bins is
+  the quietest, and the channels between those are measured. Then the same with their parts swapped. Channels picked
+  by their own power lie below the level of the noise, and by how much depends on how many of the bins are free of
   bursts. They also scatter too little, by 3%, or 5% in bins of 16.
+- **The spectra of all three scans are compared.** In 29% of the real spectra less than a tenth of the bins is free of
+  bursts, and then even the quietest tenth is bursts. But the receiver's response at one place is the same in all scans
+  once its gain is taken out, to about 0.25%. The gain drifts by up to 8.7% within a scan, and by the same from 1610 to
+  1632 MHz, to within 0.2%: we measured both in 18 scans. So the check takes the gain of each spectrum from 1627.6 to
+  1631.5 MHz, where hardly anybody sends. It is the median in each of nine places over that of all spectra of the target
+  there, and of these nine the median. Bursts can only add to the noise. So the lowest spectra and those up to 1% above
+  them are noise, and their mean, times the gain, is the level in every spectrum. An eighth of all spectra with data, at
+  least 4, have to be among them. [What that does](#where-bursts-fill-the-band).
 - **The level is the mean of the noise.** One narrow line would pull a mean up, so it is worked out from the median:
   noise added up over many samples follows a gamma distribution, whose median lies a third of scatter² / mean below
   its mean ([Choi 1994](https://doi.org/10.1090/S0002-9939-1994-1195477-8)).
 - **What is beside a line**, 57 to 997 Hz away, is a plain mean, as in step 4. Inside a burst nobody knows how the
   power is spread, and there a median lies far below the mean.
 
-**How this rule was chosen.** The result was known. The review that found the levels too low had also said what fair
-ones give for the tones: 4 of the 5 published ones explained, 1 of today's 5, and 4 of 9 in the control. So we wrote
-down what is asked of the levels, compared four ways to take them by empty lines alone, and [published the
-rule](https://github.com/0xRowdy/the-search/commit/aea862a) before the check saw a tone with it. It has not changed
-since, and neither have the 8, the 3 and the other limits. The way to choose was: the one whose worst mean, over all
-the empty lines in the tables below, is nearest to 0. Between the best two that was close, 4.7 against 5.0.
+**How the way to take the level from one spectrum was chosen.** The result was known. The review that found the levels
+too low had also said what fair ones give for the tones: 4 of the 5 published ones explained, 1 of today's 5, and 4 of
+9 in the control. So we wrote down what is asked of the levels, compared four ways to take them by empty lines alone,
+and [published the rule](https://github.com/0xRowdy/the-search/commit/aea862a) before the check saw a tone with it.
+The way to choose was: the one whose worst mean, over all the empty lines in the tables below, is nearest to 0.
+Between the best two that was close, 4.7 against 5.0 (the tables are from a later run, with other random numbers).
+
+**How the comparison of spectra was chosen.** Again the result was known, so again by empty and SIMULATED lines alone,
+and each time the rule and its limits were published first, in [issue
+76](https://github.com/0xRowdy/the-search/issues/76):
+
+- **The first rule was wrong.** It compared the spectra of one scan and took up to 2% for drift, because we had seen
+  1.7% at most, in three scans of one star. The [review](https://github.com/0xRowdy/the-search/pull/95) found that
+  other scans drift by up to 8.7%. There this rule took the receiver for bursts.
+- **Today's rule** was [published](https://github.com/0xRowdy/the-search/issues/76#issuecomment-8147594548) before it
+  saw a known tone, or any line in the scans of Wolf 359 and Lalande 21185, by which it was judged. On the [first 8000
+  lines](https://github.com/0xRowdy/the-search/issues/76#issuecomment-8148009982) one limit was broken: step 4 left 18
+  of 506 steep SIMULATED lines of S/N 15 explained that are on only during bursts. In all 18 the bursts alone have S/N
+  13 to 217 in every scan. So the search finds a tone there without the line too, and the line is hidden under it. We
+  [changed that limit](https://github.com/0xRowdy/the-search/issues/76#issuecomment-8148089977) to lines that would not
+  be found without what we put in, and judged everything again on 8000 other lines. A change to step 4 that we had
+  announced in between was wrong, and we took it back.
+
+It has not changed since, and neither have the 8, the 3 and the other limits.
 
 Where channels are wider than 11.7 Hz, too few of them lie 17 to 40 Hz beside a tone to tell a line from a burst.
 There the check is `NotRun` and says so. A spectrum without any scatter counts as lost data.
@@ -185,13 +214,14 @@ Green Bank or Parkes, it is `NotRun` too. The report names each list that could 
 changes the result (see the table below). It also says that completeness does not include this check: a tone counts
 as found if it is in every scan of the target and not heard elsewhere, whatever the other checks say.
 
-**Choices that are ours, made with the first 14 tones in view.** 1000 Hz comes from the table above. The contrast
-from which a bump counts as a burst (0.1), the S/N of 3 for a line that is left, and 2 of 40 wrong times are round
-numbers. A first version compared a burst only with where the channel was in the middle of the spectrum. On a cut of
-the band with 9 of the 14 tones it explained 2, and the next one 3, both with too much noise. We added the motion
-because it is a known effect, after seeing that it was the reason for some misses. The range of 17 to 40 Hz in step
-4 comes from a [review of the first version](https://github.com/0xRowdy/the-search/pull/36#issuecomment-8124536363),
-which had measured it on the five tones that were explained then. It hardly matters. With one thing in step 4 changed:
+**Choices that are ours, made with the first 14 tones in view.** 1000 Hz comes from the table above. The contrast from
+which a bump counts as a burst (0.1), the S/N of 3 for a line that is left, and 2 of 40 wrong times are round numbers.
+A first version compared a burst only with where the channel was in the middle of the spectrum. On a cut of the band
+with 9 of the 14 tones it explained 2, and the next one 3, both with too much noise. We added the motion because it is
+a known effect, after seeing that it was the reason for some misses. The range of 17 to 40 Hz in step 4 comes from a
+[review of the first version](https://github.com/0xRowdy/the-search/pull/36#issuecomment-8124536363), which had
+measured it on the five tones that were explained then. It hardly mattered. With one thing in step 4 changed, and the
+level still taken from each spectrum by itself:
 
 | Changed in step 4 | Explained of the 5 tones | In the control, of 9 |
 |---|---|---|
@@ -236,192 +266,226 @@ SIMULATED bursts (`tools/check/bursts.py`), with 118,920 channels for each kind 
 real scans at 720 places, on only in spectra with a satellite's burst. Of those that steps 1 to 3 explain, step 4
 leaves explained:
 
-| S/N of the line in each scan | Drift up to 0.16 Hz/s | 0.16 to 3.9 Hz/s |
-|---|---|---|
-| 8 | 1 of 299 | 11 of 197 |
-| 15 | 0 of 340 | 2 of 225 |
-| 30 | 0 of 343 | 2 of 228 |
-| 50 | 0 of 343 | 2 of 228 |
-| 100 | 0 of 343 | 0 of 228 |
+| S/N of the line in each scan | Drift up to 0.16 Hz/s | 0.16 to 3.9 Hz/s | Until 28 December 2026 |
+|---|---|---|---|
+| 8 | 1 of 87 | 1 of 14 | 1 of 299 and 11 of 197 |
+| 15 | 0 of 98 | 0 of 16 | 0 of 340 and 2 of 225 |
+| 30 | 0 of 98 | 0 of 16 | 0 of 343 and 2 of 228 |
+| 50 | 0 of 98 | 0 of 16 | 0 of 343 and 2 of 228 |
+| 100 | 0 of 98 | 0 of 16 | 0 of 343 and 0 of 228 |
+
+Far fewer get as far as step 4 now, because bursts are no longer taken for noise. [Lines in other
+scans](#where-bursts-fill-the-band) show where step 4 ends: where the bursts are strong enough to be a tone by
+themselves, 9 of 200 steep lines of S/N 15 stay hidden under them.
 
 S/N here is that of all the power on the line. The search follows one channel in each spectrum, so of a line that
 crosses several it sees less.
 
-A line 25 to 50 Hz wide has much of its own power 17 to 40 Hz away, so step 4 misses it: at S/N 15, 200 of the 340
-slow ones stay explained if they are 25 Hz wide, and 339 if they are 50 Hz wide. The search follows few that wide: 3
-of 128 at 50 Hz in the [review of this step](https://github.com/0xRowdy/the-search/pull/55#issuecomment-8129754909).
+A line 25 to 50 Hz wide has much of its own power 17 to 40 Hz away, so step 4 misses it. With the levels as they were,
+at S/N 15, 200 of the 340 slow ones stayed explained if they are 25 Hz wide, and 339 if they are 50 Hz wide. The
+search follows few that wide: 3 of 128 at 50 Hz in the [review of this
+step](https://github.com/0xRowdy/the-search/pull/55#issuecomment-8129754909).
 
-**What real bursts do.** We called each three of the six scans the target, in all 20 ways. The search then finds 121
-tones that come down to this check. Steps 1 to 3 and 5 explain 31 of them, and step 4 lets all 31 stand. The largest
-S/N that one of them has in the bursts of a scan is 2.6, and for half of them it is at most 0.8. (The 20 ways share
-scans, so these are fewer than 31 separate tests.) Of the 31, 14 would be open if one of their S/N were higher by 1.
-Of the 90 that are open, one is as close to being explained.
-
-### How much the limits matter
-
-The program again, with one number changed at a time. The control is the same six scans with the roles swapped. In
-brackets: how many separate signals that is (see below).
-
-| Changed | Explained of the 5 tones (4 signals) | In the control, of 9 (7) |
-|---|---|---|
-| nothing | **1 (1)** | **4 (3)** |
-| any number of wrong times allowed | 1 (1) | 4 (3) |
-| a burst is flat to 5 / 10 kHz | 2 (2) / 1 (1) | 5 (4) / 4 (3) |
-| a burst is gone at 15 / 20 kHz | 1 (1) / 1 (1) | 2 (2) / 4 (3) |
-| tolerance 500 / 700 / 850 / 1200 / 3000 Hz | 0 / 1 (1) / 1 (1) / 1 (1) / 3 (3) | 4 (3) / 4 (3) / 4 (3) / 4 (3) / 6 (4) |
-| S/N left below 5 / 7 / 7.5 / 8.5 / 12 | 0 / 1 (1) / 1 (1) / 1 (1) / 1 (1) | 4 (3) in each |
-| S/N of the narrow line below 2 / 2.5 / 3.5 / 4 | 0 / 0 / 1 (1) / 1 (1) | 2 (2) / 3 (3) / 4 (3) / 5 (4) |
-| contrast 0.05 / 0.075 / 0.125 / 0.2 | 1 (1) / 1 (1) / 1 (1) / 0 | 5 (4) / 5 (4) / 4 (3) / 3 (2) |
-| satellites where they were 30 / 10 / 5 / 2 s before | 0 / 0 / 1 (1) / 1 (1) | 0 / 4 (3) / 4 (3) / 4 (3) |
-| satellites where they were 2 / 5 / 10 / 30 s after | 1 (1) / 1 (1) / 1 (1) / 0 | 4 (3) / 4 (3) / 0 / 0 |
-| only the list of May 7 / of June 8 | 1 (1) / 0 | 4 (3) / 0 |
-| the levels as they were / as the review had them | 0 / 1 (1) | 4 (3) / 4 (3) |
-| the noise 1.41 times too large, as it was | 1 (1) | 5 (4) |
-
-So for 1619.361118 MHz the limits do decide. It is open if any of several is a little tighter. It takes the right
-orbits: with the satellites 30 seconds off, nothing is explained in either role.
-
-### What a line with nothing on it gets
-
-`tools/check/empty_lines.py` measures it in Python, for lines that cross 1, 7 and 27 channels in a spectrum (the last
-is a drift of 4.2 Hz/s). All numbers are the S/N of a scan of 16 spectra. The limit is 8 above the noise, and 3
-above what is beside the line. We compared four ways to take the levels: as they were; the same, raised by what they
-are too low if there is only noise (the review's); the level where most bins lie; and the one described above.
-
-**SIMULATED** noise and bursts, S/N above the level of the noise, each ± 0.06:
-
-| Of the band in bursts | Channels | As it was | Raised | Where most bins lie | **Now** |
-|---|---|---|---|---|---|
-| none | 1 / 7 / 27 | 0.6 / 1.7 / 3.4 | 0.0 / 0.0 / 0.1 | 0.0 / 0.0 / 0.0 | **0.0 / 0.0 / 0.0** |
-| 45% | 1 / 7 / 27 | 0.4 / 0.8 / 1.7 | -0.3 / -0.9 / -1.7 | -0.8 / -4.4 / -5.4 | **0.0 / -0.1 / -0.3** |
-| 90% | 1 / 7 / 27 | -0.3 / -0.8 / -1.9 | -1.0 / -2.5 / -5.2 | -5.8 / -16 / -28 | **-0.1 / -0.2 / -0.6** |
-
-Below 0 is the dangerous side: something could be there and not be seen. These bursts leave gaps, because they end 6.7
-kHz short of the next channel's. So even in the row "90%" a tenth of the band is free. In the real band several
-satellites with different shifts often fill the gaps. Above what is beside the line it was 0.1 to
-0.8 and is now 0.0 to 0.1. In the middle of a faint burst it was 2.2 / 6.0 / 11, and is now 0.2 / 0.9 / 0.7, ± 0.5
-at most. The S/N of a single spectrum outside bursts scatters by 0.99 to 1.03.
-
-**Real scans.** In 1406 to 1418 MHz nobody may send, so there are no bursts. The last row is from Iridium's band:
-
-| Where | Channels | As it was | Raised | Where most bins lie | **Now** |
-|---|---|---|---|---|---|
-| the inner four fifths of a coarse channel | 1 / 7 / 27 | 0.7 / 1.9 / 3.7 | 0.0 / 0.2 / 0.4 | 0.0 / 0.0 / 0.0 | **0.0 / 0.2 / 0.4** |
-| its two edges, a tenth each | 1 / 7 / 27 | 2.7 / 7.2 / 14 | 2.0 / 5.5 / 11 | 0.3 / 1.1 / 2.1 | **2.6 / 7.1 / 14** |
-| beside the five tones, spectra without a burst there | as the tones | 6.5 | 3.1 | 2.7 | **4.6 ± 0.1** |
-
-Among real bursts none of them gives 0, and the one we took is not the nearest. What is left there is mostly real power,
-in bursts too faint to be seen as such, so it leaves tones open.
-
-- **At the edges of a coarse channel**, which is 2.93 MHz wide, the receiver's response slopes, and the quietest
-  tenth of the band is lower than the rest. An empty steep line there is above the limit. This only leaves tones
-  open. Of the 14 tones one lies there, 1621.696801 MHz in the control, and it has more left in a narrow line than
-  the limit allows too.
-- **Beside the five tones**, on lines parallel to them and 60 to 1000 Hz away, the S/N above what is beside the line
-  was 0.8 in spectra without a burst and 21 in a burst. It is now -0.2 ± 0.1 and -0.2 ± 0.9.
-- **In step 4** an empty line gets 0.2 to 0.3 of the 3 allowed, because a spectrum in which there happens to be more
-  beside the line counts for less. We left it, because weights that leave this out would hide wide lines.
-
-## What it said about the tones that are left
-
-The program ran on a cut of the six files, 1617.05 to 1631.92 MHz. It finds the same five tones there as the full
-search did, with the same S/N, and as many in the control. None of the five lies above 1626.5 MHz, but the cut has
-to reach higher. The search reads the band in windows. It measures noise in blocks of 1024 channels, and counts
-these from a little above each window. In a cut nothing is above the first window, so its blocks lie elsewhere.
-If the cut ends at 1628.95 MHz, the three tones at 1626.4 MHz are explained: they seem to be there when the
-telescope points elsewhere.
-
-What is left of each without the satellites' bursts, in the three scans of the target. In bold: over the limit.
-
-| Tone, MHz | Hz/s | Result | S/N in all (limit 8) | in a narrow line (3) | in the bursts, step 4 (3) |
-|---|---|---|---|---|---|
-| 1626.465704 | -4.0 | not run | **13.4** / **14.3** / 7.8 | 1.6 / 2.6 / -0.8 | -0.9 / 1.1 / -0.1 |
-| 1626.434102 | 4.1 | not run | 5.0 / **8.3** / **23.8** | -0.6 / -1.0 / -0.3 | 2.7 / 1.7 / -0.2 |
-| 1626.433892 | 4.1 | not run | 7.5 / **9.1** / **144** | 2.9 / 0.5 / **66** | 0.5 / 0.5 / -0.4 |
-| 1623.798266 | -4.0 | not run | 2.0 / **22.3** / 2.5 | 0.8 / -0.4 / -1.7 | -0.2 / 0.0 / 0.2 |
-| 1619.361118 | -4.1 | explained | 2.6 / 3.8 / 6.3 | 2.3 / 2.7 / 2.6 | 0.0 / 0.3 / 0.4 |
-| 1694.587128 | -0.1 | cannot run | | | |
-
-For 1694.587128 MHz we do not know on which channels GOES sent. GOES 13 was up, 45 degrees high and 9 degrees from
-where the telescope pointed. The report names only the first scan that fails. The other numbers come from the program
-with its results printed. The copy of the check in Python agrees with them to 0.01, in all three scans of the 14 tones
-of the target and the control.
-
-- **How close it is.** By chance each S/N in the table scatters by 1. The four open tones are 6 or more over a limit
-  in at least one scan. 1619.361118 MHz is within 0.8 of one in every scan, so that result can turn with little.
-  With the levels as they were it was open.
-- **In the control** three of the nine are within 1 too. 1620.852848 MHz is open by 0.6, in one scan. 1620.811392 MHz is
-  explained with 2.6 of the 3 allowed in step 4, and 1619.118325 MHz with 2.1 of the 3 allowed in a narrow line.
-- **Which tones are left is partly luck.** The [review of the repaired
-  search](https://github.com/0xRowdy/the-search/pull/68) let the blocks for the noise begin 256 and 512 channels
-  earlier, and most tones were others. We asked this check about those too. It leaves all 11 and all 3 open. One of
-  them, 1622.911023 MHz, fails only at step 4. Decision 0005 has 10 and 3, and 10 in the control where we have 13
-  below. It gives what `false-alarms-nearby` counts, and that leaves out tones for which `off-source` could not run:
-  one on the target and three in the control. We count every tone that nothing else explains.
-- **The 5 tones are 4 signals.** Lines closer than 1.5 kHz count as one signal here, as in [decision
-  0005](../adr/0005-explaining-a-radio-tone.md), and two are 210 Hz apart.
-- "Not run" says nothing in favour of a tone. In each of the 5, in at least two of the three scans, most of the
-  power is in bursts on Iridium's channels. And "explained" says that satellites can account for it, not that they
-  sent it.
-- **1694.587128 MHz is also there when the telescope points elsewhere.** By hand, not by the program: a smooth
-  curve through the tone in the three scans of the target alone runs through the same line in all three others, at
-  35, 5 and 16 times the scatter of the 760 paths beside it, counting only spectra without bursts. So it does not
-  come from the star. In the full search the program's own check of this did not run, because bursts cross the
-  track. On a cut of the 3 MHz around it, it does run, and explains the tone.
+**What real bursts do.** With each three of the six scans called the target, in all 20 ways, the search of #72 finds
+121 tones that come down to this check. With the levels as they were until 28 December 2026, all other steps explained
+31 of them, and step 4 let all 31 stand. The largest S/N that one of them had in the bursts of a scan was 2.6, and
+for half of them it was at most 0.8. (The 20 ways share scans, so these are fewer than 31 separate tests.) The check of
+today explains 6 of the 121.
 
 **The control.** With the roles swapped, the search looks for tones that are heard only when the telescope points
-elsewhere. It counts 10 in the whole band and 9 in this cut. Nothing else explains these 9, and satellites explain 4
-of them, or 3 of 7 separate signals. With the noise blocks 256 and 512 channels earlier it is 3 of 9 tones and 5 of
-13.
+elsewhere. It counts 10 in the whole band and 9 in this cut. Nothing else explains these 9, and satellites explain
+none of them, before 4.
 
-**Do satellites account for less on the target than on the control?** We cannot tell. Over the three sets of blocks
-they explain 1 of 14 signals on the target and 8 of 19 in the control. If the signals were independent, chance would
-do that or more in 1 of 33 cases. But this number depends on how the levels are taken: it is 1 in 84 with the levels
-as they were, and 1 in 11 with those of the review or without step 4. It need not have to do with the star either.
-The scans are from different minutes, with other satellites up. If any three of the six scans are called the target,
-18 other ways leave a tone, and in 6 of those satellites explain none.
+**Do satellites account for less on the target than on the control?** This check cannot say: it explains nothing in
+either. Before, over three sets of blocks for the noise, it was 1 of 14 signals on the target and 8 of 19 in the
+control, and chance alone would do that or more in 1 of 33 cases. With the first set of blocks, all of them came from
+the level of the noise. We have not asked the check of today about the other two.
 
-One of the 5 control tones that are left, at 1621.697 MHz, lies in a row of bursts in the scan at 00:59 UTC. They
-are 41.67 kHz apart, drift by -114 Hz/s and fit no Iridium satellite of either list, dead ones included. It could be
-one that both lists put in the wrong place. We do not know.
+One of the control tones, at 1621.697 MHz, lies in a row of bursts in the scan at 00:59 UTC. They are 41.67 kHz apart,
+drift by -114 Hz/s and fit no Iridium satellite of either list, dead ones included. It could be one that both lists
+put in the wrong place. We do not know.
 
 ## What the check gets wrong
 
-### Where bursts fill the band, it explains too easily
+### Where bursts fill the band
 
 The level comes from the quietest tenth of the 421 bins around a tone. If less than that is free of bursts, it is the
-level of bursts. The [second review](https://github.com/0xRowdy/the-search/pull/72#issuecomment-8135772256) compared
-it with the four emptiest spectra of the same scan, at the same place, from 1617.9 to 1626.4 MHz:
+level of bursts, and what is above it looks smaller than it is. Until 28 December 2026 the check asked each spectrum
+by itself. The [second review](https://github.com/0xRowdy/the-search/pull/72#issuecomment-8135772256) of the repair of
+the noise compared it with the four emptiest spectra of the same scan, at the same place, from 1617.9 to 1626.4 MHz:
 
-| Scan of the target | Spectra in which less than a tenth of the bins is free | The level there is too high by, median |
+| Scan of the target | Spectra in which less than a tenth of the bins is free | The level there was too high by, median |
 |---|---:|---:|
 | 1 | 4% | 7% |
 | 2 | 22% | 9% |
 | 3 | 61% | 21% |
 | all | 29% | 16% |
 
-For a line over 27 channels, 16% is S/N 8 in one spectrum. **Every tone that we called explained, on the target or in the
-control, rests on this.** S/N left in all, where 8 is the limit:
+For a line over 27 channels, 16% is S/N 8 in one spectrum. And the four emptiest spectra are too high as well. In the
+third scan it is 3.4% in the median and up to 8%, because hardly any spectrum there is free. That is against a second
+reference: the receiver's response at the place, from all three scans, times the gain of each spectrum, measured from
+1627.6 to 1631.5 MHz, where hardly any bursts are.
 
-| Explained by the check | Against the four emptiest spectra |
-|---|---|
-| 1619.361118 MHz, in the three scans | 3.5 / 23 / 47, and not 2.6 / 3.8 / 6.3 |
-| the three published tones | 60, 60 and 44 in the worst scan |
-| the 4 tones of the control | 9.3, 11, 12 and 16 in the worst scan |
-| all 31, if any three of the six scans are called the target | 23 of them above 8 |
+**Now the spectra of all scans are compared,** with the receiver's gain taken out, as said [above](#the-check).
 
-This extra power is broad, and most likely satellites' too: bursts that overlap, so that no centre is found. So it is no
-argument for the tones. It says that the number of explained tones comes from the level and not from the satellites.
-We left the rule as it is, because we know what another one would give. The next one has to be chosen by empty lines in
-real, full spectra first ([issue 76](https://github.com/0xRowdy/the-search/issues/76)).
+**How far the gain drifts.** The highest level over the lowest within a scan, from 1629.7 to 1631.5 MHz of the whole
+files, in the order of the scans (target, elsewhere, target, ...):
+
+| Star | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---:|---:|---:|---:|---:|---:|
+| Ross 128 | 1.2% | 8.5% | 1.6% | 6.4% | 0.3% | 6.1% |
+| Wolf 359 | 7.2% | 7.3% | 0.9% | 3.5% | 7.1% | 7.0% |
+| Lalande 21185 | 0.2% | 5.3% | 0.2% | 0.3% | 0.6% | 1.1% |
+
+Nine other parts of these files, between 1405 and 1670 MHz, move with it, among them three from 1405 to 1423 MHz, where
+nobody may send. So it is the receiver.
+
+**How well it does.** `tools/check/full_bands.py` holds the check against a second reference that it does not use: the
+response at a place from all six scans, with the gain taken from 1611 to 1614 MHz of the whole files. The lines have
+nothing on them. They lie at random places, each group all over the band, and more than 5 kHz from every tone in this
+note. "By mistake" means that by the reference S/N 8 or more is left in some scan, or 3 in a narrow line. 1000 lines
+in each group, explained / of these by mistake:
+
+| Scans | Slow lines (up to 0.16 Hz/s) | Steep ones (up to 4.1) | Cannot tell | With each spectrum by itself: slow, steep |
+|---|---:|---:|---:|---|
+| Ross 128, target (the rule was chosen here) | 135 / 0 | 23 / 0 | 10%, 12% | 438 / 295, 312 / 288 |
+| Ross 128, elsewhere (the rule was chosen here) | 462 / 0 | 197 / 0 | 12%, 14% | 542 / 42, 433 / 227 |
+| Wolf 359, target | 389 / 0 | 161 / 0 | 36%, 35% | 580 / 32, 417 / 208 |
+| Wolf 359, elsewhere | 379 / 2 | 148 / 2 | 26%, 32% | 542 / 38, 406 / 205 |
+| Lalande 21185, target | 261 / 0 | 61 / 1 | 47%, 48% | 597 / 82, 441 / 343 |
+| Lalande 21185, elsewhere | 235 / 0 | 58 / 0 | 52%, 52% | 532 / 58, 366 / 271 |
+
+| What was asked | Limit, set before | Result |
+|---|---|---|
+| mistakes in each of the eight groups of Wolf 359 and Lalande 21185 | 1% | 0.2% at most, 5 of 8000 in all. With each spectrum by itself 1237 |
+| most S/N left in one of them | below 12 | 8.4 |
+| SIMULATED steady lines of S/N 6 to 30 | none explained | none |
+| SIMULATED lines of S/N 15 or 30, on only during bursts that have no S/N 10 of their own in some scan | 1 in 100 | 0 of 1385 at S/N 15, 0 of 1386 at S/N 30 |
+| the same where the bursts have S/N 10 by themselves in all scans | none | 9 of 346 and 0 of 347: the line is hidden under the bursts |
+| true level under SIMULATED bursts in real, quiet band | off by 1% | -0.5 to +0.6% |
+| lines there with nothing put in, over 1 to 27 channels, away from the edges of a coarse channel | S/N 0 ± 1 | at 96 places 0.2 to 1.05 in single scans, so over the limit by a hair, and at 480 others 0.1 to 0.84. As much where the gain drifts by 7.5% as where it drifts by 0.2% |
+
+**Step 6 is left out in both tables,** for the check of today and the one before. So 1237 is more than the program
+would have explained by mistake. In the [second
+review](https://github.com/0xRowdy/the-search/pull/95#pullrequestreview-6530777640), on other lines, step 6 took away
+about a third of the old mistakes: 712 were left of 1040.
+
+**Weaker lines that are on only during bursts can still be explained,** the steep ones above all, and most of all under
+bursts that have S/N 10 by themselves in all three scans. How many are, of those that would be without step 4, in the
+scans of Wolf 359 and Lalande 21185:
+
+| S/N of the line | Slow, without those under such bursts | Slow, all | Steep, without those under such bursts | Steep, all |
+|---:|---:|---:|---:|---:|
+| 6 | 16 of 879 | 38 of 939 | 10 of 184 | **73 of 313** |
+| 8 | 1 of 1081 | 11 of 1198 | 2 of 222 | **50 of 405** |
+| 10 | 0 of 1132 | 6 of 1267 | 1 of 232 | **37 of 429** |
+
+**What this test can show.** The limits of the level were fixed before any known tone was run. But the first review had
+already published what comes out for the six tones below, so they do not test the rule. Only the empty lines do. And the
+second 8000 lines lie in the same scans and at the same 112 places as the first, so they were no longer unseen data. That
+matters most for the limit of step 4, which we had changed in between.
+
+So the second review tried the rule on two stars that nobody had used, HIP 56238 and HIP 46843. With `full_bands.py`, 2
+of 6000 empty lines were explained by mistake, both among 1000 steep ones (0.2%), with S/N 8.6 left at most. With the
+reviewer's own copy of the check, all six steps and another reference, it was 4 of 2400, where the old check had 366.
+But of 3262 more steep lines in the target scans of HIP 46843 it was 43, or **1.3%** (95%: 1.0 to 1.8%), with S/N 9.3
+left at most. The level there is at most 0.44% above that reference, and nobody can say which of the two references is
+nearer to the truth. So read the limit of 1% as "about 1%, and always close to S/N 8". Step 4 was not judged there with
+its limit of 1 in 100.
+
+How far the level is too high under SIMULATED bursts, in the median over the same six sets of scans, and how often it
+can be told:
+
+| Bursts in a spectrum | 0 | 3 | 10 | 20 | 40 |
+|---|---:|---:|---:|---:|---:|
+| each spectrum by itself, % | 0.0 | 0.1 | 3.0 | 17 | 114 |
+| the spectra compared, where the check can tell, % | 0.0 | 0.0 | 0.0 | 0.1 | 0.1 |
+| how often it can tell | 100% | 100% | 96% | 77% | 46% |
+
+**The numbers in the rule are ours.** The 1% has to be more than the 0.3% by which chance moves one spectrum and the
+0.25% by which the response does. The eighth and the 4 were chosen on 3000 other lines in the scans of Ross 128,
+target and elsewhere. Explained / by mistake there:
+
+| Within | Spectra that agree | Target | Elsewhere | Cannot tell |
+|---|---|---:|---:|---:|
+| **1%** | **an eighth** | **139 / 0** | **488 / 0** | **12%, 13%** |
+| 1.5% | an eighth | 146 / 1 | 503 / 1 | 5%, 7% |
+| 1% | 4 | 142 / 0 | 504 / 0 | 5%, 7% |
+| 1%, each scan by itself | 4 | 17 / 0 | 177 / 2 | 94%, 63% |
+| 2%, each scan by itself, gain left in (the first rule) | a quarter | 86 / 5 | 419 / 3 | 71%, 20% |
+| each spectrum by itself | | 575 / 430 | 701 / 182 | 0% |
+
+**What it does to the tones that we called explained.** Six of them rested on satellites alone in the reports that we
+published, five of Wolf 359 and one of Lalande 21185. The old check gives the same six again. **One of them still is
+explained, 1622.140830 MHz, and five are open.** S/N left in all, in the three scans:
+
+| Tone, MHz | Star | Each spectrum by itself | The first rule, drift taken for bursts | Now |
+|---|---|---|---|---|
+| 1623.229413 | Wolf 359 | 0.5 / 1.0 / -1.2 | 7.0 / **12.1** / 6.7 | 5.2 / **11.5** / 2.9 |
+| 1623.040504 | Wolf 359 | 1.9 / 0.9 / 3.1 | **12.9** / 0.9 / **14.1** | **9.6** / 1.9 / **9.1** |
+| 1622.140830 | Wolf 359 | 2.2 / 1.5 / 0.3 | **8.3** / 7.2 / 1.0 | 6.7 / 6.3 / 1.3 |
+| 1621.950023 | Wolf 359 | 4.1 / 2.0 / 5.5 | **15.2** / 3.2 / **17.1** | **13.0** / 4.0 / **10.9** |
+| 1618.121365 | Wolf 359 | 2.8 / 0.8 / 8.0 | 7.2 / 2.2 / **14.4** | 4.3 / 2.1 / **10.2** |
+| 1624.918523 | Lalande 21185 | 1.6 / 6.9 / -0.5 | **9.0** / **10.8** / -0.5 | **10.9** / **10.6** / -0.3 |
+
+By chance each of these numbers scatters by 1. So 1622.140830 MHz, explained by 1.3, could as well be open. For
+1623.040504 MHz only 4 of the 48 spectra agree on the level, where it takes 6. So it stays open whatever is left, and
+its numbers may be too low. For the others 6 to 24 agree.
+
+**All 20 ways** to call three of the six scans of Ross 128 the target give the search of #72 121 tones that come down to
+this check. Before, 31 were explained, among them 1619.361118 MHz and the 4 of the control. Now 6 are, and none that was
+open before. S/N left in all, in the three scans, and how many of the 48 spectra agree on the level:
+
+| Scans | Tone, MHz | Each spectrum by itself | Now | Agree |
+|---|---|---|---|---:|
+| 1, 4, 6 | 1619.411329 | 0.1 / -1.6 / -0.2 | 0.5 / 4.4 / 2.5 | 15 |
+| 2, 3, 4 | 1625.916302 | 4.7 / 1.9 / -1.1 | 5.7 / 2.5 / -0.2 | 22 |
+| 2, 3, 4 | 1625.882390 | 2.1 / 6.4 / -1.5 | 5.4 / 7.0 / -0.6 | 23 |
+| 2, 3, 5 | 1618.071083 | -0.4 / 1.0 / -0.6 | 0.2 / 2.5 / 4.6 | 19 |
+| 2, 4, 5 | 1625.876115 | 1.9 / -0.2 / 0.5 | 2.9 / 1.2 / 3.5 | 9 |
+| 2, 4, 5 | 1625.834889 | 0.6 / 0.8 / 0.3 | 3.3 / 1.9 / 3.3 | 11 |
+
+None of them is in the first, third and fifth scan, which really point at the star, or in the control. The other 25
+have S/N 8.1 to 87 left in the worst of their scans. The closest are two lines 187 Hz apart at 1625.262 MHz, open by
+0.1. The 14 tones that we published first are all open, with S/N 27 and more left in the worst of their scans (3 were
+explained), and so are the 25 of their control, with 8.5 and more (7 were explained, now with 10.8 to 15.5).
+
+**What is left is broad,** and most likely satellites' too: bursts that overlap, so that no centre is found. So it is no
+argument for the tones. It says that most explained tones came from the level and not from the satellites.
+
+**What it costs.** On empty lines too few spectra agree in 11% of the cases in the target scans of Ross 128, in 36% in
+those of Wolf 359 and in 48% in those of Lalande 21185. A tone there stays open, whoever sent it. Of the 2645 lines of
+the two other stars that the reference explains, the check still explains 1687. Where many channels are busy, as in
+the third scan of Ross 128, hardly any spectrum is free, but the other scans tell what the noise is.
+
+**What it cannot see.** If bursts lift nearly all spectra of all three scans by the same, to within 1%, the level is
+too high. Somebody who sends in more than half of the quiet part in some spectra makes their gain too high. And files
+that do not hold 1627.6 to 1631.5 MHz cannot be asked: there the check is `NotRun` and says so. A spectrum without data
+around the tone or in the quiet part is left out.
 
 ### Tones it could explain wrongly
 
+**The two tables here are from the check as it was until 28 December 2026.** The level is lower now where bursts were
+taken for noise, and nowhere more than 1% higher. So more is left of nearly every tone, and what steps 1 to 3 left
+open hardly gets explained today. Those that are on only during bursts are up to step 4, which weighs strong bursts a
+little less now.
+
+So we ran two rows again, with the check and the search of today and other places. Of 240 steady tones of S/N 40 the
+search found 96, other checks explained 2, and satellites none of the other 94 (95% limit 3.1%). Of 131 tones of S/N
+70 that are on only during bursts it found 25, other checks explained 4, and satellites none of the other 21 (limit
+13%).
+
+**Some lines are explained now that were open before.** With a lower level fewer wrong times fit too, so step 6 stops
+less. None of the tones in this note is such a case, but empty lines are: in the [second
+review](https://github.com/0xRowdy/the-search/pull/95#pullrequestreview-6530777640) 157 of 4800, out of 671 that the
+check explains now. By the reviewer's reference all 157 are explained rightly. So the check explains less than before
+in sum, but not in every single case.
+
 **Steady tones wrongly explained: none so far.** `tools/check/add_tones.py` adds SIMULATED steady tones to the scans
 of the target, between 1617.8 and 1626.4 MHz, among the real bursts. We put in 1440 with S/N 20 to 280. The search
-found 790, and other checks explained 90 of them. The rest is what this check can get wrong. The reviewer of the
-pull request ([#36](https://github.com/0xRowdy/the-search/pull/36)) did the same with tones and code of their own,
-S/N 10 to 1000, before the search and the noise were repaired:
+found 790, and other checks explained 90 of them. The rest is what this check can get wrong. The reviewer of the pull
+request ([#36](https://github.com/0xRowdy/the-search/pull/36)) did the same with tones and code of their own, S/N 10
+to 1000, before the search and the noise were repaired:
 
 | Drift, Hz/s | Ours | 95% limit | The review's | 95% limit |
 |---|---|---|---|---|
@@ -454,13 +518,16 @@ so these tests are not independent. The largest row of each kind alone gives 95%
 tone that is on in a few spectra is rarely found at all here, and at S/N 10 the search found none, so the weak ones
 rest on [the Python copy](#how-narrow-a-line-can-a-burst-make).
 
-**Tones it should explain and does not:** the 4 that are open above, if they are what they look like. It misses a
-tone if
+### Tones it should explain and does not
 
+All five that are open above, if they are what they look like. It misses a tone if
+
+- bursts fill the band in more than seven eighths of the spectra of its three scans
+  ([above](#where-bursts-fill-the-band)),
+- the files do not hold the quiet band from 1627.6 to 1631.5 MHz,
 - one scan has a burst of a satellite that our lists lack, or put in the wrong place because it was moved,
 - two bursts overlap, so that the centre is that of neither,
-- several bursts too faint to be seen as such add up to S/N 8 (with half the contrast from which we count one, 5 of
-  the 9 in the control are explained and not 4),
+- several bursts too faint to be seen as such add up to S/N 8,
 - it lies near the edge of a coarse channel and is steep (see [above](#what-a-line-with-nothing-on-it-gets)),
 - something else, however short, crosses the line in one scan.
 
@@ -505,13 +572,18 @@ open without step 4 too.
 | Tones wrongly explained, and those that come and go | `tools/check/add_tones.py` |
 | How narrow a line a burst makes | `tools/check/bursts.py` |
 | How a line fares | `tools/check/narrow_lines.py` |
-| What an empty line gets | `tools/check/empty_lines.py`: alone for SIMULATED noise, with `gj447_cut.py OUTDIR 171 174` for the band without bursts, with the cut and the five tones for lines beside them |
+| Where bursts fill the band | `tools/check/full_bands.py` with the cut, piece 105 of the same files and the two lists, `SEED=78`, and `FIRST=1` for the scans elsewhere. `gj447_cut.py` makes both cuts for Ross 128, and for the other stars with their files named in it. For the check as it was, give `spot` in `Surrounds.spots` the `own` and `scatter` of each spectrum, and let `response_of` count every spectrum as alike |
+| What an empty line gets | `tools/check/empty_lines.py`: alone for SIMULATED noise, with `gj447_cut.py OUTDIR 171 174` for the band without bursts, with the cut and the five tones for lines beside them. `tests` gives the S/N that the tests in `radio/` expect |
 | Which of them the check explains without step 4 | the same without `s.narrow < LEFT_OVER` in `account_for` (`radio/overhead.blood`) |
 
 The files are at `https://bldata.berkeley.edu/pipeline/AGBT16A_999_200/holding/`, each name after
 `spliced_blc0001020304050607_guppi_57532_` and before `.gpuspec.0000.h5`: `03272_GJ447_0009`,
 `03613_HIP56677_0010`, `03953_GJ447_0011`, `04295_HIP56682_0012`, `04637_GJ447_0013` and `04976_HIP56691_0014`. We
 have not run this version on the whole files, only on the cut.
+
+Wolf 359 is GJ 406 there: `01166_GJ406_0003`, `01508_HIP52542_0004`, `01850_GJ406_0005`, `02193_HIP52547_0006`,
+`02535_GJ406_0007` and `02883_HIP52554_0008`. Lalande 21185 is GJ 411, with `57542_` for `57532_`: `84369_GJ411_0003`,
+`84744_HIP52936_0004`, `85092_GJ411_0005`, `85446_HIP52941_0006`, `85812_GJ411_0007` and `86169_HIP53002_0008`.
 
 The 2824 bursts, the line at 1694.587 MHz, the scatter around the 14 tones, the wide lines, what a strong line does
 to its neighbour, what an empty line gets in step 4, and the first version of the check came from scripts that are
