@@ -54,12 +54,12 @@ priv fn from_telescope(file: std.bytes.Bytes, id: u32) -> std.bytes.Bytes {
     b
 }
 
-/// Six scans of 11.7 MHz in four coarse channels, two on each side of the filter's edge at 1340 MHz, with a tone on each side that is only there on
-/// the target.
-priv fn at_the_edge(telescope: u32, url: str, parsecs: Option<f64>) -> evidence.Report needs { std.tasks.Tasks } fails { Bad } {
+/// Six scans of 11.7 MHz in four coarse channels, two on each side of `mid`, with a tone on each side that is only there on the target. At
+/// 1340 MHz the filter in L band ends.
+priv fn at_the_edge(telescope: u32, url: str, parsecs: Option<f64>, mid: f64 = 1340.0) -> evidence.Report needs { std.tasks.Tasks } fails { Bad } {
     let foff = 187.5 / 64.0 / 16384.0
     let tones: Vec<(f64, f64, f64)> = [(20_000.0, 9.0, 60.0), (60_000.0, 9.0, 60.0)]
-    let files = [from_telescope(wider(1340.0 - 32_768.0 * foff, foff, 320.0 * i.to_f64(), if i % 2 == 0 { tones.view_of() } else { tones.view_of()[0..0] }, 40 + i), telescope) for i in 0..6]
+    let files = [from_telescope(wider(mid - 32_768.0 * foff, foff, 320.0 * i.to_f64(), if i % 2 == 0 { tones.view_of() } else { tones.view_of()[0..0] }, 40 + i), telescope) for i in 0..6]
     let from = evidence.Source { url: url.clone(), ..source() }
     survey([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [from.clone() for _ in 0..6], .Real, FEW, [], parsecs)?
 }
@@ -93,6 +93,11 @@ test "simulated tones are only put where the receiver hears, and say how strong 
         // Voltages kept with 2 bits hold 0.8825 of the S/N: 1.50e12 W.
         let coarse = at_the_edge(6, "https://example.org/spliced_blc02030405_2bit_guppi_57457_48006_GJ699_0003.gpuspec.0000.h5", .Some(10.0))?
         assert coarse.recovered[9].signal.contains(" (1.5e12 W at the star),") && coarse.searched.contains(" over 292 s, less the 12% that a recording in 2 bits loses. At 10.0 parsecs, the distance given, that takes 7.5e10 W (EIRP).")
+        // In S band, where the filter begins at 2300 MHz, inside the third coarse channel. By hand 6.859 of 11.719 MHz are left, and
+        // 1.2 times the flux of L band.
+        let high = at_the_edge(6, "https://example.org/scan", .None, 2299.0)?
+        assert high.searched.contains(" That leaves 58.5% of the band.") && high.searched.contains(" Simulated tones were added at 2 places")
+        assert high.searched.contains(" S/N 1 in the longest scan is 6.6e-26 W/m2: 12 Jy (SEFD) in channels")
     }
 }
 
