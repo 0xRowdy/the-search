@@ -53,12 +53,12 @@ test "two gases that hide each other are both found" {
     let looks = looking(some_spectrum(), lib)
     // Neither A nor B is enough alone, and together they are.
     let table: Vec<(str, f64)> = [("", 0.0), ("A", 3.0), ("B", 2.5), ("TWIN", 2.0), ("NONE", -1.0), ("A+B", 40.0), ("B+TWIN", 30.0), ("A+B+TWIN", 39.5), ("A+B+NONE", 39.0)]
-    let tests = climb(mut looks, lib) { jobs => scored(jobs, lib, table) }
+    climb(mut looks, lib) { jobs => scored(jobs, lib, table) }
     assert looks[0].used.map { g => lib.gases[g].name.clone() } == ["A", "B"]
     // Each against the best model without it: 40 - 2.5, 40 - 3, and for the others what they add to 40.
     assert looks[0].ln_b == [37.5, 37.0, -0.5, -1.0]
     // Four gases alone, three beside A, two beside A and B.
-    assert tests == 9
+    assert counted(mut looks) == 9
 }
 
 test "a gas that joined early is not found if later ones make it needless" {
@@ -66,9 +66,10 @@ test "a gas that joined early is not found if later ones make it needless" {
     let looks = looking(some_spectrum(), lib)
     // A is best alone, but B and TWIN together leave it nothing to do.
     let table: Vec<(str, f64)> = [("", 0.0), ("A", 12.0), ("B", 9.0), ("TWIN", 8.0), ("A+B", 20.0), ("A+TWIN", 14.0), ("B+TWIN", 29.0), ("A+B+TWIN", 30.0)]
-    let _ = climb(mut looks, lib) { jobs => scored(jobs, lib, table) }
+    climb(mut looks, lib) { jobs => scored(jobs, lib, table) }
     assert looks[0].used == [0, 1, 2]
     assert looks[0].ln_b[0] == 1.0 && looks[0].ln_b[1] == 16.0 && looks[0].ln_b[2] == 10.0
+    let _ = counted(mut looks)
     assert strongest_looks(looks, 9.0) == [(0u64, 1u64), (0, 2)]
 }
 
@@ -87,7 +88,8 @@ test "gases that one spectrum cannot tell apart are named together" {
     ]
     for (table, want, beside) in cases {
         let looks = looking(some_spectrum(), lib)
-        let _ = climb(mut looks, lib) { jobs => scored(jobs, lib, table) }
+        climb(mut looks, lib) { jobs => scored(jobs, lib, table) }
+        let _ = counted(mut looks)
         let (alike, others) = alike_in(looks[0], line)
         assert alike.map { a => a.0 } == want.map { a => a.0 }
         for i in 0..want.len() { assert_near(alike[i].1, want[i].1, 1.0e-9) }
@@ -96,21 +98,27 @@ test "gases that one spectrum cannot tell apart are named together" {
         assert f.cannot_tell_apart.map { a => a.gas.clone() } == want.map { a => lib.gases[a.0].name.clone() }
         assert f.beside == beside.map { g => lib.gases[g].name.clone() }
     }
+    // Other versions show A beyond doubt. This one still cannot tell it from B, and says so.
+    let looks = looking(some_spectrum(), lib)
+    climb(mut looks, lib) { jobs => scored(jobs, lib, cases[0].0) }
+    looks[0].ln_mean_b[0] = 30.0
+    let f = shown(looks[0], lib, line)
+    assert f.gases[0].gas == "A" && f.gases[0].found && f.cannot_tell_apart.map { a => a.gas.clone() } == ["A", "B"] && f.beside.is_empty()
 }
 
 test "a spectrum that no gas helps is searched once" {
     let lib = toy()?
     let looks = looking(some_spectrum(), lib)
-    let tests = climb(mut looks, lib) { jobs => scored(jobs, lib, [("", 0.0)]) }
-    assert looks[0].used.is_empty() && tests == 4
+    climb(mut looks, lib) { jobs => scored(jobs, lib, [("", 0.0)]) }
+    assert looks[0].used.is_empty() && counted(mut looks) == 4
 }
 
 test "a second try that fails leaves each gas as it was alone" {
     let lib = toy()?
     let looks = looking(some_spectrum(), lib)
-    let tests = climb(mut looks, lib) { jobs => scored(jobs, lib, [("", 0.0), ("A", 3.0), ("B", 1.0), ("A+B", 4.0)]) }
+    climb(mut looks, lib) { jobs => scored(jobs, lib, [("", 0.0), ("A", 3.0), ("B", 1.0), ("A+B", 4.0)]) }
     assert looks[0].used.is_empty() && looks[0].ln_b == [3.0, 1.0, -5.0, -5.0]
-    assert tests == 7
+    assert counted(mut looks) == 7
 }
 
 test "every version is searched, and the order of the list decides nothing" {
@@ -145,19 +153,51 @@ test "an average over several transits comes before a finer spectrum of one of t
     }
 }
 
-test "of several looks at a planet, the one that shows a gas best is kept" {
-    let lib = toy()?
+/// Looks at one planet that differ only in what they say for the gas A.
+priv fn looks_with(ln_b: Vec<f64>, lib: Library) -> Vec<Look> {
     let v = some_spectrum()
-    let looks = looking([v[0].clone(), Version { name: "b", ..v[0].clone() }], lib)
-    assert looks.len() == 2
-    for i in 0..2 {
+    let looks = looking(Vec.from_fn(ln_b.len()) { i => Version { name: "v$i", ..v[0].clone() } }, lib)
+    for i in 0..ln_b.len() {
         looks[i].used = [0]
-        looks[i].ln_b = [10.0 + i.to_f64(), 0.0, 0.0, 0.0]
+        looks[i].ln_b = [ln_b[i], 0.0, 0.0, 0.0]
     }
-    assert strongest_looks(looks, 9.0) == [(1u64, 0u64)]
-    // Another planet keeps its own.
-    looks[0].subject.planet.target.name = "Y b"
-    assert strongest_looks(looks, 9.0).len() == 2
+    looks
+}
+
+test "the mean Bayes factor over all versions decides, and not the best of them" {
+    let lib = toy()?
+    // (ln B in each look, the best look, ln of the mean of B), by hand: 10 + ln((1 + e) / 2), 12 - ln 4, and versions that agree
+    // lose nothing.
+    let cases: Vec<(Vec<f64>, u64, f64)> = [([10.0, 11.0], 1, 10.620115), ([-50.0, 12.0, -50.0, -50.0], 1, 10.613706), ([9.5, 9.5, 9.5], 0, 9.5), ([7.0], 0, 7.0)]
+    for (ln_b, best, want) in cases {
+        let looks = looks_with(ln_b, lib)
+        let _ = counted(mut looks)
+        for l in looks { assert_near(l.ln_mean_b[0], want, 1.0e-6) }
+        // Found under a line just below the mean, with the best look to show for it. Not above it, however good the best is.
+        assert strongest_looks(looks, want - 0.01) == [(best, 0u64)]
+        assert strongest_looks(looks, want + 0.01).is_empty()
+        assert looks.all({ l => found_any(l, want - 0.01) && !found_any(l, want + 0.01) })
+    }
+}
+
+test "more versions of a spectrum are not more tests, and more tries beside other gases are" {
+    let lib = toy()?
+    // Three looks at one planet: 4, 4 and 7 weighings are 5 on average. One look at another planet with 7.
+    let looks = looks_with([0.0, 0.0, 0.0], lib)
+    let other = looks[0].clone()
+    other.subject.planet.target.name = "Y b"
+    looks.push(other)
+    for (i, n) in [(0u64, 4u64), (1, 4), (2, 7), (3, 7)] { looks[i].weighed = n }
+    assert counted(mut looks) == 12
+    // 4 and 7 are 5.5, and half a test counts as one.
+    let two: Vec<Look> = [looks[1].clone(), looks[2].clone()]
+    assert counted(mut two) == 6
+    // A planet's mean leaves out the other planets.
+    looks[3].ln_b[0] = 20.0
+    let _ = counted(mut looks)
+    assert_near(looks[0].ln_mean_b[0], 0.0, 1.0e-9)
+    assert looks[3].ln_mean_b[0] == 20.0
+    assert strongest_looks(looks, 9.0) == [(3u64, 0u64)]
 }
 
 test "a look is shown with its line, its cautions and a flat line beside it" {
@@ -167,12 +207,13 @@ test "a look is shown with its line, its cautions and a flat line beside it" {
     let lib = toy()?
     let sound = version("a", "1", some_spectrum()[0].bins)
     let doubted = Version { name: "b", transits: "2", caution: "Its noise is in dispute.", ..sound.clone() }
-    let l = Look { data: [points], used: [0, 1], ln_b: [9.1, 8.9, 9.5, 0.0], whole: Evidence { ln_z: -15.059838, err: 0.1, best: [], best_ln_l: 0.0, tried: 1 }, ..looking([sound, doubted], lib)[0].clone() }
+    let l = Look { data: [points], used: [0, 1], ln_b: [9.1, 9.3, 9.5, 0.0], ln_mean_b: [9.0, 8.9, 9.5, 0.0], whole: Evidence { ln_z: -15.059838, err: 0.1, best: [], best_ln_l: 0.0, tried: 1 }, ..looking([sound, doubted], lib)[0].clone() }
     let f = shown(l, lib, 9.0)
     assert_near(f.ln_b_flat, 17.103956 - 15.059838, 1.0e-5)
     assert f.points == 4 && f.versions == ["a", "b"] && f.cautions == ["b: Its noise is in dispute."]
-    // Best first. Only a gas that the best model holds can be found, and only over the line.
-    assert f.gases.map { g => (g.gas.clone(), g.used, g.found) } == [("TWIN", false, false), ("A", true, true), ("B", true, false), ("NONE", false, false)]
+    // Best first. Only a gas that the best model holds can be found, and only if the mean over all looks is over the line.
+    assert f.gases.map { g => (g.gas.clone(), g.used, g.found) } == [("TWIN", false, false), ("B", true, false), ("A", true, true), ("NONE", false, false)]
+    assert f.gases.map { g => g.ln_mean_b } == [9.5, 8.9, 9.0, 0.0]
 }
 
 test "a planet that cannot be fitted is named, and not counted as searched" {
@@ -181,5 +222,7 @@ test "a planet that cannot be fitted is named, and not counted as searched" {
         assert looks.is_empty() && report.targets == 0
         assert report.searched.contains(" Not fitted, because size, mass or a usable spectrum is missing: Y b.")
         assert report.controls.is_empty() && report.recovered.is_empty()
+        // What no planet's result can speak about is always said.
+        assert report.searched.contains("this says nothing for or against air that is mostly nitrogen")
     }
 }
