@@ -445,12 +445,17 @@ priv fn told(e: Exposure, out: Vec<(f64, f64, Missing)>) -> Missing fails { Bad 
     // Nothing is claimed before somebody has looked, except of a place that is clearly not covered.
     let wanted = f.unexplained([0], levels)
     assert f.missing(0, levels) == [(1, if wanted.is_empty() { Missing.NotCovered } else { .NotKnown })]
+    // The map is asked for only if nothing else says why.
+    let open = false
     for (frame, curves) in wanted {
         assert frame == 1 && curves == [0]
-        f.frames[1].looks.insert(0, f.look(1, 0, rows([(east, north, 0.0, 0.0) for (east, north, _) in out]), []))
+        let look = f.look(1, 0, rows([(east, north, 0.0, 0.0) for (east, north, _) in out]), [])
+        f.frames[1].looks.insert(0, look)
+        open = f.unlisted(1, 0, look)
+        assert f.unlisted(1, 0, Look { owner: .Nobody, ..look }) == open
     }
     let all = f.missing(0, levels)
-    assert all.len() == 1 && all[0].0 == 1
+    assert all.len() == 1 && all[0].0 == 1 && open == (all[0].1 == .NotListed)
     all[0].1
 }
 
@@ -672,6 +677,10 @@ test "a map that is laid out in another way is not read" {
     for (from, to) in [("source: 1", "source: 2"), ("source: 1", "source: x"), ("uint32", "uint16"), ("little", "bigger"), ("4088, 4088", "4088, 4096"), ("data: ", "date: ")] {
         assert label_range(changed(head, "\n  data:", from, to), end, size) is .None
     }
+    // By hand: 4088 * 4088 * 4 bytes and a million are allowed. A map that claims more is not read, however large it is.
+    for (len, read) in [(67_846_976u64, true), (67_846_977, false), (1_000_000_000_000, false)] {
+        assert label_range(head, end, 942 + len + (size - index)) == (if read { .Some((942, len)) } else { .None })
+    }
     // A block that ends before it starts.
     assert label_range(changed(head, "  data:", "source: 1", "source: 0"), changed(end, "#ASDF", "- 942", "- 842"), size) is .None
     for (from, to) in [("- 942", "- 9x2"), ("INDEX", "INDIA")] { assert label_range(head, changed(end, "#ASDF", from, to), size) is .None }
@@ -720,6 +729,8 @@ test "a pixel is a neighbour's only if its row is a source that is seen beside t
         e.seen[0].row = 5
         e.seen[1].row = 6
         f.add(e)?
+        // What was dropped elsewhere in it says nothing of this star.
+        f.frames[1].crowded.push((10.0, 0.05))
         // It is seen without the star too, and that proves nothing.
         f.add(exposure(3.0, [(10.0, 300.0 / MAS, 100.0)]))?
         let star = f.curves.find_index { c => c.dec == 0.0 } ?? 9

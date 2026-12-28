@@ -237,8 +237,8 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
 `the-search roman`)
 
 - 1018 has 865 exposures in two runs, of 7 and 21 hours, with 12 days between them. Each lists about 100,000
-  sources. Light curves need 3.4 of each file's 44 MB, and 7.7 MB more, half of it from the segmentation map, of an
-  exposure in which a star that is shown has no point.
+  sources. Light curves need 3.4 of each file's 44 MB. An exposure in which a star that is shown has no point needs
+  up to 7.7 MB more. Half of that is the segmentation map, which is read only if its rows do not say why.
 - 70 of the 865 are on none of STScI's [visit lists](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets).
   STScI [says](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/commissioning-data-considerations)
   that such data "are not recommended for use, as the observatory configuration or data characteristics may
@@ -302,7 +302,10 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
     stars of AB 22 to 23.5 57% are never seen beside them, and they are as bright as the star, only fitted
     further than 0.2″ off. So neither is said.
   - **No row does not mean no light.** Of three bright cases looked at in the image, two have light of the star in the pixel,
-    up to 43,000 nJy, and the third lies in a gap of 8 by 8 pixels without data.
+    up to 43,000 nJy, and the third lies in a gap of 8 by 8 pixels without data. A [review](https://github.com/0xRowdy/the-search/pull/99#pullrequestreview-6529074360)
+    looked at the pixels of 613 fainter ones in three exposures. At AB 21 to 22 they hold 0.08 to 0.10 of the star's usual
+    light in the middle case, as those of listed stars do, and 87% are brighter than the brightest pixel of the faintest
+    tenth of the rows. So being too faint does not explain them. At AB 22 to 23.5 only 40% are.
   - **Bounding boxes would have misled.** 97% of the missing stars brighter than AB 18 lie in the box of a listed row,
     but only 19% on a pixel that belongs to one. Between AB 18 and 21 it is 91% and 80%.
   - The pixel comes from the rows around the star, which say where they are on the sky and on the detector. Twelve

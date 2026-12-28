@@ -189,48 +189,70 @@ test "roman: the command says that a neighbour has the pixel of a star that is n
     }
     web.push((roman.page_url(1018, ""), std.bytes.of_str(page)))
     web.push((LIST, std.bytes.of_str(list)))
-    for (there, says) in [(true, "not listed: the pixel it falls on was given to a neighbour's row"), (false, "not listed; whose pixel it falls on could not be read")] {
-        let web = [a.clone() for a in web if there || !a.0.ends_with(".asdf")]
+    // The same without maps, and with a catalogue whose rows do not say on which pixels they are: the light curves are as good.
+    let neighbour = "not listed: the pixel it falls on was given to a neighbour's row"
+    let torn = roman.catalogue_url(1018, "0101801001001001011", 1, 1, "f146")
+    let bare = files[1].clone()
+    loop {
+        let at = std.bytes.find(bare, 0, bare.len(), std.bytes.of_str("x_centroid"))
+        if at >= bare.len() { break }
+        bare[at] = 122
+    }
+    let unread = "not listed; whose pixel it falls on could not be read"
+    // What is not as it should be, why the star is missing in the first of the ten exposures and in the rest, and how many are told of.
+    for (lacks, first, rest, bad) in [("nothing", neighbour.clone(), neighbour.clone(), 0u64), (".asdf", unread.clone(), unread, 10), (torn.clone(), roman_why(.NotKnown), neighbour, 1)] {
+        let web = [(a.0.clone(), if a.0 == lacks { bare.clone() } else { a.1.clone() }) for a in web if lacks != ".asdf" || !a.0.ends_with(lacks)]
         provide { std.sys.MemFs, FakeStsci(web), std.tasks.Tasks.Deterministic } {
             let s: RomanSummary = std.json.decode(printed("roman 1018 --json")?)?
             assert (s.used, s.unlevelled, s.sources, s.light_curves) == (20, 0, 60, 60)
             let star = s.most_steady[s.most_steady.find_index { c => (c.ra - 80.418).abs() < 1.0e-6 && (c.dec + 69.5).abs() < 1.0e-6 } ?? 99]
-            assert star.points.len() == 10 && star.missing_why == Vec.filled(10, says.clone())
+            assert star.points.len() == 10 && star.missing_why.len() == 10 && star.missing_why[0] == first
+            for k in 1..10 { assert star.missing_why[k] == rest }
             let said = std.sys.Fs.read_text("err")?
-            assert said.contains("looking closer at 10 of them") && said.contains("cannot read a segmentation map: ") == !there
+            assert said.split("cannot say why stars are missing in an exposure: ").len() == bad + 1 && said.contains(torn) == (lacks == torn)
+            // By hand, for files of 7 KB: 80 KB of each of 20, and then half a MB of each of 20, or of the 10 that lack a star.
+            assert said.contains("reading 20 of 20 exposures, about 1 MB the first time, and then about 10 MB more if ")
+            assert said.contains("looking closer at 10 of them, in which a star to be shown has no point: about 5 MB\n")
             // The list, the footer and three parts of each catalogue, and for ten of them two more and three of a map.
-            assert s.read.len() == 1 + 20 * 4 + 10 * (if there { 5 } else { 2 })
+            assert s.read.len() == 1 + 20 * 4 + (if bad == 0 { 50 } else if bad == 1 { 45 } else { 20 })
         }
     }
 }
 
 test "roman: a closer look reads the rows and the map of an exposure, and says when it has no map" {
-    // SYNTHETIC: the catalogue twice. The map says who has the pixel of its first source. The second exposure has no map
-    // at first, and then one of another kind.
-    let (web, map) = provide { std.sys.Host } { (stsci()?, std.sys.Fs.read("roman/testdata/synthetic_segm.asdf")?) }
-    let files = [archive.Remote { url: web[i].0.clone(), size: web[i].1.len(), tag: "\"v1\"" } for i in [1u64, 3]]
+    // SYNTHETIC: 60 stars, a catalogue that holds none, and two that lack the 31st star. The map says that its pixel belongs
+    // to the seventh row. The last exposure has no map at first, and then one of another kind.
+    let read = provide { std.sys.Host } { [std.sys.Fs.read("roman/testdata/synthetic_$name")? for name in ["field.parquet", "empty.parquet", "gap.parquet", "gap.parquet", "segm.asdf"]] }
+    let files = [archive.Remote { url: roman.catalogue_url(1018, "010180100100100101$i", 1, 1, "f146"), size: read[i].len(), tag: "\"v1\"" } for i in 0..4]
     let maps = [f.url.replace("_cat.parquet", "_segm.asdf") for f in files]
-    web.push((maps[0].clone(), map.clone()))
-    let other = map.clone()
-    other[std.bytes.find(map, 0, map.len(), std.bytes.of_str("uint32"))] = 85
-    for (there, says) in [(false, "curl: (22)"), (true, "is laid out in another way than expected")] {
+    let web = [(files[i].url.clone(), read[i].clone()) for i in 0..4]
+    web.push((maps[2].clone(), read[4].clone()))
+    let other = read[4].clone()
+    other[std.bytes.find(other, 0, other.len(), std.bytes.of_str("uint32"))] = 85
+    for (there, says) in [(false, "${maps[3]}: curl: (22)"), (true, "${files[3].url}: its segmentation map is laid out in another way than expected")] {
         let web = web.clone()
-        if there { web.push((maps[1].clone(), other.clone())) }
+        if there { web.push((maps[3].clone(), other.clone())) }
         provide { std.sys.MemFs, FakeStsci(web), std.tasks.Tasks.Deterministic } {
             let run = roman_join(files, "F146")?
-            assert run.files == files && run.sources.len() == 8
-            // 0.13 arcseconds from the fourth row, whose fitted flux is below zero. By make_catalogue.py and make_map.py this
-            // is a pixel of label 7, which is row 6. The tenth row has no place.
-            run.field.curves[0].ra = 80.4001
-            run.field.curves[0].dec = -69.4
-            let troubles = roman_closer(mut run, [(1, [0]), (0, [0, 1])], false)?
-            assert troubles.len() == 1 && troubles[0].contains(maps[1]) && troubles[0].contains(says)
-            let found = roman.Look { left_out: .Some(.NoLight), placed: false, owner: .Row(6) }
-            assert run.field.frames[0].looks.lookup(0) == .Some(found) && run.field.frames[1].looks.lookup(0) == .Some(roman.Look { owner: .Unread, ..found })
-            assert run.field.frames[0].looks.len() == 2 && run.field.frames[1].looks.len() == 1
+            // The catalogue that cannot be used is not among them, or the later ones would get the map of the one before.
+            assert run.files == [files[0].clone(), files[2].clone(), files[3].clone()] && run.skipped.len() == 1 && run.sources.len() == 13
+            let star = run.field.curves.find_index { c => (c.ra - 80.418).abs() < 1.0e-6 && (c.dec + 69.5).abs() < 1.0e-6 } ?? 99
+            let troubles = roman_closer(mut run, [(2, [star]), (1, [star])], false)
+            assert troubles.len() == 1 && troubles[0].starts_with(says)
+            let found = roman.Look { left_out: .None, placed: true, owner: .Row(6) }
+            assert run.field.frames[1].looks.lookup(star) == .Some(found) && run.field.frames[2].looks.lookup(star) == .Some(roman.Look { owner: .Unread, ..found })
             // Two parts of each catalogue, and three of the first map. Of the second at most its start and end.
-            assert run.sources.len() == 8 + 4 + 3 + (if there { 2 } else { 0 })
+            let parts = 13 + 4 + 3 + (if there { 2 } else { 0 })
+            assert run.sources.len() == parts
             for x in run.sources { assert archive.digest_file("data/${x.sha256}")? == (x.sha256.clone(), x.bytes) }
+
+            // A row that does not say where it is could be the star's, so the map would say nothing more and is not asked for.
+            run.field.frames[2].left_out.push(roman.LeftOut { row: 99, why: .NoLight })
+            assert roman_closer(mut run, [(2, [star])], false).is_empty() && run.sources.len() == parts + 2
+            // One star for which it is needed is enough. Something else was measured where the other one should be.
+            let _ = run.field.frames[2].left_out.pop()?
+            run.field.frames[2].crowded.push((run.field.curves[0].ra, run.field.curves[0].dec))
+            assert roman_closer(mut run, [(2, [0])], false).is_empty() && roman_closer(mut run, [(2, [0, star])], false).len() == 1
         }
     }
 }

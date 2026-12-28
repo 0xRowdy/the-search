@@ -45,20 +45,37 @@ pub fn Field.missing(f: Field, curve: u64, levels: Vec<Option<f64>>) -> Vec<(u64
     let c = f.curves[curve]
     let there = Vec.filled(f.frames.len(), false)
     for p in c.points { there[p.frame.to_u64()] = true }
-    let other = Vec.filled(f.frames.len(), false)
+    let other = others(f, c)
     // Whether the row that has the star's pixel is another star's, and which row that is.
     let beside = Vec.filled(f.frames.len(), false)
     let owner: Vec<Option<u32>> = [match x.looks.lookup(curve) { .Some(Look { owner: .Row(row), .. }) => .Some(row), _ => .None } for x in f.frames]
     for d in f.curves {
-        let (east, north) = offset(c, d.ra, d.dec)
-        let near = std.f64.hypot(east, north) <= SAME_MAS + f.radius_mas
         for p in d.points {
             let i = p.frame.to_u64()
-            if near && std.f64.hypot(east + p.east.to_f64(), north + p.north.to_f64()) <= SAME_MAS { other[i] = true }
             if owner[i] is .Some(row) && row == p.row { beside[i] = d.points.any { q => there[q.frame.to_u64()] } }
         }
     }
     [(i, absence(c, f.frames[i], f.frames[i].looks.lookup(curve), other[i], beside[i], levels[i].is_some())) for i in 0..there.len() if !there[i]]
+}
+
+/// Whether nothing but the owner of its pixel can still say why a curve has no point in an exposure with a level. If not,
+/// the segmentation map need not be read.
+pub fn Field.unlisted(f: Field, frame: u64, curve: u64, look: Look) -> bool {
+    let c = f.curves[curve]
+    absence(c, f.frames[frame], .Some(Look { owner: .Unread, ..look }), others(f, c)[frame], false, true) == .NotListed
+}
+
+/// In which exposures something is measured near a curve's place.
+priv fn others(f: Field, c: LightCurve) -> Vec<bool> {
+    let out = Vec.filled(f.frames.len(), false)
+    for d in f.curves {
+        let (east, north) = offset(c, d.ra, d.dec)
+        if std.f64.hypot(east, north) > SAME_MAS + f.radius_mas { continue }
+        for p in d.points {
+            if std.f64.hypot(east + p.east.to_f64(), north + p.north.to_f64()) <= SAME_MAS { out[p.frame.to_u64()] = true }
+        }
+    }
+    out
 }
 
 priv fn absence(c: LightCurve, x: Frame, found: Option<Look>, other: bool, beside: bool, level: bool) -> Missing {
