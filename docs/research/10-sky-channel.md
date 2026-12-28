@@ -627,15 +627,31 @@ dead amplifiers ([note 16](16-rubin-dips-by-hand.md)). Rubin sends no alert ther
 anywhere else and does not say so. The search takes the first exposure of each night, so three of these make a dip ([issue
 128](https://github.com/0xRowdy/the-search/issues/128)).
 
-**An exposure is left out if another one contradicts it:** over half of the light is gone, and at most 15 minutes before or after, in any
+**A measurement is left out if another one contradicts it:** over half of the light is gone, and at most 15 minutes before or after, in any
 band, the star lost less than a quarter as much. Both losses have to be certain: a tenth of the loss is more than the error. Dust between
 the stars does not do that: where it takes half of the light in one band, it takes at least 26% as much in any other, even with the
 smallest grains in Table 6 of [Schlafly & Finkbeiner 2011](https://arxiv.org/abs/1012.4804) (R_V = 2.1, y against u). This comes before
-everything else, so the checks and the controls do not see these exposures either. The report says how many there were.
+everything else, so the checks and the controls do not see these measurements either.
 
-**It finds most of them without knowing the place.** Of the 8,332 exposures in the 16 strips that surely lost over half, 7,957 are left out
-(95%). In 148 exposures we know where on the chip each star was: 264 of the 278 at an edge or on a dead amplifier are left out, and 43 of
-the 50 elsewhere.
+**Three or more such losses in a row in one band stay in, and the report names the star.** A failed exposure is nearly always alone: of 8,087
+rows of deep losses in one band, each at most 15 minutes after the one before, 7,888 are single ones, 182 are two and 17 are longer.
+Nine of the 17 would have been cut. They are in six stars, and a person should look at each of them:
+
+| Star | Band and MJD | Lost | What it may be |
+|---|---|---:|---|
+| LSST 313756673090519086 | g 61090.064, r 61091.154 | 99 to 101%, 85 to 87% | dark for 13 minutes every 3.284 hours, most likely a white dwarf that goes behind a red dwarf ([the review of this rule](https://github.com/0xRowdy/the-search/pull/135#issuecomment-8159405384) found and folded it) |
+| LSST 313677516795543648 | g 61096.072 | 71 to 86% | goes dark within three minutes, and three minutes after the last of the six it has its usual light in z; no period known |
+| LSST 170028497739186335 | g 61096.069 | 64 to 68% | no period known |
+| LSST 313831458605105176 | g 61095.062, 61098.043, i 61096.034 | 50 to 58% | an eclipsing binary in VSX |
+| LSST 170028512648364075 | r 61179.982 | 60 to 70% | magnitude 15.7 in r, in sharp images: maybe too bright for the camera |
+| LSST 170028488501755932 | i 61096.032 | 50 to 62% | magnitude 15.8 in i, and up and down from one minute to the next: maybe too bright for the camera |
+
+The search itself finds none of the first three, with this rule or without it: they are dark for too few nights. So the report naming them
+is all that there is.
+
+**What it leaves out.** Of 8,333 measurements in the 16 strips that surely lost over half, 7,925 are left out (95%). Not all of them
+failed. In 148 exposures drawn by lot we know where on the chip each star was: 242 of the 252 at an edge or on a dead amplifier are left
+out, and 44 of the 49 elsewhere.
 
 | The 16 strips, both with the check above | Before | After |
 |---|---:|---:|
@@ -650,9 +666,18 @@ the 50 elsewhere.
   that both hang on such exposures. No other dip changes status.
 - **One more dip passes in "dips within a night".** LSST 313875415246569500 is a star that really changes within hours: 24% fainter in g on
   MJD 61389.230 and back 75 minutes later, step by step in r, i and z between. Its failed exposures had hidden that.
-- **What it costs: changes that take minutes, and those that are over half in one colour and hardly there in another.** The light of a
-  white dwarf that goes behind a red dwarf is gone within minutes, and an exposure just after that is left out if there is one just
-  before. We did not measure how many such eclipses are lost: the made-up dips last three days or more and are the same in every band.
+
+**What it costs:**
+
+- **Short eclipses that were measured only once or twice in a row in a band.** They look like failures. Of 41 measurements in the eclipses of
+  the first four stars above 12 are still left out (the same review), and one measurement is enough to contradict two that agree with
+  each other. The review also hid copies of the first star in others. Before the rows of three stayed in, 90% of the deep measurements of
+  those were left out. We have not measured it again.
+- **A change that is over half in one colour and hardly there in another,** also if it lasts for days: a made-up dip of 10 days that takes 90%
+  in g and 12% in z loses 71% of its deepest measurements. The search still finds it as often (the same review).
+- **The usual light is the middle of all exposures, not of all nights.** In 80% of the bands half of the exposures or more are from three
+  nights or fewer (the same review). A dip on those nights becomes the usual light of that band, which then contradicts the others. The
+  middle of the nights gives the same 16 dips, so we left it at that.
 - **What still gets through:** failures with no other exposure within 15 minutes, such as the one of LSST 170028488501755932 on a dead
   amplifier, those that take less than half of the light, and nights that are bad as a whole. The place on the chip would show most of the
   first. Fink gives it for alerts only.
@@ -830,9 +855,10 @@ from the difference image, that check asks about the right image.
   three left, that a measurement counts if half of the loss would be five of its errors, and the 0.4 magnitudes below the limit. We chose
   the 15 minutes after seeing the exposures of LSST 313985345528004656, which are 3 and 7 minutes apart, and the 0.4 after seeing the
   table of the lost light.
-- **Failed exposures:** 15 minutes, over half of the light, less than a quarter of that loss in the other one, and a tenth of the loss more
-  than the error. The 15 minutes were set after we saw the two dips that these exposures make. With 5 minutes 93% of the sure
-  failures would be left out, and with 60 it would be 97%.
+- **Failed exposures:** 15 minutes, over half of the light, less than a quarter of that loss in the other one, a tenth of the loss more
+  than the error, and three in a row. The 15 minutes were set after we saw the two dips that these exposures make, and the three in a row
+  after the review showed a star that really goes dark. Without the three in a row 93% of the deep losses would be left out with 5 minutes,
+  95.5% with 15 and 97% with 60.
 - **Another reference image:** a step of 20% in its light, 5 times the noise, with three nights on either side. **The
   20% was set after seeing the data:** the largest step without a new image was 17%. For the check, three times the
   scatter. That was set before it was tried on real stars.
@@ -864,10 +890,10 @@ from the difference image, that check asks about the right image.
 - *Stars too bright for the camera*: the same 16 strips, run before and after from the brokers' answers of 2026-12-28. Both
   tables are printed by `blood run --release bright_dips.main -- data/rubin-61402` (`tools/check/bright_dips`), from the folder that the
   16 strips fill. `tools/check/rubin_dips.py bright` counts the lost light by width and brightness, and shares no code with the program.
-- *Exposures that failed*: the 16 strips were run before and after from the brokers' answers of 2026-12-28. The two tables on stars too
-  bright for the camera still count these exposures: `bright_dips` does not leave them out. The counts by place on the chip
-  come from a Python script that is not kept, with the places that `tools/check/rubin_dips.py chips` works out. It leaves out the same
-  exposures as this code, but for one.
+- *Exposures that failed*: the 16 strips were run before and after from the brokers' answers of 2026-12-28. The counts by length, by star
+  and by place on the chip come from `tools/check/rubin_dips.py failed`, which shares no code with the program and leaves out the same
+  measurements but for two: 7,925, and the 16 reports add up to 7,923. In those two bands the program reckons with more than one
+  reference image, and the script with one. The two tables on stars too bright for the camera still count these exposures: `bright_dips` does not leave them out.
 - Rubin's fields, neighbours, shapes and places were counted from the brokers' answers of that day, with scripts
   that are not kept here. The 22 objects with colours unlike a star's are from our first search, of 100 objects
   around RA 62, Dec -48 (commit b63105b).
