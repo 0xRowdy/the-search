@@ -115,7 +115,7 @@ priv fn said(lines: [Vec<f64>; 3]) -> str needs { std.tasks.Tasks } fails { Bad 
 
 /// The numbers after some words, up to the next word.
 priv fn numbers(text: str, after: str) -> Vec<f64> {
-    [std.num.parse_f64(x.trim()) ?? -1.0 for x in text.split(after)[1].split(" in ")[0].split(". A signal of its own")[0].split(", and")[0].split(",")]
+    [std.num.parse_f64(x.trim()) ?? -1.0 for x in text.split(after)[1].split(" in ")[0].split(" Hz")[0].split(". A signal of its own")[0].split(", and")[0].split(",")]
 }
 
 /// The status of the tone on `ITS_LINE`, and what the report says of who else may have sent it.
@@ -184,10 +184,13 @@ test "a tone on a line of a GPS satellite that was up is explained by it" {
         let files = gps_scans([own.clone(), own.clone(), own.clone()], Made { step: GPS_STEP })
         let (status, c) = asked(files, lists)?
         assert status == .Rejected && c.outcome == .Explained
-        assert c.detail.contains("It lies where line 5461 of the civil code of GPS BIIF-6  (PRN 06) was in every scan of the target, to within 100 Hz.")
+        assert c.detail.contains("It lies where line 5461 of the civil code of GPS BIIF-6  (PRN 06) was in every scan of the target.")
         // The middle one of the three orbits is of day 148.92 of 2016, MJD 57535.92. In the middle of the scan PRN 5 is 8.99 degrees high by sgp4 2.27,
         // PRN 6 is 71.6, and PRN 8 is 49.5 below the horizon.
         assert c.detail.contains("Orbits from a list, 4 days after the scans. In scan 1 of the target 2 were up, the nearest GPS BIIRM-8 (PRN 05), 9 degrees high and 47 from where it pointed.")
+        // It was put there. A channel is 11.3 Hz wide, and the track goes in steps of a channel.
+        let off = numbers(c.detail, "Its brightest part is ")
+        assert off.len() == 3 && off.all({ x => x.abs() < 11.4 })
         // S/N 16 was put in. A tone between two channels loses some of it in one scan and not in another. Noise scatters by 1.
         let due = numbers(c.detail, "this line should have S/N ")
         let found = numbers(c.detail, "and the tone has ")
@@ -213,7 +216,7 @@ test "a tone that is more than twice as strong as the satellite's line in one sc
             lines[scan] = with_tone(own, 70.0)
             let w = said(lines)?
             assert w.starts_with("by the lines of GPS BIIF-6  (PRN 06) beside it, the tone should have S/N ") && w.contains(" in scan ${scan + 1} of the target, and it has ")
-            assert w.ends_with(". That is less than half, so something else may have sent it")
+            assert w.contains(". That is less than half. That does not rule GPS out: ")
             let share = numbers(w, "the tone should have S/N ")[0] / (std.num.parse_f64(w.split("and it has ")[1].split(". That")[0]) ?? 0.0)
             assert (share - 0.46).abs() < 0.03
         }
@@ -224,7 +227,7 @@ test "a tone where a satellite's line would be, without its other lines, is not 
     provide { std.tasks.PoolTasks } {
         let own = sent(6, 0, 16.0)
         let alone = with_tone(sent(6, 0, 0.0), 16.0)
-        assert said([alone.clone(), alone.clone(), alone.clone()])?.ends_with("That is less than half, so something else may have sent it")
+        assert said([alone.clone(), alone.clone(), alone.clone()])?.contains(". That is less than half. That does not rule GPS out: ")
         // It has to be there in every scan.
         let (w, _) = said_of(gps_scans([own.clone(), alone, own.clone()], Made { step: GPS_STEP }), [list(GPS_06)])?
         assert w.contains(" in scan 2 of the target, and it has 1")
@@ -234,7 +237,7 @@ test "a tone where a satellite's line would be, without its other lines, is not 
 test "the lines of another code explain nothing" {
     provide { std.tasks.PoolTasks } {
         let other = with_tone(sent(19, 0, 16.0), 16.0)
-        assert said([other.clone(), other.clone(), other.clone()])?.ends_with("That is less than half, so something else may have sent it")
+        assert said([other.clone(), other.clone(), other.clone()])?.contains(". That is less than half. That does not rule GPS out: ")
     }
 }
 
@@ -244,7 +247,7 @@ test "a few loud signals on other lines of the code do not make up for the satel
         let alone = with_tone(sent(6, 0, 0.0), 16.0)
         for count in [1u64, 2, 5] {
             let loud = with_loud(alone, count, 320.0)
-            assert said([loud.clone(), loud.clone(), loud.clone()])?.ends_with("That is less than half, so something else may have sent it")
+            assert said([loud.clone(), loud.clone(), loud.clone()])?.contains(". That is less than half. That does not rule GPS out: ")
         }
     }
 }
@@ -259,7 +262,7 @@ test "a tone further than 100 Hz from the place of the line in any scan is not e
         for (slide, home, scan) in [(-130.0f64 / 340.0, 0u64, 3u64), (-130.0 / 340.0, 2, 1)] {
             let (w, _) = said_of(gps_scans([own.clone(), own.clone(), own.clone()], Made { step: GPS_STEP, slide, home }), [list(GPS_06)])?
             assert w.starts_with("of all GPS satellites that were up, GPS BIIF-6  (PRN 06) has the line that fits its place best, and in scan $scan of the target the signal reaches 1")
-            assert w.ends_with(" Hz from there. A line reaches no further than 100 Hz")
+            assert w.contains(" Hz from there. A line reaches no further than 100 Hz. That does not rule GPS out: ")
             // A channel is 11 Hz wide, and a line several.
             let hz = std.num.parse_f64(w.split("the signal reaches ")[1].split(" Hz")[0]) ?? 0.0
             assert hz > 118.0 && hz < 165.0
@@ -271,22 +274,30 @@ test "a signal broader than a line is not explained by it" {
     provide { std.tasks.PoolTasks } {
         let own = sent(6, 0, 40.0)
         // The search leaves out hits within some channels, of 11 Hz here, of a brighter one, so it can take a signal for a little narrower.
-        let far = " Hz from there. A line reaches no further than 100 Hz"
+        let far = " Hz from there. A line reaches no further than 100 Hz. "
         for (broad, w) in [(60.0f64, "explained"), (170.0, far.clone()), (-170.0, far.clone())] {
             let (x, _) = said_of(gps_scans([own.clone(), own.clone(), own.clone()], Made { step: GPS_STEP, broad }), [list(GPS_06)])?
-            assert x.ends_with(w)
+            assert x.contains(w)
         }
     }
 }
 
 test "near the carrier no satellite is asked about" {
     provide { std.tasks.PoolTasks } {
-        let near = "within 1.1 MHz of 1575.42 MHz the lines of all GPS satellites are strong, and too many tones of any kind lie on one of them by chance"
+        let near = "within 1.1 MHz of 1575.42 MHz the lines of all GPS satellites are strong, so a tone that lies on one is too easily put down to it"
         let edge = "the tone is too near the edge of the band to see the other lines of a satellite's code"
         // The tones are within 0.1 MHz of these.
-        for (mhz, w) in [(1574.2f64, edge.clone()), (1574.45, near.clone()), (1576.4, near), (1576.65, edge.clone())] {
+        for (mhz, w) in [(1574.2f64, edge.clone()), (1574.45, near.clone()), (1576.4, near), (1576.65, edge)] {
             assert why(Made { mhz, lit: [[], [], []], steady: 20.0 }, [list(GPS_06)])? == w
         }
+    }
+}
+
+test "a tone that comes near the carrier only after the first scan is not asked about" {
+    provide { std.tasks.PoolTasks } {
+        // It sinks by a channel of 11.342 Hz a spectrum. In the middle of the scans it is 100 Hz above 1576.52 MHz, 93 Hz below it, and 286 Hz.
+        let w = why(Made { mhz: 1576.520191, lit: [[], [], []], steady: 20.0, step: GPS_STEP }, [list(GPS_06)])?
+        assert w.starts_with("within 1.1 MHz of 1575.42 MHz the lines of all GPS satellites are strong")
     }
 }
 
@@ -331,15 +342,15 @@ priv fn said_turned(turned: i64, scan: u64) -> str needs { std.tasks.Tasks } fai
 }
 
 test "a code that fits as well when it is turned by 170 lines explains nothing" {
-    provide { std.tasks.PoolTasks } { for scan in 0..3u64 { assert said_turned(170, scan)? == as_well(scan) } }
+    provide { std.tasks.PoolTasks } { for scan in 0..3u64 { assert said_turned(170, scan)?.starts_with(as_well(scan)) } }
 }
 
 test "a code that fits as well when it is turned by 700 lines explains nothing" {
-    provide { std.tasks.PoolTasks } { for scan in 0..3u64 { assert said_turned(700, scan)? == as_well(scan) } }
+    provide { std.tasks.PoolTasks } { for scan in 0..3u64 { assert said_turned(700, scan)?.starts_with(as_well(scan)) } }
 }
 
 test "a code that fits as well when it is turned by 1000 lines explains nothing" {
-    provide { std.tasks.PoolTasks } { for scan in 0..3u64 { assert said_turned(1000, scan)? == as_well(scan) } }
+    provide { std.tasks.PoolTasks } { for scan in 0..3u64 { assert said_turned(1000, scan)?.starts_with(as_well(scan)) } }
 }
 
 test "a satellite that was not up explains nothing" {
@@ -427,7 +438,7 @@ test "where data were lost a satellite explains nothing" {
             }
             files[1] = b
             let w = said_of(files, [list(GPS_06)])?.0
-            assert w.contains(" in scan 2 of the target, and it has 1") && w.ends_with("That is less than half, so something else may have sent it")
+            assert w.contains(" in scan 2 of the target, and it has 1") && w.contains(". That is less than half. That does not rule GPS out: ")
         }
     }
 }

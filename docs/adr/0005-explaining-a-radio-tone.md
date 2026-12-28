@@ -117,13 +117,20 @@ of the target, three things hold for one satellite that was up:
 - *They are its lines and no others.* Their strengths have to follow the code better than the same code turned by any number of lines, 1 to 1022.
 
 Otherwise the check stays `NotRun` and says what was missing. It never says `Survived`: a list can miss a satellite here too, and GPS sends more than
-this code. Within 1.1 MHz of 1575.42 MHz it does not run, because there the lines of all satellites are strong and it was wrong too often.
+this code. Within 1.1 MHz of 1575.42 MHz it does not run. The lines of all satellites are strong there, so a tone that lies on one is too easily put
+down to it.
 
 This is the second version of the rule. A review showed that one loud neighbour, or a signal broader than a line, got past the first. Both were written
 down before they were measured ([first](https://github.com/0xRowdy/the-search/issues/77#issuecomment-8140771468),
 [second](https://github.com/0xRowdy/the-search/issues/77#issuecomment-8144882264)), but the second after the first had met the two tones that the
 check was made for. We put SIMULATED steady tones into cuts of the scans of Ross 128, Wolf 359 and Lalande 21185. The search found 10,790 that no
 other check explains, and this one explains none of them. In no star and no kind of tone is the 95% limit above 0.9%.
+
+Two things bound that number. It holds only with scans that point elsewhere. With one scan of the star alone nothing else catches a tone on a
+satellite's line. And the cut of Lalande 21185 ends 3 MHz below the carrier, though the check runs nearer to it. [The second
+review](https://github.com/0xRowdy/the-search/pull/82#pullrequestreview-6530130184) measured 1.1 to 3 MHz on both sides, and we repeated it: up to
+3.4% of the lines there would explain a star's tone of S/N 10. On at most 0.11% nothing is heard elsewhere either, so that no other check would
+catch the tone.
 [Research note 11](../research/11-tones-from-gps.md) has the measurements.
 
 **Does interference pass the same test here?** With the roles of target and elsewhere swapped, `off-source` can pass nothing that comes

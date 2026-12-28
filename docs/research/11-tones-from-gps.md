@@ -100,11 +100,17 @@ For a tone from 1559 to 1610 MHz, `known-transmitters` asks each GPS satellite t
 3. **Pattern.** Do their strengths follow the code better than the same code turned by any number of lines, 1 to 1022?
 
 If one satellite passes all three in every scan of the target, the tone is `Explained`. If not, the check is `NotRun`
-and says why. It is never `Survived`. A signal of its own on a satellite's line, up to about as strong as that line,
-would look the same, and the report says so.
+and says why. It is never `Survived`. The report adds that `NotRun` does not rule GPS out: GPS sends other signals there,
+and the check misses many lines of this one. A signal of its own on a satellite's line, up to about as strong as that
+line, would look the same as the line, and the report says that too. It also says how far from its place the tone is.
 
-It does not run within 1.1 MHz of 1575.42 MHz. There the lines of all satellites are strong, and the first version of
-the rule explained 8 of 95 SIMULATED tones that were not GPS. Nor does it run with channels wider than 50 Hz.
+It does not run within 1.1 MHz of 1575.42 MHz. The lines of all satellites are strong there, so a tone that lies on one
+is too easily put down to it. The first version of the rule was tried on 95 SIMULATED tones that were put on such lines,
+moving with them, and explained 8. [The second review](https://github.com/0xRowdy/the-search/pull/82#pullrequestreview-6530130184)
+tried today's rule there, with its own copy and the scans of Lalande 21185: it explains 59 of 624 tones on satellites'
+lines, but only 1 of 628 at random places and drifts. Our copy in Python has 125 of 2400 and 2 of 4200, at S/N 8 to 50.
+
+Nor does it run with channels wider than 50 Hz.
 
 **The rule changed after a review.** The first version was [written
 down](https://github.com/0xRowdy/the-search/issues/77#issuecomment-8140771468) before the program read a scan of Lalande
@@ -144,7 +150,8 @@ lines, and as found, in the three scans of the star:
 | 1569.675059 | 22.4 / 20.0 | 7.0 / 8.5 | 41.7 / 43.3 |
 
 `the-search verify satellites` repeats this from 27 MB of the original files. The noise there is measured in other
-blocks, so the tones have S/N 24.8, 9.7 and 44.7, and 21.3, 8.6 and 41.8. The two are twins: 5508 and 5745 are 6 x 1023
+blocks, so the tones have S/N 24.8, 9.7 and 44.7, and 21.3, 8.6 and 41.8. It also compares their places: the program has
+their brightest parts 0.2 to 2.8 Hz from the line, `tools/check/gps_lines.py` at most 2 Hz. The two are twins: 5508 and 5745 are 6 x 1023
 less 630 and 393, and 630 + 393 = 1023. So the two rows are nearly one finding, not two.
 
 **The band from 1559 to 1610 MHz.** We ran the program on this band of the three cadences. The two tones are the only
@@ -171,27 +178,63 @@ in 100 in each row.
 One more tone, on a line in Ross 128, was explained by a satellite and by another check too.
 
 The cuts are 1563.5 to 1587.3 MHz of the first two, and 1557.6 to 1572.5 of Lalande 21185, where satellites are
-strongest. The search is very slow there near the carrier, where the check does not run, so we left that out.
+strongest. The second set of tones on lines there, and of those with louder neighbours, was added after the first had
+given 0 with a limit of 1.3%. The second review worked out what that does: if the true rate were above the limit, we
+would still have published such a limit in at most 5.0% of cases. So the limits hold.
+
+**What these samples leave out.**
+
+*The strips beside the carrier in Lalande 21185.* The search is very slow near the carrier there, so we ended the cut
+3 MHz below it. But the check does run in 1.9 MHz of what we left out, up to 1574.32 MHz, and again from 1576.52 MHz up.
+The lines are stronger there. The second review went through all lines of the ten satellites from 1.1 to 3 MHz on both
+sides of the carrier, 34,130 lines, with its own copy of the rule. We repeated that with ours, on 38,020 lines. This is
+the share of lines on which a star's tone of S/N 10, moving as the line does, would be explained. "Quiet" means that
+nothing is heard elsewhere either (S/N below 5), so that no other check would catch the tone:
+
+| From the carrier | Explained: review | ours | Explained and quiet: review | ours |
+|---|---:|---:|---:|---:|
+| 1.1 to 1.6 MHz | 3.1 to 3.4% | 2.3% | 0 to 0.02% | 0 to 0.08% |
+| 1.6 to 2.2 MHz | 0.9 to 1.2% | 1.2 to 1.3% | 0 to 0.05% | 0 to 0.03% |
+| 2.2 to 3.0 MHz | 0.5 to 0.7% | 0.9 to 1.0% | 0 to 0.03% | 0.08 to 0.11% |
+
+So the check explains more tones by mistake there than in our samples, up to 3.4% of those that sit on a line. But the
+satellite is heard elsewhere too, and other checks catch nearly all of them.
+
+*Tones of S/N 8 to 10*, though the search begins at 8 and weak tones are the easiest to explain. In the same strips, at
+S/N 8, both copies have at most 0.2% of the lines explained with S/N below 4.5 elsewhere, and at most 0.5% with S/N
+below 6.
+
+*Searches without scans that point elsewhere.* All rates here need such scans. With one scan of the star alone nothing
+else catches a tone on a satellite's line. The second review gave the program one scan of the star with SIMULATED tones on
+lines that its copy leaves open when it has all six scans. The program found 33 and explained 7 by this check alone. By
+the two copies 3.5 to 6.8% of the lines that they went through would explain a tone of S/N 10 in the first scan alone,
+and up to 12% in the third.
 
 No tone was lost to the check in these samples. One can be: a signal that lies on a satellite's line and is about as
-strong as it. The review counted how many places are like that, strong in every scan of the star and quiet elsewhere,
+strong as it. The first review counted how many places are like that, strong in every scan of the star and quiet elsewhere,
 from 8.9 MHz below the carrier to 6 MHz above: 0.12% of the satellites' lines in the scans of Lalande 21185, and 0.005%
 in those of Ross 128.
 
-**What it misses.** Most of what satellites send. These are all the real tones that the search follows in the same cuts,
-from 1559 MHz up:
+**What it misses.** That depends on how far from the carrier one looks. Beside the part where it does not run it knows
+most of the real tones that move, and further out few. These are all that the search follows, from 1559 MHz up:
 
-| Scans of | Move by more than 0.1 Hz/s | Of these within 1.1 MHz of the carrier | Of the others explained | Move less | Of these explained |
-|---|---:|---:|---:|---:|---:|
-| Ross 128 | 128 | 119 | 4 of 9 | 1298 | 0 |
-| Wolf 359 | 373 | 328 | 5 of 45 | 1224 | 0 |
-| Lalande 21185 | 561 | none in the cut | 16 of 561 | 172 | 0 |
+| Scans of | MHz | Move by more than 0.1 Hz/s | Of these within 1.1 MHz of the carrier | Of the others explained | Move less | Of these explained |
+|---|---|---:|---:|---:|---:|---:|
+| Ross 128 | the cut | 128 | 119 | 4 of 9 | 1298 | 0 |
+| Wolf 359 | the cut | 373 | 328 | 5 of 45 | 1224 | 0 |
+| Lalande 21185 | the cut, up to 1572.5 | 561 | none | 16 of 561 | 172 | 0 |
+| | 1572.46 to 1574.45 | 467 | 43 | **371 of 424** | 0 | |
+| | 1576.39 to 1578.65 | 504 | 58 | **362 of 446** | 0 | |
 
-Near the carrier the check would explain 101 of the 119 in Ross 128 if it ran there. Of the 590 others that stay open,
-332 lie on no line of the civil code of a satellite that was up, 253 are more than twice as strong as that code makes
-the line, and 5 fit a turn of the code as well. GPS sends other codes in the same band, which this check does not know.
-Of all the tones in this table only the two of Lalande 21185 need the check. Other checks explain all the rest, mostly
-because they are heard elsewhere too.
+The second review was the first to look at the strip below the carrier, and counted 381 of 438. The last two rows are our
+own run. In both strips the explained tones belong to PRN 6 and PRN 19, the two satellites that test 2 finds in all six
+scans.
+
+Within 1.1 MHz of the carrier the check would explain 101 of the 119 in Ross 128 if it ran there. In the three cuts 590
+others stay open. Of these 332 lie on no line of the civil code of a satellite that was up, 253 are more than twice as
+strong as that code makes the line, and 5 fit a turn of the code as well. GPS sends other codes in the same band, which
+this check does not know. Of all the tones in this table only the two of Lalande 21185 need the check. Other checks
+explain all the rest, mostly because they are heard elsewhere too.
 
 These counts, and those of SIMULATED tones, are from a build with three changes: it lists every tone, asks this check
 also about tones that another check explains, and measures no completeness.
@@ -222,4 +265,5 @@ same pieces of Wolf 359, and 119 to 123 of Lalande 21185, in the same way. Then 
 | Wolf 359 | 1 to 3 | 1 to 3 | 1 and 2, tones 22 kHz apart |
 | Lalande 21185 | 1 | 1 and 2 | 1 and 2 |
 
-The 8 of 95 near the carrier are from the first rule, pieces 116 to 119 of Ross 128 and seeds 1 to 8 of `bright`.
+The 8 of 95 near the carrier are from the first rule, pieces 116 to 119 of Ross 128 and seeds 1 to 8 of `bright`, which
+puts each tone on a satellite's line.

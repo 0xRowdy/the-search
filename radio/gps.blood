@@ -18,12 +18,13 @@ const BESIDE_LINES: i64 = 127
 /// The least share of the S/N of a tone that the satellite's other lines have to account for.
 const LEAST_SHARE: f64 = 0.5
 /// How far from the place of a line, Hz, a signal on it may reach. Data of 50 bits a second spread a line out as sinc squared, with nothing left 50 and
-/// 100 Hz from its middle and a second peak 72 Hz from it, 5% as high. Orbits up to 3 weeks old are at most 14 Hz off (docs/research/07-identifying-tones.md).
+/// 100 Hz from its middle and a second peak 72 Hz from it, 5% as high. Orbits up to 3 weeks old are at most 14 Hz off (docs/research/07-satellites-overhead.md).
 const REACH_HZ: f64 = 100.0
 /// Channels wider than half of that cannot tell where in a line a tone lies.
 const WIDEST_HZ: f64 = 50.0
 /// This near the carrier, Hz, a satellite explains nothing. The main part of the signal ends 1.023 MHz from it, at the rate of the chips. Within
-/// it the lines of all satellites are strong, and 8 of 95 tones that were put in at random were explained (docs/research/11-tones-from-gps.md).
+/// it the lines of all satellites are strong. Of 95 SIMULATED tones that were put on such lines, moving with them, the first version of this rule
+/// explained 8 (docs/research/11-tones-from-gps.md).
 const NEAR_HZ: f64 = 1.1e6
 
 /// The civil code of a GPS satellite, chip by chip (section 3.3.2.3).
@@ -160,6 +161,8 @@ priv struct Claim {
     /// The furthest that the signal reaches from the place of that line in any scan, Hz, and in which.
     reach: f64
     astray: u64
+    /// How far its brightest line is from there in each scan, Hz.
+    off: Vec<f64>
     /// The S/N that the lines beside it say it should have in each scan.
     due: Vec<f64>
     /// The smallest share of the tone that this is in any scan, and in which.
@@ -189,7 +192,7 @@ priv fn line_of_gps(sky: Sky, k: Track, band: BandFiles, last: u64) -> (evidence
         let (lo, hi) = span_at(line, h.nsamples / 2, last)
         let middle = (h.fch1 + h.foff * (lo + hi).to_f64() / 2.0) * 1.0e6
         if (middle - CARRIER_HZ).abs() < NEAR_HZ {
-            return (.NotRun("within ${fixed(NEAR_HZ / 1.0e6, 1)} MHz of 1575.42 MHz the lines of all GPS satellites are strong, and too many tones of any kind lie on one of them by chance"), sky.seen.clone())
+            return (.NotRun("within ${fixed(NEAR_HZ / 1.0e6, 1)} MHz of 1575.42 MHz the lines of all GPS satellites are strong, so a tone that lies on one is too easily put down to it"), sky.seen.clone())
         }
         let .Some(b) = lines_beside(band.files[i], h, line, last)? else {
             return (.NotRun("the tone is too near the edge of the band to see the other lines of a satellite's code"), sky.seen.clone())
@@ -207,19 +210,23 @@ priv fn line_of_gps(sky: Sky, k: Track, band: BandFiles, last: u64) -> (evidence
         let name = sky.names[which].clone()
         let .Some(c) = claim(sky, which, sky.codes[prn - 1], beside, spots, found) else { continue }
         let (number, due, snr) = (c.lines[c.scan], fixed(c.due[c.scan], 1), fixed(found[c.scan], 1))
-        let why = "by the lines of $name beside it, the tone should have S/N $due in scan ${c.scan + 1} of the target, and it has $snr. That is less than half, so something else may have sent it"
+        let why = "by the lines of $name beside it, the tone should have S/N $due in scan ${c.scan + 1} of the target, and it has $snr. That is less than half"
         if c.reach > REACH_HZ {
             why = "of all GPS satellites that were up, $name has the line that fits its place best, and in scan ${c.astray + 1} of the target the signal reaches ${fixed(c.reach, 0)} Hz from there. A line reaches no further than ${fixed(REACH_HZ, 0)} Hz"
         } else if c.share >= LEAST_SHARE {
             let .Some(scan) = fits_turned(sky.codes[prn - 1], beside, c.lines) else {
                 let parts = [fixed(x, 1) for x in c.due]
                 let there = [fixed(x, 1) for x in found]
-                let detail = "It lies where line $number of the civil code of $name was in every scan of the target, to within ${fixed(REACH_HZ, 0)} Hz. The code repeats every millisecond and so has a line at each kHz from 1575.42 MHz. The ${2 * BESIDE_LINES} lines beside this one move as the tone does, and their strengths follow the code better than any turn of it by 1 to ${CHIPS - 1} lines. By them this line should have S/N ${std.text.join(parts, ", ")} in the scans of the target, and the tone has ${std.text.join(there, ", ")}. A signal of its own on this line, up to about as strong as the line, would look the same. ${sky.seen}"
+                let off = [fixed(x, 1) for x in c.off]
+                let detail = "It lies where line $number of the civil code of $name was in every scan of the target. Its brightest part is ${std.text.join(off, ", ")} Hz higher than that in the middle of the scans, and no part is more than ${fixed(REACH_HZ, 0)} Hz from there. The code repeats every millisecond and so has a line at each kHz from 1575.42 MHz. The ${2 * BESIDE_LINES} lines beside this one move as the tone does, and their strengths follow the code better than any turn of it by 1 to ${CHIPS - 1} lines. By them this line should have S/N ${std.text.join(parts, ", ")} in the scans of the target, and the tone has ${std.text.join(there, ", ")}. A signal of its own on this line, up to about as strong as the line, would look the same. ${sky.seen}"
                 return (.Explained, detail)
             }
             why = "by the lines of $name beside it, the tone could be its line $number, but in scan ${scan + 1} of the target their strengths follow the code no better than the same code turned by some number of lines"
         }
-        if c.reach < nearest { nearest = c.reach; open = why }
+        if c.reach < nearest {
+            nearest = c.reach
+            open = "$why. That does not rule GPS out: it sends other signals here that this check does not know, and the check misses many lines of this one"
+        }
     }
     (.NotRun(open), sky.seen.clone())
 }
@@ -234,13 +241,14 @@ priv struct Reach {
 
 /// What a satellite says of a tone, if it was up in the middle of every scan of the target.
 priv fn claim(sky: Sky, which: u64, powers: Vec<f64>, beside: Vec<Vec<f64>>, spots: Vec<Reach>, found: Vec<f64>) -> Option<Claim> {
-    let c = Claim { lines: [], reach: 0.0, astray: 0, due: [], share: std.f64.INFINITY, scan: 0 }
+    let c = Claim { lines: [], reach: 0.0, astray: 0, off: [], due: [], share: std.f64.INFINITY, scan: 0 }
     for i in 0..beside.len() {
         let there = [u.shift for u in sky.up[i][sky.up[i].len() / 2] if u.which == which]
         if there.is_empty() { return .None }
         let n = std.f64.round((spots[i].middle / there[0] - CARRIER_HZ) / LINE_HZ).to_i64()
         let off = spots[i].middle - (CARRIER_HZ + n.to_f64() * LINE_HZ) * there[0]
         for x in spots[i].more { if (off + x).abs() > c.reach { c.reach = (off + x).abs(); c.astray = i } }
+        c.off.push(off)
         let part = due(beside[i], shares(powers, n, 0))
         c.lines.push(n)
         c.due.push(part)
