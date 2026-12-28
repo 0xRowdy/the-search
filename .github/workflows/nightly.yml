@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-    steps:
+    steps: &archives
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -30,6 +30,17 @@ jobs:
           mkdir -p bin
           blood build cli.main -o bin/the-search
           ./bin/the-search verify --live
+
+  # Another machine, with another address. On 2026-12-28 the first could not connect to two archives for half an
+  # hour, while they answered everyone else. An answer that really changed fails here too.
+  archives-again:
+    if: always() && needs.archives.result != 'success'
+    needs: archives
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps: *archives
 
   fuzz:
     runs-on: ubuntu-24.04
@@ -51,7 +62,7 @@ jobs:
   # `always()`, because a job that runs out of time counts as cancelled and not as failed.
   report:
     if: always() && github.ref == 'refs/heads/main'
-    needs: [archives, fuzz]
+    needs: [archives, archives-again, fuzz]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -62,7 +73,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          ARCHIVES: ${{ needs.archives.result }}
+          ARCHIVES: ${{ needs.archives.result == 'success' && 'success' || needs.archives-again.result }}
           FUZZ: ${{ needs.fuzz.result }}
         run: |
           title="Nightly checks fail"
