@@ -97,7 +97,7 @@ from it now and less than 3″ from where it was when WISE looked.
   [Theissen & West 2017](https://arxiv.org/abs/1702.08465), who suggest dust from colliding planets. So was
   `1424177207932416384`. The report names the paper.
 
-### What the two controls measure, and what not
+### What the controls measure, and what not
 
 **Light from elsewhere.** The false alarm that matters most is something that happens to lie behind a star. We took
 the 10,296 sources that AllWISE sees in W3 and W4 around 40 random places, and put them beside 5,443 real stars at
@@ -151,6 +151,71 @@ within 0.5″ of the star. The review showed that many of its 35 were pairs of a
 
 We do not use the simpler estimate from the number of dusty galaxies in the sky. Hephaistos IV (section 5.1) says that
 it "does not represent a reasonable estimate of the actual contamination rate".
+
+**Noise at 22 µm.** The cut asks for S/N 3.5 there. Noise does that about once in 8,000 stars, and there are millions. The control
+takes the 5,443 random stars, whether WISE sees them at 22 µm or not. Each keeps all that was measured of it but its light
+at 22 µm. That becomes the light of the bare star and made-up noise. The search's own cuts and checks then judge it.
+
+| | On average | In one search | Ours |
+|---|---|---|---|
+| Come through the cuts | 2 to 13 | 2 to 17 | 1,808 |
+| Left by the checks | 0.7 to 5.9 | 0 to 9 | 16 |
+
+All ranges are 95%, around 7.7 and 3.3. **So about 3 of the 16 may be nothing but noise**, and this does not say which. It comes
+on top of the neighbours in the first table: where little dust glows and no shift is seen at 12 µm, it
+adds 3.9 stars on average to their 15 to 26.
+
+*How strong the noise is matters most.* `tools/check/noise_22.py stars` works the first row out in another way: it finds every
+flux at 22 µm that some model would take, and adds up the bell curve over them. The last column is in stars.
+
+| Noise, in the errors that AllWISE lists | Width | Middle | Through the cuts |
+|---|---:|---:|---:|
+| as the program takes it (the program itself: 7.73) | 0.92 | +0.12 | 7.70 |
+| one error wider | 0.935 | +0.12 | 9.6 |
+| its middle one error higher | 0.92 | +0.17 | 9.5 |
+| its middle at zero | 0.92 | 0 | 4.6 |
+| the catalogue's own errors | 1 | 0 | 14.7 |
+
+The program's range holds the errors of width and middle, and that only about 100 of the random stars count at all.
+
+- **Where 0.92 and +0.12 come from.** AllWISE's fluxes can go below zero, and only noise does that. `noise_22.py width` asks for
+  9,510 red dwarfs around 20 places where random stars of the search lie, and takes off each star's own light.
+
+  | Below, in errors | Seen | With width 0.92 and middle +0.12 | With the catalogue's errors |
+  |---:|---:|---:|---:|
+  | -1.5 | 358 | 372 | 635 |
+  | -2 | 102 | 100 | 216 |
+  | -2.5 | 17 | 21 | 59 |
+  | -3 | 1 | 3 | 13 |
+
+  The 12 other places of [note 13](13-heat-stars-by-hand.md) gave a width of 0.92, and its review 0.95 in 12 more. So we give the
+  width an error of 0.015. The middle gets 0.05, more than its counting error. Galaxies among the stars pull it up. And noise at 12
+  and 22 µm may go together a little, and the stars that noise can lift are often too bright at 12. Below zero, the light at 12 µm
+  falls by roughly 0.1 errors for each error at 22.
+- **Is noise above zero like that below?** There real sources hide it, so it can only be shown to be no stronger. The search's stars
+  with S/N 3.5 at 12 µm, nothing extra there and hardly any light of their own at 22 are listed 861 times with S/N 3 to 3.5. This
+  noise would do it 1,019 times, 687 with the middle at zero, and the catalogue's errors 1,324 times. From 2 to 3 it is alike. From 3.5
+  to 4 it is 204 against 177: there the real sources begin to show.
+- **Why not the stars searched?** AllWISE lists a brightness only from S/N 2, and what is listed is a choice made by noise and by real
+  light. Noise drawn anew for the listed stars, even with that choice allowed for, would bring 40 through the cuts and not 8. That is
+  too many: WISE lists 12,822 stars that some light at 22 µm would make fit, where noise alone would list about 4,400. The rest have
+  real light there, from dust and neighbours. The random stars hold those that are not listed, too.
+- **Stars without a brightness at 22 µm.** AllWISE gives them a limit: what it measured, or zero if that was less, plus two errors. Half
+  of the limit is an error that is too large, in the middle by a sixth, and would give about a quarter more stars. The control draws
+  what noise did the first time and takes it out. That brings the errors to those of the listed stars (the middle values agree to 1%).
+- **The checks** ask archives about the places of these stars. Of 87, dust explains 31, a second source 4 and a galaxy in sharper
+  pictures 3. The picture at 12 µm is real, and shows the light of 12 more beside the star. The one at 22 µm holds no made-up noise and
+  is left out. That may cost 1% of them.
+
+What it does not get right:
+
+- A faint galaxy of S/N 1 to 3 that noise lifts over the cut is in neither control. So the two together are too low.
+- That noise follows the bell curve is seen down to about -2.5. From there to 3.5 it is taken to go on.
+- The noise was measured where little dust glows. Half of the sky is not like that. This matters for the first row, but not for the
+  second, because the checks set those stars aside.
+
+The counts of listed stars, the 40 and the 0.1 were worked out once, by the author of the control, from the archives' answers behind
+results-2. The repository has no script for them.
 
 **Surprises turned around.** This one turns each star's infrared surprise around, so that too faint becomes too
 bright. None passes, but that was close to certain, as the first review pointed out. To pass, a star must be about

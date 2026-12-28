@@ -1,0 +1,109 @@
+namespace heat
+
+/// AllWISE's noise at 22 micrometres where a star gives next to no light, in the errors that AllWISE lists: how wide it is, and
+/// where its middle is once the star's own light is taken off, each with the error of that. From 9,510 stars in 20 places like those of
+/// the search. The width is what they show below zero, where only noise can go. `tools/check/noise_22.py`, and note 05 in docs/research.
+const NOISE_WIDTH: (f64, f64) = (0.92, 0.015)
+const NOISE_MIDDLE: (f64, f64) = (0.12, 0.05)
+
+/// Lowest S/N at which AllWISE lists a brightness and not only a limit (its Explanatory Supplement, II.1.a, w4mpro). The limit is what
+/// it measured, or nothing if that was less, plus two of its errors: the fluxes beside the limits say so.
+const LISTED: f64 = 2.0
+
+/// One way in which made-up noise makes a star look like a swarm.
+pub struct Spike {
+    pub found: Excess
+    /// How often noise does it to one such star, if the noise is as measured, one error wider, or its middle one error higher.
+    chance: [f64; 3]
+}
+
+/// Leaves each star nothing at 22 micrometres but its own light and made-up noise, and sends it through the cuts. `stars` must be a fair
+/// sample, with all that WISE did not see: many that it lists have real light there from something else. All else stays as it was measured.
+///
+/// Noise makes an S/N of 3.5 once in 8,000 stars, so waiting for it would take too long. Each of `tries` draws lies above the cut
+/// and counts by how seldom noise goes there. Gives the spikes that come through, for each star that has any.
+pub fn lifted_by_noise(stars: [Star], templates: [Star], models: Models, usual: Usual, tries: u64, seed: u64) -> Vec<Vec<Spike>>
+    needs { std.tasks.Tasks }
+    requires tries > 0
+{
+    let each = std.tasks.par_map_dynamic(stars, 16) { s =>
+        let spikes: Vec<Spike> = []
+        // The others would cost a fit for every draw, and fail.
+        if s.clean && s.snr3 >= MIN_SNR {
+            let rng = std.rand.seeded(seed ^ s.id.to_u64())
+            let own = to_flux(bare(s, templates).0[W4])
+            for _ in 0..tries {
+                let error = error4(s, own, mut rng)
+                let middle = own / error + NOISE_MIDDLE.0
+                let (far, often) = above((MIN_SNR - middle) / NOISE_WIDTH.0, mut rng)
+                let snr = middle + NOISE_WIDTH.0 * far
+                let star = s.clone()
+                star.mag[W4] = to_mag(snr * error)
+                star.snr4 = snr
+                let .Ok(fit) = judge(star, models, usual) else { continue }
+                let share = often / tries.to_f64()
+                let as_drawn = bell(far)
+                let wider = NOISE_WIDTH.0 + NOISE_WIDTH.1
+                let chance = [
+                    share,
+                    share * bell((snr - middle) / wider) / as_drawn * NOISE_WIDTH.0 / wider,
+                    share * bell(far - NOISE_MIDDLE.1 / NOISE_WIDTH.0) / as_drawn,
+                ]
+                spikes.push(Spike { found: Excess { star, fit }, chance })
+            }
+        }
+        spikes
+    }
+    let out: Vec<Vec<Spike>> = []
+    for spikes in move each { if !spikes.is_empty() { out.push(spikes) } }
+    out
+}
+
+/// The error of a star's flux at 22 micrometres. Where AllWISE gives only a limit, noise has a part in that limit: half of it would be
+/// too much, by a sixth for most. So this draws what noise did the first time, and takes that out.
+priv fn error4(s: Star, own: f64, mut rng: std.rand.Rng) -> f64 {
+    let seen = to_flux(s.mag[W4])
+    if s.snr4 > 0.0 { return seen / s.snr4 }
+    for _ in 0..100 {
+        let noise = NOISE_MIDDLE.0 + NOISE_WIDTH.0 * rng.normal()
+        let error = (seen - own) / (LISTED + noise)
+        if error > 0.0 && own / error + noise > 0.0 {
+            if own / error + noise < LISTED { return error }
+        } else {
+            return seen / LISTED
+        }
+    }
+    seen / LISTED
+}
+
+/// A number from the part of the bell curve above `from`, and how large that part is. Far out the curve falls almost as fast as an
+/// exponential does: Robert 1995 (Statistics and Computing 5, 121, section 2.1).
+priv fn above(from: f64, mut rng: std.rand.Rng) -> (f64, f64) {
+    let share = 0.5 * std.f64.erfc(from / std.f64.sqrt(2.0))
+    loop {
+        let x = if from < 1.0 { rng.normal() } else { from - std.f64.ln(1.0 - rng.unit()) / from }
+        if x < from { continue }
+        if from < 1.0 || rng.unit() <= std.f64.exp(-0.5 * (x - from) * (x - from)) { return (x, share) }
+    }
+}
+
+priv fn bell(x: f64) -> f64 { std.f64.exp(-0.5 * x * x) / std.f64.sqrt(std.f64.TAU) }
+
+/// How many stars of a search noise turns into a swarm, if each of the sample stands for `each` of them, and the error of that. It holds
+/// how few stars of the sample count at all, and how well the noise is known. If none counts, this is the most that one would give.
+pub fn by_noise(stars: Vec<Vec<Spike>>, each: f64) -> (f64, f64) requires each > 0.0 {
+    let sums = [0.0f64; 3]
+    let squares: f64 = 0.0
+    for spikes in stars {
+        let one = [0.0f64; 3]
+        for s in spikes { for k in 0..3 { one[k] += s.chance[k] } }
+        for k in 0..3 { sums[k] += one[k] }
+        squares += one[0] * one[0]
+    }
+    if sums[0] == 0.0 {
+        let most = each * 0.5 * std.f64.erfc((MIN_SNR - NOISE_MIDDLE.0) / NOISE_WIDTH.0 / std.f64.sqrt(2.0))
+        return (most, most)
+    }
+    let known = std.f64.hypot(sums[1] - sums[0], sums[2] - sums[0])
+    (each * sums[0], each * std.f64.hypot(std.f64.sqrt(squares), known))
+}
