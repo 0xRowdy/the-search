@@ -17,7 +17,7 @@ pub const PUBLISHED: str = "https://github.com/0xRowdy/the-search/releases?q=res
 /// When a search ended, in UTC, and the version of the program that ran it. It stands beside a report and not in it: a search sees no
 /// clock, and the same search on another day is still the same report.
 @derive(Eq, Show, std.Json)
-pub struct Made { pub on: str, pub version: str }
+pub struct Made { pub on: str = "", pub version: str = "" }
 
 /// The file that a report was read from. The first ones did not say when they were made.
 pub struct File { pub name: str, pub made: Option<Made> }
@@ -40,7 +40,7 @@ pub fn html(reports: Vec<evidence.Report>, files: Vec<File> = []) -> str {
     s.push("<p class=\"lead\">Public telescope data, searched for signs of life. Nothing here is a claim that life was found. The most a result can say is that a person should look.</p>\n")
     s.push("<p class=\"small\"><a href=\"$PROJECT\">The project</a> · <a href=\"$PROJECT/blob/main/GLOSSARY.md\">What the words mean</a> · <a href=\"#next\">What you can do next</a></p>\n</header>\n<main>\n")
     counts(mut s, reports)
-    contents(mut s, reports)
+    contents(mut s, reports, files)
     for i in 0..reports.len() { section(mut s, reports[i], i + 1, reports.len(), files.get_view(i)) }
     next(mut s)
     s.push("</main>\n</body>\n</html>\n")
@@ -49,7 +49,7 @@ pub fn html(reports: Vec<evidence.Report>, files: Vec<File> = []) -> str {
 
 priv fn next(mut s: str) {
     s.push("<section id=\"next\">\n<h2>What you can do next</h2>\n<ul>\n")
-    s.push("<li><b>Check a detection that is not fully checked.</b> Open it, see what was not checked and why, and expect an ordinary cause. <a href=\"$PROJECT/blob/main/.claude/skills/verify-detection/SKILL.md\">These steps</a> help to find it.</li>\n")
+    s.push("<li><b>Check a detection that a person should look at, or one that is not fully checked.</b> Open it, read each check and why any of them did not run, and expect an ordinary cause. <a href=\"$PROJECT/blob/main/.claude/skills/verify-detection/SKILL.md\">These steps</a> help to find it.</li>\n")
     s.push("<li><b>Tell somebody</b> if you found a cause or a mistake, or if something here is not clear: <a href=\"$PROJECT/issues\">open an issue</a>.</li>\n")
     s.push("<li><b>Read the reports</b> that such a page is made from. Those of the project's own searches are <a href=\"$PUBLISHED\">published</a>.</li>\n</ul>\n</section>\n")
 }
@@ -97,26 +97,33 @@ priv fn counts(mut s: str, reports: Vec<evidence.Report>) {
 priv fn reach(mut s: str, real: Vec<evidence.Report>) {
     let left: u64 = 0
     let whole: u64 = 0
+    // Explained, with every check run: another like it, without the explanation, could have got there.
+    let settled: u64 = 0
     for r in real {
         for d in r.detections {
-            if d.origin is .Simulated || d.checks.any({ c => c.outcome is .Explained }) { continue }
+            if d.origin is .Simulated { continue }
+            let ran = !d.checks.is_empty() && !d.checks.any({ c => c.outcome is .NotRun(_) })
+            if d.checks.any({ c => c.outcome is .Explained }) { if ran { settled += 1 }; continue }
             left += 1
-            if !d.checks.is_empty() && !d.checks.any({ c => c.outcome is .NotRun(_) }) { whole += 1 }
+            if ran { whole += 1 }
         }
     }
     if left == 0 { return }
     s.push("<p>To get to “A person should look”, every check has to run and none may explain the detection. Of the $left that none explains, every check ran for $whole.")
-    if whole == 0 { s.push(" <b>So none could get there: the first 0 tells how far the checks go, and nothing about what is there.</b>") }
+    if whole == 0 && settled == 0 { s.push(" <b>So none could get there: the first 0 tells how far the checks go, and nothing about what is there.</b>") }
     s.push("</p>\n")
 }
 
 /// Links to the reports, and how many detections in each a person should look at or nobody has explained. Made-up ones among real ones do not count.
-priv fn contents(mut s: str, reports: Vec<evidence.Report>) {
+/// Where two have the same title, their files tell them apart.
+priv fn contents(mut s: str, reports: Vec<evidence.Report>, files: Vec<File>) {
     if reports.len() < 2 { return }
+    let titles = [title_of(r) for r in reports]
     s.push("<nav aria-label=\"Searches\">\n<ol>\n")
     for i in 0..reports.len() {
         let r = reports[i]
-        s.push("<li><a href=\"#search-${i + 1}\">${title_of(r)}</a>")
+        s.push("<li><a href=\"#search-${i + 1}\">${titles[i]}</a>")
+        if files.get_view(i) is .Some(f) && titles.count({ t => t == titles[i] }) > 1 { s.push(", in the file ${said(f.name)}") }
         if r.origin is .Simulated { s.push(", simulated") }
         if r.targets == 0 { s.push(", nothing searched") }
         for (status, class, name) in rungs() {
@@ -136,6 +143,7 @@ pub fn worth(recovered: Vec<evidence.Recovery>) -> str {
     let tried = recovered.filter { x => x.rate.n > 0 && x.rate.hits <= x.rate.n }
     if tried.is_empty() { return "Nobody measured what would have been missed, so that means nothing." }
     tried.sort_by { a, b => (a.rate.hits.to_f64() / a.rate.n.to_f64()).cmp(b.rate.hits.to_f64() / b.rate.n.to_f64()) }
+    if tried.len() == 1 { return "Of the simulated signals put in, ${tried[0].rate.hits} of ${tried[0].rate.n} came back." }
     let (hard, easy) = (tried[0].rate, tried[tried.len() - 1].rate)
     "Of the simulated signals put in, the kind hardest to find came back ${hard.hits} of ${hard.n} times and the easiest ${easy.hits} of ${easy.n}."
 }
@@ -148,8 +156,7 @@ priv fn section(mut s: str, r: evidence.Report, number: u64, of: u64, file: Opti
     // The program's own word for the highest rung stands in some reports.
     s.push("<p>${said(r.searched).replace("FollowUp", "FollowUp (“A person should look”)")}</p>\n")
     if file is .Some(f) {
-        let made = if f.made is .Some(m) { "Searched on ${said(m.on)} (UTC) with version ${said(m.version)} of the program." } else { "The report does not say when this was searched, or with which version of the program." }
-        s.push("<p class=\"small\">$made It is in the file ${said(f.name)}.</p>\n")
+        s.push("<p class=\"small\">${made_text(f.made ?? Made {})} It is in the file ${said(f.name)}.</p>\n")
     }
     if r.channel is .Air { s.push("<p class=\"small\">A gas around a planet is no sign of life by itself. The last checks of each ask how it comes about without life.</p>\n") }
     if r.detections.any({ d => d.summary.contains("log score") }) { s.push("<p class=\"small\">The log score grows with how deep and how long the dips are and with how many nights show them. It is not the chance that they are real.</p>\n") }
@@ -164,7 +171,7 @@ priv fn section(mut s: str, r: evidence.Report, number: u64, of: u64, file: Opti
         if folded { s.push("<details class=\"group\"><summary>") }
         s.push("<h3><i class=\"$class\"></i>$name: ${some.len()}</h3>")
         s.push(if folded { "</summary>\n" } else { "\n" })
-        if !settled { s.push("<p class=\"small\"><a href=\"#next\">How to check one of these</a></p>\n") }
+        if !settled && r.origin is .Real && some.any({ d => d.origin is .Real }) { s.push("<p class=\"small\"><a href=\"#next\">How to check one of these</a></p>\n") }
         for i in 0..std.num.min(some.len(), SHOWN) { detection(mut s, some[i], status, r.origin) }
         if some.len() > SHOWN { s.push("<p class=\"small\">And ${some.len() - SHOWN} more, $whole.</p>\n") }
         if folded { s.push("</details>\n") }
@@ -184,6 +191,16 @@ priv fn section(mut s: str, r: evidence.Report, number: u64, of: u64, file: Opti
     if r.sources.len() > SHOWN { s.push("<li>And ${r.sources.len() - SHOWN} more, $whole.</li>\n") }
     for t in r.terms { s.push("<li>${said(t)}</li>\n") }
     s.push("</ul></details>\n</section>\n")
+}
+
+/// When and with what a search was run, and which of the two the report does not say.
+priv fn made_text(m: Made) -> str {
+    match (m.on.is_empty(), m.version.is_empty()) {
+        (false, false) => "Run on ${said(m.on)} (UTC) with version ${said(m.version)} of the program."
+        (false, true) => "Run on ${said(m.on)} (UTC). The report does not say with which version of the program."
+        (true, false) => "Run with version ${said(m.version)} of the program. The report does not say when."
+        (true, true) => "The report does not say when this was run, or with which version of the program."
+    }
 }
 
 /// What a report looked for, and in brackets at what, if it had one target and found something there: a report names its targets only in

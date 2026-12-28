@@ -266,8 +266,13 @@ test "a zero on the highest rung is said to be one of the checks, if nothing cou
     // One without any check, and made-up ones, do not count as checked.
     let made_up = evidence.Detection { origin: .Simulated, ..ran.clone() }
     assert html([report([detection_like([]), made_up])]).contains("Of the 1 that none explains, every check ran for 0.")
-    let one = html([report([stuck, ran])])
+    let one = html([report([stuck.clone(), ran])])
     assert one.contains("Of the 2 that none explains, every check ran for 1.") && !one.contains(none)
+    // Where every check ran and one explains, another like it could have got there. A made-up one shows nothing.
+    let settled = detection_like([check(.Survived), check(.Explained)])
+    let other = html([report([stuck.clone(), settled.clone()])])
+    assert other.contains("Of the 1 that none explains, every check ran for 0.</p>") && !other.contains(none)
+    assert html([report([stuck.clone(), evidence.Detection { origin: .Simulated, ..settled }])]).contains(none)
     // With an explanation for each there is nothing to say.
     for r in [report([explained]), report([])] { assert !html([r.clone()]).contains("every check ran for") }
 }
@@ -275,6 +280,8 @@ test "a zero on the highest rung is said to be one of the checks, if nothing cou
 test "finding nothing is said together with what came back" {
     let recovered: Vec<evidence.Recovery> = [recovery(3, 10), recovery(0, 0), recovery(8, 100), recovery(50, 10), recovery(9, 20)]
     assert html([evidence.Report { recovered: recovered.clone(), ..report([]) }]).contains("<p>Nothing found. Of the simulated signals put in, the kind hardest to find came back 8 of 100 times and the easiest 9 of 20.</p>")
+    // One kind has no hardest and no easiest.
+    assert worth([recovery(3, 10), recovery(0, 0)]) == "Of the simulated signals put in, 3 of 10 came back."
     assert worth([recovery(0, 0)]) == worth([]) && worth([]).starts_with("Nobody measured")
 }
 
@@ -296,13 +303,24 @@ test "a title says where was searched, so that two searches of one star can be t
         let page = html([evidence.Report { channel, searched: searched.clone(), ..report([detection_like([check(.Explained)])]) }])
         if !page.contains("$place</h2>") { std.test.fail_msg("no `$place` for $searched") }
     }
+    // Two in the same band have only their files to tell them apart.
+    let twin = evidence.Report { searched: cases[0].1.clone(), ..report([detection_like([check(.Explained)])]) }
+    let other = evidence.Report { searched: cases[1].1.clone(), ..twin.clone() }
+    let list = html([twin.clone(), other, twin], [File { name: n.clone(), made: .None } for n in ["a<.json", "b.json", "c.json"]]).split("</nav>")[0]
+    assert times(list, "MHz</bdi>)</a>, in the file ") == 2 && list.contains(", in the file <bdi>a&lt;.json</bdi>") && list.contains(", in the file <bdi>c.json</bdi>")
     // Without a target the place stands alone.
     assert html([evidence.Report { searched: cases[0].1.clone(), ..report([]) }]).contains("tones (<bdi>1126.465 to 1876.465 MHz</bdi>)</h2>")
 }
 
 test "the program's own words stand beside plain ones" {
-    for name in ["seen-every-time", "off-source", "fixed-to-the-ground", "known-transmitters", "lookalikes", "false-alarms-nearby"] {
-        assert html([report([detection_like([evidence.Check { name: name.clone(), ..check(.Survived) }])])]).contains("<bdi>$name</bdi><br><span>")
+    // What each check looks for is told where radio makes it.
+    let causes = [
+        ("seen-every-time", "something that comes and goes"), ("off-source", "something also heard when the telescope points elsewhere"),
+        ("fixed-to-the-ground", "a transmitter on the ground, which does not drift"), ("known-transmitters", "satellites and others who send at this frequency"),
+        ("lookalikes", "interference that is also at other frequencies"), ("false-alarms-nearby", "interference that only seems to follow the telescope"),
+    ]
+    for (name, cause) in causes {
+        assert html([report([detection_like([evidence.Check { name: name.clone(), ..check(.Survived) }])])]).contains("<bdi>$name</bdi><br><span>$cause</span></th>")
     }
     let page = html([evidence.Report { searched: "No tone reaches FollowUp.", ..report([evidence.Detection { summary: "dims; log score 3.02", ..detection_like([evidence.Check { name: "dust", ..check(.Survived) }]) }]) }])
     assert page.contains("reaches FollowUp (“A person should look”).") && page.contains("The log score grows with")
@@ -316,6 +334,26 @@ test "the page says where it comes from and what to do next" {
     for link in ["", "/blob/main/GLOSSARY.md", "/blob/main/.claude/skills/verify-detection/SKILL.md", "/issues", "/releases?q=results"] {
         assert times(page, "<a href=\"https://github.com/0xRowdy/the-search$link\">") == 1
     }
-    // Beside what is open, and not beside what is explained.
-    assert times(page, "id=\"next\"") == 1 && times(page, "<a href=\"#next\">How to check one of these</a>") == 1
+    // Beside what is open, and not beside what is explained, or made up.
+    let how = "<a href=\"#next\">How to check one of these</a>"
+    assert times(page, "id=\"next\"") == 1 && times(page, how) == 1
+    // A person should look at this one, so the steps are for it too.
+    let top = detection_like([check(.Survived)])
+    let real = html([report([top.clone()])])
+    assert real.contains("A person should look: 1</h3>") && times(real, how) == 1 && real.contains("<b>Check a detection that a person should look at, or one that is not fully checked.</b>")
+    assert times(html([evidence.Report { origin: .Simulated, ..report([top.clone()]) }]), how) == 0
+    assert times(html([report([evidence.Detection { origin: .Simulated, ..top }])]), how) == 0
+}
+
+test "a page says when and with what a search was run, and which of the two the report does not say" {
+    let cases: Vec<(Option<Made>, str)> = [
+        (.Some(Made { on: "2026-12-28", version: "0.1.1" }), "Run on <bdi>2026-12-28</bdi> (UTC) with version <bdi>0.1.1</bdi> of the program."),
+        (.Some(Made { on: "2026-12-28" }), "Run on <bdi>2026-12-28</bdi> (UTC). The report does not say with which version of the program."),
+        (.Some(Made { version: "0.1.1" }), "Run with version <bdi>0.1.1</bdi> of the program. The report does not say when."),
+        (.Some(Made {}), "The report does not say when this was run, or with which version of the program."),
+        (.None, "The report does not say when this was run, or with which version of the program."),
+    ]
+    for (made, text) in cases {
+        assert html([report([])], [File { name: "r.json", made: made.clone() }]).contains("<p class=\"small\">$text It is in the file <bdi>r.json</bdi>.</p>")
+    }
 }
