@@ -1,5 +1,6 @@
 #!/bin/sh
-# Links Linux programs so that they start on glibc 2.34 (2021) and later, and fails if one would not.
+# Links Linux programs so that they start on glibc 2.34 (2021) and later, and fails if one asks for a newer version of
+# a function. What else could stop a program there, tools/start-on-old-linux.sh finds.
 # Use:  BLOOD_CC=$PWD/tools/cc-portable.sh blood build ...
 set -eu
 oldest=34
@@ -8,12 +9,13 @@ case " $* " in
   *" -c "* | *" -S "* | *" -E "* | *" -v "* | *" --version "* | *" -dumpmachine "*) exec clang "$@" ;;
 esac
 
-out=a.out
+out=
 before=
 for arg; do
   [ "$before" = -o ] && out=$arg
   before=$arg
 done
+[ -n "$out" ] || { echo "$0 needs -o PATH, to look at what it linked" >&2; exit 2; }
 
 # glibc 2.38 has a second fmod and fmodf, and a program linked there asks for it. They differ only in how they
 # report an error, so ask for the first, which every glibc has.
