@@ -9,6 +9,15 @@ are one signal if the areas they fill touch for at least half the scan. Lines th
 apart, so that interference does not swallow a tone that drifts through it. Lines that cross at a narrow angle
 do not: see the limits below.
 
+**One transmitter, one drift.** In each scan of the target a tone has to be where its drift puts it. A line of a broad signal hardly
+tells that drift, because the brightest one may cross the signal from side to side. In SIMULATED bands of noise, 100 to 1000 Hz wide, in the
+scans of Ross 128, it was wrong by 0.84 of the width per scan in the middle case and by up to 1.1 in nine of ten. But 94% of the signals lay
+inside the band that was put in (1511 scans, from a build that also prints each signal). So the drift of a broad signal is as uncertain as the
+signal is wide, but its place, from edge to edge, is known as well as that of a thin one. And all steps have to fit one drift, so
+each sighting narrows down where to look for the next. Before, every step had room for the breadth twice, in the drift and in the place, and began
+anew. Then bursts that had nothing to do with each other passed for one track. When we listen elsewhere the room is still the wide one: there
+it can only make a copy likelier.
+
 **Elsewhere means on the same track.** For each scan that points away from the target we listen along the
 track of the tone, more weakly than the search itself does. The scans are judged one by one, together by their
 chances (Fisher's method), and added up along one path, because a copy too weak for one scan shows in three.
@@ -141,6 +150,21 @@ real tone loses nothing by it outside the protected bands, because it cannot rea
   is 10 and 9, or 3 and 10, and mostly other tones. The raw samples hold the power of all 5, nearly all of it in one to three of 16 spectra.
   So none looks like a steady tone. Two that the raw samples support are gone. The lines at 1625.300 MHz are still found, but not on one track.
   At 1555.5165 MHz another line takes the samples in the third scan.
+- *Then all steps had to fit one drift* (above), and it is 3 tones and 1. Of the 14 between 1617 and 1632 MHz, 2 of 5 on the target and 3 of 9
+  elsewhere were followed only because they were broad. In most of the others each step by itself was near enough for a thin steep line, but the
+  two do not fit one drift. In all, 59,977 tones are followed, not 61,861. Two thirds of those lost are thin lines that hardly drift, nearly
+  all in the bands of satellites, and move by 6 to 14 channels more in one step than in the other. The three that pass get `NotRun`.
+- *This too is one draw.* With the noise blocks 256, 512 or 768 channels earlier it is 7 and 4, 2 and 6, or 5 and 6. Over these four draws for Ross 128 and four for
+  Barnard's star, 62 tones on the target became 34, and 70 elsewhere became 35. So the rule takes away about half.
+- *One tone that should go stays.* The first signal of 1623.798 MHz is 193 channels broad, so its drift may be almost anything. Its places fit
+  only 439 to 487 steps in a scan, and we search at most 392 ([issue 75](https://github.com/0xRowdy/the-search/issues/75)).
+- *A tone also has to keep its frequency.* Of SIMULATED thin tones that are off by 6 Hz from scan to scan, 4 parts in 10⁹, 173 of 240 come back, before 197.
+  Steady ones all do that did before, 203 of 240. So a transmitter whose clock wanders is the real tone that this rule loses. Completeness counts only steady ones.
+- *What the search finds there are bursts, and most at the edge of its range.* 32 of the 42 lines of those 14 tones get stronger in the raw samples if they
+  are steeper than the 392 steps we try. The steeper a line, the more of a short, wide burst it covers.
+- *SIMULATED signals, broad and thin, in the same scans* (`tools/check/broad_signals.py`), 960 in each band, 0 to 1500 Hz wide, S/N 12 to 40: in the protected band
+  610 come back, before 611. Among the satellite phones it is 215 both times, and tones where nobody put one are 16, not 32. Of those
+  1500 Hz wide 33 of 240 come back, before 34: too little of such a band is seen in each scan.
 - *How firm the counts are.* For Voyager 1 in 2020 they are 3 and 0, as with turboSETI. Among the satellite phones it hangs on details which tones a search
   finds. If ours does not look again behind what it has found, it has 6 and 9. A plain sum along every line, written without our code
   (`tools/check/on_off_counts.py`), has 35 and 22, and hardly the same ones: 1 of our 14 and none of our 21. Both

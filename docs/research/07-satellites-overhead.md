@@ -17,6 +17,10 @@ far more is left than the limit allows that no satellite in our lists accounts f
 with the roles of target and elsewhere swapped, it explains 4 of 9 tones. Outside Iridium's band the check cannot run.
 One tone is left there, and it is also there when the telescope points elsewhere.
 
+**After that, the search changed once more.** All scans have to fit one drift now ([decision
+0005](../adr/0005-explaining-a-radio-tone.md)). Three of the five tones are left, at 1626.466, 1626.434 and 1623.798
+MHz, and the check explains none of them. Everything below is about the five.
+
 **Do not lean on the number of explained tones.** For the same scans it was 5 of 14, then 0 of 5 while we repaired
 this check, and now it is 1 of 5. Which tones the search leaves is partly luck: with its noise measured in slightly
 other blocks it is 11 or 3, mostly others, and the check explains none of those. And whether satellites sent
