@@ -31,10 +31,11 @@ jobs:
           blood build cli.main -o bin/the-search
           ./bin/the-search verify --live
 
-  # Another machine, with another address. On 2026-12-28 the first could not connect to two archives for half an
-  # hour, while they answered everyone else. An answer that really changed fails here too.
+  # Another machine, most likely with another address. On 2026-12-28 two archives gave the first one no answer for
+  # half an hour, while they answered elsewhere. An answer that really changed fails here too.
   archives-again:
-    if: always() && needs.archives.result != 'success'
+    # Not `always()`, which would start this when somebody cancels the run.
+    if: ${{ !cancelled() && needs.archives.result != 'success' }}
     needs: archives
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -73,15 +74,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          ARCHIVES: ${{ needs.archives.result == 'success' && 'success' || needs.archives-again.result }}
+          ARCHIVES: ${{ needs.archives.result }}
+          AGAIN: ${{ needs.archives-again.result }}
           FUZZ: ${{ needs.fuzz.result }}
         run: |
           title="Nightly checks fail"
-          body="archives: $ARCHIVES, fuzz: $FUZZ. $RUN"
+          body="archives: $ARCHIVES, on another machine: ${AGAIN/skipped/not tried}, fuzz: $FUZZ. $RUN"
           # Only this workflow's own issue: anyone can open one with the same title.
           open=$(gh issue list --state open --author "github-actions[bot]" --limit 100 --json number,title \
             --jq "map(select(.title == \"$title\"))[0].number // empty")
-          if [ "$ARCHIVES $FUZZ" = "success success" ]; then
-            if [ -n "$open" ]; then gh issue close "$open" --comment "Both pass again. $RUN"; fi
+          if [[ "$FUZZ" = success && ( "$ARCHIVES" = success || "$AGAIN" = success ) ]]; then
+            if [ -n "$open" ]; then gh issue close "$open" --comment "Passes again. $body"; fi
           elif [ -n "$open" ]; then gh issue comment "$open" --body "$body"
           else gh issue create --title "$title" --body "$body"; fi

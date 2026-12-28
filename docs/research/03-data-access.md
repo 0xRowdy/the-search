@@ -255,6 +255,8 @@ Units come from the file: fluxes nJy, `kron_abmag` AB magnitudes, `fwhm` arcsec.
   one place on the detector lose up to 0.6% against the average and stars in another gain as much. STScI says
   that ice on the detectors dims some places more than others, and that the telescope was dried from November
   20, between the runs. We correct each exposure only as a whole.
+- **Single stars change by more between those runs**: half of them by more than 1%, and one in 13 by more than 5%. The
+  telescope had turned by 13 degrees. So [the search for stars that dim](14-roman-dips.md) never compares the two.
 - **In other data the false changes are larger.** STScI
   [says](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/commissioning-data-considerations)
   that ice changes the throughput by a few percent in about a month, and by 10 to 15% in F062 and F087. What is

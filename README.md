@@ -32,8 +32,8 @@ explanation, and how many made-up tones it would have missed. Then:
 | `./the-search heat 100` | the stars within 100 parsecs (326 light-years) | about ten minutes |
 | `./the-search air` | gases in the published James Webb spectra of 10 planets | half an hour on six cores |
 | `./the-search radio on1.h5 off1.h5 on2.h5 off2.h5 on3.h5 off3.h5` | scans that you have downloaded, in the order in which they were made | depends on them |
-| `./the-search roman 1018` | joins Roman's first public catalogues into the brightness over time of about 100,000 stars. It does not search them yet | some minutes |
-| `./the-search verify` | does the published results that it should reproduce, one after the other | some minutes, 500 MB |
+| `./the-search roman 1018` | joins Roman's first public catalogues into the brightness over time of about 100,000 stars, and looks for stars that dim for hours. In 200 exposures of each of two detectors it listed 438 dips. 79 of the 438 dips are at a star that a catalogue of variable stars knows, and 74 of those are pairs of stars that eclipse each other. [None can be fully checked](docs/research/14-roman-dips.md) | some minutes, 1.2 GB |
+| `./the-search verify` | does the published results that it should reproduce, one after the other | some minutes, 550 MB |
 
 Add `--json` to save a report, and turn reports into one web page:
 
@@ -59,25 +59,29 @@ reports](https://github.com/0xRowdy/the-search/releases/tag/results-2) list ever
 | | Lalande 21185 (GJ 411), 1.0 to 1.9 GHz\* | 54,537 | 54,531\*\* | 6 | 0 |
 | Heat: starlight that comes back as heat | about 4.9 million stars within 300 parsecs (980 light-years), 326,455 of them seen well enough, in the surveys Gaia, 2MASS and WISE | 1,808 | 1,792 | 16 | 0 |
 | Air: gases on other planets | published James Webb spectra of 10 planets | 9 | 7 | 2 | 0 |
-| Sky: stars that dim or vanish | 514 stars for which Rubin sent an alert, in 35 days | 36 | 35 | 1 | 0 |
+| Sky: stars that dim or vanish | 514 stars for which Rubin sent an alert, in 35 days | 36 | 35\*\*\* | 1 | 0 |
 
 \* The receiver is not known to hear all of it: 9 to 27% of each of these bands may say nothing about the star.
 
 \*\* Five of these for Wolf 359 and one for Lalande 21185 rest on a check that explains too easily. Take them as open.
+
+\*\*\* One of these was explained wrongly: the star [really gets fainter](docs/results.md#sky-stars-that-dim-or-vanish),
+every 0.96977 days. Take it as open.
 
 Two more tones of Ross 128 are no stronger than noise in a search this size, so they are in no other column.
 
 - **Explained** means that an ordinary cause fits, not that it is proven.
 - **Not fully checked** means that a check could not run. It does not mean that anything passed.
 - **The two tones that looked best**, from Lalande 21185, turned out to be [lines of a GPS
-  satellite](docs/research/11-tones-from-gps.md) when we checked them by hand.
+  satellite](docs/research/11-tones-from-gps.md) when we checked them by hand. The program now finds that by itself.
 - **A zero is not "nothing is there".** The program would have missed most weak signals, and many strong ones.
 
 ## Why believe any of it
 
 - **Known answers first.** `the-search verify` reproduces published results from real data: Voyager 1's tones, the ten
   stars that [Project Hephaistos](docs/research/05-reproducing-hephaistos.md) picked out for their heat, CO2 on the
-  planet WASP-39 b, stars that the survey ZTF saw dim, pulsating stars in the first Roman catalogues. It finds
+  planet WASP-39 b, stars that the survey ZTF saw dim, pulsating stars in the first Roman catalogues, and stars that
+  dim there when an eclipse is due. It finds
   [blc1](docs/research/06-blc1.md), a signal from the direction of Proxima Centauri that made headlines in 2020. It
   explains it as its discoverers did, but only when it is told at which other frequencies to look for copies of it.
   All of this runs on every change to the program.
