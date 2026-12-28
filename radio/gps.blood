@@ -1,0 +1,214 @@
+namespace radio
+
+// The civil signal of GPS at 1575.42 MHz (L1 C/A), from IS-GPS-200N, 1 August 2022, https://www.gps.gov/sites/default/files/2025-07/IS-GPS-200N.pdf:
+// a code of 1023 chips that lasts one millisecond (section 3.2.1.3), a different one for each satellite, turned over by data of 50 bits a second.
+// What repeats every millisecond has its power in lines 1 kHz apart. How it is shared out among them tells the codes apart.
+const CARRIER_HZ: f64 = 1575.42e6
+const LINE_HZ: f64 = 1000.0
+const CHIPS: u64 = 1023
+/// The two stages of the register G2 that are added for each satellite's code, by its PRN from 1 on: table 3-Ia.
+const TAPS: [(u64, u64); 32] = [
+    (2, 6), (3, 7), (4, 8), (5, 9), (1, 9), (2, 10), (1, 8), (2, 9), (3, 10), (2, 3), (3, 4), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10),
+    (1, 4), (2, 5), (3, 6), (4, 7), (5, 8), (6, 9), (1, 3), (4, 6), (5, 7), (6, 8), (7, 9), (8, 10), (1, 6), (2, 7), (3, 8), (4, 9),
+]
+
+/// Lines on each side of a tone that it is compared with: an eighth of the code. Over more, the receiver's response and the level of
+/// the noise change too much (docs/research/11-tones-from-gps.md).
+const BESIDE_LINES: i64 = 127
+/// The least share of the S/N of a tone that the satellite's other lines have to account for.
+const LEAST_SHARE: f64 = 0.5
+
+/// The civil code of a GPS satellite, chip by chip (section 3.3.2.3).
+pub fn civil_code(prn: u64) -> Vec<bool> requires prn >= 1 && prn <= 32 {
+    let (a, b) = TAPS[prn - 1]
+    // Stage 1 comes first.
+    let one: Vec<bool> = Vec.filled(10, true)
+    let two: Vec<bool> = Vec.filled(10, true)
+    let chips: Vec<bool> = []
+    for _ in 0..CHIPS {
+        chips.push(one[9] != (two[a - 1] != two[b - 1]))
+        // G1 = 1 + X^3 + X^10 and G2 = 1 + X^2 + X^3 + X^6 + X^8 + X^9 + X^10.
+        let into_one = one[2] != one[9]
+        let into_two = false
+        for i in [1u64, 2, 5, 7, 8, 9] { into_two = into_two != two[i] }
+        for i in 0..9 {
+            one[9 - i] = one[8 - i]
+            two[9 - i] = two[8 - i]
+        }
+        one[0] = into_one
+        two[0] = into_two
+    }
+    chips
+}
+
+/// How the power of a code is shared out among its lines: line n lies n kHz above the carrier and has the share n modulo 1023 of this list, times
+/// `fades(n)`. The mean of the list is 1 / 1023.
+pub fn line_powers(code: Vec<bool>) -> Vec<f64> requires !code.is_empty() {
+    let n = code.len()
+    let turn = Vec.from_fn(n) { i => std.f64.sin_cos(2.0 * std.f64.PI * i.to_f64() / n.to_f64()) }
+    Vec.from_fn(n) { k =>
+        let (re, im) = (0.0f64, 0.0f64)
+        for i in 0..n {
+            let (sin, cos) = turn[i * k % n]
+            if code[i] { re -= cos; im -= sin } else { re += cos; im += sin }
+        }
+        (re * re + im * im) / (n * n).to_f64()
+    }
+}
+
+/// The share that is left of line n because a chip is not a spike but lasts 1/1023 of a millisecond: sinc squared.
+pub fn fades(n: i64) -> f64 {
+    if n == 0 { return 1.0 }
+    let x = std.f64.PI * n.to_f64() / CHIPS.to_f64()
+    let sinc = std.f64.sin(x) / x
+    sinc * sinc
+}
+
+/// The PRN in a name such as `GPS BIIR-11 (PRN 19)`, if it is one of the 32 whose codes we have.
+priv fn prn_of(name: str) -> Option<u64> {
+    let parts = name.split("(PRN ")
+    if parts.len() != 2 { return .None }
+    let n = std.num.parse_u64(parts[1].split(")")[0].trim()) ?? 0
+    if n >= 1 && n <= TAPS.len() { .Some(n) } else { .None }
+}
+
+/// The S/N on the line of a tone moved by each number of kHz from -`BESIDE_LINES` to `BESIDE_LINES`, measured as the search does. `None` if the
+/// band ends before that. The line's channel is counted from the first of the file, and its steps over `last` spectra after the first.
+priv fn lines_beside(file: File, h: Header, line: Hit, last: u64) -> Option<Vec<f64>> needs { std.tasks.Tasks } fails { Bad } {
+    // A satellite moves lines 127 kHz apart by the same to within half a hertz.
+    let step = LINE_HZ / (h.foff * 1.0e6)
+    let far = (BESIDE_LINES.to_f64() * step.abs()).to_i64() + 1
+    let (a, b) = span_at(line, 0, last)
+    let (c, d) = span_at(line, h.nsamples - 1, last)
+    let lo = std.num.min(a, c) - far
+    let hi = std.num.max(b, d) + far
+    if lo < 0 || hi >= h.nchans.to_i64() { return .None }
+    let from = lo.to_u64()
+    let g = file.read(from, hi.to_u64() + 1)?
+    let lost = clean(mut g, from, h.coarse(), BLOCK_CHANNELS)
+    let s = Spectra { rows: g.rows, width: g.width, power: g.power, over: last }
+    let noise = local_noise(total_power(s), BLOCK_CHANNELS).without(lost)
+    let out: Vec<f64> = []
+    for k in -BESIDE_LINES..BESIDE_LINES + 1 {
+        let chan = line.chan.to_i64() - lo + std.f64.round(k.to_f64() * step).to_i64()
+        out.push(along(Hit { chan: chan.to_u64(), ..line }, [], s, noise).snr)
+    }
+    .Some(out)
+}
+
+/// What a satellite's code says of a tone in one scan.
+@derive(Copy)
+priv struct Fit {
+    /// The S/N that the line of the tone should have, by those beside it.
+    due: f64
+    /// How well the strengths of those follow the code: their correlation.
+    own: f64
+}
+
+/// Compares the lines beside a tone with a code whose line `n` the tone would be. The code can be turned by some lines, for a control. Lost data
+/// makes the numbers NaN or 0.
+priv fn fit(beside: Vec<f64>, powers: Vec<f64>, n: i64, turned: u64) -> Fit {
+    let chips = CHIPS.to_i64()
+    let share = Vec.from_fn(beside.len()) { i =>
+        let line = n + i.to_i64() - BESIDE_LINES
+        powers[((line + turned.to_i64()) % chips + chips).to_u64() % CHIPS] * fades(line)
+    }
+    let mid = BESIDE_LINES.to_u64()
+    let count = (beside.len() - 1).to_f64()
+    let (x, y) = (0.0f64, 0.0f64)
+    for i in 0..beside.len() {
+        if i == mid { continue }
+        x += share[i] / count
+        y += beside[i] / count
+    }
+    let (xx, xy, yy) = (0.0f64, 0.0f64, 0.0f64)
+    for i in 0..beside.len() {
+        if i == mid { continue }
+        xx += (share[i] - x) * (share[i] - x)
+        xy += (share[i] - x) * (beside[i] - y)
+        yy += (beside[i] - y) * (beside[i] - y)
+    }
+    Fit { due: xy / xx * share[mid], own: xy / std.f64.sqrt(xx * yy) }
+}
+
+/// What a satellite's code says of a tone in all scans of the target.
+priv struct Claim {
+    /// The line of the code that the tone would be, in each scan.
+    lines: Vec<i64>
+    /// The S/N that the lines beside it say it should have in each scan.
+    due: Vec<f64>
+    /// The smallest share of the tone that this is in any scan, and in which.
+    share: f64
+    scan: u64
+}
+
+/// Whether a tone is a line of the civil code of a GPS satellite that was up, and what there is to say about it.
+///
+/// It is if, in every scan of the target, the lines beside it move as it does and are as strong as the code says, and if by them its own line should
+/// have at least half of the S/N that the tone was found with. The code has to fit better than the same code turned by any number of lines. That
+/// the satellite was there is not enough: any tone on one of its many faint lines would then be explained by it.
+priv fn line_of_gps(sky: Sky, k: Track, band: BandFiles, last: u64) -> (evidence.Outcome, str)
+    needs { std.tasks.Tasks }
+    fails { Bad }
+{
+    let beside: Vec<Vec<f64>> = []
+    // Where the tone is in the middle of each scan, Hz.
+    let middle: Vec<f64> = []
+    for i in 0..band.files.len() {
+        let h = band.heads[i]
+        let line = Hit { chan: k.on[i].line.chan - band.first, ..k.on[i].line }
+        let .Some(b) = lines_beside(band.files[i], h, line, last)? else {
+            return (.NotRun("the tone is too near the edge of the band to see the other lines of a satellite's code"), sky.seen.clone())
+        }
+        beside.push(b)
+        let (lo, hi) = span_at(line, h.nsamples / 2, last)
+        middle.push((h.fch1 + h.foff * (lo + hi).to_f64() / 2.0) * 1.0e6)
+    }
+    let found = [g.line.snr for g in k.on]
+    let open = "no GPS satellite whose code we know was up in all scans of the target"
+    let most = -1.0
+    for which in 0..sky.names.len() {
+        let .Some(prn) = prn_of(sky.names[which]) else { continue }
+        let name = sky.names[which].clone()
+        let .Some(c) = claim(sky, which, sky.codes[prn - 1], beside, middle, found) else { continue }
+        let (number, due, snr) = (c.lines[c.scan], fixed(c.due[c.scan], 1), fixed(found[c.scan], 1))
+        let why = "by the lines of $name beside it, the tone should have S/N $due in scan ${c.scan + 1} of the target, and it has $snr. That is less than half, so something else may have sent it"
+        if c.share >= LEAST_SHARE {
+            let .Some(scan) = fits_turned(sky.codes[prn - 1], beside, c.lines) else {
+                let parts = [fixed(x, 1) for x in c.due]
+                let there = [fixed(x, 1) for x in found]
+                let detail = "It is line $number of the civil code of $name, which repeats every millisecond and so has a line at each kHz from 1575.42 MHz. In every scan of the target the ${2 * BESIDE_LINES} lines beside it move as it does and are as strong as this code says, and no turn of the code by 1 to ${CHIPS - 1} lines fits as well. By them this line should have S/N ${std.text.join(parts, ", ")} in the scans of the target, and the tone has ${std.text.join(there, ", ")}. ${sky.seen}"
+                return (.Explained, detail)
+            }
+            why = "the lines beside it are as strong as the code of $name says, but in scan ${scan + 1} of the target that code fits as well when it is turned by some number of lines"
+        }
+        if c.share > most { most = c.share; open = why }
+    }
+    (.NotRun(open), sky.seen.clone())
+}
+
+/// What a satellite says of a tone, if it was up in the middle of every scan of the target.
+priv fn claim(sky: Sky, which: u64, powers: Vec<f64>, beside: Vec<Vec<f64>>, middle: Vec<f64>, found: Vec<f64>) -> Option<Claim> {
+    let c = Claim { lines: [], due: [], share: std.f64.INFINITY, scan: 0 }
+    for i in 0..beside.len() {
+        let there = [u.shift for u in sky.up[i][sky.up[i].len() / 2] if u.which == which]
+        if there.is_empty() { return .None }
+        let n = std.f64.round((middle[i] / there[0] - CARRIER_HZ) / LINE_HZ).to_i64()
+        let due = fit(beside[i], powers, n, 0).due
+        // Written so that a NaN is no share at all.
+        let sure = if due > 0.0 { due } else { 0.0 }
+        c.lines.push(n)
+        c.due.push(sure)
+        if sure / found[i] < c.share { c.share = sure / found[i]; c.scan = i }
+    }
+    .Some(c)
+}
+
+/// The first scan in which a code fits no better than the same code turned by some number of lines, or `None`.
+priv fn fits_turned(powers: Vec<f64>, beside: Vec<Vec<f64>>, lines: Vec<i64>) -> Option<u64> {
+    for i in 0..beside.len() {
+        let own = fit(beside[i], powers, lines[i], 0).own
+        for turned in 1..CHIPS { if !(own > fit(beside[i], powers, lines[i], turned).own) { return .Some(i) } }
+    }
+    .None
+}
