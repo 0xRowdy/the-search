@@ -234,8 +234,10 @@ priv fn Night.extra(n: Night, s: Star) -> Option<(f64, f64)> {
 const CLEAR: f64 = 3.0
 
 /// The brightness of a star is the light of one reference image plus the change since. If a night was compared with
-/// another image, in which the star is brighter, the difference looks like a loss. So this asks what the reference
-/// image showed on the faint nights. Beside the star it shows less, by up to what the distance can cost.
+/// another image, in which the star is brighter, the difference looks like a loss. So this asks how much more light the
+/// reference image showed on the faint nights than on the others. The light that was added cannot stand for the others:
+/// it is the middle over all exposures, so it can be that of the other image. Beside the star the image shows less, by up
+/// to what the distance can cost, and that holds for the faint nights and for the others.
 priv fn new_image(s: Star, b: Side) -> (evidence.Outcome, str) {
     let more: Vec<f64> = []
     let hidden: Vec<f64> = []
@@ -246,14 +248,25 @@ priv fn new_image(s: Star, b: Side) -> (evidence.Outcome, str) {
     }
     if more.len() < MIN_NIGHTS { return (not_run("too few of the faint nights have a reference image"), "unknown") }
     let others: Vec<f64> = []
-    for nights in [b.before.view_of(), b.after.view_of()] { for n in nights { others.push((n.extra(s) ?? continue).0) } }
-    let (extra, off) = (median(more), median(hidden))
+    let beside: Vec<f64> = []
+    for nights in [b.before.view_of(), b.after.view_of()] {
+        for n in nights {
+            let (extra, off) = n.extra(s) ?? continue
+            others.push(extra)
+            beside.push(off)
+        }
+    }
+    if others.len() < MIN_NIGHTS { return (not_run("too few other nights show what the reference image usually shows"), "unknown") }
+    let ordinary = 1.0 + median(others)
+    if ordinary <= 0.0 { return (not_run("the reference image usually shows no light there"), "unknown") }
+    let (extra, off) = ((1.0 + median(more)) / ordinary - 1.0, median(hidden))
     let .Some(own) = b.lost() else { return (not_run(b.why_not_lost()), "${places(100.0 * extra, 0)}%") }
-    let detail = "${places(100.0 * extra, 0)}%, of which the place can cost ${places(100.0 * off, 0)}%, and it lost ${places(100.0 * own, 0)}%"
+    let usually_off = median(beside)
+    let detail = "${places(100.0 * extra, 0)}%, where the place can cost ${places(100.0 * off, 0)}% on those and ${places(100.0 * usually_off, 0)}% at other times, and it lost ${places(100.0 * own, 0)}%"
     if own < 2.0 * depth_of(FLOOR_MAG) { return (not_run("the star itself lost too little to compare"), detail) }
-    if extra >= 0.5 * own {
-        if others.len() < MIN_NIGHTS { return (not_run("too few other nights show how much that light scatters"), detail) }
-        let scatter = biweight_spread(others)
+    // As much is left if the image showed all of the star on the faint nights and as little as it can on the others.
+    if (1.0 + extra) * (1.0 - usually_off) - 1.0 >= 0.5 * own {
+        let scatter = biweight_spread(others) / ordinary
         if extra < CLEAR * scatter { return (not_run("that light scatters nearly as much on other nights"), "$detail; it scatters by ${places(100.0 * scatter, 0)}%") }
         return (.Explained, detail)
     }

@@ -39,7 +39,7 @@ test "report: finds the one dip, stays quiet otherwise, and measures what it mis
     assert d.ln_p_local.is_none() && r.status(d) == .Unvetted
     assert r.searched.contains("hidden in the 7 light curves")
     // The dip upside down is a brightening of the same size, and the search only sees dimming.
-    assert r.controls.len() == 2 && passed(r, "dips upside down") == 0 && passed(r, "fades upside down") == 0
+    assert r.controls.len() == 3 && passed(r, "dips upside down") == 0 && passed(r, "fades upside down") == 0
     // Tzanidakis et al. 2025: about 100% beyond 50 days and 40% deep. A dip of 10% for 3 days hides.
     assert rate_of(r, "even dip, 40% deep, 50 days wide") >= 0.9
     assert rate_of(r, "even dip, 10% deep, 3 days wide") <= 0.3
@@ -159,6 +159,75 @@ test "control: the first exposure of a night is searched against the others of t
     // With one exposure a night there is nothing to compare, and the report does not say that nothing was found.
     let (single, _) = provide { std.tasks.PoolTasks } { found(exposures(0, 0.5), Limits.published(), about) }
     assert single.controls.len() == 2
+}
+
+// The second review of #107: more tests give more false dips, and no control said how many.
+test "control: nights in another order show how often bad nights fall together" {
+    let name = "dips with the nights shuffled, in 50 rounds together. In one search like this that is "
+    let steady = simulated(4, 60)
+    steady[0].points = steady[1].points.clone()
+    let none = provide { std.tasks.PoolTasks } { by_chance(steady, [], Limits.rubin()) }
+    assert none.passed == 0 && none.what.starts_with("${name}0.00, of which no check explains 0.00. Every ")
+    // Four nights of 60 have lost half of the light, never two in a row, so nothing is found. In other orders they meet.
+    let bad = steady.clone()
+    for s in 0..4 { for i in 0..120 { if i / 2 % 15 == 7 { bad[s].points[i].flux *= 0.5 } } }
+    for s in bad { assert look(s, Limits.rubin()).is_empty() }
+    let c = provide { std.tasks.PoolTasks } { by_chance(bad, [], Limits.rubin()) }
+    assert c.passed > 0 && c.what.starts_with("$name${places(c.passed.to_f64() / 50.0, 2)}, of which")
+    // A check explains the same dips if the stars are known to vary.
+    for s in 0..4 { bad[s].catalogue.variable = .Listed { what: "type RR* in SIMBAD" } }
+    let known = provide { std.tasks.PoolTasks } { by_chance(bad, [], Limits.rubin()) }
+    assert known.passed == c.passed && known.what.contains(", of which no check explains 0.00. Every ")
+    // Stars at half the light of their reference images have faded, in any order of their nights. That is no dip.
+    let faded = steady.clone()
+    for s in 0..4 { faded[s].references = [Reference { band: b, flux: 2.0 * median([p.flux for p in faded[s].points if p.band == b]) } for b in [Band.R, Band.G]] }
+    for s in faded { assert look(s, Limits.rubin()).all { e => e.kind is .Fade } && !look(s, Limits.rubin()).is_empty() }
+    assert (provide { std.tasks.PoolTasks } { by_chance(faded, [], Limits.rubin()) }).passed == 0
+    // A star in which the search does find a dip: nights 30 to 33 have lost half. The others are steady.
+    for i in 2 * 30..2 * 34 { steady[0].points[i].flux *= 0.5 }
+    let e = look(steady[0], Limits.rubin())
+    assert e.len() == 1
+    let d = provide { std.tasks.PoolTasks } { by_chance(steady, [detection(steady[0], e[0], steady, 1.0, [])], Limits.rubin()) }
+    assert d.passed > 0 && d.what.contains(", and 0.00 and 0.00 without the 1 star(s) in which the search found a dip. Real dips")
+}
+
+// By hand: 40 nights in g, 30 in r and 20 in i make the pairs g and r, g and i, and r and i, so 40 + 40 + 30.
+test "report: every pair of bands is a test of its own" {
+    let s = simulated(1, 40)[0].clone()
+    let more: Vec<Point> = []
+    for i in 0..40 { if i < 20 { more.push(Point { band: .I, ..s.points[2 * i] }) } }
+    s.points = [p for p in s.points if p.band == .G || p.mjd < 58000.0 + 3.0 * 29.5]
+    s.points.append_move(more)
+    // Enough nights to be searched, and something to report: half the light is gone in all bands on four nights.
+    for i in 0..s.points.len() { if (s.points[i].mjd - 58030.0).abs() < 5.0 { s.points[i].flux *= 0.5 } }
+    let (r, _) = provide { std.tasks.PoolTasks } { found([s], Limits.rubin(), About { searched: "", terms: [], sources: [] }) }
+    assert r.detections.len() == 1 && r.detections[0].trials == 110.0
+}
+
+test "shuffled: a night keeps what it measured, and gets the date of another" {
+    // By hand: three nights, the second in two bands an hour apart, the third with two exposures 0.2 days apart.
+    let row = Point { mjd: 0.0, band: .R, flux: 0.0, err: 1.0 }
+    let points = [
+        Point { mjd: 60000.3, flux: 1.0, ..row }, Point { mjd: 60001.1, flux: 2.0, ..row }, Point { mjd: 60001.15, band: .G, flux: 3.0, ..row },
+        Point { mjd: 60007.2, flux: 4.0, ..row }, Point { mjd: 60007.4, flux: 5.0, ..row }, Point { mjd: 60008.4, flux: 6.0, err: 0.0, ..row },
+    ]
+    let s = Star { id: "x", ra: 1.0, dec: 2.0, points: points.to_vec(), references: [Reference { band: .R, flux: 7.0 }] }
+    let r = std.rand.seeded(1)
+    let first: [u64; 3] = [0, 0, 0]
+    for _ in 0..300 {
+        let c = s.shuffled(mut r)
+        assert c.points.len() == 5 && c.references == s.references && c.id == "x"
+        let by_flux = c.points.clone()
+        by_flux.sort_by { a, b => a.flux.cmp(b.flux) }
+        let at = [p.mjd for p in by_flux]
+        let dates = [at[0], at[1], at[3]]
+        assert close(at[2] - at[1], 0.05, 1.0e-6) && close(at[4] - at[3], 0.2, 1.0e-6)
+        for i in 0..3 { if dates[i] == 60000.3 { first[i] += 1 } }
+        std.slice.sort_f64(mut dates)
+        assert dates == [60000.3, 60001.1, 60007.2]
+    }
+    // Every order is as likely: each night comes first 100 times of 300, give or take 5 times sqrt(300 * 2 / 9) = 8.2.
+    for n in first { assert n > 59 && n < 141 }
 }
 
 // By hand: 80 against the middle of 100, 90 and 200 is 0.8 of 100, times the usual light, the middle of all seven,

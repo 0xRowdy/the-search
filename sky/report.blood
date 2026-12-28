@@ -17,11 +17,13 @@ const SEED: u64 = 1987
 pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report needs { std.tasks.Tasks } {
     let known = with_seeing(stars)
     let (r, quiet) = found(known, limits, about)
+    if r.targets > 0 { r.controls.push(by_chance(known, r.detections, limits)) }
     r.recovered = completeness(quiet, known, limits, .AnyDay)
     r
 }
 
-/// The report before its slowest part, what the search would have missed, and the light curves to measure that in.
+/// The report before its slowest parts, the shuffled nights and what the search would have missed, and the light curves
+/// to measure that in.
 priv fn found(stars: Vec<Star>, limits: Limits, about: About) -> (evidence.Report, Vec<Star>) needs { std.tasks.Tasks } {
     let searched = [s.clone() for s in stars if limits.can_search(s)]
     // A dip can start on any night of any star.
@@ -106,6 +108,9 @@ priv fn not_shown(searched: Vec<Star>, limits: Limits) -> str {
     out
 }
 
+/// How many times the nights of every star are shuffled. One round finds a false dip or none, which says little.
+const SHUFFLES: u64 = 50
+
 /// The same search where nothing can have dimmed, before any check. The last one is left out if no star has enough
 /// nights for it.
 priv fn controls(searched: Vec<Star>, limits: Limits) -> Vec<evidence.Control> needs { std.tasks.Tasks } {
@@ -122,11 +127,62 @@ priv fn controls(searched: Vec<Star>, limits: Limits) -> Vec<evidence.Control> n
     if !steady.is_empty() {
         let within = std.tasks.par_map_dynamic(steady, 1) { s => look(s, limits) }
         out.push(evidence.Control {
-            what: "dips within a night. The first exposure of each night against the others of that night in the same band, so that nothing slower than hours can pass, and a bad exposure can. ${steady.len()} of the ${searched.len()} light curves have enough nights with two exposures",
+            what: "dips within a night. The first exposure of each night against the others of that night in the same band, so that nothing slower than hours can pass, and a bad exposure can. A night that is bad as a whole cannot show here, nor one with a single exposure, nor measuring beside the star. ${steady.len()} of the ${searched.len()} light curves have enough nights with two exposures",
             passed: number_of(within, .Dip),
         })
     }
     out
+}
+
+/// How many dips come up when the nights are in no order. What is left are dips that ordinary scatter and bad nights make
+/// by falling together. `detections` is what the search found in these stars.
+priv fn by_chance(field: Vec<Star>, detections: Vec<evidence.Detection>, limits: Limits) -> evidence.Control needs { std.tasks.Tasks } {
+    let searched = [s.clone() for s in field if limits.can_search(s)]
+    // For each star, the dips in all rounds, and those that no check explains.
+    let each = std.tasks.par_map_dynamic(Vec.from_fn(searched.len()) { i => i }, 1) { i =>
+        let r = std.rand.seeded(SEED + i)
+        let (dips, open): (u64, u64) = (0, 0)
+        for _ in 0..SHUFFLES {
+            let s = searched[i].shuffled(mut r)
+            for e in look(s, limits) {
+                if !(e.kind is .Dip) { continue }
+                dips += 1
+                if !(detection(s, e, field, 1.0, []).status() is .Rejected) { open += 1 }
+            }
+        }
+        (dips, open)
+    }
+    let all: (u64, u64) = (0, 0)
+    let rest: (u64, u64) = (0, 0)
+    let dippers: u64 = 0
+    for i in 0..each.len() {
+        all = (all.0 + each[i].0, all.1 + each[i].1)
+        if detections.any({ d => d.id == "${searched[i].id} ${Kind.Dip.name()}" }) { dippers += 1 } else { rest = (rest.0 + each[i].0, rest.1 + each[i].1) }
+    }
+    let without = if dippers == 0 { "" } else { ", and ${in_one(rest.0)} and ${in_one(rest.1)} without the $dippers star(s) in which the search found a dip. Real dips that come and go in a night, as eclipses do, pass here too" }
+    evidence.Control {
+        what: "dips with the nights shuffled, in $SHUFFLES rounds together. In one search like this that is ${in_one(all.0)}, of which no check explains ${in_one(all.1)}$without. Every night keeps all it measured and gets the date of another, so what passes is scatter and bad nights that fall together",
+        passed: all.0,
+    }
+}
+
+/// How many that is in one round.
+priv fn in_one(rounds: u64) -> str { places(rounds.to_f64() / SHUFFLES.to_f64(), 2) }
+
+/// The star with its nights in another order: each night has the date of another one, and all bands move with it.
+pub fn Star.shuffled(s: Star, mut r: std.rand.Rng) -> Star {
+    let nights: Vec<Vec<Point>> = []
+    let sorted = [p for p in s.points if p.usable()]
+    sorted.sort_by { a, b => a.mjd.cmp(b.mjd) }
+    for i in 0..sorted.len() {
+        if i == 0 || sorted[i].mjd - sorted[i - 1].mjd >= DAYLIGHT { nights.push([]) }
+        nights[nights.len() - 1].push(sorted[i])
+    }
+    let dates = [n[0].mjd for n in nights]
+    r.shuffle(mut dates)
+    let points: Vec<Point> = []
+    for i in 0..nights.len() { for p in nights[i] { points.push(Point { mjd: dates[i] + (p.mjd - nights[i][0].mjd), ..p }) } }
+    Star { points: move points, ..s.clone() }
 }
 
 /// The variance of the median of many measurements over that of their mean: pi / 2.

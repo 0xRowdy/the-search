@@ -246,6 +246,31 @@ test "fink: a new reference image is noticed by its light, without an alert" {
     assert star_of(faint, old)?.measured(.R).all({ p => close(p.flux, 92.0, 1.0e-9) })
 }
 
+// The second review of #107: the light that is added is the middle over all exposures. If most of them have the new image,
+// the nights with it show no more light than that, and the older nights show less.
+test "fink: a steady star whose image was replaced unnoticed has not changed" {
+    // 1000 in r and 800 in g on 52 nights. The last 12 have five exposures each and an image that is this much brighter.
+    for more in [0.12f64, 0.16, 0.19] {
+        let rows: Vec<str> = []
+        for i in 0..52 {
+            let late = i >= 40
+            let times: u64 = if late { 5 } else { 1 }
+            for (band, light) in [("r", 1000.0f64), ("g", 800.0)] {
+                for j in 0..times {
+                    let mjd = 61300.0 + i.to_f64() + 0.01 * j.to_f64() + if band == "g" { 0.1 } else { 0.0 }
+                    rows.push(forced_row(band, mjd, 0.0, if late { light * (1.0 + more) } else { light }, if late { -more * light } else { 0.0 } + [3.0f64, -2.0, 2.0, -3.0][i % 4]))
+                }
+            }
+        }
+        // By hand: the added light is 1120 in r with 12% more, so the star looks like 1120 before and like 1000 after.
+        let s = star_of(rows)?
+        assert close(s.reference(.R) ?? 0.0, 1000.0 * (1.0 + more), 1.0e-6)
+        let events = look(s, Limits.rubin())
+        assert !events.is_empty()
+        for e in events { assert outcome(checks(s, e, []), "another reference image") is .Explained }
+    }
+}
+
 test "fink: an exposure that only sent an alert has no brightness" {
     let s = read_fink(b(ALERT.replace("2026122600306", "2026122600999")), b(FORCED))?[0].clone()
     assert s.points.len() == 7 && point_at(s, 61401.19)?.dipole.is_none()

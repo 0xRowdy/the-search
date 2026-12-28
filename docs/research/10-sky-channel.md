@@ -298,8 +298,9 @@ three made-up signals, and explained none of 442.
 the search took only the two bands with most nights. A dip that lasts days can fall between the nights of one of those
 and still be there in two others. In the two strips below this makes the number of tests six times as large, 25,298 and
 23,265 and not 4076 and 3898: a test is one night of the first band of a pair, and 340 of the 415 stars searched have
-more than one pair. More tests can mean more false alarms, but the dips found are the same two, and none passes in a
-control. Of made-up dips of 40% over 50 days it finds 34 and 40% more ([below](#what-is-missed-on-rubin)).
+more than one pair. The dips found are the same two, but more tests also mean [more false
+dips](#how-many-false-dips-to-expect). Of made-up dips of 40% over 50 days it finds 34 and 40% more
+([below](#what-is-missed-on-rubin)).
 
 Fades and vanished stars are still looked for in the two bands with most nights.
 
@@ -317,15 +318,42 @@ nights in two bands. We ran the old rule and the new one, in every two bands, on
 | Fades and vanished stars | 0 | 0 | 0 | 0 |
 | Dips and fades upside down | 0 | 0 | 0 | 0 |
 | Dips within a night | | 0 | | 0 |
+| False dips to expect, from shuffled nights | | 0.31 | | 0.74 |
 
-**The last row is a control that can catch a bad exposure.** It takes the first exposure of each night, which is the one
-that the search looks at, against the middle of the others of that night in the same band. Nothing slower than hours can
-show there. 85 and 76 of the stars have ten such nights in two bands. To see that it can fail we took half of the light
-off the first exposure on three nights in a row, in a third of the stars: 16 dips pass in either strip. On five nights
-it is 11 in either. The search itself then reports 34 to 40 dips and rejects only 3 to 11 of them, so this control is
-the one to look at first. It says nothing about measuring beside the star, because the place hardly moves within a
-night. It takes the place of the search in the light of the reference image, which can find nothing now that this light
-is one number.
+**Dips within a night is a control that can catch a bad exposure.** It takes the first exposure of each night, which is
+the one that the search looks at, against the middle of the others of that night in the same band. Nothing slower than
+hours can show there. 85 and 76 of the stars have ten such nights in two bands. To see that it can fail we took half of
+the light off the first exposure on three nights in a row, in a third of the stars: 16 dips pass in either strip. On
+five nights it is 11 in either. The search itself then reports 34 to 40 dips and rejects only 3 to 11 of them, so this
+control is the one to look at first. **It misses** nights that are bad as a whole, the third of the nights that have a
+single exposure (32 and 34%, says the review), and measuring beside the star, because the place hardly moves within a
+night. The review took half of the light off all exposures of three nights: 1 and 0 dips pass in the control, and the
+search reports 38 and 39. This control takes the place of the search in the light of the reference image, which can find
+nothing now that this light is one number.
+
+#### How many false dips to expect
+
+**Often none in one strip, and some in every round of 16.** We gave every night of a star the date of another one, 400
+times. A night keeps all it measured, in all bands. So a change that lasts falls apart, and what passes is scatter and
+bad nights that fall together:
+
+| False dips in one search of a strip | Strip 10 | Strip 11 |
+|---|---|---|
+| Every two bands | 0.31 | 0.74 |
+| of those not `Rejected` | 0.17 | 0.32 |
+| The review, every two bands | 0.29 | 0.58 |
+| of those not `Rejected` | 0.14 | 0.21 |
+| The review, the two bands with most nights | 0.11 | 0.26 |
+
+- **For strip 11 we left out the two stars in which a dip was found.** Both have eclipses, which come and go in a night
+  and pass however the nights are ordered. With them it is 1.72 and 0.83. The review left out two known binaries.
+- **By our numbers a round of 16 strips gives about 8 false dips, 4 of them `Unvetted`.** By the review's it is 4 to 7,
+  and 2 or 3. So an `Unvetted` dip alone is no news.
+- **A few restless stars make most of them:** in strip 11 five of 199 stars give nine in ten. A higher limit for the
+  score would not help much. The review tried 3.5 in place of 3.0, and only a quarter of them went.
+- **Every report says how many to expect,** since 2026-12-28, from 50 rounds. That takes two seconds.
+
+#### What became of the 36 dips
 
 **35 of the 36 dips are gone, and one stays. 34 of them were faults of the measurement, and two were not.** On their
 faint nights the 34 were measured beside the star. For 32 the difference images had shown no such loss in the old
@@ -354,7 +382,8 @@ middle of all nights between the dates of the dip, and on most of those the star
   this faint, so their silence says little. The review found no entry in the Transient Name Server and no ZTF alert at
   ALeRCE. For the review the servers of CDS did not answer. Somebody may still have listed it where we did not look.
 
-The report has it as `Unvetted`: the check for eclipses needs twelve separate times, and the search saw three.
+The report has it as `Unvetted`: the check for eclipses needs eleven separate times in the 300 days of these data, and
+the search saw three.
 
 **The other is a known eclipsing binary, and the new search does not find it.** LSST 313963359332466708 has a period of
 6.6 days in VSX, and the old report rejected it for that too. Its eclipse is there. On MJD 61095, within two hours, the
@@ -369,15 +398,18 @@ difference images show it going into one at the end of i, and well inside in thr
 
 The two bands with most nights are i and g, and i was measured just before the eclipse. So with those two alone it could
 not be found. In every two bands it is not found either: that is one night, so any two bands have at most two faint
-nights together, and we ask for three. One more exposure, in i on MJD 61101, shows 12% less. The old dip
-had enough faint nights because on some the star was also measured beside its place. So **an eclipse that Rubin saw on a
-single night is lost, however clear it is.** That is the price of asking for three nights, which keeps out bad
-exposures.
+nights together, and we ask for three. One more exposure, in i on MJD 61101, shows 12% less. The old dip had enough
+faint nights because on some the star was also measured beside its place. So **an eclipse that Rubin saw on a single
+night is lost, however clear it is.** That is the price of asking for three nights, which keeps out bad exposures.
 
-**The other dip is of a star in VSX.** LSST 313761042215206924 is an eclipsing binary there, with a period of 0.300 days
-and 0.29 magnitudes deep. What the search found is one exposure in g that shows 84% less light, on MJD 61349.089. The
-next one, 1.2 minutes later, shows no loss at all, so it is a bad exposure. The check for variable stars rejects it, and
-nothing else does.
+**The other dip is a known eclipsing binary, and its own eclipses are enough to find it.** LSST 313761042215206924 has a
+period of 0.300 days in VSX and is 0.29 magnitudes deep there. On MJD 61107.031 it is 35% fainter in i than usual, and 8
+minutes later 36% fainter in g. On five nights from MJD 61090 to 61098 the exposures show it going into or out of an
+eclipse step by step. With i and r, and with i and z, that dip passes with a log score of 3.54.
+
+The report names another one, because it scores 5.10 with g and i: a single exposure in g that shows 84% less light, on
+MJD 61349.089. The next one, 1.2 minutes later, shows no loss at all, so that exposure is bad. Without it the star is
+found all the same. The check for variable stars rejects it, as it should, and nothing else does.
 
 **One measurement in 250 shows half of the star or more gone, and most of those are faults that we still let in.** That
 is 1144 of 282,542, in both strips. In 882 of them the star had lost less than a fifth in the other exposures of the
@@ -426,12 +458,21 @@ How we tell the images apart:
 In 14 of the 646 bands whose alerts tell, 22 alerts are older than the end of that image, so an earlier one was in use
 then. No forced measurement is that old, so **on real data none of this has been tested.**
 
-For what slips through there is a check, "another reference image". It looks at the reference image on the faint nights
-of the change. If it shows more light than the light we added, by at least half of what the star lost, that explains the
-change. The extra light also has to be three times what that light scatters by on other nights. Without that, noise
-rejected dips that were there: the review put dips of 20% into the data and replaced no image, and the check rejected
-two of the 43 that passed the cuts. Now it rejects none of the 60 that pass in the same trial with every two bands. If
-the light scatters too much, or the star was measured beside its place, the check is not run.
+For what slips through there is a check, "another reference image". It asks how much more light the reference image
+shows on the faint nights of the change than on the others. If that is at least half of what the star lost, it explains
+the change. Two things have to be ruled out first, or else the check is not run:
+
+- **Noise.** The extra light has to be three times what that light scatters by on other nights.
+- **The place.** Beside the star the same image shows less. Rubin has moved the place of some stars by 0.3 arcsec, and
+  on the nights before that their reference image shows 10 to 15% less light. So the check allows for what the distance
+  can hide, on the faint nights and on the others.
+
+The light that we added cannot stand for the other nights. It is the middle over all exposures, so it may be that of the
+new image. Two trials in strips 10 and 11:
+
+- **Nothing changes but the image.** We made it 12, 16 or 19% brighter for the last 20 or 60 days, with no alert that
+  tells. Of 1749 changes that came up the check explains 1446, is not run for 303 and clears none.
+- **The image stays.** Of 6984 changes in made-up dips and fades of 10 to 40% it explains none.
 
 We hid one signal in each of 267 stars of strip 10, in the brokers' own rows, a sixth of the stars at a time. Then we
 replaced the image halfway through the signal by one that shows the star as it is on that day, and dropped the alerts
@@ -446,7 +487,9 @@ the rule, which searched two bands):
 | Dip, 40% deep, 150 days | 39 | 56 | 37 | 11 | 51 |
 
 **So a fade of 20% or less is found less often than before if the image is replaced while it lasts,** because its step
-is too small to be told from noise. Going by the dates alone lost most of the others too.
+is too small to be told from noise. Going by the dates alone lost most of the others too. Dips of 20% over 50 days
+suffer too: 51 come back with the same image and 28 with the new one. The check "another reference image" explains some
+of those, because the image did change.
 
 ### Mistakes that the first nights showed
 
@@ -520,8 +563,9 @@ signal leaves with too few nights to be searched counts as missed.
 | Lasting fade of 40% | 50% | 65% | 47% | 68% |
 | Star gone for 60 days | 18% | 28% | 14% | 30% |
 
-One try on each light curve leaves about 7 in 100 to either side of a middling number, and the reports give that
-range. All 36 kinds of the report are found more often now, in both strips.
+With answers of Fink from some hours later all of these are the same within 1 in 100, for the review too. One try on
+each light curve leaves about 7 in 100 to either side of a middling number, and the reports give that range. All 36
+kinds of the report are found more often now, in both strips.
 
 **These columns are not about the same stars,** because the new rule leaves out the fifth that is measured worst. On the
 191 and 186 light curves in which both hide signals the gain is as large. Here the two steps are apart, first the new
@@ -611,6 +655,8 @@ from the difference image, that check asks about the right image.
 - **Half:** neighbours, nights as blurred and the reference image are all asked about half of the light that was lost.
   More than that is an explanation, and less is not. A wrong place that can cost half is no explanation, but the check
   for it cannot be run then.
+- **False dips to expect:** nights are shuffled whole and in all bands together, because clouds and faults come with the
+  night. The review also shuffled each band by itself, and found fewer: 0.15 and 0.35.
 - **Rubin:** ten nights, and what counts as a certain star. For the brightness: 0.2 arcsec, three measurements, and
   0.48 arcsec. For the seeing: 10%. All four were set before we saw what they do to the dips.
 - **Another reference image:** a step of 20% in its light, 5 times the noise, with three nights on either side. **The
@@ -638,7 +684,7 @@ from the difference image, that check asks about the right image.
 - *At 4* and *at 3*, and *without any check*, came from this code with `MIN_SURE` in `sky/fade.blood` or the last lines of
   `comes_back` in `sky/report.blood` changed.
 - *Old* and *new* on the same answers, on the same stars and in two bands, the Python script, the folded curves, the
-  replaced images and the bad exposures that we planted were made once for [issue
+  replaced images, the bad exposures that we planted and the 400 rounds of shuffled nights were made once for [issue
   93](https://github.com/0xRowdy/the-search/issues/93), from Fink's answers of 2026-12-28. *Old* has one line more than
   the code of that time: a vanished star that would not be searched counts as missed there too.
 - Rubin's fields, neighbours, shapes and places were counted from the brokers' answers of that day, with scripts

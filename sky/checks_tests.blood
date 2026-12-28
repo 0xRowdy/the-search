@@ -77,6 +77,10 @@ test "camera: explained when the neighbours dim too, not run with four" {
         for i in 0..10 { half[i].points = points.clone() }
         assert outcome(checks(s, e, half), name) is .Explained
     }
+    // Neighbours measured at another hour of the night have a say too.
+    let later = others(10, [(200.0, 0.6, 10.0)])
+    for i in 0..10 { for j in 0..later[i].points.len() { later[i].points[j].mjd += 0.3 } }
+    assert outcome(checks(s, e, later), name) is .Explained
     // The star is not its own neighbour.
     let field = others(4, [(200.0, 0.6, 10.0)])
     field.push(s.clone())
@@ -520,8 +524,72 @@ test "another reference image: noise in its light explains nothing" {
             s.points[i].reference = .Some((s.points[i].reference ?? 0.0) + more)
             s.points[i].visit = .Some((s.points[i].visit ?? 0.0) + more)
         }
+        // It counts the nights on both sides of the change, and those on one side alone.
+        let (before, after) = ([p for p in s.points if p.mjd < 58629.0], [p for p in s.points if p.mjd > 58599.0])
+        for points in [s.points.clone(), before, after] {
+            let o = other_image(Star { points: points.clone(), ..s.clone() })
+            if explained { assert o is .Explained } else { assert o == .NotRun { why: "that light scatters nearly as much on other nights" } }
+        }
+    }
+    // Restless on one side of the change only, for 100 nights, and quiet for 40 on the other.
+    for early in [true, false] {
+        let s = compared(dimmed(0.9), 1.08, 0.0)
+        for i in 0..s.points.len() {
+            let night = i / 2
+            if (night >= 200 && night < 210) || (night < 200) != early { continue }
+            let more = (s.points[i].reference ?? 0.0) * 0.1 * [1.0f64, -1.0][night % 2]
+            s.points[i].reference = .Some((s.points[i].reference ?? 0.0) + more)
+            s.points[i].visit = .Some((s.points[i].visit ?? 0.0) + more)
+        }
+        let (from, to): (u64, u64) = if early { (100, 250) } else { (160, 310) }
+        s.points = [s.points[i] for i in 0..s.points.len() if i / 2 >= from && i / 2 < to]
+        assert other_image(s) == .NotRun { why: "that light scatters nearly as much on other nights" }
+    }
+}
+
+// As in LSST 170028510656593927 on 2026-12-28: on the older nights it was measured 0.26 arcsec beside its place, where the
+// same reference image shows 10% less light, and since then on it. A loss of 20% is not explained by that. By `missed`
+// 0.26 arcsec can hide 18.3%, so 31% more light than on those nights is another image: 1.31 * 0.817 is 1.07, and 1.4 is 1.14.
+test "another reference image: less light in it on nights beside the star is no other image" {
+    for (more, explained) in [(1.0f64, false), (1.31 * 0.9, false), (1.4 * 0.9, true)] {
+        let s = compared(dimmed(0.8), more, 0.0)
+        for i in 0..s.points.len() {
+            if i / 2 >= 200 && i / 2 < 210 { continue }
+            let light = s.points[i].reference ?? 0.0
+            s.points[i].reference = .Some(0.9 * light)
+            s.points[i].visit = .Some((s.points[i].visit ?? 0.0) - 0.1 * light)
+            s.points[i].place = .Some((10.0, 20.0 + 0.26 / 3600.0))
+        }
         let o = other_image(s)
-        if explained { assert o is .Explained } else { assert o == .NotRun { why: "that light scatters nearly as much on other nights" } }
+        if explained { assert o is .Explained } else { assert o == .NotRun { why: "measured too far beside the star to see which reference image it was" } }
+    }
+}
+
+// Nothing can be more than usual if the usual is no light, or less than none.
+test "another reference image: not run if the image usually shows no light" {
+    for (usual, run) in [(0.0f64, false), (-0.1, false), (0.5, true)] {
+        let s = compared(dimmed(0.6), 1.0, 0.0)
+        for i in 0..s.points.len() {
+            if i / 2 >= 200 && i / 2 < 210 { continue }
+            let light = s.points[i].reference ?? 0.0
+            s.points[i].reference = .Some(usual * light)
+            s.points[i].visit = .Some((s.points[i].visit ?? 0.0) - (1.0 - usual) * light)
+        }
+        let o = other_image(s)
+        if run { assert o is .Explained } else { assert o == .NotRun { why: "the reference image usually shows no light there" } }
+    }
+}
+
+// With no other nights nothing says what the reference image usually shows: neither an explanation nor a clearance.
+test "another reference image: not run without three other nights" {
+    for (shown, nights, run) in [(1.21f64, 3u64, true), (1.21, 2, false), (1.0, 3, true), (1.0, 2, false)] {
+        let s = compared(dimmed(0.6), shown, 0.0)
+        let some = [s.points[i] for i in 0..s.points.len() if i / 2 >= 210 - 10 - nights && i / 2 < 210]
+        let e = Event { kind: .Fade, ..ten_nights() }
+        let o = outcome(checks(Star { points: some, references: [Reference { band: .R, flux: median([p.flux for p in made_up(400, []).points if p.band == .R]) }, Reference { band: .G, flux: median([p.flux for p in made_up(400, []).points if p.band == .G]) }], ..s.clone() }, e, []), "another reference image")
+        if run { assert (o is .Explained) == (shown > 1.1) && (o is .Survived) == (shown < 1.1) } else {
+            assert o == .NotRun { why: "too few other nights show what the reference image usually shows" }
+        }
     }
 }
 
