@@ -186,7 +186,7 @@ test "the control is compared with stars where little dust glows, by where their
     let dusty = detection("heat beside the star", .NotRun("no answer"))
     dusty.checks.push(detection("nebula", .Explained).checks[0].clone())
     looks.push((dusty, close))
-    assert by_place(looks) == Places { hidden: 4, beside: 1, unknown: 2 }
+    assert by_place(looks) == Places { hidden: 4, beside: 1, unknown: 2, clear: 9 }
 }
 
 test "there are never fewer stars than were detected" {
@@ -358,10 +358,10 @@ test "the control for chance alignments scales what it tried to the stars search
         sky.push(("locstr=30.0", NEBULA.clone()))
         let sources: Vec<evidence.Source> = []
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(sky) } {
-            let .Some(control) = chance_control(stars, tools, usual, 1.0e9, Places { hidden: 100_000, beside: 4, unknown: 0 }, mut sources)? else { assert false }
+            let .Some(control) = chance_control(stars, tools, usual, 1.0e9, Places { hidden: 100_000, beside: 4, unknown: 0, clear: 0 }, mut sources)? else { assert false }
             assert control.what.contains("20 real sources from 10 places, put beside 15 real stars") && control.what.contains("glows, 50% of the sky")
             assert control.what.contains("Ours has 100000, before") && control.what.contains("Ours has 4, and") && !control.what.contains("could not be placed")
-            let blind = chance_control(stars, tools, usual, 1.0e9, Places { hidden: 100_000, beside: 4, unknown: 7 }, mut [])?
+            let blind = chance_control(stars, tools, usual, 1.0e9, Places { hidden: 100_000, beside: 4, unknown: 7, clear: 0 }, mut [])?
             assert blind is .Some(c) && c.what.contains("% of searches. So few stars cannot stand for all, so both ranges are narrower than they should be. 7 more could not be placed, so either number may be too low. The control")
             // Two sources in a circle of 1800 arcseconds are 2.6080e-5 within 6.5 of a star. Half of 1e9 stars is 5e8.
             let hidden = between(control.what, "at random. ", " of 300000") * 5.0e8 * 2.6080e-5 / 300_000.0
@@ -377,17 +377,19 @@ test "the control for chance alignments scales what it tried to the stars search
             assert between(control.what, "be a swarm. Chance alone gives that many or more in ", "%") == 100.0
             assert sources.len() == 12
         }
-        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(and([("nph-dust", NEBULA.clone())], gaia("$PLACES\n", "never"))) } { assert chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7 }, mut sources)? is .None }
-        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(gaia("$PLACES\n", "never")) } { assert chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7 }, mut sources)? is .None }
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(and([("nph-dust", NEBULA.clone())], gaia("$PLACES\n", "never"))) } { assert chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7, clear: 0 }, mut sources)? is .None }
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(gaia("$PLACES\n", "never")) } { assert chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7, clear: 0 }, mut sources)? is .None }
     }
 }
 
-// By hand: the star is of magnitude 8.27 at 22 micrometres, and an S/N of 2.5 at 2.35 makes that 0.0107 errors. So noise of width 0.92
-// around 0.12 lists it at 3.5 or more once in 8,000 times: Python's NormalDist gives 1.2500e-4. A swarm of 250 K that takes a tenth of its
-// light has 3.975 and 1.996, and all that comes up at 22 is close to that. Each of 5 stars stands for 250,000: 125.0 from four of them.
+// By hand: the star is of magnitude 8.27 at 22 micrometres, and an S/N of 2.5 at 2.35 makes that 0.0107 errors. At 12 it has S/N 4 and is
+// 3.923 errors too bright, which adds 0.2158. Noise of width 0.92 around that lists it at 3.5 or more once in 5,400 times: Python's
+// NormalDist gives 1.8674e-4. A swarm of 250 K that takes a tenth of its light has 3.975 and 1.996, and all that comes up at 22 is close
+// to that. Each of 5 stars stands for 250,000. Two of the three that the dust map places lie where little dust glows, so all four that
+// noise can lift are 4/3 as many: 124.5.
 test "the control for noise counts the stars it lifts, and those that the checks leave" {
-    let seen: Vec<(str, str)> = [("w3mpro", "3.975"), ("w3mpro_error", "0.1"), ("w4mpro", "2.35"), ("w4mpro_error", "0.434294")]
-    let plain: Vec<(str, str)> = [("w3mpro_error", "0.1"), ("w4mpro", "2.35"), ("w4mpro_error", "0.434294")]
+    let seen: Vec<(str, str)> = [("w3mpro", "3.975"), ("w3mpro_error", "0.271434"), ("w4mpro", "2.35"), ("w4mpro_error", "0.434294")]
+    let plain: Vec<(str, str)> = [("w3mpro_error", "0.271434"), ("w4mpro", "2.35"), ("w4mpro_error", "0.434294")]
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let whole = std.sys.Fs.read_text(VIZIER)?
         // A clear place, one where the picture at 12 micrometres shows the heat beside the star, a dusty one, one that the dust map says nothing
@@ -403,22 +405,25 @@ test "the control for noise counts the stars it lifts, and those that the checks
         provide { std.sys.MemFs, KeepOutput } {
             provide { FakeCurl(sky.clone()) } {
                 let got = noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300)
-                assert got.len() == 2 && got[0].passed == 125 && got[0].what.contains("5 stars stand for all, and noise can lift 4 of them") && got[0].what.contains("Ours has 700. ")
-                // One of the three that could be looked up is left, so a third of all: 41.7.
-                assert got[1].passed == 42 && got[1].what.contains("Ours has 300 that no check explains") && got[1].what.ends_with("no answer about 1 of the stars, and they are taken to be like the others.")
-                // Four stars leave an error of half, or 62.5. By the same formula wider noise gives 32.0 more and a higher middle 29.3:
-                // 76.1 together, and twice that is above the average.
-                assert (between(got[0].what, " That makes 0 to ", " stars on average, and ") - 277.0).abs() < 6.0
-                assert !noise_controls(stars.slice(0, 3), tools, usual, 1.0e6, tiles, 700, 300)[1].what.contains("no answer")
+                assert got.len() == 2 && got[0].passed == 124 && got[0].what.contains("5 stars stand for all, and noise can lift 4 of them over the cuts, 2 where little dust glows.")
+                assert got[0].what.contains("Ours has 700 that bright dust does not explain. Dusty places are left out") && got[0].what.contains("The dust map gave no answer about 1 of the stars, and they")
+                // The picture at 12 micrometres explains one of the two.
+                assert got[1].passed == 62 && got[1].what.ends_with("Ours has 300 that no check explains. This says how many of them may be noise, and not which.")
+                // Two stars leave an error of 88.0. By the same formula wider noise gives 41.1 more, a higher middle 16.4 and a stronger link
+                // 47.2: 109.2 together, and twice that is above the average.
+                assert (between(got[0].what, " These make 0 to ", " stars on average, and ") - 343.0).abs() < 7.0
+                assert !noise_controls(stars.slice(0, 3), tools, usual, 1.0e6, tiles, 700, 300)[0].what.contains("no answer")
             }
         }
-        // Without a picture nobody knows whether the check would explain the star, and without any answer nothing is known.
-        provide { std.sys.MemFs, KeepOutput, FakeCurl([w.clone() for w in sky if !w.0.contains("center=")]) } {
-            let blind = noise_controls(stars.slice(0, 3), tools, usual, 1.0e6, tiles, 700, 300)
-            assert blind.len() == 2 && blind[1].what.contains("no answer about 2 of the stars")
+        // Without its picture nobody knows whether the check would explain a star. It is taken to be like the other, and that one is left.
+        provide { std.sys.MemFs, KeepOutput, FakeCurl([w.clone() for w in sky if !w.0.contains("center=15")]) } {
+            let blind = noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300)
+            assert blind.len() == 2 && blind[1].passed == 124 && blind[1].what.contains("no answer about 1 of the stars")
         }
-        provide { std.sys.MemFs, KeepOutput, FakeCurl([]) } {
-            assert noise_controls(stars, tools, usual, 1.0e6, tiles, 700, 300).len() == 1 && noise_controls([], tools, usual, 1.0e6, tiles, 0, 0).is_empty()
+        provide { std.sys.MemFs, KeepOutput, FakeCurl([w.clone() for w in sky if !w.0.contains("center=")]) } { assert noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300).len() == 1 }
+        // Without the dust map nothing is known.
+        provide { std.sys.MemFs, KeepOutput, FakeCurl([w.clone() for w in sky if !w.0.contains("locstr=")]) } {
+            assert noise_controls(stars, tools, usual, 1.0e6, tiles, 700, 300).is_empty() && noise_controls([], tools, usual, 1.0e6, tiles, 0, 0).is_empty()
         }
     }
 }
@@ -503,7 +508,7 @@ test "the whole search, from the archives' answers to what it reports" {
             let expected = between(chance, "at random. ", " of 300000") / 300_000.0 * 94.50
             assert expected > 2.0 && (r.controls[1].passed.to_f64() - expected).abs() < 0.6
             // Noise lifts none of the 8 random stars, for WISE does not see them at 12 micrometres.
-            assert r.controls[2].passed == 0 && r.controls[2].what.contains("8 stars stand for all, and noise can lift 0 of them") && r.controls[2].what.contains("Ours has 4. ")
+            assert r.controls[2].passed == 0 && r.controls[2].what.contains("8 stars stand for all, and noise can lift 0 of them") && r.controls[2].what.contains("Ours has 3 that bright dust does not explain")
             assert r.controls[3].passed == 0 && r.controls[3].what.contains("Ours has 2 that no check explains")
 
             // The first grid has no cover under 10%, and nothing hinders a swarm that takes half the light.
