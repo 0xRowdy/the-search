@@ -62,11 +62,18 @@ const BESIDE_HZ: (f64, f64) = (57.0, 940.0)
 const RIGHT_BESIDE_HZ: (f64, f64) = (17.0, 23.0)
 /// S/N by which a narrow line is told from none, in the spectra with a satellite's bursts and in those without.
 const LEFT_OVER: f64 = 3.0
-/// How far the receiver's level drifts within a scan, as a factor: by up to 1.7% in the scans of GJ 447, from 1627.6 to 1631.5 MHz, where hardly
-/// any bursts are (docs/research/07-satellites-overhead.md). More than that are bursts.
-const DRIFTS: f64 = 1.02
-/// The fewest spectra that have to agree on the level of the noise, if a quarter of the scan is fewer.
-const AGREE: u64 = 4
+/// Just above Iridium's band, MHz, where hardly anybody sends. There the receiver's gain is measured, which drifts by up to 8.7% within a scan, and by
+/// the same to within 0.2% from 1610 to 1632 MHz (18 scans, docs/research/07-satellites-overhead.md).
+const QUIET_MHZ: (f64, f64) = (1627.6, 1631.5)
+/// The number of places there that are measured, so that somebody who sends in a few of them does no harm, and the most channels in each.
+const QUIET_PLACES: (u64, u64) = (9, 16_384)
+/// The fewest channels between these two that will do.
+const LEAST_QUIET: u64 = 8192
+/// Two spectra hold the same noise if their levels differ by no more than this, as a factor. By chance a level strays by 0.3%, and the receiver's
+/// response at one place by 0.25% from scan to scan (the same note).
+const SAME_NOISE: f64 = 1.01
+/// One spectrum in so many has to agree on the level of the noise, and no fewer than the second number.
+const AGREE: (u64, u64) = (8, 4)
 /// Seconds by which the satellites are moved to see how often they fit by chance: 10 to 67 minutes before and after.
 pub fn wrong_times() -> Vec<f64> { Vec.from_fn(40) { i => (if i % 2 == 0 { 60.0 } else { -60.0 }) * (10 + i / 2 * 3).to_f64() } }
 /// The most of these that may fit.
@@ -122,6 +129,8 @@ priv fn with_satellites(move r: evidence.Report, tracks: Vec<Track>, bands: Vec<
     for x in sources { r.sources.push(x.clone()) }
     if !sources.is_empty() { r.terms.push("Orbits: US Space Command, which lets anyone pass them on if it is named, through CelesTrak and the Internet Archive.") }
     r.searched.push(" Nor does completeness tell how often satellites explain a steady tone by mistake.")
+    // `tools/check/full_bands.py`, seed 78, the target scans of GJ 447, GJ 406 and GJ 411.
+    r.searched.push(" Where Iridium's bursts hide the level of the noise a tone stays open, whoever sent it: on 11 to 48% of empty lines in the scans of three stars (docs/research/07).")
     for f in fleets() {
         let open: Vec<u64> = []
         for i in 0..tracks.len() {
@@ -134,7 +143,8 @@ priv fn with_satellites(move r: evidence.Report, tracks: Vec<Track>, bands: Vec<
         if open.is_empty() { continue }
         let ours = [l.clone() for l in lists if l.iridium == f.iridium]
         let sky = Sky.over(f, heads, ours)
-        let said = std.tasks.par_map_dynamic(open, 1) { i => try sky.explains(tracks[i], files_around(bands, tracks[i]), last, min_snr) }
+        let gain: Option<Vec<Vec<Option<f64>>>> = if f.iridium && sky.why == "" { gains(bands)? } else { .None }
+        let said = std.tasks.par_map_dynamic(open, 1) { i => try sky.explains(tracks[i], files_around(bands, tracks[i]), gain, last, min_snr) }
         for k in 0..open.len() {
             let (outcome, detail) = match said[k] { .Ok(x) => x.clone(), .Err(e) => { fail e.clone() } }
             let d = answered(r.detections[open[k]], outcome, detail)
@@ -259,8 +269,8 @@ priv fn who_was_up(orbits: Vec<satellites.Orbit>, place: satellites.Telescope, h
     "In $when ${if seen.is_empty() { "none" } else { "${seen.len()}" }} were up$who."
 }
 
-/// The outcome for one tone in a band, and what there is to say about it.
-priv fn Sky.explains(sky: Sky, k: Track, band: BandFiles, last: u64, min_snr: f64) -> (evidence.Outcome, str)
+/// The outcome for one tone in a band, and what there is to say about it. `gains` are those of every spectrum of the target.
+priv fn Sky.explains(sky: Sky, k: Track, band: BandFiles, gains: Option<Vec<Vec<Option<f64>>>>, last: u64, min_snr: f64) -> (evidence.Outcome, str)
     needs { std.tasks.Tasks }
     fails { Bad }
 {
@@ -272,17 +282,19 @@ priv fn Sky.explains(sky: Sky, k: Track, band: BandFiles, last: u64, min_snr: f6
     if bin_of(width) < LEAST_BIN {
         return (.NotRun("channels ${fixed(width, 1)} Hz wide are too wide to tell a narrow line from a burst"), sky.seen.clone())
     }
-    let spots: Vec<Vec<Option<Spot>>> = []
-    // The scans in which bursts and noise cannot be told apart.
-    let full: Vec<u64> = []
+    let .Some(gain) = gains else {
+        return (.NotRun("the files hold nothing from ${fixed(QUIET_MHZ.0, 1)} to ${fixed(QUIET_MHZ.1, 1)} MHz, where hardly anybody sends. So nobody can tell how the receiver's gain drifted, and what is noise and what are bursts"), sky.seen.clone())
+    }
+    let places: Vec<Surrounds> = []
     for i in 0..band.files.len() {
         let line = Hit { chan: k.on[i].line.chan - band.first, ..k.on[i].line }
-        let .Some((s, told)) = look_at(band.files[i], band.heads[i], line, last)? else {
+        let .Some(p) = look_at(band.files[i], band.heads[i], line, gain[i], last)? else {
             return (.NotRun("the tone is too near the edge of the band to see the shape of a burst around it"), sky.seen.clone())
         }
-        spots.push(s.clone())
-        if !told { full.push(i + 1) }
+        places.push(p)
     }
+    let (response, alike, of) = response_of(places)
+    let spots = [p.spots(response) for p in places]
     let found = [g.line.snr for g in k.on]
     let who: std.Set<str> = std.Set.new()
     for i in 0..spots.len() {
@@ -297,8 +309,9 @@ priv fn Sky.explains(sky: Sky, k: Track, band: BandFiles, last: u64, min_snr: f6
         for w in part.who { let _ = who.insert(sky.names[w].clone()) }
     }
     // What is left was weighed against the lowest level there is. That may be bursts too, and then more is left.
-    if !full.is_empty() {
-        return (.NotRun("in scan ${full[0]} of the target too few spectra agree on the level of the noise, as where bursts fill the whole band around the tone. So nobody can tell how much is left without the satellites that were up"), sky.seen.clone())
+    let need = std.num.max((of + AGREE.0 - 1) / AGREE.0, AGREE.1)
+    if alike < need {
+        return (.NotRun("only $alike of the $of spectra of the target agree on the level of the noise around the tone, and it takes $need. In the others bursts may fill the whole band there. So nobody can tell how much is left without the satellites that were up"), sky.seen.clone())
     }
     let chance: u64 = 0
     for w in sky.wrong {
@@ -380,10 +393,25 @@ pub fn off_channel(hz: f64) -> f64 {
     (x - std.f64.floor(x) - 0.5) * CHANNEL_HZ
 }
 
-/// What is where the tone passes in each spectrum of a scan, and whether the level of the noise can be told there; `None` for a spectrum
-/// without data there, and for the whole scan if the band ends too close to it. The line's channel is counted from the first of the file, and
-/// its steps over `last` spectra after the first.
-priv fn look_at(file: File, h: Header, line: Hit, last: u64) -> Option<(Vec<Option<Spot>>, bool)> needs { std.tasks.Tasks } fails { Bad } {
+/// What the receiver recorded around a tone in one scan.
+priv struct Surrounds {
+    head: Header
+    g: Grid
+    /// The number of its first channel in the file.
+    first: u64
+    /// The channels that the tone covers in each spectrum, counted from `first`.
+    line: Vec<(u64, u64)>
+    /// Channels in a bin, bins on each side of the tone, and the shape of a burst in them.
+    bin: u64
+    half: u64
+    shape: Vec<f64>
+    /// The gain of each spectrum, and the level and the scatter of the noise that it has around the tone by itself. `None` if there is no data.
+    noise: Vec<Option<(f64, f64, f64)>>
+}
+
+/// What is around a tone in a scan whose spectra have these gains; `None` if the band ends too close to it. The line's channel is counted from the
+/// first of the file, and its steps over `last` spectra after the first.
+priv fn look_at(file: File, h: Header, line: Hit, gain: Vec<Option<f64>>, last: u64) -> Option<Surrounds> needs { std.tasks.Tasks } fails { Bad } {
     let width = h.foff.abs() * 1.0e6
     let bin = bin_of(width)
     let shape = burst_shape(bin.to_f64() * width)
@@ -396,39 +424,88 @@ priv fn look_at(file: File, h: Header, line: Hit, last: u64) -> Option<(Vec<Opti
     let lo = std.num.min(a, c) - margin
     let hi = std.num.max(b, d) + margin
     if lo < 0 || hi >= h.nchans.to_i64() { return .None }
-    let g = file.read(lo.to_u64(), hi.to_u64() + 1)?
-    let own: Vec<(f64, f64)> = []
-    for row in 0..g.rows {
+    let p = Surrounds { head: h.clone(), g: file.read(lo.to_u64(), hi.to_u64() + 1)?, first: lo.to_u64(), line: [], bin, half, shape, noise: [] }
+    for row in 0..p.g.rows {
         let (from, to) = span_at(line, row, last)
-        let power = g.power.view_of()[row * g.width..(row + 1) * g.width]
-        own.push(level(calm(power, bins_from((from - lo).to_u64(), (to - lo).to_u64(), bin, half), bin, 2 * half + 1)))
+        p.line.push(((from - lo).to_u64(), (to - lo).to_u64()))
+        let start = bins_from(p.line[row].0, p.line[row].1, bin, half)
+        let own: Option<(f64, f64, f64)> = .None
+        if gain[row] is .Some(much) && binned(p.spectrum(row), start, bin, 2 * half + 1) is .Some(_) {
+            let (quiet, scatter) = level(calm(p.spectrum(row), start, bin, 2 * half + 1))
+            // Without any scatter this is no data.
+            if quiet.is_finite() { own = .Some((much, quiet, scatter)) }
+        }
+        p.noise.push(own)
     }
-    let (noise, told) = one_scan(own)
-    let out: Vec<Option<Spot>> = []
-    for row in 0..g.rows {
-        let (from, to) = span_at(line, row, last)
-        let power = g.power.view_of()[row * g.width..(row + 1) * g.width]
-        out.push(spot(power, (from - lo).to_u64(), (to - lo).to_u64(), bin, half, shape, h, lo.to_u64(), noise[row]))
+    .Some(p)
+}
+
+priv fn Surrounds.spectrum(p: Surrounds, row: u64) -> [f32] { p.g.power.view_of()[row * p.g.width..(row + 1) * p.g.width] }
+
+/// What each spectrum holds where the tone passes, against noise as strong as the receiver's response there times the gain. `None` without data.
+priv fn Surrounds.spots(p: Surrounds, response: f64) -> Vec<Option<Spot>> {
+    Vec.from_fn(p.g.rows) { row =>
+        match p.noise[row] {
+            // Noise scatters in proportion to its level.
+            .Some((much, own, scatter)) => spot(p.spectrum(row), p.line[row].0, p.line[row].1, p.bin, p.half, p.shape, p.head, p.first, (response * much, scatter * response * much / own))
+            .None => .None
+        }
     }
-    .Some((out, told))
 }
 
 /// The first channel of the bins around a tone that covers channels `from..=to`. Bin `half` has the tone in its middle.
 priv fn bins_from(from: u64, to: u64, bin: u64, half: u64) -> u64 { (from + to) / 2 - half * bin - bin / 2 }
 
-/// The level and the scatter of the noise in each spectrum of a scan, from what each has by itself, and whether they can be told.
+/// The gain of every spectrum of every scan of the target, against the one in the middle of them all, measured where hardly anybody sends; `None` for a
+/// spectrum without data there, and for all if the files do not reach there.
+priv fn gains(bands: Vec<BandFiles>) -> Option<Vec<Vec<Option<f64>>>> needs { std.tasks.Tasks } fails { Bad } {
+    for b in bands {
+        let h = b.heads[0]
+        let ends = [std.f64.clamp((mhz - h.fch1) / h.foff, 0.0, h.nchans.to_f64()).to_u64() for mhz in [QUIET_MHZ.0, QUIET_MHZ.1]]
+        let from = std.num.min(ends[0], ends[1])
+        let count = std.num.max(ends[0], ends[1]) - from
+        if count < LEAST_QUIET { continue }
+        // In each spectrum of each scan, its level in each place over the one in the middle there.
+        let rates: Vec<Vec<Vec<f64>>> = [Vec.from_fn(x.nsamples) { _ => [] } for x in b.heads]
+        for k in 0..QUIET_PLACES.0 {
+            let at = from + k * count / QUIET_PLACES.0
+            let levels: Vec<Vec<f64>> = []
+            let all: Vec<f64> = []
+            for f in b.files {
+                let g = f.read(at, at + std.num.min(count / QUIET_PLACES.0, QUIET_PLACES.1))?
+                levels.push([level(g.power.slice(row * g.width, (row + 1) * g.width)).0 for row in 0..g.rows])
+                for x in levels[levels.len() - 1] { if x.is_finite() { all.push(x) } }
+            }
+            let .Some(mid) = median_of(all) else { continue }
+            for i in 0..levels.len() { for row in 0..levels[i].len() { if levels[i][row].is_finite() { rates[i][row].push(levels[i][row] / mid) } } }
+        }
+        return .Some([[median_of(x) for x in scan] for scan in rates])
+    }
+    .None
+}
+
+/// The median, if there is one.
+priv fn median_of(v: Vec<f64>) -> Option<f64> {
+    if v.is_empty() { return .None }
+    let sorted = v.clone()
+    std.slice.sort_f64(mut sorted.items.slice_mut(0, sorted.len()))
+    .Some((sorted[(v.len() - 1) / 2] + sorted[v.len() / 2]) / 2.0)
+}
+
+/// The receiver's response around a tone: the level of the noise there without the gain, how many spectra agree on it, and how many have data.
 ///
-/// Where bursts fill the band, the quietest tenth of a spectrum is bursts too. So no spectrum has a level that is further above that of the quietest
-/// one than the receiver drifts. And enough spectra have to agree on it, because bursts come and go and hardly leave that many alike. If they lift all
-/// spectra by the same, nothing here can tell.
-priv fn one_scan(own: Vec<(f64, f64)>) -> (Vec<(f64, f64)>, bool) {
+/// Where bursts fill the band, the quietest tenth of a spectrum is bursts too, and its level is too high. But the response is the same in all scans, and
+/// bursts can only add to it. So the lowest spectra are noise, if enough of them agree: bursts come and go, and hardly leave that many alike. If they lift
+/// nearly all spectra of all scans by the same, nothing here can tell.
+priv fn response_of(places: Vec<Surrounds>) -> (f64, u64, u64) {
+    let seen: Vec<f64> = []
+    for p in places { for x in p.noise { if x is .Some((much, own, _)) { seen.push(own / much) } } }
     let least = std.f64.INFINITY
-    // The level of a spectrum without data is not a number or infinite, and is never less.
-    for x in own { if x.0 < least { least = x.0 } }
+    for x in seen { least = std.f64.min(least, x) }
+    let sum = 0.0
     let alike: u64 = 0
-    for x in own { if x.0 <= least * DRIFTS { alike += 1 } }
-    // Noise scatters in proportion to its level.
-    ([if x.0 > least * DRIFTS { (least, x.1 * least / x.0) } else { x } for x in own], alike >= std.num.max(own.len() / 4, AGREE))
+    for x in seen { if x <= least * SAME_NOISE { sum += x; alike += 1 } }
+    (sum / alike.to_f64(), alike, seen.len())
 }
 
 /// The power of a burst across its channel in steps of `step` Hz, less its mean, so that comparing it with a spectrum
@@ -517,8 +594,6 @@ priv fn spot(power: [f32], from: u64, to: u64, bin: u64, half: u64, shape: Vec<f
     // files of Breakthrough Listen, which add up two (Lebofsky et al. 2019, arXiv:1906.07391). No header says which. So it is
     // measured, as the search does, but where the fewest bursts are.
     let (quiet, scatter) = noise
-    // Without any scatter this is no data.
-    if !quiet.is_finite() { return .None }
     let clear = std.f64.sqrt(n) * quiet / scatter
     let close = both_sides(power, from, to, RIGHT_BESIDE_HZ, width)
     let there = mean_of(close)
@@ -538,7 +613,7 @@ priv fn spot(power: [f32], from: u64, to: u64, bin: u64, half: u64, shape: Vec<f
 /// the band is noise. So a line with nothing on it would have an S/N above 0, which grows with the channels it crosses.
 ///
 /// Where less than a tenth of the bins is free of bursts this is their level, which is too high. In the scans of docs/research/07 that is so in
-/// 29% of the spectra. So `one_scan` compares the spectra of a scan.
+/// 29% of the spectra. So `response_of` compares the spectra of all scans.
 priv fn calm(power: [f32], start: u64, bin: u64, count: u64) -> Vec<f32> {
     let out: Vec<f32> = []
     for half in 0..2 {
