@@ -394,7 +394,7 @@ priv fn Night.borne_out_by(n: Night, own: Vec<Point>, usual: f64, others: Vec<Ot
 /// A star that fills a pixel loses light in the measurement. The survey's flag says so for exposures with an alert, and
 /// is mostly clear even then (docs/research/16). So for Rubin this also asks whether the star was bright enough, which
 /// explains nothing by itself: bright stars have real dips too. It takes another band, minutes away, that shows no loss,
-/// and no band that was faint at any time of the change without a full pixel.
+/// and no band that was faint at any time of the change in images in which the star did not surely fill a pixel.
 priv fn saturation(s: Star, b: Side, e: Event) -> (evidence.Outcome, str) {
     let (said, bright) = tally([n.saturated for n in b.during])
     let flags = "$bright of $said"
@@ -402,7 +402,8 @@ priv fn saturation(s: Star, b: Side, e: Event) -> (evidence.Outcome, str) {
     if !s.forced { return (if said < MIN_NIGHTS { not_run("too few nights say whether they were too bright") } else { .Survived }, flags) }
     let (Some(usual), Some(lost)) = (b.usual, b.lost()) else { return (not_run(b.why_not_lost()), flags) }
     let others: Vec<Other> = []
-    let real: Option<Band> = .None
+    // The other bands that lost light too, where it is not sure that a full pixel can do that.
+    let also: Vec<str> = []
     for band in BANDS {
         if band == b.band { continue }
         let c = side(s, band, e)
@@ -412,9 +413,7 @@ priv fn saturation(s: Star, b: Side, e: Event) -> (evidence.Outcome, str) {
             if pixel(band, normal, q.seeing) != .Some(.NotFull) { continue }
             others.push(Other { mjd: q.mjd, lost: 1.0 - q.flux / normal, err: q.err / normal, faint: nights.clearly_faint(q.flux, q.err) })
         }
-        for n in c.during {
-            if pixel(band, normal, n.seeing) == .Some(.NotFull) && 1.0 - n.flux / normal >= 0.25 * lost && nights.clearly_faint(n.flux, n.err) { real = .Some(band) }
-        }
+        if c.during.any({ n => pixel(band, normal, n.seeing) != .Some(.MaybeFull) && 1.0 - n.flux / normal >= 0.25 * lost && nights.clearly_faint(n.flux, n.err) }) { also.push(band.name()) }
     }
     let own = s.measured(b.band)
     let (told, full, clear, confirmed, refuted) = (0u64, 0u64, 0u64, 0u64, 0u64)
@@ -430,12 +429,14 @@ priv fn saturation(s: Star, b: Side, e: Event) -> (evidence.Outcome, str) {
     let tried = if b.band is .R || b.band is .I || b.band is .Z { "" } else { " (we have not shown that the limit holds in ${b.band.name()})" }
     let detail = "$flags; it could fill a pixel on $full of $nights faint night(s) and could not on $clear$tried"
     if full > 0 { detail.push("; minutes away another band lost at least half as much on $confirmed of those $full and showed no loss on $refuted") }
+    let too = "also faint in ${std.text.join(also, ", ")}, where it did not surely fill a pixel"
+    if !also.is_empty() { detail.push("; $too") }
     if clear + confirmed >= MIN_NIGHTS { return (.Survived, detail) }
-    // Without the nights that another band contradicts, too few are left for a dip.
+    // Without the nights that another band contradicts, too few are left in this one for a dip.
     let enough = refuted >= 2 && nights - refuted < MIN_NIGHTS
-    if full == nights && confirmed == 0 && enough && real.is_none() { return (.Explained, detail) }
+    if full == nights && confirmed == 0 && enough && also.is_empty() { return (.Explained, "$detail; a real dip almost only in ${b.band.name()} would look the same") }
     let why = if told < MIN_NIGHTS { "too few of the faint nights say how sharp the images were" }
-        else if real is .Some(band) { "it was faint in ${band.name()} too, where it could not fill a pixel" }
+        else if !also.is_empty() { too }
         else if full < nights { "not every faint night was surely sharp enough to fill a pixel" }
         else { "bright enough to fill a pixel, and too few exposures in other bands to tell" }
     (not_run(why), detail)

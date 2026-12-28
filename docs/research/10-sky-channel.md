@@ -557,13 +557,15 @@ of them sent an alert, and of 3,391 alerts of stars this bright 9 have the flag 
   - On every faint night the star could fill a pixel.
   - On two or more of them another band, at most 15 minutes away, in which the star was too faint for that, lost less than a quarter as
     much and shows no clear loss of its own. "Clear" is what the search asks of a faint night: three times the error and the scatter.
-  - Without those nights fewer than three are left, and the search asks for three. So two nights can be enough here, while every other
-    check needs three that can answer.
+  - Without those nights fewer than three are left in this band. The search asks for three nights, over both bands. So two nights can be
+    enough here, while every other check needs three that can answer.
   - On no faint night did another band lose at least half as much.
-  - No band shows a clear loss, of a quarter as much or more, on any night of the change on which the star was too faint to fill a
-    pixel in it. The camera cannot have made that one.
+  - No other band shows a clear loss, of a quarter as much or more, on any night of the change, unless the star could fill a pixel in it
+    that night. The camera is no reason for such a loss. A star just below the limit counts here, and so does an image of unknown
+    sharpness.
 - **It passes** if on three faint nights the star was too faint to fill a pixel, or another band lost at least half as much. Otherwise it
-  is not run, and says why.
+  is not run. The report says why, and names the bands in which the star was faint too. Where the check explains a dip, the report says
+  that a real one in that colour alone would look the same.
 
 Dust between the stars does not look like this. By [Schlafly & Finkbeiner 2011](https://arxiv.org/abs/1012.4804), Table 6, the usual
 kind (R_V = 3.1) dims a star in any band by at least 26% as many magnitudes as in any other. For the smallest grains in that table (R_V
@@ -586,28 +588,35 @@ so below the limit it is mostly the stars. In y there are nine of them, and in u
 these three bands.
 
 **What it changes.** Of the 18 dips in the 16 strips it explains one, LSST 313985345528004656, which was open. The other ten stay open.
-In the known variable LSST 170028514128429096 the light in r was lost on nights on which the star could fill a pixel, but it lost light
-in g and u too, where it could not. So the check is not run for it. With the nights shuffled 7.10 open dips come up and not 7.16.
+In the known variable LSST 170028514128429096 the light in r was lost on nights on which the star could fill a pixel, but the star was
+clearly faint in g too, where it could not. So the check is not run for it. With the nights shuffled 7.10 open dips come up and not 7.16.
 Completeness is the same for every made-up signal.
 
 **How often it explains a dip that is real.** We hid dips of 20 to 80%, 10 and 50 days wide, and eclipses of 40 and 60% every 0.25 to 4
 days in stars without a dip. Each line of this table stands for 9,000 of them. The 44 bright stars could fill a pixel on three nights or
-more in a band with enough nights to be searched. The light of all 3,180 stars was multiplied until they were as bright as that. "Deeper
-in the red" is ten times as deep in y as in u, and "deeper in the blue" the other way round. All 16 strips are taken together here. So
-the sharpness of more exposures is known than in a search of one strip, and the check runs more often:
+more in a band with enough nights to be searched. The light of all 3,180 stars was multiplied until they were as bright as that. Some
+signals are 10 or 100 times as deep in y as in u, and some the other way round. All 16 strips are taken together here. So the sharpness
+of more exposures is known than in a search of one strip, and the check runs more often:
 
 | | Found | Explained by this check | without the flags of alerts | and by no other check | If brightness alone were enough |
 |---|---:|---:|---:|---:|---:|
-| 44 bright stars, as deep in every band | 3,746 | 11 | 1 | 0 | 52 |
-| deeper in the blue | 2,687 | 15 | 12 | 0 | 62 |
-| deeper in the red | 1,521 | 18 | 15 | 0 | 55 |
+| 44 bright stars, as deep in every band | 3,746 | 10 | 0 | 0 | 52 |
+| 10 times deeper in the blue | 2,687 | 3 | 0 | 0 | 62 |
+| 100 times deeper in the blue | 1,884 | 0 | 0 | 0 | 72 |
+| 10 times deeper in the red | 1,521 | 14 | 11 | 0 | 55 |
+| 100 times deeper in the red | 549 | 21 | 21 | 21 | 35 |
 | 3,180 stars made bright, as deep in every band | 4,335 | 0 | 0 | 0 | 2,261 |
-| deeper in the blue | 2,436 | 1 | 1 | 0 | 859 |
-| deeper in the red | 2,326 | 41 | 41 | 24 | 1,215 |
+| 10 times deeper in the blue | 2,436 | 1 | 1 | 0 | 859 |
+| 100 times deeper in the blue | 901 | 0 | 0 | 0 | 152 |
+| 10 times deeper in the red | 2,326 | 33 | 33 | 20 | 1,215 |
+| 100 times deeper in the red | 872 | 37 | 37 | 22 | 481 |
 
-- **It can be wrong about a dip whose depth depends much on the colour,** when the loss in the other band is too small to see. That is an
-  eclipse in which the star that goes behind has nearly all the light in one band and little in the other: a cool star behind a much
-  hotter one, or a white dwarf behind a red dwarf. Of those deeper in the red it explains 2 in 100 in the stars made bright.
+- **It explains real dips that are almost only in the red.** At 10 times deeper in y than in u it is 1 in 70 of those made bright, and at
+  100 times 1 in 24. More than half of them are explained by nothing else, so the search loses them. In the stars that are really bright
+  it is 1 in 26 at 100 times, all by this check alone. Such a dip is an eclipse in which the star that goes behind has nearly all the
+  light in one band and little in the other, such as a cool star behind a much hotter one. A loss in the other band that is too small to
+  be sure of looks like none.
+- A white dwarf behind a red dwarf is deeper in the blue. That goes wrong only if the loss in the red is too small to be sure of.
 - It would also be wrong about one that is over within minutes.
 - 5 or 60 minutes instead of 15 give the same answer for all 18 dips.
 
