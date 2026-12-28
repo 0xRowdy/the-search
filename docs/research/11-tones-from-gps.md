@@ -145,6 +145,10 @@ lines the search finds there with no tone put in. So this is what the check cost
 the strong lines near 1575.42 MHz and is no stronger than it. Near there the search also finds few tones at all, because
 the lines of a dozen satellites raise the noise.
 
+These counts, and those for Ross 128 above, are from a build with three changes: it lists every tone, asks this check
+also about tones that another check explains, and measures no completeness. The program itself asks about fewer tones,
+so it explains no more of them.
+
 **What it misses.** 28 of those 128 moving tones stay `NotRun`. The ones we looked at are 10.23 MHz from the carrier and
 belong to another signal of GPS, or are the carrier itself, or another satellite's line crosses theirs, or their
 strength changes from scan to scan.
@@ -165,3 +169,6 @@ it](https://web.archive.org/web/20160529155151id_/http://celestrak.com:80/NORAD/
 
     pip install sgp4==2.27 numpy==2.5.5 h5py==3.16.0 hdf5plugin==7.1.0
     python3 -I tools/check/gps_lines.py gps-ops.txt 1569.912059,1569.675059 SCANS...    # under a minute
+
+The scans of Ross 128 with SIMULATED tones: `tools/check/gj447_cut.py` with pieces 114 to 121, or 116 to 119 for the
+lines near 1575.42 MHz. Then `tools/check/gps_tones.py`, seeds 1 to 3 for `random` and `line`, 1 to 8 for `bright`.

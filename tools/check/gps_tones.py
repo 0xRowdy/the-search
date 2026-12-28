@@ -4,7 +4,7 @@ tones to cuts of real scans, in the scans of the target only, and counts what th
     pip install numpy sgp4==2.27
     python3 -I gps_tones.py put CUTS OUT ORBITS.txt WHERE SEED
 WHERE is `random`: any place and drift, or `line`: on a line of a satellite that was up, moving as it moves, or `bright`: the same within 1.1 MHz of
-1575.42 MHz, where satellites are strongest. CUTS holds scan0.fil to scan5.fil of a cadence that begins with the target, ORBITS two-line elements of
+1575.42 MHz, where satellites are strongest. CUTS holds scan0.fil to scan5.fil of a cadence that begins with the target, as gj447_cut.py makes them, ORBITS two-line elements of
 days near them. Then
     the-search radio --json --simulated OUT/scan0.fil CUTS/scan1.fil OUT/scan2.fil CUTS/scan3.fil OUT/scan4.fil CUTS/scan5.fil > OUT/report.json
     python3 -I gps_tones.py count OUT..."""
