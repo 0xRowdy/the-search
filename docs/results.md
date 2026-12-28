@@ -37,11 +37,11 @@ beside it. Of the other 38:
 - Of the 21 that were not heard there, 17 lie where Iridium's satellites send. Two more hardly drift, so they hardly
   move against the ground. The last two, in the scans of Lalande 21185, had looked better than any other. They are
   [lines of a GPS satellite](research/11-tones-from-gps.md).
-- **Two open tones do not come from the star.** At 1532.887 MHz, in the scans of Barnard's star, a line is there on
-  175 of 176 days, whatever star was looked at. It is probably a sender near the telescope, or one that stands still
-  in the sky. The one at 1694.587 MHz, in the scans of Ross 128, we followed by hand through all three scans beside
-  the star ([note 7](research/07-satellites-overhead.md)). We do not know who sends it. The table still counts both as
-  not fully checked, as the program does.
+- **Two open tones are not the star's: one surely, the other most likely.** At 1532.887 MHz, in the scans of Barnard's
+  star, a line is there on 175 of 176 days, whatever star was looked at. It is most likely a sender near the
+  telescope, or one that stands still in the sky. The one at 1694.587 MHz, in the scans of Ross 128, we followed by
+  hand through all three scans beside the star ([note 7](research/07-satellites-overhead.md)). We do not know who
+  sends it. The table still counts both as not fully checked, as the program does.
 - **Others searched the same scans.** [Note 12](research/12-what-others-found-in-the-same-scans.md) compares their
   lists with ours. Of 500 tones, the 100 loudest in the first scan of each search, 321 are in the list of Price et al.
   2020, where chance gives about 2. That paper also lists 18 tones in our scans as heard only when the telescope
@@ -158,7 +158,7 @@ one in the five fields that Rubin watches most closely, and looks for dips, slow
   camera when the images are sharp, and one lay at the edge of a chip and on a dead part of another. That is the star
   that seemed to lose 99% of its light for 12 days. One dip is no larger than such stars usually scatter, and one
   stays open. The table still counts all eleven as not fully checked, as the program does.
-- **One of the stars that are too bright for the camera** has also been 10 to 18% fainter since 2024, in the older
+- **One of the stars that are too bright for the camera** has also been 9 to 18% fainter since 2024, in the older
   survey ZTF. We do not know why ([issue 130](https://github.com/0xRowdy/the-search/issues/130)).
 - **How many come up by chance?** With the nights in another order the same searches give 12 dips on average, and 7
   that no check explains. So a dip that is not fully checked is no news by itself. This is only a rough number:
