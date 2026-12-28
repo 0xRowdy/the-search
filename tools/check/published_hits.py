@@ -6,15 +6,16 @@
     python3 -I published_hits.py again FOLDER                    105 MB. The published hits of a crowded channel, made again from two scans
 
     python3 -I published_hits.py crowd FOLDER                    320 MB. The same around 1575.42 MHz in six scans
-    python3 -I published_hits.py orbits FOLDER                   0.01 MB. Which satellites have lines where the hits near 1575.42 MHz are
+    python3 -I published_hits.py lines FOLDER RADIO.json...      0.7 GB. What stands in the scans where the lists leave a tone open. Needs what `archive` kept
+    python3 -I published_hits.py orbits FOLDER RADIO.json...     0.02 MB. Which satellites have lines where the hits are. Needs what `archive` kept
 
-    pip install numpy==2.5.5 pyarrow==27.0.0 h5py==3.16.0 hdf5plugin==7.1.0 sgp4==2.27      for all but the first
+    pip install numpy==2.5.5 pyarrow==27.0.0 h5py==3.16.0 hdf5plugin==7.1.0 sgp4==2.27      for all but the first two. Python 3.14: h5py has no wheel for 3.15
 
 FOLDER keeps what was fetched. RADIO.json are radio-gj406.json, radio-gj411.json, radio-gj447.json, radio-gj699-l.json and radio-gj699-s.json
 of https://github.com/0xRowdy/the-search/releases/tag/results-2. It shares no code with the program.
 
 Of the 10.8 GB of hits it asks for the parts with our scans only. A web server sends a part of a file if asked for its bytes."""
-import bisect, collections, csv, hashlib, http.client, importlib.util, io, json, math, os, re, statistics, struct, sys, tarfile, time, urllib.request, zipfile, zlib
+import bisect, collections, csv, hashlib, http.client, importlib.util, io, json, math, os, random, re, statistics, struct, sys, tarfile, time, urllib.request, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
 
 ALL_HITS = "http://blpd0.ssl.berkeley.edu/lband2017/All_hits_turbo_seti.csv"  # 10,774,706,331 bytes, of 2017 April 19
@@ -24,6 +25,10 @@ EVENTS = [("lband2019_events.csv", "86ffab24a0725d2f6b5f722973b8a419ac3eeaa3208a
           ("sband2019_events.csv", "37e7f97b41dedfcdfb00c96805aee2ae148b51ccc64a534a9ba034c31e3950df")]
 MA = "https://raw.githubusercontent.com/PetchMa/ML_GBT_SETI/7b165930c03cfa4a0c6ab344aca2e0eb543dd783/GBT_pipeline/"
 ORBITS = ("https://web.archive.org/web/20160529155151id_/http://celestrak.com:80/NORAD/elements/gps-ops.txt", "f8c517ffb5ba74ba3df1811d3471792e89471f929e0c0245b12dcf6e59a7ebb3")
+GLONASS = {  # orbits of the days of the scans, and the frequency channel of the satellite, from the block SATELLITE/FREQUENCY_CHANNEL of files.igs.org/pub/station/general/igs_satellite_metadata.snx
+    "57457_48006_GJ699_0003": ("20160310122843", "3f07fff818e95c306a783cb406cd3ac47120bc3b76a4439e0b00c19177cfc941", "COSMOS 2460 (732)", 3),
+    "57532_03272_GJ447_0009": ("20160526185157", "b4ead959346290b1713484395ab61f2f5682aa379b0fd2324c2788709ae4e3bf", "COSMOS 2477 (745)", 5),
+    "57542_84369_GJ411_0003": ("20160526185157", "b4ead959346290b1713484395ab61f2f5682aa379b0fd2324c2788709ae4e3bf", "COSMOS 2514 (751)", 4)}
 WINDOWS = {"57532_01166_GJ406_0003": ("result_BLPC0/GJ406-93.csv", "f04a06e85249e52115e42ef6d861ec5022a5c85953be51cb38d5a589f7d0e377"),
            "57542_84369_GJ411_0003": ("result_BLPC0/GJ411-142.csv", "0b09fe500e0ce01ae544831407352bc092330d6e272fd0e4a058ead4df79506e"),
            "57532_03272_GJ447_0009": ("result_BLPC0/GJ447-94.csv", "4c714a4b704a6ac0798d865998c7bb2495e06db83c4ba1438d5a85a7209316e4"),
@@ -43,6 +48,8 @@ LOWER = 4e-6     # MHz. The hits' frequencies are this much below ours and those
 NEAR = 30e-6     # MHz. Two entries nearer than this are one tone. The lines of GPS are about 40 Hz wide, a channel 3 Hz
 HIDDEN = 287     # channels to each side of a hit in which their search kept no weaker one: `again` shows it
 SHIFTS = [-7.37e-3, -5.71e-3, -3.63e-3, -2.29e-3, 2.71e-3, 3.37e-3, 5.29e-3, 6.83e-3]  # MHz, to see what fits by chance. None is near a whole kHz
+_some = random.Random(1)
+MOVES = [s for s in (_some.choice((-1, 1)) * _some.uniform(2e-3, 60e-3) for _ in range(125)) if 0.1 < abs(s) * 1e3 % 1 < 0.9][:100]  # MHz, the same where it costs little
 FAR = [-.101, -.083, -.067, -.053, -.037, -.023, .023, .037, .053, .067, .083, .101]  # MHz, the same for the windows, which are 11.6 kHz wide
 
 
@@ -147,7 +154,7 @@ def against(star, scans, tones, theirs, fastest, hidden, bar):
     loud = [t for t in tones if t.elsewhere]
     pairs = [(t, nearest(first, t.mhz)) for t in loud]
     both = [(t, h) for t, h in pairs if h]
-    chance = [sum(nearest(first, t.mhz + s) is not None for t in loud) for s in SHIFTS]
+    chance = [sum(nearest(first, t.mhz + s) is not None for t in loud) for s in MOVES]
     steps = collections.Counter(round((t.drift - h[1]) / STEP) for t, h in both)
     print(f"our {len(loud)} loudest: {len(both)} have a hit within 30 Hz in the first scan, by chance {statistics.mean(chance):.1f}. Drift, ours less theirs, in steps:", sorted(steps.items()))
     beside = lambda t, times=1: near(first, t.mhz, times * hidden * WIDTH * 1e-6)
@@ -158,13 +165,13 @@ def against(star, scans, tones, theirs, fastest, hidden, bar):
         if min(s) > 0 and abs(t.drift) < 1: ratios.append(t.snr / (sum(s) / 3 ** 0.5))
     quiet = [t for t in tones if not t.elsewhere]
     same = lambda t, by, those: any((h := nearest(theirs[scans[i]], later(t, scans, i) + by)) and abs(h[1] - t.drift) <= 3 * STEP for i in those)
-    print(f"our {len(quiet)} not shown to be heard elsewhere: " + ", ".join(f"{sum(same(t, 0, those) for t in quiet)} have a hit with the same drift in any scan {name}, by chance {statistics.mean(sum(same(t, s, those) for t in quiet) for s in SHIFTS):.1f}" for name, those in (("of the star", (0, 2, 4)), ("elsewhere", (1, 3, 5)))) + ".",
+    print(f"our {len(quiet)} not shown to be heard elsewhere: " + ", ".join(f"{sum(same(t, 0, those) for t in quiet)} have a hit with the same drift in any scan {name}, by chance {statistics.mean(sum(same(t, s, those) for t in quiet) for s in MOVES):.1f}" for name, those in (("of the star", (0, 2, 4)), ("elsewhere", (1, 3, 5)))) + ".",
           f"{sum(abs(t.drift) > fastest for t in quiet)} drift faster than their {fastest} Hz/s; {sum(abs(t.drift) <= fastest and bool(beside(t)) for t in quiet)} of the others lie within {hidden} channels of a hit in the first scan")
     for t in quiet:
         found = [[(round((h[0] - later(t, scans, i)) * 1e6), round(h[1], 2), round(h[2], 1)) for h in near(theirs[scans[i]], later(t, scans, i), 100e-6)] for i in range(6)]
         if any(found[1::2]) or any(abs(h[1] - t.drift) <= 3 * STEP and abs(h[0]) <= 30 for f in found for h in f): print("  hits within 100 Hz of the track of", t[:3], "in the six scans, Hz from it, Hz/s, S/N:", found)
     for role, name in ((0, "the star"), (1, "elsewhere")):
-        only, chance = alone(theirs, scans[role::2], scans[1 - role::2], bar), statistics.mean(len(alone(theirs, scans[role::2], scans[1 - role::2], bar, s)) for s in SHIFTS)
+        only, chance = alone(theirs, scans[role::2], scans[1 - role::2], bar), statistics.mean(len(alone(theirs, scans[role::2], scans[1 - role::2], bar, s)) for s in MOVES)
         print(f"  their hits with S/N {bar} and a drift, in all three scans of {name} and in none of the others: {len(only)}, by chance {chance:.1f}.", *(f"{h[0]:.6f} ({h[1]:.3f}, {h[2]:.1f}, {kilohertz(h[0])} Hz)" for h in only))
     return ratios
 
@@ -219,22 +226,47 @@ def kilohertz(mhz): return round((mhz - 1575.42) * 1e6) % 1000
 def on_comb(mhz): return abs(mhz - 1575.42) < 10 and abs(kilohertz(mhz) - 57) <= 3  # where docs/research/11 has PRN 19 in the first scan of GJ 411
 
 
-def orbits(folder):
-    """The lines of GPS are whole kHz from 1575.42 MHz plus the Doppler shift. Where does each satellite that was up put them?"""
+def orbits(folder, paths):
+    """Where does each satellite that was up put its lines? A code that repeats every millisecond makes lines a whole kHz from the carrier, all moved by the Doppler shift."""
     from sgp4.api import Satrec
     spec = importlib.util.spec_from_file_location("gps_lines", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gps_lines.py"))
     gps = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
     spec.loader.exec_module(gps)
-    lines = kept(folder, "gps-ops.txt", ORBITS[1], lambda: ask(ORBITS[0])).splitlines()
-    for scan in ("57542_84369_GJ411_0003", "57542_84744_HIP52936_0004"):
-        at, up = 57542 + (seconds(scan) + TSAMP / 2) / 86400, []
-        for name, a, b in zip(*[iter(lines)] * 3):
-            sat = Satrec.twoline2rv(a.rstrip(), b.rstrip())
-            (shift, height, _), (later_shift, _, _) = gps.seen(sat, at), gps.seen(sat, at + 270 / 86400)
-            if height > 0: up.append((round(shift % 1000), round((later_shift - shift) / 270, 3), round(height), name.strip()))
+    satellites = lambda name, sha, url: {n.strip(): Satrec.twoline2rv(a.rstrip(), b.rstrip()) for n, a, b in zip(*[iter(kept(folder, name, sha, lambda: ask(url)).splitlines())] * 3)}
+
+    def shift(sat, scan, mhz, after=TSAMP / 2):
+        """Hz at this frequency, so many seconds after the start of the scan, and degrees above the horizon"""
+        hz, up, _ = gps.seen(sat, int(scan[:5]) + (seconds(scan) + after) / 86400)
+        return hz * mhz * 1e6 / gps.L1, up
+
+    rate = lambda sat, scan, mhz: (shift(sat, scan, mhz, TSAMP / 2 + 270)[0] - shift(sat, scan, mhz)[0]) / 270
+    up = satellites("gps-ops.txt", ORBITS[1], ORBITS[0])
+    star, elsewhere = "57542_84369_GJ411_0003", "57542_84744_HIP52936_0004"
+    for scan in (star, elsewhere):
         print(f"{scan}: Hz above a whole kHz from 1575.42 MHz, Hz/s, degrees up")
-        for u in sorted(up): print("  ", *u)
+        for u in sorted((round(shift(s, scan, 1575.42)[0] % 1000), round(rate(s, scan, 1575.42), 3), round(shift(s, scan, 1575.42)[1]), n) for n, s in up.items() if shift(s, scan, 1575.42)[1] > 0): print("  ", *u)
+    of = lambda prn: next(s for n, s in up.items() if prn in n)
+    print(f"{star}: PRN 19 at 1217.37 MHz, 10.23 MHz below its second carrier: {shift(of('PRN 19'), star, 1217.37)[0]:.1f} Hz, {rate(of('PRN 19'), star, 1217.37):.3f} Hz/s. The hit: 43 Hz, -0.242")
+    for mhz in (1173.002861, 1174.032362):
+        rest = (mhz - 1176.45) * 1e6 - shift(of("PRN 06"), elsewhere, mhz)[0]
+        print(f"{elsewhere}: {mhz} MHz without the shift of PRN 6 is {(rest + 25) % 50 - 25:+.1f} Hz from a multiple of 50 Hz from its third carrier, 1176.45 MHz; {rate(of('PRN 06'), elsewhere, mhz):.3f} Hz/s")
+
+    print("\nGLONASS: a carrier each 562.5 kHz from 1602 MHz, a code of 1 ms, and a square wave that turns every 10 ms, which puts the lines 50 Hz beside the whole kHz. Of the hits of 2020 within 0.6 MHz")
+    _, theirs = of_2020(folder)
+    for _, scans, _ in reports(paths):
+        if scans[0] not in GLONASS: continue
+        day, sha, name, channel = GLONASS[scans[0]]
+        sat = satellites(f"glo-ops-{day}.txt", sha, f"https://web.archive.org/web/{day}id_/http://www.celestrak.com:80/NORAD/elements/glo-ops.txt")[name]
+        carrier, there = 1602 + 0.5625 * channel, []
+        for z in scans: there.append([((h[0] - carrier) * 1e6 - shift(sat, z, h[0])[0]) % 1000 for h in near(theirs[z], carrier, 0.6) if h[1] and abs(h[1] - rate(sat, z, carrier)) <= 0.035])
+        fits = lambda by: [sum(bool(abs(abs((x + by + 500) % 1000 - 500) - 50) <= 10) for x in t) for t in there]
+        print(f"{scans[0]} and after, {name}, {carrier} MHz, {shift(sat, scans[0], carrier)[1]:.0f} degrees up, {rate(sat, scans[0], carrier):.2f} to {rate(sat, scans[5], carrier):.2f} Hz/s: {sum(map(len, there))} drift as it does,",
+              f"{sum(fits(0))} of them are within 10 Hz of its lines, in the six scans {fits(0)}, and {statistics.mean(sum(fits(by)) for by in range(150, 850, 50)):.1f} when its lines are moved")
+        for role, where in ((0, "star"), (1, "elsewhere")):
+            for h in alone(theirs, scans[role::2], scans[1 - role::2], 10):
+                rest = ((h[0] - carrier) * 1e6 - shift(sat, scans[role], h[0])[0] + 500) % 1000 - 500
+                if abs(h[0] - carrier) < 0.6 and abs(h[1] - rate(sat, scans[role], carrier)) <= 0.06: print(f"   {where} only: {h[0]:.6f} MHz, {h[1]:.3f} Hz/s, {rest:+.0f} Hz from a whole kHz from its carrier")
 
 
 class Once(io.RawIOBase):
@@ -269,7 +301,7 @@ def read_once(folder, paths):
     ours = [(star, {"_".join(s.split("_")[:2]) for s in scans}, t) for star, scans, tones in reports(paths) for t in tones if not t.elsewhere]
     mine = set().union(*({"_".join(s.split("_")[:2]) for s in scans} for _, scans, _ in reports(paths)))
     os.makedirs(os.path.join(folder, "dat"), exist_ok=True)
-    count = [[collections.defaultdict(lambda: [0, 0]) for _ in [0] + SHIFTS] for _ in ours]
+    count, sums = [[collections.defaultdict(lambda: [0, 0]) for _ in [0] + SHIFTS] for _ in ours], {}
     web, begun, n = Once(HITS_2020, HITS_2020_SIZE), time.time(), 0
     with open(os.path.join(folder, "names.tsv"), "w") as names, tarfile.open(fileobj=web, mode="r|gz", bufsize=1 << 20) as tar:
         for m in tar:
@@ -281,6 +313,7 @@ def read_once(folder, paths):
             found = re.search(r"_(\d{5})_(\d{5})?_?", base)
             scan = found and f"{found[1]}_{found[2]}"
             if scan in mine:
+                sums[base] = hashlib.sha256(body).hexdigest()
                 with open(os.path.join(folder, "dat", base), "wb") as f: f.write(body)
             try: f = sorted(r[0] for r in dat_rows(body))
             except (ValueError, IndexError) as e:
@@ -294,26 +327,34 @@ def read_once(folder, paths):
                     day = count[i][k][found[1] if found else base]
                     day[0] += there; day[1] += 1
         while web.read(1 << 20): pass
+    assert len(sums) == len(mine), f"{len(sums)} of our {len(mine)} scans are in it"
     assert web.done == HITS_2020_SIZE and web.md5.hexdigest() == HITS_2020_MD5 and web.sha.hexdigest() == HITS_2020_SHA, (web.done, web.md5.hexdigest(), web.sha.hexdigest())
     with open(os.path.join(folder, "other-scans.json"), "w") as f:
-        json.dump({"sha256": web.sha.hexdigest(), "files": n, "tones": [{"star": s, "mhz": t.mhz, "drift": t.drift, "days": c} for (s, _, t), c in zip(ours, count)]}, f)
+        json.dump({"sha256": web.sha.hexdigest(), "files": n, "kept": sums, "tones": [{"star": s, "mhz": t.mhz, "drift": t.drift, "days": c} for (s, _, t), c in zip(ours, count)]}, f)
+
+
+def of_2020(folder):
+    """What `read_once` kept: the counts of the other scans, and scan -> hits of ours. Each file must be the one that was read."""
+    with open(os.path.join(folder, "other-scans.json")) as f: others = json.load(f)
+    theirs = {}
+    for name, sha in others["kept"].items():
+        path = os.path.join(folder, "dat", name)
+        if not os.path.exists(path): sys.exit(f"{path} is missing. The archive has it, and `archive` in an empty FOLDER reads it again")
+        with open(path, "rb") as f: body = f.read()
+        if hashlib.sha256(body).hexdigest() != sha: sys.exit(f"{path} is not what was read from the archive")
+        tsamp, width = map(float, re.search(rb"DELTAT: +([\d.]+)\s+DELTAF\(Hz\): +-([\d.]+)", body).groups())
+        theirs[scan_of(name)] = sorted((mhz, slope(d, width, tsamp), snr, d) for mhz, d, snr in dat_rows(body))
+    return others, theirs
 
 
 def archive(folder, paths):
     if not os.path.exists(os.path.join(folder, "other-scans.json")): read_once(folder, paths)
-    with open(os.path.join(folder, "other-scans.json")) as f: others = json.load(f)
-    print(f"{others['files']} files, SHA-256 {others['sha256']}")
-    theirs, listed, ratios = {}, collections.defaultdict(set), []
-    for name in os.listdir(os.path.join(folder, "dat")):
-        with open(os.path.join(folder, "dat", name), "rb") as f: body = f.read()
-        tsamp, width = map(float, re.search(rb"DELTAT: +([\d.]+)\s+DELTAF\(Hz\): +-([\d.]+)", body).groups())
-        theirs[scan_of(name)] = sorted((mhz, slope(d, width, tsamp), snr, d) for mhz, d, snr in dat_rows(body))
+    others, theirs = of_2020(folder)
+    print(f"read from an archive of {others['files']} files with SHA-256 {others['sha256']}: {len(theirs)} scans of ours, each file as it was read")
+    listed, ratios = collections.defaultdict(set), []
     for _, scan, mhz, _, _ in events(folder): listed[scan].add(mhz)
     older = hits(folder)
     for star, scans, tones in reports(paths):
-        if any(z not in theirs for z in scans):
-            print(f"\n== {star}: not in it", [z for z in scans if z not in theirs])
-            continue
         ratios += against(star, scans, tones, theirs, 4, HIDDEN_2020, 10)
         for role, name in ((0, "the star"), (1, "elsewhere")):
             on, off, joined = scans[role::2], scans[1 - role::2], {}
@@ -325,7 +366,7 @@ def archive(folder, paths):
             for h in theirs[on[0]]:  # the rule of the paper: hits within twice the drift in five minutes, and none within 600 Hz of the first
                 wide = 2 * abs(h[3]) * 300e-6
                 event = lambda by: h[3] and all(near(theirs[z], place(h, z) + by, wide) for z in on[1:]) and not any(near(theirs[z], h[0] + by, 600e-6) for z in off)
-                chance += sum(bool(event(s)) for s in SHIFTS) / len(SHIFTS)
+                chance += sum(bool(event(s)) for s in MOVES) / len(MOVES)
                 if event(0):
                     joined[h[0]] = [h[:3]] + [min(near(theirs[z], place(h, z), wide), key=lambda x: abs(x[0] - place(h, z))) for z in on[1:]]
             print(f"  events on {name} by the rule of the paper: {len(joined)}, by chance {chance:.1f}." + (f" {len(listed[on[0]] & joined.keys())} of the {len(listed[on[0]])} published ones are among them. Their hits in the three scans, Hz/s and S/N:" if role == 0 else ""))
@@ -429,8 +470,8 @@ def spectra(folder, scan, a, b):
     return np.load(path)
 
 
-def loudest(x):
-    """turboSETI's search as it was in 2017, written anew: the most power on any path from each channel, up to 2 Hz/s, and the label of its drift."""
+def loudest(x, last=LAST):
+    """turboSETI's search as it was in 2017, written anew: the most power on any path from each channel, up to 2 Hz/s or the label `last`, and the label of its drift."""
     import numpy as np
     n = x.shape[1]
 
@@ -448,10 +489,10 @@ def loudest(x):
 
     best, label = np.full(n, -np.inf, "f4"), np.zeros(n, int)
     for way in (1, -1):
-        for b in range(LAST // ROWS + 1):
+        for b in range(last // ROWS + 1):
             moved = np.zeros_like(x)
             for t in range(ROWS): moved[t, :n - b * t] = x[t, ::way][b * t:]
-            for j, line in enumerate(tree(moved)[:LAST + 1 - ROWS * b]):
+            for j, line in enumerate(tree(moved)[:last + 1 - ROWS * b]):
                 more = line[::way] > best
                 best[more], label[more] = line[::way][more], -way * (ROWS * b + j)
     return best, label
@@ -496,6 +537,17 @@ def again(folder):
         compare(scan, theirs[scan], (best - np.median(total)) / total[COARSE // 20:COARSE * 19 // 20].std(), label)
 
 
+def scale(there, listed):
+    """The spread and the middle of the noise that make the powers `there` the S/N of the published hits"""
+    import numpy as np
+    fits = np.full(len(listed), True)
+    for _ in range(5):
+        spread, middle = np.polyfit(listed[fits], there[fits], 1)
+        off = abs(there - middle - spread * listed)
+        fits = off <= 3 * np.median(off) + 1e-6 * there
+    return spread, middle
+
+
 def crowd(folder):
     """The same around 1575.42 MHz, in six scans, and the tones on the star only and elsewhere only. Coarse channel 119 lies in two pieces of the file.
     This takes the upper one, three quarters of the channel. So the noise of the whole channel is not known: its middle and spread come from the hits."""
@@ -507,18 +559,60 @@ def crowd(folder):
     for scan in scans:
         best, label = loudest(spectra(folder, scan, a, b))
         there = np.array([best[max(0, c - 1):c + 2].max() for c, _, _ in theirs[scan]])
-        listed = np.array([h[2] for h in theirs[scan]])
-        fits = np.full(len(listed), True)
-        for _ in range(5):
-            spread, middle = np.polyfit(listed[fits], there[fits], 1)
-            off = abs(there - middle - spread * listed)
-            fits = off <= 3 * np.median(off) + 1e-6 * there
+        spread, middle = scale(there, np.array([h[2] for h in theirs[scan]]))
         mine[scan] = [(c, *v) for c, v in compare(scan, theirs[scan], (best - middle) / spread, label).items()]
     for name, found in (("published", theirs), ("here", mine)):
         found = {z: sorted((1926.26953125 - (a + c) * WIDTH * 1e-6, slope(l * LISTED), s, l) for c, l, s in found[z]) for z in scans}
         for role, where in ((0, "on the star only"), (1, "elsewhere only")): print(f"{name}, {where}:", [round(h[0], 6) for h in alone(found, scans[role::2], scans[1 - role::2])])
 
 
+def piece(folder, url, mhz):
+    """The piece of a scan with this frequency: 16 spectra of 1,048,576 channels, the frequency of the first and the width of one in MHz"""
+    import h5py, hdf5plugin, numpy as np
+    path = os.path.join(folder, f"{scan_of(url)}-{mhz:.0f}.npz")
+    if not os.path.exists(path):
+        h = h5py.File(Remote(url), "r", rdcc_nbytes=0)["data"]
+        first, width = (float(np.ravel(h.attrs[k])[0]) for k in ("fch1", "foff"))
+        a = int((mhz - first) / width) // PIECE * PIECE
+        np.savez(path + ".part.npz", x=h[:, 0, a:a + PIECE], first=first + a * width, width=width)
+        os.rename(path + ".part.npz", path)
+    with np.load(path) as z: return z["x"], float(z["first"]), float(z["width"])
+
+
+def by_their_rule(folder, url, mhz, hits):
+    """S/N of each channel within 30 kHz of a frequency by the rule of 2020, and the channel numbers of the published hits there. One piece does not hold the whole
+    coarse channel, so the middle and the spread of the noise come from those hits, as in `crowd`."""
+    import numpy as np
+    x, first, width = piece(folder, url, mhz)
+    c, half = round((mhz - first) / width), int(30e-3 / -width) + 1300
+    a = max(0, c - half)
+    best, _ = loudest(x[:, a:c + half].astype("f4"), 406)  # the label of 4 Hz/s
+    listed = {round((h[0] - first) / width) - a: h[2] for h in near(hits, mhz, 28e-3)}
+    spread, middle = scale(np.array([best[k - 1:k + 2].max() for k in listed]), np.array(list(listed.values())))
+    return (best - middle) / spread, c - a, -width * 1e6, listed
+
+
+def lines(folder, paths):
+    """What stands in the scans where the lists leave a tone open"""
+    import numpy as np
+    _, theirs = of_2020(folder)
+    urls = {}
+    for p in paths:
+        with open(p) as f: urls |= {scan_of(s["url"]): s["url"] for s in json.load(f)["report"]["sources"] if "_guppi_" in s["url"]}
+    six = {scans[0]: scans for _, scans, _ in reports(paths)}
+    print("by the rule of 2020: the tone, and the loudest place within 575 channels")
+    for mhz, scans in [(1535.101128, six["57457_48006_GJ699_0003"])] + [(f, ["57689_78091_GJ699_0039"]) for f in (2188.454038, 2188.455038, 2197.162506)]:
+        for z in scans:
+            snr, c, wide, listed = by_their_rule(folder, urls[z], mhz, theirs[z])
+            at = c - 6 + int(np.argmax(snr[c - 6:c + 7]))
+            beside = snr[at - HIDDEN_2020:at + HIDDEN_2020 + 1].copy()
+            beside[HIDDEN_2020 - 20:HIDDEN_2020 + 21] = 0
+            k = int(np.argmax(beside)) + at - HIDDEN_2020
+            is_in = lambda k: "in the list" if any(abs(k - j) <= 2 for j in listed) else "not in the list"
+            again = sum(any(abs(j - i) <= 1 and abs(snr[j] / s - 1) < 0.02 for j in range(i - 1, i + 2)) for i, s in listed.items())
+            print(f"  {mhz} MHz in {z}: {(c - at) * wide:+.0f} Hz, S/N {snr[at]:.1f}, {is_in(at)}; {(at - k) * wide:+.0f} Hz from it S/N {snr[k]:.1f}, {is_in(k)}. {again} of the {len(listed)} hits within 28 kHz come back")
+
+
 if __name__ == "__main__":
     os.makedirs(sys.argv[2], exist_ok=True)
-    {"lists": lists, "archive": archive, "flashes": flashes, "again": lambda folder, _: again(folder), "crowd": lambda folder, _: crowd(folder), "orbits": lambda folder, _: orbits(folder)}[sys.argv[1]](sys.argv[2], sys.argv[3:])
+    {"lists": lists, "archive": archive, "flashes": flashes, "again": lambda folder, _: again(folder), "crowd": lambda folder, _: crowd(folder), "lines": lines, "orbits": orbits}[sys.argv[1]](sys.argv[2], sys.argv[3:])
