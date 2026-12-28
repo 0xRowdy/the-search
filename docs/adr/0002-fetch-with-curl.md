@@ -15,7 +15,8 @@ curl tries five times to reach an archive, which takes about two minutes if nobo
 hundreds of stars did that for each of them, and waited hours for one archive (issue #111). Now `heat` and `roman`, which go on
 without an answer, wait for the archive together: one task asks, every 15 seconds, and the user is told once for whom it waits.
 So an outage of minutes costs no star a check. After ten minutes they go on, and what needs that archive goes without an answer.
-It is still asked now and then, by one task for a quarter of its time, and used again once it is back. All other commands say
+It is still asked now and then, by one task for a quarter of its time, and used again once it is back. The report of
+`heat` says how many of the stars found lack an answer, so that nobody takes them for an excess. All other commands say
 at once what is missing. We tried to go on at once in a search too, and to skip the archive for five minutes. An outage of two
 minutes then cost 402 of 1,808 stars a check, because the stars that need no answer from it are done so fast.
 
