@@ -85,7 +85,7 @@ would have to be, if any strength would do.
 
 **Bands clear almost nothing.** Only where all transmission is prohibited, as around the hydrogen line, does a
 frequency count in a tone's favour. In a band used by satellites, aircraft or the ground the check is
-`NotRun`, because we do not know who was there, with the one exception that follows. In the bands for deep space a tone is explained by a
+`NotRun`, because we do not know who was there, with the two exceptions that follow. In the bands for deep space a tone is explained by a
 spacecraft: the ON-OFF test cannot tell one from a star.
 
 **A satellite explains a tone only by its own bursts.** For Iridium, old public lists of orbits say who was up, and we know
@@ -104,6 +104,34 @@ and there the check still explains too easily ([issue 76](https://github.com/0xR
 as explained, three still are, all of them narrowly and only for that reason, so the number of explained tones is nothing to lean on. Where
 channels are too wide to tell a line from a burst, the check is `NotRun`.
 [Research note 07](../research/07-satellites-overhead.md) has the measurements and what the check gets wrong.
+
+**A GPS satellite explains a tone only by the other lines of its code.** The civil code of each satellite repeats every millisecond, so its power is
+in lines 1 kHz apart, some strong and some weak, in an order that is its own. From 10 to 12 satellites were up in each scan we looked at, so a
+steady tone from anywhere may lie on a line of one of them. That the satellite is there explains nothing yet. A tone is explained if, in every scan
+of the target, three things hold for one satellite that was up:
+
+- *It is where the line is.* The whole signal lies within 100 Hz of the place that the orbit gives. What the search sees of a line of this code is no broader.
+- *The other lines say that this one should be that strong.* We measure the 127 lines on each side as the search measures the tone. By them, the
+  tone's own line has to have at least half of the S/N that the tone was found with. So a signal that is stronger than the line it lies on is not
+  explained. A few loud signals on those lines change little, because we take a weighted median and not a fit.
+- *They are its lines and no others.* Their strengths have to follow the code better than the same code turned by any number of lines, 1 to 1022.
+
+Otherwise the check stays `NotRun` and says what was missing. It never says `Survived`: a list can miss a satellite here too, and GPS sends more than
+this code. Within 1.1 MHz of 1575.42 MHz it does not run. The lines of all satellites are strong there, so a tone that lies on one is too easily put
+down to it.
+
+This is the second version of the rule. A review showed that one loud neighbour, or a signal broader than a line, got past the first. Both were written
+down before they were measured ([first](https://github.com/0xRowdy/the-search/issues/77#issuecomment-8140771468),
+[second](https://github.com/0xRowdy/the-search/issues/77#issuecomment-8144882264)), but the second after the first had met the two tones that the
+check was made for. We put SIMULATED steady tones into cuts of the scans of Ross 128, Wolf 359 and Lalande 21185. The search found 10,790 that no
+other check explains, and this one explains none of them. In no star and no kind of tone is the 95% limit above 0.9%.
+
+Two things bound that number. It holds only with scans that point elsewhere. With one scan of the star alone nothing else catches a tone on a
+satellite's line. And the cut of Lalande 21185 ends 3 MHz below the carrier, though the check runs nearer to it. [The second
+review](https://github.com/0xRowdy/the-search/pull/82#pullrequestreview-6530130184) measured 1.1 to 3 MHz on both sides, and we repeated it: up to
+3.4% of the lines there would explain a star's tone of S/N 10. On at most 0.11% nothing is heard elsewhere either, so that no other check would
+catch the tone.
+[Research note 11](../research/11-tones-from-gps.md) has the measurements.
 
 **Does interference pass the same test here?** With the roles of target and elsewhere swapped, `off-source` can pass nothing that comes
 from the target. So what passes is a false alarm, and `false-alarms-nearby` gives both numbers for the band around each tone. The

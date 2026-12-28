@@ -106,6 +106,13 @@ class Scan:
             out += self.z[r][np.clip(rows + whole, 0, len(rows) - 1)[:, None], k].sum(1) / np.sqrt(len(near))
         return out / np.sqrt(len(shifts))
 
+    def brightest(self, shifts, line):
+        """How far above the place of a line its brightest channel lies, Hz, on the satellite's own track and up to 60 Hz away."""
+        row, offs = list(self.lines).index(line), np.arange(-60, 61)
+        own = np.array(shifts) * (1 + line * KHZ / L1)
+        power = [sum(self.z[r][row + int((o + off) // KHZ), int(round((o + off) % KHZ / self.step)) % self.z.shape[2]] for r, o in enumerate(own)) for off in offs]
+        return offs[int(np.argmax(power))]
+
 
 def pattern(scan, power, prn, leave):
     """How well the lines follow the strengths in the code. In standard deviations above the 1022 wrong turns of it, and how many of those do
@@ -159,6 +166,7 @@ def main():
             y = s.along(t)
             row.append(f"{say[k] * np.median(y[use] / say[use]):.0f}/{y[k]:.0f}")
         print(f"  tone at {f / 1e6:.6f} MHz is line {n}, number {list(strong(prn)).index(n) + 1} in brightness; S/N that {use.sum()} strong lines around it say / its own, in each scan: " + ", ".join(row))
+        print("    its brightest channel lies " + ", ".join(f"{s.brightest(t, n)}" for s, t in zip(scans, tracks)) + " Hz above the place of the line in each scan")
 
 
 if __name__ == "__main__": main()
