@@ -95,7 +95,7 @@ moment would give a whole number in nearly 4 of 10 cases. The period is then 0.1
 from 2013 to 2018, show normal light, and none is due within 19 minutes of the middle of an eclipse. Eclipses come at the Sun at MJD 61114.4188 and 61253.4227 for stars 1 and 3, plus whole periods.
 
 **Star 2 has only three moments.** Its two eclipses in g are 5.0004 days apart. The exposure in i comes 61.00 times that later, and
-23% is close to the 28% that we expect there. Any other moment would fit as well in 1 to 24 of 100 cases, and in 3 to 11 for the periods that we keep. All other
+23% is close to the 28% that we expect there. Any other moment would fit as well in at most 24 of 100 cases, and in at most 11 for the periods that we keep. All other
 exposures leave 17 periods, from 0.185 to 5 days. Two estimates narrow that down:
 
 - Up to 0.31 days the red star would be pulled out of shape and change by 1% or more twice a turn. The star is steady within 0.3 to 0.6%.
@@ -137,11 +137,11 @@ review of this note found them. We took off the light that the white dwarf shoul
 |---|---:|---:|---:|---|
 | Exposure | 4,397 s | 23,635 s | 23,085 s | |
 | Light that water takes at 1.4 micrometres | 9% | 11% | 16% | M0 to M3: −1 to 4%; M3.5: 7%; M4 to M6.5: 10 to 15%; M7: 23% |
-| How far known dwarfs of M4 to M6 are off | 5.3 to 5.8% | 1.5 to 2.7% | 2.6 to 4.3% | |
+| How far known dwarfs of M3.5 to M6.5 are off | 5.3 to 6.2% | 1.5 to 3.5% | 2.6 to 4.6% | |
 | Those of M0 to M3, and M7 | 5.8 to 8.1% | 3.9 to 6.1% | 4.5 to 8.0% | |
 | Hydrogen at 1.282 micrometres, in Å (below 0: it shines) | 2.9 ± 2.6 | 1.3 ± 1.3 | −0.3 ± 1.5 | −0.5 to 0.7 |
 
-- **They show a red dwarf of about M4 to M6 in each.** For star 1 this is weak, as its spectrum is noisy.
+- **They show a red dwarf of about M3.5 to M6.5 in each.** For star 1 this is weak, as its spectrum is noisy.
 - **They cannot show the white dwarf.** It should give only 3 to 10% of this light. They also add up many hours, so they say nothing of the orbit or the masses.
 - **They show no gas that shines.** The two short spectra of star 3 have −9.5 and −4.1 Å at the hydrogen line, but in them places without a line scatter by 3.7 and
   3.1 Å. Ten single visits give 0.1 ± 0.9 Å on average.
@@ -156,8 +156,9 @@ pulled out of shape. In brackets is the most, with the darkening by gravity of h
 | i | 27 ± 2% | 21% (41) | 17% (34) | 13% (27) | 8% (17) |
 | z | 23 ± 1% | 17% (28) | 13% (22) | 10% (18) | 6% (11) |
 
-- **So it has at least 90 to 95% of that size,** even with the strongest darkening. With the usual one not even a star that fills the space changes enough. We do
-  not know why, but a smaller star makes it worse.
+- **So it has at least 90 to 95% of that size,** even with the strongest darkening, but only if the wave comes from the red star's shape. Spots, or light from gas on a
+  magnetic white dwarf, can also change twice a turn.
+- **One thing we cannot explain.** With the usual darkening not even a star that fills the space changes enough. A smaller star makes it worse.
 - **So a cataclysmic variable at rest,** or a pair shortly before or between such times, is at least as likely as a quiet pair.
 - **Its type alone does not show this.** A usual M5 dwarf (0.20 Suns) would be too large for the 0.18 that fit, but one of M5.5 (0.16) would not.
 - **Little gas can flow now.** All light in g goes within about a minute, so it comes from something small. Euclid sees no hydrogen line. eROSITA's
@@ -271,5 +272,9 @@ it would find fewer. It would also miss:
 | Radii of red dwarfs | `https://www.pas.rochester.edu/~emamajek/EEM_dwarf_UBVIJHK_colors_Teff.txt` | `1de2edeec17bb3346e0e4e70b999de5ee29947df38474e64cddb7cfacc164b7f` |
 
 - **DECam's two exposures of 2018,** as NOIRLab's database is often overloaded: MJD 58133.15413, r 20.305, and 58133.15552, g 22.984. The times are the starts in UTC.
+- **Euclid's data may not be used commercially** ([CC BY-NC 3.0 IGO](https://creativecommons.org/licenses/by-nc/3.0/igo/)). The credits are "ESA Euclid/Euclid Consortium/NASA/Q1-2025"
+  ([terms](https://www.cosmos.esa.int/web/euclid/q1-data-credits)) and "ESA Euclid/Euclid Consortium/NASA/DR1-2026" ([terms](https://www.cosmos.esa.int/web/euclid/dr1-data-credits)).
+  This work has made use of the Euclid Q1 and DR1 data from the Euclid mission of the European Space Agency (ESA), 2025, https://doi.org/10.57780/esa-2853f3b, and
+  2026, https://doi.org/10.57780/esa-d079c51.
 - **Single rows of catalogues** were looked up by hand and have no sum here: Gaia DR3, GALEX (VizieR II/335), the Dark Energy Survey (II/371), and the lists in
   which we found nothing. VizieR writes the time of the question into its answers, so a sum would not come back. The numbers are in the script or above.

@@ -449,7 +449,7 @@ def star_two(light, every):
         misfit, white, red, low = min(tries)
         print(f"   {turns:2} turns, {min(clear):.5f} to {max(clear):.5f} d: best shape is off by {100 * misfit:.1f}% of the light (white dwarf {white} and red dwarf {red} of the Sun's radius, passing at {low:.2f});"
               f" wave twice a turn in r, i, z {' '.join('%+.1f%%' % x for x in waves)}, expected about {100 * 1.4 * 2 * (0.3 / wide) ** 3:.1f}%;"
-              f" any other moment fits the exposure in i as well in {100 * 2 * (5 * MINUTE + 61 * SURE) / period:.0f} of 100 cases")
+              f" any other moment fits the exposure in i as well in at most {100 * 2 * (5 * MINUTE + 61 * SURE) / period:.0f} of 100 cases")
     rows = [tuple(map(float, x.split())) for x in WHITE.replace("\n", ";").split(";")]
     blue = mag(1 - floor, light["g"]["mag"])
     row = min(rows, key=lambda x: (OTHER[TWO][0] - blue - x[2]) ** 2 + (OTHER[TWO][1] - blue - x[3]) ** 2)
@@ -669,6 +669,8 @@ def older(answers, folder):
     same("decam-1.csv", path.read_bytes())
     late = (45 + 37) / 86400  # half of the exposure, and from UTC, which DECam uses, to TAI, which Rubin uses
     rows = [(float(r["mjd"]) + late, r["filter"], float(r["mag_auto"]), r["exposure"]) for r in csv.DictReader(path.open())]
+    if not rows:
+        sys.exit(f"{path} holds no exposure. Delete it to ask again")
     usual = {b: np.median([m for _, f, m, _ in rows if f == b]) for b in {r[1] for r in rows}}
     print(f"{len(rows)} exposures of DECam from MJD {min(rows)[0]:.0f} to {max(rows)[0]:.0f}. The times are the starts in UTC. Half of 90 seconds is added, and 37 for TAI.")
     faint = [r for r in sorted(rows) if r[2] - usual[r[1]] > 0.3]
@@ -710,15 +712,23 @@ M6.5V_GJ1111 d5cd21bbbe4224cf10e59ee69cad2b149e28ba9998e63b88cd0a2a55de139986
 M7V_Gl644C fa5c93d3ba61cb4ec7a316c3e3d5ce94987cb6522e658cd03970e4cb3cd0da8b"""
 
 
-def get(folder, name, url, want):
+def get(folder, name, url, want, read):
+    """What `read` makes of a file. If DIR does not have the file it is asked for, and kept only if `read` can make something of it."""
     path = Path(folder) / name
-    if not path.exists():
+    new = not path.exists()
+    if new:
         data = subprocess.run(["curl", "--disable", "-fsSL", "--max-time", "100", url], check=True, capture_output=True).stdout
-        path.write_bytes(data)
         time.sleep(1)
-    data = path.read_bytes()
+    else:
+        data = path.read_bytes()
+    try:
+        made = read(data)
+    except (ValueError, KeyError, IndexError) as why:
+        sys.exit(f"{name}: the archive sent something else, which is not kept ({why})" if new else f"{path} is damaged. Delete it to ask again ({why})")
+    if new:
+        path.write_bytes(data)
     same(name, data, want)
-    return data
+    return made
 
 
 def table(data):
@@ -727,13 +737,26 @@ def table(data):
     for _ in range(2):  # an empty first part, then the table
         head = {}
         while "END" not in head:
+            if at + 2880 > len(data):
+                raise ValueError("no FITS file, or cut off")
             for k in range(at, at + 2880, 80):
                 card = data[k : k + 80].decode("ascii")
                 head[card[:8].strip()] = card[10:].split("/")[0].strip(" '")
             at += 2880
     kind = {"E": ">f4", "D": ">f8", "J": ">i4", "K": ">i8", "I": ">i2", "B": "u1"}
     columns = [(head[f"TTYPE{k}"], kind[head[f"TFORM{k}"][-1]]) for k in range(1, int(head["TFIELDS"]) + 1)]
+    if not {"WAVELENGTH", "SIGNAL", "VAR", "MASK"} <= {name for name, _ in columns}:
+        raise ValueError("no spectrum in it")
     return np.frombuffer(data, np.dtype(columns), int(head["NAXIS2"]), at), head
+
+
+def dwarf(data):
+    """Wavelength in micrometres and light of a known dwarf, from the text of the IRTF library."""
+    x = np.array([q.split()[:2] for q in data.decode().split("\n") if q.strip() and q[0] != "#"], float)
+    x = x[(x[:, 1] > 0) & (x[:, 0] > 1.18) & (x[:, 0] < 1.82)]
+    if not len(x) or x[0, 0] > 1.2 or x[-1, 0] < 1.8:
+        raise ValueError("no spectrum from 1.2 to 1.8 micrometres, or cut off")
+    return x
 
 
 def dip(w, f):
@@ -751,9 +774,7 @@ def line(w, f, middle):
 def spectra(folder):
     grid, known = np.arange(12100, 18000, 13.4), {}
     for name, want in (x.split() for x in KNOWN.split("\n")):
-        x = [q.split()[:2] for q in get(folder, name + ".txt", f"http://irtfweb.ifa.hawaii.edu/~spex/IRTF_Spectral_Library/Data/{name}.txt", want).decode().split("\n") if q.strip() and q[0] != "#"]
-        x = np.array(x, float)
-        x = x[(x[:, 1] > 0) & (x[:, 0] > 1.18) & (x[:, 0] < 1.82)]
+        x = get(folder, name + ".txt", f"http://irtfweb.ifa.hawaii.edu/~spex/IRTF_Spectral_Library/Data/{name}.txt", want, dwarf)
         blur = lambda at, x=x: (k := np.exp(-0.5 * ((x[:, 0] * 1e4 - at[:, None]) / 15) ** 2)) @ x[:, 1] / k.sum(1)
         known[name] = blur
         print(f"{name:14} water {dip(grid, blur(grid)):5.1f}%, hydrogen {line(grid, blur(grid), 12822):+.1f} Angstrom")
@@ -762,7 +783,7 @@ def spectra(folder):
     body = lambda w, t: w**-5.0 / (np.exp(1.43878e8 / w / t) - 1)
     for star, release, source, want in (x.split() for x in EUCLID.split("\n")):
         url = "https://eas.esac.esa.int/sas-dd/data?" + urllib.parse.urlencode(dict(ID=f"{release} {source}", SCHEMA=release, RETRIEVAL_TYPE="SPECTRA_RGS"))
-        x, head = table(get(folder, f"{release}{source}.fits", url, want))
+        x, head = get(folder, f"{release}{source}.fits", url, want, table)
         w, f, var, mask = (x[k].astype(float) for k in ("WAVELENGTH", "SIGNAL", "VAR", "MASK"))
         ok = (var > 0) & (mask % 2 == 0) & (mask < 64) & (w > 12100) & (w < 18000)  # marked as not to be used, or without a true level
         w, f, error = w[ok], f[ok] * 1e-16, np.sqrt(var[ok]) * 1e-16
@@ -776,6 +797,9 @@ def spectra(folder):
         print(f"star {star}, {release} {source}, {float(head['EXPTIME']):.0f} s, light over error {np.median(f / error):.0f}: white dwarf {100 * np.median((white / f)[w < 13200]):.0f}% of the light at 1.3 and {100 * np.median((white / f)[w > 16000]):.0f}% at 1.7 micrometres;"
               f" water {dip(w, f):.1f}%; hydrogen at 1.282: {there:+.1f} Angstrom, other places scatter by {np.std(places):.1f}")
         print("   off by", ", ".join(f"{k.split('_')[0]} {v:.1f}%" for k, v in off.items()))
+    # https://www.cosmos.esa.int/web/euclid/q1-data-credits and .../dr1-data-credits
+    print("Data from ESA Euclid/Euclid Consortium/NASA/Q1-2025 (https://doi.org/10.57780/esa-2853f3b) and ESA Euclid/Euclid Consortium/NASA/DR1-2026"
+          " (https://doi.org/10.57780/esa-d079c51), under CC BY-NC 3.0 IGO: not for commercial use")
 
 
 if __name__ == "__main__":
