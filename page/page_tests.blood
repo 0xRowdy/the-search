@@ -39,9 +39,9 @@ test "nothing from outside can become markup, wherever it appears" {
     }
     let page = html([r])
     assert !page.contains("<script") && !page.contains("onload=\"")
-    // Two names, a reason, two details, the target, its summary, what would refute it, what was
+    // Two names, a reason, two details, the target in the title and beside its summary, the summary, what would refute it, what was
     // searched, the control, the simulated signal, the terms, and the source's address and digest.
-    assert page.split("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;&quot; onload=&quot; &amp;").len() - 1 == 14
+    assert page.split("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;&quot; onload=&quot; &amp;").len() - 1 == 15
 }
 
 test "only web addresses become links" {
@@ -105,12 +105,45 @@ test "every report is shown and counted, each under its own channel" {
     for (c, _) in channels { reports.push(evidence.Report { channel: c, searched: "This was $c", ..report([d.clone(), d.clone()]) }) }
     let page = html(reports)
     assert page.contains("A person should look</dt><dd>8</dd>")
-    for (c, title) in channels {
-        let start = page.find("<h2>$title") ?? 0
+    for i in 0..4 {
+        let (c, title) = channels[i]
+        let start = page.find("<h2>${i + 1}. $title") ?? 0
         assert start > 0 && page.contains("This was $c")
         // What was searched follows its own title.
         assert (page.find("This was $c") ?? 0) - start < 120
     }
+}
+
+priv fn named(d: evidence.Detection, name: str) -> evidence.Detection {
+    evidence.Detection { target: evidence.Target { name: name.clone(), ra: .Some(0.0), dec: .Some(0.0) }, ..d.clone() }
+}
+
+test "several reports begin with a numbered list that leads to each, names its one target and counts what nobody explained" {
+    let open = detection_like([check(.NotRun { why: "no data" })])
+    let explained = detection_like([check(.Explained)])
+    let ross = named(open, "Ross <128>")
+    // A made-up tone among real ones neither names the target nor counts. Noise and explained tones do not count either.
+    let made_up = evidence.Detection { origin: .Simulated, ..named(open, "Made up") }
+    let noise = evidence.Detection { ln_p_local: .Some(-0.5), ..named(detection_like([check(.Survived)]), "Ross <128>") }
+    let one = report([made_up, ross.clone(), ross, named(explained, "Ross <128>"), noise])
+    let many = evidence.Report { channel: .Heat, targets: 2, ..report([open.clone(), evidence.Detection { trials: 2.0, ..detection_like([check(.Survived)]) }]) }
+    let page = html([
+        one.clone(), many, evidence.Report { channel: .Air, ..report([explained.clone()]) }, evidence.Report { origin: .Simulated, ..report([]) },
+        // A report that says one target and names two or none, and one that says it searched nothing.
+        report([explained.clone(), named(explained, "Another")]), report([named(explained, "")]), evidence.Report { channel: .Sky, targets: 0, ..report([explained]) },
+    ])
+    let radio = "Radio: looking for narrow tones"
+    let titles = ["$radio (<bdi>Ross &lt;128&gt;</bdi>)", "Heat: looking for starlight turned into heat", "Air: looking for gases around other planets (<bdi>Star</bdi>)", "$radio", "$radio", "$radio", "Sky: looking for stars that dim or vanish"]
+    let (open_sign, look_sign) = ("<i class=\"open\"></i>Not fully checked: ", "<i class=\"follow\"></i>A person should look: ")
+    let after = [" <span>${open_sign}2</span>", " <span>${look_sign}1</span> <span>${open_sign}1</span>", "", ", simulated", "", "", ", nothing searched"]
+    assert page.contains("<ol>\n<li><a href=\"#search-1\">")
+    for i in 0..titles.len() {
+        assert times(page, "<li><a href=\"#search-${i + 1}\">${titles[i]}</a>${after[i]}</li>") == 1
+        assert times(page, "<section id=\"search-${i + 1}\">\n<h2>${i + 1}. ${titles[i]}</h2>") == 1
+    }
+    // One report needs no list and no number.
+    let alone = html([one])
+    assert !alone.contains("<nav") && alone.contains("<h2>${titles[0]}</h2>")
 }
 
 test "simulated data is labelled and never counted" {

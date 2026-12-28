@@ -25,7 +25,8 @@ pub fn html(reports: Vec<evidence.Report>) -> str {
     let s = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>The Search</title>\n<style>$STYLE</style>\n</head>\n<body>\n<header>\n<h1>The Search</h1>\n"
     s.push("<p class=\"lead\">Public telescope data, searched for signs of life. Nothing here is a claim that life was found. The most a result can say is that a person should look.</p>\n</header>\n<main>\n")
     counts(mut s, reports)
-    for r in reports { section(mut s, r) }
+    contents(mut s, reports)
+    for i in 0..reports.len() { section(mut s, reports[i], i + 1, reports.len()) }
     s.push("</main>\n</body>\n</html>\n")
     s
 }
@@ -56,11 +57,31 @@ priv fn counts(mut s: str, reports: Vec<evidence.Report>) {
     s.push("</p>\n")
 }
 
+/// Links to the reports, and how many detections in each a person should look at or nobody has explained. Made-up ones among real ones do not count.
+priv fn contents(mut s: str, reports: Vec<evidence.Report>) {
+    if reports.len() < 2 { return }
+    s.push("<nav aria-label=\"Searches\">\n<ol>\n")
+    for i in 0..reports.len() {
+        let r = reports[i]
+        s.push("<li><a href=\"#search-${i + 1}\">${title_of(r)}</a>")
+        if r.origin is .Simulated { s.push(", simulated") }
+        if r.targets == 0 { s.push(", nothing searched") }
+        for (status, class, name) in rungs() {
+            let n = having(r, status).count { d => d.origin == r.origin }
+            if n > 0 && (status is .FollowUp || status is .Unvetted) { s.push(" <span><i class=\"$class\"></i>$name: $n</span>") }
+        }
+        s.push("</li>\n")
+    }
+    s.push("</ol>\n</nav>\n")
+}
+
 /// Whether completeness was measured: at least one signal was put in.
 priv fn measured(r: evidence.Report) -> bool { r.recovered.any { x => x.rate.n > 0 } }
 
-priv fn section(mut s: str, r: evidence.Report) {
-    s.push("<section>\n<h2>${title_of(r.channel)}</h2>\n")
+/// `number` counts the reports from 1, as the links to them do. It is shown if there are more: two may have looked at the same star.
+priv fn section(mut s: str, r: evidence.Report, number: u64, of: u64) {
+    let shown = if of > 1 { "$number. " } else { "" }
+    s.push("<section id=\"search-$number\">\n<h2>$shown${title_of(r)}</h2>\n")
     if r.origin is .Simulated { s.push("<p class=\"simulated\">Simulated data. Nothing below was seen in the sky.</p>\n") }
     s.push("<p>${said(r.searched)}</p>\n")
     if r.targets == 0 { s.push("<p>Nothing was searched, so this says nothing about any target.</p>\n") }
@@ -94,13 +115,17 @@ priv fn section(mut s: str, r: evidence.Report) {
     s.push("</ul></details>\n</section>\n")
 }
 
-priv fn title_of(c: evidence.Channel) -> str {
-    match c {
+/// What a report looked for, and in brackets at what, if it had one target and found something there: a report names its targets only in
+/// what it found.
+priv fn title_of(r: evidence.Report) -> str {
+    let what = match r.channel {
         .Radio => "Radio: looking for narrow tones"
         .Heat => "Heat: looking for starlight turned into heat"
         .Sky => "Sky: looking for stars that dim or vanish"
         .Air => "Air: looking for gases around other planets"
     }
+    let names = [d.target.name.clone() for d in r.detections if d.origin == r.origin]
+    if r.targets == 1 && !names.is_empty() && names.all({ n => !n.is_empty() && n == names[0] }) { "$what (${said(names[0])})" } else { what }
 }
 
 priv fn detection(mut s: str, d: evidence.Detection, status: evidence.Status, from: evidence.Origin) {
