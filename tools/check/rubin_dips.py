@@ -330,11 +330,11 @@ def kept(folder):
 def limit(band, width, full=102000):
     """The magnitude that fills the middle pixel, for a star overhead under a dark sky: `SaturationStacker` in Rubin's own rubin_sim
     (rubin_sim/maf/stackers/general_stackers.py at 173a90b), with zero points and sky from https://smtn-002.lsst.io and the
-    exposure times of https://survey-strategy.lsst.io/baseline/changes.html. A pixel is full at 102,000 electrons
+    exposure times of https://survey-strategy.lsst.io/baseline/changes.html, plan v5.0. A pixel is full at 102,000 electrons
     in one kind of chip and at 117,000 to 129,000 in the other (arXiv:2606.31806, Table 2). The stacker itself assumes 150,000."""
     zero = dict(u=26.52, g=28.51, r=28.36, i=28.17, z=27.78, y=26.82)[band]
     sky = dict(u=23.05, g=22.25, r=21.2, i=20.46, z=19.61, y=18.6)[band]
-    seconds = 38 if band == "u" else 29
+    seconds = 38 if band == "u" else 30
     left = full / seconds - 10 ** (0.4 * (zero - sky)) * 0.2**2
     return zero - 2.5 * math.log10(left * 2 * math.pi * (width / 2.354 / 0.2) ** 2)
 
