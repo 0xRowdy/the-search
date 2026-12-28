@@ -198,16 +198,27 @@ priv fn from_cache(fresh: bool) -> Vec<bool> { if fresh { [false] } else { [true
 priv fn ask<T>(url: str, fresh: bool, mut sources: Vec<evidence.Source>, parse: |[u8]| -> std.Result<T, heat.Bad>) -> Option<T>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
 {
+    let told = false
     for reuse in from_cache(fresh) {
-        let got = archive.fetch_live(CACHE, url, 10_000_000, reuse) ?? continue
+        let got = answer(url, reuse, mut told) ?? continue
         let file = std.sys.Fs.read(got.path) ?? continue
         match parse(file) {
             .Ok(read) => { sources.push(got.source.clone()); return .Some(read) }
             .Err(_) => {}
         }
     }
-    std.sys.Stdio.eprintln("  no usable answer from $url")
+    if !told { std.sys.Stdio.eprintln("  no usable answer from $url") }
     .None
+}
+
+/// `told` becomes whether the question was not put, because its archive could not be reached. The user has been told that
+/// once, and is not told again for every star.
+priv fn answer(url: str, reuse: bool, mut told: bool) -> Option<archive.Fetched> needs { std.sys.Fs, std.sys.Process } {
+    told = false
+    try { .Some(archive.fetch_live(CACHE, url, 10_000_000, reuse)?) } catch {
+        archive.Error.Transfer { detail, .. } => { told = archive.left_alone(detail); .None }
+        archive.Error.Digest { .. } | archive.Error.Changed { .. } | std.sys.IoError { .. } => .None
+    }
 }
 
 /// Two copies of VizieR, the steadier one first: on 2026-12-27 IDIA's gave 386 whole answers out of 386, and
@@ -220,16 +231,17 @@ priv fn ask_vizier(question: str, fresh: bool, mut sources: Vec<evidence.Source>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
 {
     let near = heat.nothing_searched()
+    let told = [false, false]
     for reuse in from_cache(fresh) {
-        for host in VIZIERS {
-            let got = archive.fetch_live(CACHE, "$host$question", 10_000_000, reuse) ?? continue
+        for i in 0..VIZIERS.len() {
+            let got = answer("${VIZIERS[i]}$question", reuse, mut told[i]) ?? continue
             let file = std.sys.Fs.read(got.path) ?? continue
             let read = try heat.read_near(std.text.from_utf8_lossy(file))
             if read is .Ok(more) && near.fill(more) { sources.push(got.source.clone()) }
             if near.missing().is_empty() { return near }
         }
     }
-    std.sys.Stdio.eprintln("  VizieR did not search ${std.text.join(near.missing(), ", ")} for $question")
+    if !(told[0] && told[1]) { std.sys.Stdio.eprintln("  VizieR did not search ${std.text.join(near.missing(), ", ")} for $question") }
     near
 }
 
@@ -245,9 +257,25 @@ priv fn all_answered(around: heat.Surroundings) -> bool {
     around.haze is .Some(_) && (heat.too_hazy(around.haze) || (around.near.missing().is_empty() && around.survey is .Some(_) && around.lotss is .Some(_)))
 }
 
+/// How many of the stars found an archive gave no answer about, and how many of those no check explains. `dust` is how many the dust map
+/// said nothing about.
+@derive(Copy)
+priv struct Silence { stars: u64, open: u64, dust: u64 }
+
+/// Whether a check of a real star could not run because an archive did not answer. Such a star needs WISE's pictures too.
+priv fn lacks_answer(around: heat.Surroundings) -> bool {
+    !all_answered(around) || (!heat.too_hazy(around.haze) && (around.w3 is .None || around.w4 is .None))
+}
+
+/// What the report says of it, so that nobody takes stars without a check for an excess. `found` is how many stars were looked at.
+priv fn in_silence(s: Silence, found: u64) -> str {
+    if s.stars == 0 { return "" }
+    " An archive gave no answer about ${s.stars} of the $found stars that the cuts left, so some checks could not run on them. ${s.open} of the stars that no check explains are among them. The same search again asks only for the answers that are missing."
+}
+
 /// Completeness through the cuts and then the checks, for one kind of swarm. A true swarm behind bright dust
 /// or beside a neighbour is explained away like any other excess. Stars about which an archive did not answer
-/// are not counted at all.
+/// are not counted at all, and if they are too many nothing is measured.
 priv fn through_checks(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, tiles: Vec<heat.Tile>) -> evidence.Recovery
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
 {
@@ -261,11 +289,30 @@ priv fn through_checks(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
         .Some(!(std.slice.any(heat.checks(c, tools.templates, around, usual, searched)) { k => k.outcome is .Explained }))
     }
     let silent = back.count { b => b is .None }
-    let unsure = if silent == 0 { "" } else { ". Not counted: $silent that the cuts found but an archive gave no answer about" }
+    let fair = silent == 0 || enough(back, random, tools, usual)
+    let unsure = if silent == 0 { "" } else { "${if fair { ". The true share is probably higher" } else { "" }}. Not counted: $silent that the cuts found but an archive gave no answer about" }
     let hits: u64 = 0
     let asked: u64 = 0
     for b in back { if b is .Some(through) { asked += 1; if through { hits += 1 } } }
-    evidence.Recovery { signal: "swarm at 200 K taking 50% of the light, through the checks too (except the pictures)$unsure", rate: evidence.Rate.of(hits, asked) }
+    evidence.Recovery { signal: "swarm at 200 K taking 50% of the light, through the checks too (except the pictures)$unsure", rate: if fair { evidence.Rate.of(hits, asked) } else { evidence.Rate.of(0, 0) } }
+}
+
+/// Whether half of the stars in `through_checks` that need an archive's answer to come `back` with a result had it. The others need none:
+/// the cuts miss their swarm, or they lie behind bright dust. All of those count as missed, so too many of them make a false share.
+priv fn enough(back: Vec<Option<bool>>, random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+{
+    let need: u64 = 0
+    let had: u64 = 0
+    for i in 0..back.len() {
+        if back[i] is .Some(false) {
+            let s = random[i * random.len() / back.len()].clone()
+            if heat.found(s, tools.templates, tools.coarse, usual, 0.5, 200.0, 2024) is .None || heat.too_hazy(ask_haze(s.ra, s.dec, false, mut [])) { continue }
+        }
+        need += 1
+        if back[i] is .Some(_) { had += 1 }
+    }
+    2 * had >= need
 }
 
 /// Around how many places we ask for everything WISE sees, to put it beside stars, and how many pairs we try.
@@ -374,8 +421,9 @@ const DRAWS: u64 = 50
 /// The control for noise at 22 micrometres: how many of the stars searched it alone brings through the cuts, and how many of those the
 /// checks leave. Each of the `random` stars stands for as many of those searched. We know how strong noise is only where little dust
 /// glows, so only stars there count: `found` is how many of them the search has after the cuts, and `left` how many no check explains.
-/// No control if nobody can say where dust glows, and no second count if no archive answers about the places of the stars.
-priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, tiles: Vec<heat.Tile>, found: u64, left: u64) -> Vec<evidence.Control>
+/// No control if nobody can say where dust glows, and no second count if no archive answers about the places of the stars. `silent_about` says
+/// what of `found` and `left` is due to archives that did not answer about the stars found.
+priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, tiles: Vec<heat.Tile>, found: u64, left: u64, silent_about: Silence) -> Vec<evidence.Control>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
 {
     if random.is_empty() { return [] }
@@ -397,8 +445,10 @@ priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
     // Where little dust glows, stars that nobody could place are taken to be like the others.
     let (stars, error) = heat.by_noise(lifted, like_the_others(all, placed, each))
     let unplaced = if all.len() == placed.len() { "" } else { " The dust map gave no answer about ${all.len() - placed.len()} of the stars, and they are taken to be like the others." }
+    let undusted = if silent_about.dust == 0 { "" } else { ", but the dust map gave no answer about ${silent_about.dust} of them" }
+    let unchecked = if silent_about.open == 0 { "" } else { ", but an archive gave no answer about ${silent_about.open} of them, so some checks could not run" }
     let out: Vec<evidence.Control> = [evidence.Control {
-        what: "random stars that show nothing at 22 micrometres but their own light and made-up noise as strong as AllWISE's where little dust glows, sent through the same cuts. ${random.len()} stars stand for all, and noise can lift ${all.len()} of them over the cuts, ${lifted.len()} where little dust glows. These make ${in_words(stars, error, 0).0}. Ours has $found that bright dust does not explain. Dusty places are left out: noise is stronger there and lets more through.$unplaced A faint source beside the star that noise lifts over the cut is not in this number",
+        what: "random stars that show nothing at 22 micrometres but their own light and made-up noise as strong as AllWISE's where little dust glows, sent through the same cuts. ${random.len()} stars stand for all, and noise can lift ${all.len()} of them over the cuts, ${lifted.len()} where little dust glows. These make ${in_words(stars, error, 0).0}. Ours has $found that bright dust does not explain$undusted. Dusty places are left out: noise is stronger there and lets more through.$unplaced A faint source beside the star that noise lifts over the cut is not in this number",
         passed: std.f64.round(stars).to_u64(),
     }]
     // A place says the same about every spike of its star. The light at 12 micrometres is real, and so is its picture.
@@ -422,7 +472,7 @@ priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
     let silent = lifted.len() - known.len()
     let unsure = if silent == 0 { "" } else { " An archive gave no answer about $silent of the stars, and they are taken to be like the others." }
     out.push(evidence.Control {
-        what: "the same, and then the checks too. The picture at 22 micrometres is left out, for made-up noise is in none. Noise alone leaves ${in_words(rest, rest_error, 0).0}. Ours has $left that no check explains. This says how many of them may be noise, and not which.$unsure",
+        what: "the same, and then the checks too. The picture at 22 micrometres is left out, for made-up noise is in none. Noise alone leaves ${in_words(rest, rest_error, 0).0}. Ours has $left that no check explains$unchecked. This says how many of them may be noise, and not which.$unsure",
         passed: std.f64.round(rest).to_u64(),
     })
     out
@@ -499,21 +549,29 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
     let through = through_checks(random, tools, usual, searched, tiles)
     recovered.push(through.clone())
     let n = last.kept.len()
-    let looks = std.tasks.for_n_bounded(n, 5) { i =>
+    let looked = std.tasks.for_n_bounded(n, 5) { i =>
         let c = last.kept[i]
         let (around, seen) = look_around(c.star, tiles, true)
         seen.push(follow_ups[from.get(c.star.id) ?? 0].source.clone())
         std.sys.Stdio.eprintln("  looked around star ${i + 1} of $n")
-        (heat.report_on(c, tools.fine.fit(c.star.mag), tools.templates, around, usual, searched, seen), heat.heat_offset(c.star, around))
+        let look = (heat.report_on(c, tools.fine.fit(c.star.mag), tools.templates, around, usual, searched, seen), heat.heat_offset(c.star, around))
+        (move look, lacks_answer(around), around.haze is .None)
     }
     let detections: Vec<evidence.Detection> = []
-    for (d, _) in looks { detections.push(d.clone()) }
+    let looks: Vec<(evidence.Detection, Option<(f64, f64)>)> = []
+    let silence = Silence { stars: 0, open: 0, dust: 0 }
+    for (look, lacks, undusted) in looked {
+        detections.push(look.0.clone())
+        looks.push(look.clone())
+        if undusted { silence.dust += 1 }
+        if lacks { silence.stars += 1; if !(look.0.status() is .Rejected) { silence.open += 1 } }
+    }
     let controls: Vec<evidence.Control> = [evidence.Control { what: CONTROL.clone(), passed: fooled }]
     let places = by_place(looks)
     let by_chance = chance_control(random, tools, usual, searched, places, mut sources)?
     if by_chance is .Some(c) { controls.push(c.clone()) }
     let left = detections.count { d => !(d.status() is .Rejected) }
-    for c in noise_controls(random, tools, usual, searched, tiles, places.clear, left) { controls.push(c.clone()) }
+    for c in noise_controls(random, tools, usual, searched, tiles, places.clear, left, silence) { controls.push(c.clone()) }
 
     let steps = "${stars.len()} are detected cleanly in W3 and W4. Dropped:"
     for (why, count) in first.dropped { if count > 0 { steps.push(" $count ${why.words()},") } }
@@ -526,7 +584,7 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
     evidence.Report {
         channel: .Heat,
         origin: .Real,
-        searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. $stars_searched. Of these $steps. $gaps rows of Gaia's answers lack a value we need and were left out.${as_a_group(looks)}${if by_chance is .None { " There was nothing to measure chance alignments with." } else { "" }}${how_rare(left, searched, through.rate)}",
+        searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. $stars_searched. Of these $steps. $gaps rows of Gaia's answers lack a value we need and were left out.${in_silence(silence, n)}${as_a_group(looks)}${if by_chance is .None { " There was nothing to measure chance alignments with." } else { "" }}${how_rare(left, searched, through.rate)}",
         targets: searched.to_u64(),
         detections: move detections,
         controls: move controls,
@@ -538,6 +596,7 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
 
 /// What the search says about how rare swarms are, if it can say anything: the `left` stars that no check explains all count as real.
 priv fn how_rare(left: u64, searched: f64, through: evidence.Rate) -> str {
+    if through.n == 0 { return " This search does not say how rare swarms are, because too few made-up ones could be sent through the checks. If an archive did not answer, run it again when it does." }
     let share = heat.at_most(searched.to_u64(), left, through)
     // One in two or more is no news.
     if share > 0.5 { return "" }
@@ -551,10 +610,11 @@ priv fn how_rare(left: u64, searched: f64, through: evidence.Rate) -> str {
 /// What the shifts of the stars that no check explains say together, from each one's shift and its error.
 priv fn as_a_group(looks: Vec<(evidence.Detection, Option<(f64, f64)>)>) -> str {
     let shifts: Vec<(f64, f64)> = []
-    for (d, shift) in looks { if !(d.status() is .Rejected) && shift is .Some(by) { shifts.push(by) } }
+    let open: u64 = 0
+    for (d, shift) in looks { if !(d.status() is .Rejected) { open += 1; if shift is .Some(by) { shifts.push(by) } } }
     if shifts.is_empty() { return "" }
     let (chi2, freedom, chance) = heat.displaced(shifts)
-    " The W3 light of the ${shifts.len()} stars that no check explains is off centre by chi-square ${fixed(chi2, 0)} for $freedom degrees of freedom, all taken together. If every star were at the centre, that much would come up in ${fixed(100.0 * chance, 1)}% of cases. The smaller this is, the likelier it is that some of them share their beam with another source."
+    " The W3 light of the ${shifts.len()} stars that no check explains${if open == shifts.len() { "" } else { " and whose place in the picture could be measured" }} is off centre by chi-square ${fixed(chi2, 0)} for $freedom degrees of freedom, all taken together. If every star were at the centre, that much would come up in ${fixed(100.0 * chance, 1)}% of cases. The smaller this is, the likelier it is that some of them share their beam with another source."
 }
 
 const LOTSS_TERMS: str = "LoTSS DR3: places and brightnesses of its radio sources in this report are under CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/), by the LOFAR Surveys Key Science Project, served by ASTRON (https://vo.astron.nl/). Cite Shimwell et al. 2026 (https://arxiv.org/abs/2602.15949)"

@@ -38,6 +38,9 @@ Things that cost us time in Blood 0.0.24. The compiler and `blood guide` win if 
 - `provide { std.sys.SystemFs }` gives a test the real disk and nothing else, so `test_caps: [.Fs]` is enough.
 - A `catch` cannot take a closure's own error type apart. Pass `try f()`, a `Result`, instead.
 - `test_caps` covers `test` blocks. Test helper functions say `needs { .. }`.
+- A layer can keep state that tasks share: `let m: std.sync.Shared<std.sync.Mutex<T>> = std.sync.Shared.new_mutex<T>(..)`, and
+  `std.sync.Shared.with_mutex<T, R>(m) { v => .. }` in its functions. A layer that wraps its own service needs no new signatures.
+- A capability that a package gains has to be granted in every `package.blood` that depends on it, those in `tools/check` too.
 - `priv fn Type.method` is visible in its own file only. Use a free `priv fn` to share it in the package.
 
 **Speed**

@@ -50,7 +50,24 @@ const CACHE: str = "data"
 const MAX_BYTES: u64 = 4_000_000_000
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } { guarded(std.os.args()) }
+    provide { std.sys.Host, std.tasks.PoolTasks } { started(std.os.args()) }
+}
+
+/// For how many minutes a search waits for an archive that cannot be reached. Ours: longer than most outages, and not so long that a
+/// search without that archive would be worth more.
+const WAIT_MINUTES: u64 = 10
+
+/// Runs a command, and sees to it that an archive that cannot be reached is not asked again and again. `heat` and `roman` ask hundreds of
+/// questions and go on without an answer, so they wait for it first. All others say what is missing at once.
+priv fn started(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let words = [a.clone() for a in args if !a.starts_with("--")]
+    let patience = if !words.is_empty() && (words[0] == "heat" || words[0] == "roman") { WAIT_MINUTES } else { 0 }
+    // Without Gaia there is no search, so `ask_gaia` waits for it by its own rule.
+    provide { SayUnreachable, archive.SkipUnreachable(GAIA_HOST.clone(), patience) } { guarded(args) }
+}
+
+layer SayUnreachable: archive.Notice needs { std.sys.Stdio } {
+    fn say(what: str) { std.sys.Stdio.eprintln(harmless("  $what")) }
 }
 
 /// Runs a command, and says what went wrong if it cannot be done.
