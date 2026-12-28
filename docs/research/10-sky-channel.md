@@ -209,7 +209,7 @@ lookups that the checks need.
 **Sixteen nights for everything.** The sky is cut into strips of 0.3 degrees of declination, and every sixteenth is
 searched on the same night. The date alone says which, so nothing has to be remembered. If a night is skipped, its
 strips wait for 16 nights. We expect 180 to 400 stars a night. `the-search sky --strip 10` searches the tenth of the
-sixteen on any night, to look again at what an earlier search found, or to look at all of them at once.
+sixteen on any night, to look again at what an earlier search found, or to look at all of them, one after the other.
 
 If a strip has more than 400, it is cut into two halves that take turns, or four quarters, and so on. A quarter's
 turn is always a turn of the half it is in, so no star is passed over when the number of parts changes in between. An
