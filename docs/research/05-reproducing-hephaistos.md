@@ -5,9 +5,11 @@ What the `heat` channel reproduces from [Hephaistos II](https://arxiv.org/abs/24
 and why. Numbers are from real data fetched on 2026-12-27. `the-search verify` repeats the first table from
 [recorded answers](https://github.com/0xRowdy/the-search/releases/tag/data-heat-1) of the archives, and
 `the-search verify --live` asks the archives again. The radio sources come from VizieR, whose terms for
-copies we could not find, so only `--live` checks those. The same goes for the DESI Legacy Surveys. The counts of stars
-are those of [results-2](https://github.com/0xRowdy/the-search/releases/tag/results-2), and the text says where a later
-change to the search gives others.
+copies we could not find, so only `--live` checks those. The same goes for the DESI Legacy Surveys. IRSA's map of the
+dust that glows is checked only there too, in one field where [Sanders et al. 2007](https://arxiv.org/abs/astro-ph/0701318)
+print its brightness. The counts of stars are those of
+[results-2](https://github.com/0xRowdy/the-search/releases/tag/results-2), and the text says where a later change to the
+search gives others.
 
 ## What agrees
 

@@ -39,6 +39,13 @@ pub struct Catalogued {
 /// (Luhman 2013, arXiv:1303.2401), leads to one at 2245 ± 1641 parsecs that moves another way.
 const TIMES_ERROR: f64 = 5.0
 
+/// If a parallax is known this many times better than its error, one over it is good to a twentieth. A distance in the same row that is
+/// more than a tenth away from that is wrong. In NASA's table of planets, which has the same two columns, this is so for 7 of 4,254
+/// stars, and the next is 7% away (review of pull request 118). That much comes from an offset of 0.03 mas in Gaia DR2's parallaxes: the
+/// catalogue's distances allow for it, and the farther a star, the more it matters.
+const WELL_KNOWN: f64 = 20.0
+const CONTRADICTED: f64 = 0.1
+
 /// `c`, or only its place, without a name, if `value` is not known well enough.
 priv fn believed(c: Catalogued, value: f64, error: f64, unit: str) -> Catalogued {
     if value >= TIMES_ERROR * error { return c.clone() }
@@ -90,7 +97,7 @@ pub fn Place.box(p: Place, ra: str, dec: str, from: f64, to: f64, arcsec: f64) -
     "$ra between ${fixed(west, 5)} and ${fixed(east, 5)} and $decs"
 }
 
-const TIC_COLUMNS: [str; 10] = ["id", "ra", "dec", "pmra", "pmdec", "d", "e_d", "gaia", "twomass", "allwise"]
+const TIC_COLUMNS: [str; 12] = ["id", "ra", "dec", "pmra", "pmdec", "d", "e_d", "gaia", "twomass", "allwise", "plx", "e_plx"]
 
 /// The TESS Input Catalog, version 8.2 (Stassun et al. 2019, arXiv:1905.10694, and Paegert et al. 2021,
 /// arXiv:2108.04778). Its `ra` and `dec` are where a star was in the year 2000, whatever survey measured it.
@@ -114,6 +121,11 @@ pub fn read_tic(json: [u8]) -> Option<Catalogued> fails { Bad } {
     // A few bright stars have a distance without an error. Sirius has 1.63 parsecs, and is 2.64 away (Hipparcos: van
     // Leeuwen 2007, arXiv:0708.1752).
     let .Some(error) = number(r[6])? else { return .Some(Catalogued { parsecs: .None, no_distance: "${c.by} has one without an error", ..c }) }
+    // For Lalande 21185 the catalogue has 5.68 parsecs with an error of 0.006, and beside it a parallax from Hipparcos that is right:
+    // 392.4 mas, or 2.55 parsecs (TIC 166646191, asked on 2026-12-28).
+    if number(r[10])? is .Some(mas) && number(r[11])? is .Some(e) && mas > 0.0 && mas >= WELL_KNOWN * e && (1000.0 / mas / d - 1.0).abs() > CONTRADICTED {
+        return .Some(Catalogued { parsecs: .None, no_distance: "${c.by} has ${fixed(d, 2)} parsecs, and beside it a parallax of ${fixed(mas, 1)} mas, which makes ${fixed(1000.0 / mas, 2)}", ..c })
+    }
     .Some(believed(c, d, error, "parsecs"))
 }
 
