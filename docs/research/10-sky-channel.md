@@ -387,7 +387,7 @@ Made-up dips found again and not explained away, in percent of 1,600 each, for e
 
 | Width | 10% deep | 20% | 40% | 80% |
 |---|---:|---:|---:|---:|
-| 3 days | 4, 3 | 7, 6 | 9, 7 | 10, 8 |
+| 3 days | 4, 3 | 7, 6 | 9, 7 | 11, 8 |
 | 10 days | 8, 9 | 17, 17 | 23, 21 | 25, 22 |
 | 50 days | 9, 11 | 24, 25 | 38, 33 | 47, 36 |
 | 150 days | 9, 8 | 21, 25 | 31, 39 | 35, 45 |

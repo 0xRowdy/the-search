@@ -32,7 +32,7 @@ explanation, and how many made-up tones it would have missed. Then:
 | `./the-search heat 100` | the stars within 100 parsecs (326 light-years) | about ten minutes |
 | `./the-search air` | gases in the published James Webb spectra of 10 planets | half an hour on six cores |
 | `./the-search radio on1.h5 off1.h5 on2.h5 off2.h5 on3.h5 off3.h5` | scans that you have downloaded, in the order in which they were made | depends on them |
-| `./the-search roman 1018` | joins Roman's first public catalogues into the brightness over time of about 100,000 stars, and looks for stars that dim for hours. In 200 exposures of each of two detectors it listed 438 dips. 79 of the 438 dips are at a star that a catalogue of variable stars knows, and 74 of those are pairs of stars that eclipse each other. [None can be fully checked](docs/research/14-roman-dips.md) | some minutes, 1.2 GB |
+| `./the-search roman 1018` | joins Roman's first public catalogues into the brightness over time of about 100,000 stars, and looks for stars that dim for hours ([note 14](docs/research/14-roman-dips.md)) | some minutes, 1.2 GB |
 | `./the-search verify` | does the published results that it should reproduce, one after the other | some minutes, 550 MB |
 
 Add `--json` to save a report, and turn reports into one web page:
@@ -60,19 +60,22 @@ reports](https://github.com/0xRowdy/the-search/releases/tag/results-3) list ever
 | Heat: starlight that comes back as heat | about 4.9 million stars within 300 parsecs (980 light-years), 326,455 of them seen well enough, in the surveys Gaia, 2MASS and WISE | 1,808 | 1,793 | 15 | 0 |
 | Air: gases on other planets | published James Webb spectra of 10 planets | 10 | 9 | 1 | 0 |
 | Sky: stars that dim or vanish | 3,278 stars for which Rubin sent an alert, in 35 days | 18 | 7 | 11 | 0 |
-| | 203,334 stars in Roman's first catalogues, 200 exposures in 12 days | 438 | 108 | 330 | 0 |
+| | 203,334 stars in Roman's first catalogues, 200 exposures in two runs, 28 hours in all | 438 | 108 | 330 | 0 |
 
 \* The receiver is not known to hear all of it: 9 to 27% of each of these bands may say nothing about the star.
 
-Two more tones of Ross 128 are no stronger than noise in a search this size, so they are in no other column.
+Two more tones in the scans of Ross 128 are no stronger than noise in a search this size, so they are in no other
+column. The ten detections in air are five gases on three planets and one doubtful bump. Some gases count more than
+once.
 
 - **Explained** means that an ordinary cause fits, not that it is proven.
 - **Not fully checked** means that a check could not run. It does not mean that anything passed.
-- **The two tones that looked best**, from Lalande 21185, turned out to be [lines of a GPS
+- **The two tones that looked best**, in the scans of Lalande 21185, turned out to be [lines of a GPS
   satellite](docs/research/11-tones-from-gps.md) when we checked them by hand. The program now finds that by itself.
-- **We looked at the 15 open heat stars by hand.** One is most likely noise, and two have a neighbour that may or may
-  not give the heat. Twelve stay open ([note 13](docs/research/13-heat-stars-by-hand.md)). Made-up noise alone leaves
-  0 to 8 such stars in one search.
+- **We looked at 14 of the 15 open heat stars by hand.** One is most likely noise, and two have a neighbour that may
+  or may not give the heat. Eleven stay open ([note 13](docs/research/13-heat-stars-by-hand.md)). For the last one we
+  only read what others found ([note 15](docs/research/15-radio-beside-heat-stars.md)): probably a galaxy behind it.
+  Made-up noise alone leaves 0 to 8 such stars in one search.
 - **We looked at the 11 open Rubin dips by hand.** Five are pairs of stars that eclipse each other, and four are
   faults of the measurement. One is no larger than such stars usually scatter, and one stays open ([note
   16](docs/research/16-rubin-dips-by-hand.md)). Roman's open dips were not looked at one by one.
@@ -113,5 +116,5 @@ night](https://github.com/0xRowdy/the-search/actions/workflows/search.yml).
 
 [Apache-2.0](LICENSE). Telescope data keeps the terms of the archive it came from. **Gaia data, and so the heat and
 sky reports and any page made from them, may not be used commercially** ([CC BY-NC 3.0
-IGO](https://creativecommons.org/licenses/by-nc/3.0/igo/)). The heat report also holds radio sources from the survey
-LoTSS DR3, under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+IGO](https://creativecommons.org/licenses/by-nc/3.0/igo/)), apart from the values of the radio survey LoTSS DR3 in
+them, which are under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
