@@ -2,6 +2,8 @@
 
 # The Search
 
+[![BloodPkg](https://bloodpkg.org/badge/0xrowdy/the-search.svg)](https://bloodpkg.org/pkg/0xrowdy/the-search/)
+
 A program that searches public telescope data for signs of life, and tries hard to prove itself wrong. It looks for
 narrow radio tones, for stars whose light comes back as heat, for gases in the air of other planets, and for stars
 that dim or vanish. It is open, and written in [Blood](https://blood-lang.org).
