@@ -154,6 +154,12 @@ real tone loses nothing by it outside the protected bands, because it cannot rea
   elsewhere were followed only because they were broad. In most of the others each step by itself was near enough for a thin steep line, but the
   two do not fit one drift. In all, 59,977 tones are followed, not 61,861. Two thirds of those lost are thin lines that hardly drift, nearly
   all in the bands of satellites, and move by 6 to 14 channels more in one step than in the other. The three that pass get `NotRun`.
+- *This too is one draw.* With the noise blocks 256, 512 or 768 channels earlier it is 7 and 4, 2 and 6, or 5 and 6. Over these four draws for Ross 128 and four for
+  Barnard's star, 62 tones on the target became 34, and 70 elsewhere became 35. So the rule takes away about half.
+- *One tone that should go stays.* The first signal of 1623.798 MHz is 193 channels broad, so its drift may be almost anything. Its places fit
+  only 439 to 487 steps in a scan, and we search at most 392 ([issue 75](https://github.com/0xRowdy/the-search/issues/75)).
+- *A tone also has to keep its frequency.* Of SIMULATED thin tones that are off by 6 Hz from scan to scan, 4 parts in 10⁹, 173 of 240 come back, before 197.
+  Steady ones all do that did before, 203 of 240. So a transmitter whose clock wanders is the real tone that this rule loses. Completeness counts only steady ones.
 - *What the search finds there are bursts, and most at the edge of its range.* 32 of the 42 lines of those 14 tones get stronger in the raw samples if they
   are steeper than the 392 steps we try. The steeper a line, the more of a short, wide burst it covers.
 - *SIMULATED signals, broad and thin, in the same scans* (`tools/check/broad_signals.py`), 960 in each band, 0 to 1500 Hz wide, S/N 12 to 40: in the protected band

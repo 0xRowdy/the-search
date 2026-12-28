@@ -49,18 +49,19 @@ priv fn followed(power: Vec<Vec<f32>>, axis: Axis) -> Vec<Track> needs { std.tas
 /// Whether noise alone cannot be as loud as this scan.
 priv fn loud(h: Heard) -> bool { (h.ln_p ?? 0.0) < std.f64.ln(evidence.NOISE_P) }
 
-/// How many tracks there are if a signal of 88 channels, in which the brightest line stands still, begins in these channels in the three
-/// scans of the target. The scans hold noise.
-priv fn blocks_followed(places: [u64]) -> u64 {
+/// How many tracks there are if a signal begins in these channels in the three scans of the target. Its lines are `wide` channels wide and
+/// start in `broad` + 1 channels, and the brightest, in the middle, stands still. The scans hold noise. The third scan of the target begins
+/// `last` seconds after the first.
+priv fn blocks_followed(places: [u64], broad: u64 = 87, wide: u64 = 1, last: f64 = 1280.0) -> u64 {
     let looks: Vec<Look> = []
     let seen: Vec<Found> = []
     let none: Vec<Fake> = []
     let power = [scan(0.0, none, 40 + i) for i in 0..6]
     for i in 0..6 {
         let s = Spectra { rows: 16, width: WIDE, power: power[i] }
-        looks.push(Look { on: i % 2 == 0, start: 320.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+        looks.push(Look { on: i % 2 == 0, start: 320.0 * i.to_f64() + if i < 4 { 0.0 } else { last - 1280.0 }, s, noise: local_noise(total_power(s), 1024) })
         let c = places[i / 2]
-        let g = Signal { line: Hit { chan: c, steps: 0, wide: 1, snr: 30.0 }, from: c, to: c + 87, low: c, high: c + 87 }
+        let g = Signal { line: Hit { chan: c + broad / 2, steps: 0, wide, snr: 30.0 }, from: c, to: c + broad + wide - 1, low: c, high: c + broad }
         seen.push(Found { lines: [], signals: if i % 2 == 0 { [g] } else { [] } })
     }
     follow(looks, seen, axis(), LIMITS).len()
@@ -343,6 +344,31 @@ test "broad signals that no one drift could have put there are not followed" {
     assert blocks_followed([3000, 2687, 2687 - 87 - 258]) == 1
     assert blocks_followed([3000, 2687, 2687 - 87 - 259]) == 0
     assert blocks_followed([3000, 3250, 3000]) == 0
+    // If the third scan begins 1280 s after the second and not 640: twice 89 for the drift, 2 for the place, and for the Earth 16.27 / 640^2
+    // times 1280 times the 1920 s from the middle of one step to the middle of the next, twice: 97.6. That is 277 in all.
+    assert blocks_followed([3000, 3000, 3087 + 277], 87, 1, 1920.0) == 1
+    assert blocks_followed([3000, 3000, 3087 + 278], 87, 1, 1920.0) == 0
+    // A single line 10 channels wide, as a steep one is: 11 for its place, 11 * 640 / 273.8 = 25.7 for its drift and 16.27 for the Earth.
+    assert blocks_followed([3000, 3000 + 52, 3000 + 2 * 52], 0, 10) == 1
+    assert blocks_followed([3000, 3000 + 53, 3000 + 2 * 53], 0, 10) == 0
+}
+
+test "a scan elsewhere before the first of the target is listened to where the tone came from, not where it goes" {
+    provide { std.tasks.PoolTasks } {
+        // TONE moves 14 channels from each scan to the next. So 28 channels above its own place in the first scan is where it would be if time
+        // ran the other way. A thin line may be 8 off there: 4 for its drift and place, and 4 for the turning Earth.
+        for (above, copy) in [(28.0f64, false), (0.0, true)] {
+            let looks: Vec<Look> = []
+            let (tone, first, none): (Vec<Fake>, Vec<Fake>, Vec<Fake>) = ([TONE], [Fake { at: TONE.at + above, ..TONE }], [])
+            let power = [scan(320.0 * i.to_f64(), if i % 2 == 1 { tone } else if i == 0 { first } else { none }, 40 + i) for i in 0..6]
+            for i in 0..6 {
+                let s = Spectra { rows: 16, width: WIDE, power: power[i] }
+                looks.push(Look { on: i % 2 == 1, start: 320.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+            }
+            let found = follow(looks, listen_to_all(looks, LIMITS), axis(), LIMITS)
+            assert found.len() == 1 && loud(found[0].off[0]) == copy && !loud(found[0].off[1])
+        }
+    }
 }
 
 test "a broad signal does not loosen the test for a narrow one" {

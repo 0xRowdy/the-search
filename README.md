@@ -28,7 +28,8 @@ overhead. The check took the noise too large and its level too low. With both [p
 right](docs/research/07-satellites-overhead.md) the check explains three of the five, but only where bursts fill the
 whole band and it takes its level too high. So whether satellites sent any of them is open. This table counts the
 other two as not fully checked. The search also made tones of its own where it took bright lines out, and [no longer
-does](docs/adr/0004-radio-noise-is-local.md). It still finds one of the five, and 2 of the 15 tones that were not
+does](docs/adr/0004-radio-noise-is-local.md). Since then all scans of a tone also have to [fit one
+drift](docs/adr/0005-explaining-a-radio-tone.md). It now finds none of the five, and 1 of the 15 tones that were not
 heard elsewhere (below). A new run will replace the report and the radio numbers here.
 
 - **Explained** means that an ordinary cause fits, not that it is proven. Of heat's 1,792, 1,526 were set aside only
