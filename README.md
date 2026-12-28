@@ -59,18 +59,21 @@ reports](https://github.com/0xRowdy/the-search/releases/tag/results-2) list ever
 | | Lalande 21185 (GJ 411), 1.0 to 1.9 GHz\* | 54,537 | 54,531\*\* | 6 | 0 |
 | Heat: starlight that comes back as heat | about 4.9 million stars within 300 parsecs (980 light-years), 326,455 of them seen well enough, in the surveys Gaia, 2MASS and WISE | 1,808 | 1,792 | 16 | 0 |
 | Air: gases on other planets | published James Webb spectra of 10 planets | 9 | 7 | 2 | 0 |
-| Sky: stars that dim or vanish | 514 stars for which Rubin sent an alert, in 35 days | 36 | 35 | 1 | 0 |
+| Sky: stars that dim or vanish | 514 stars for which Rubin sent an alert, in 35 days | 36 | 35\*\*\* | 1 | 0 |
 
 \* The receiver is not known to hear all of it: 9 to 27% of each of these bands may say nothing about the star.
 
 \*\* Five of these for Wolf 359 and one for Lalande 21185 rest on a check that explains too easily. Take them as open.
+
+\*\*\* One of these was explained wrongly: the star [really gets fainter](docs/results.md#sky-stars-that-dim-or-vanish),
+every 0.96977 days. Take it as open.
 
 Two more tones of Ross 128 are no stronger than noise in a search this size, so they are in no other column.
 
 - **Explained** means that an ordinary cause fits, not that it is proven.
 - **Not fully checked** means that a check could not run. It does not mean that anything passed.
 - **The two tones that looked best**, from Lalande 21185, turned out to be [lines of a GPS
-  satellite](docs/research/11-tones-from-gps.md) when we checked them by hand.
+  satellite](docs/research/11-tones-from-gps.md) when we checked them by hand. The program now finds that by itself.
 - **A zero is not "nothing is there".** The program would have missed most weak signals, and many strong ones.
 
 ## Why believe any of it

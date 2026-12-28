@@ -123,10 +123,10 @@ is unlikely for 2, 3, 9 and 12 and ruled out for 10, 11 and 14.
 - **What this assumes.** Below the cut each star has only its own bare light at 22 µm. A faint galaxy of 1 to 3 errors
   that noise lifts over the cut is in neither this count nor the one for galaxies. And the noise above zero is taken to
   be like that below. So 10 to 16 is more likely too low than too high.
-- **Since then the search measures this itself:** 2 to 17 stars through the cuts and 0 to 9 through the checks, in one search
-  ([note 05](05-reproducing-hephaistos.md#what-the-controls-measure-and-what-not)). It is less than here for two reasons.
-  In 20 places picked at random the noise lies 0.12 errors above zero once the star's own light is taken off, and not 0.18. And
-  the picture at 12 µm explains some of these stars too.
+- **Since then the search measures this itself:** where little dust glows, 0 to 12 stars through the cuts and 0 to 8 through the
+  checks, in one search ([note 05](05-reproducing-hephaistos.md#what-the-controls-measure-and-what-not)). All of the 16 lie in such
+  places. It is less than here for two reasons. In 20 places picked at random the middle of the noise is zero once the star's own light
+  is taken off, and not 0.18, if one leaves out faint galaxies. And the picture at 12 µm explains some of these stars too.
 - **Taking exposures away does not tell noise from steady light.** Both lose S/N when the strongest exposure goes. It
   only shows a single bad exposure or an asteroid.
 

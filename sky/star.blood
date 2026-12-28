@@ -25,9 +25,19 @@ pub struct Point {
     pub saturated: Option<bool> = .None
     /// RA and Dec where this exposure was measured, if the survey says.
     pub place: Option<(f64, f64)> = .None
-    /// How bright the survey's reference image is at that same place. The difference image shows `flux`
-    /// minus this.
+    /// The light at that same place on the image of this exposure and on the survey's reference image, where
+    /// `flux` comes from the difference of the two. Beside the star both are fainter than the star is.
+    pub visit: Option<f64> = .None
     pub reference: Option<f64> = .None
+    /// How blurred the images of this exposure are: the full width at half maximum of a star, in arcsec.
+    pub seeing: Option<f64> = .None
+}
+
+/// What one alert says about the seeing of the exposure at this time. It holds for every star in the exposure.
+@derive(Copy, Eq, Show)
+pub struct Seeing {
+    pub mjd: f64
+    pub fwhm: f64
 }
 
 /// How bright a star was in a survey's reference image, taken before the measurements.
@@ -69,6 +79,10 @@ pub struct Star {
     /// a ZTF data release, is not, and cannot show an absence.
     pub forced: bool = false
     pub catalogue: Catalogue = Catalogue {}
+    /// Bands in which it was measured and that still say nothing about its brightness: they have no difference
+    /// image, or too few of the measurements are on the star.
+    pub unusable: Vec<Band> = []
+    pub seeings: Vec<Seeing> = []
 }
 
 /// How bright the reference image shows it in one band.
@@ -113,8 +127,11 @@ pub struct Night {
     pub saturated: Option<bool>
     /// The middle of the places where it was measured.
     pub place: Option<(f64, f64)>
-    /// The mean of the reference image at those places, weighted like `flux`, or `.None` if one is missing.
+    /// The means of `visit` and `reference`, weighted like `flux`, or `.None` if one is missing.
+    pub visit: Option<f64>
     pub reference: Option<f64>
+    /// The middle seeing of the exposures that have one.
+    pub seeing: Option<f64>
 }
 
 /// This long without a measurement and the Sun was up in between.
@@ -145,10 +162,10 @@ priv fn night_of(ps: Vec<Point>) -> Night {
     }
     let ra: Vec<f64> = []
     let dec: Vec<f64> = []
-    let still: f64 = 0.0
+    let seeing: Vec<f64> = []
     for p in ps {
         if p.place is .Some(at) { ra.push(at.0); dec.push(at.1) }
-        still += (p.reference ?? 0.0) / (p.err * p.err)
+        if p.seeing is .Some(w) { seeing.push(w) }
     }
     Night {
         from: ps[0].mjd,
@@ -159,8 +176,17 @@ priv fn night_of(ps: Vec<Point>) -> Night {
         dipole: most([p.dipole for p in ps]),
         saturated: most([p.saturated for p in ps]),
         place: if ra.is_empty() { .None } else { .Some((median(ra), median(dec))) },
-        reference: if ps.any({ p => p.reference.is_none() }) { .None } else { .Some(still / weight) },
+        visit: mean_light(ps, weight) { p => p.visit },
+        reference: mean_light(ps, weight) { p => p.reference },
+        seeing: if seeing.is_empty() { .None } else { .Some(median(seeing)) },
     }
+}
+
+/// `.None` if one of them is missing: the mean would be that of other exposures.
+priv fn mean_light(ps: Vec<Point>, weight: f64, light: Point -> Option<f64>) -> Option<f64> {
+    let sum: f64 = 0.0
+    for p in ps { sum += (light(p) ?? return .None) / (p.err * p.err) }
+    .Some(sum / weight)
 }
 
 /// Whether at least half of those that say anything say yes.

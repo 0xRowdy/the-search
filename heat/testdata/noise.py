@@ -5,7 +5,7 @@
 CURVES is a directory with RSR-W1.EE.txt to RSR-W4.EE.txt:
 https://irsa.ipac.caltech.edu/data/WISE/docs/release/All-Sky/expsup/sec4_4h.html
 
-A red dwarf that is too bright at 12 micrometres shows nothing at 22 but its own light and noise. How often does noise alone
+A red dwarf that is 3.3 errors too bright at 12 micrometres shows nothing at 22 but its own light and noise. How often does noise alone
 make it look like a swarm? The program draws made-up noise. This adds up the bell curve over every flux at 22 micrometres that
 some model takes, in steps of 0.001 of an error, so the two share no code and no method. The swarms that come close are too cold
 to show in J, H and Ks, so those bands hold the star's light alone.
@@ -25,8 +25,11 @@ TEMPLATES = np.array([
 LUMINOSITY = [1.0, 0.02]
 STAR = np.array([10.6, 11.8, 9.5, 8.1, 7.5, 7.25, 7.1, 6.95, 5.0])
 OWN = 6.75
-# Width and middle of the noise in the errors AllWISE lists: as the program takes it, one error wider, one error higher
-NOISE = [(0.92, 0.12), (0.935, 0.12), (0.92, 0.17)]
+# By how many errors it is too bright at 12 um: it is seen with S/N 4, and the template gives 6.85 there
+EXTRA = 4 * (1 - 10 ** (-0.4 * (6.85 - 5.0)))
+# Width and middle of the noise in the errors AllWISE lists: as the program takes it, one error wider, one error higher, and with one
+# error more of a move for each error at 12 um
+NOISE = [(0.92, 0.055 * EXTRA), (0.94, 0.055 * EXTRA), (0.92, 0.03 + 0.055 * EXTRA), (0.92, 0.075 * EXTRA)]
 CUT, LISTED, CLOSE = 3.5, 2.0, 0.2
 STEP = 0.001
 flux = lambda m: 10 ** (-0.4 * np.asarray(m))
@@ -88,4 +91,4 @@ for mag in (0.3, 1.3, 1.7):
 for mag in (0.3, 1.3):
     print(f"no brighter than {mag}:", " ".join(f"{unlisted(flux(mag), *n):.4e}" for n in NOISE))
 snr = np.arange(CUT + STEP / 2, 15, STEP)
-print(f"noise alone is over the cut {(bell(snr, *NOISE[0])).sum() * STEP:.4e} of the time")
+print(f"noise beside 3 errors too much at 12 um is over the cut {(bell(snr, 0.92, 3 * 0.055)).sum() * STEP:.4e} of the time")

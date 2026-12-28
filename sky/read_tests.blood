@@ -49,12 +49,18 @@ test "readers: rubbish is an error, not a crash or an empty sky" {
 // Shaped like answers from api.lsst.fink-portal.org. The id is above 2^53 = 9007199254740992 and odd,
 // so a float cannot hold it.
 const ALERT: str = """
-    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6, "r:scienceFlux": 900.0, "r:scienceFluxErr": 10.0, "r:templateFlux": 1000.0, "r:isDipole": false, "r:glint_trail": false, "r:pixelFlags_streak": false, "r:pixelFlags_saturated": false, "r:extendedness": 0.1, "f:xm_simbad_otype": "Fail"},
-     {"r:diaObjectId": 313761042408669249, "r:visit": 2026122600307, "r:midpointMjdTai": 61401.20, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6, "r:scienceFlux": null, "r:scienceFluxErr": null, "r:templateFlux": 1010.0}]
+    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6, "r:isDipole": false, "r:glint_trail": false, "r:pixelFlags_streak": false, "r:pixelFlags_saturated": false, "r:ixxPSF": 0.43081993, "r:iyyPSF": 0.3699883, "r:extendedness": 0.1, "f:xm_simbad_otype": "Fail"},
+     {"r:diaObjectId": 313761042408669249, "r:visit": 2026122600307, "r:midpointMjdTai": 61401.20, "r:band": "i", "r:ra": 62.5, "r:dec": -46.6}]
     """
+// Three nights in i, whose reference image shows 1010, 1020 and 1000, and three in g with 700, 710 and 690.
 const FORCED: str = """
-    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:ra": 62.5002, "r:dec": -46.6, "r:scienceFlux": 990.0, "r:scienceFluxErr": 11.0, "r:psfFlux": -20.0},
-     {"r:diaObjectId": 313761042408669249, "r:visit": 2026122000001, "r:midpointMjdTai": 61395.10, "r:band": "g", "r:ra": 62.5001, "r:dec": -46.6, "r:scienceFlux": -3.0, "r:scienceFluxErr": 10.0, "r:psfFlux": -703.0}]
+    [{"r:diaObjectId": 313761042408669249, "r:visit": 2026122600306, "r:midpointMjdTai": 61401.19, "r:band": "i", "r:ra": 62.5002, "r:dec": -46.6, "r:scienceFlux": 990.0, "r:psfFlux": -20.0, "r:psfFluxErr": 11.0},
+     {"r:diaObjectId": 313761042408669249, "r:visit": 2026122000001, "r:midpointMjdTai": 61395.10, "r:band": "g", "r:ra": 62.5001, "r:dec": -46.6, "r:scienceFlux": -3.0, "r:psfFlux": -703.0, "r:psfFluxErr": 10.0},
+     {"r:diaObjectId": 313761042408669249, "r:visit": 2026121100001, "r:midpointMjdTai": 61386.10, "r:band": "i", "r:ra": 62.5002, "r:dec": -46.6, "r:scienceFlux": 1035.0, "r:psfFlux": 15.0, "r:psfFluxErr": 12.0},
+     {"r:diaObjectId": 313761042408669249, "r:visit": 2026121000001, "r:midpointMjdTai": 61385.10, "r:band": "i", "r:ra": 62.5002, "r:dec": -46.6, "r:scienceFlux": 1035.0, "r:psfFlux": 35.0, "r:psfFluxErr": 12.0},
+     {"r:diaObjectId": 313761042408669249, "r:visit": 2026121100002, "r:midpointMjdTai": 61386.20, "r:band": "g", "r:ra": 62.5002, "r:dec": -46.6, "r:scienceFlux": 712.0, "r:psfFlux": 12.0, "r:psfFluxErr": 10.0},
+     {"r:diaObjectId": 313761042408669249, "r:visit": 2026121000002, "r:midpointMjdTai": 61385.20, "r:band": "g", "r:ra": 62.5002, "r:dec": -46.6, "r:scienceFlux": 720.0, "r:psfFlux": 10.0, "r:psfFluxErr": 10.0},
+     {"r:diaObjectId": 313761042408669249, "r:visit": 2026120900002, "r:midpointMjdTai": 61384.20, "r:band": "g", "r:ra": 62.5002, "r:dec": -46.6, "r:scienceFlux": 670.0, "r:psfFlux": -20.0, "r:psfFluxErr": 10.0}]
     """
 
 /// The star in `ALERT` and `FORCED` after one change to the alert's text.
@@ -65,76 +71,218 @@ priv fn alert(old: str, new: str) -> Star fails { Bad } {
 /// The same with columns added.
 priv fn with(columns: str) -> Star fails { Bad } { alert("\"r:extendedness\": 0.1", "\"r:extendedness\": 0.1, $columns")? }
 
-test "fink: alerts and forced photometry are joined, once per visit" {
+/// The point of one exposure.
+priv fn point_at(s: Star, mjd: f64) -> Point fails { std.NotFound } {
+    for p in s.points { if p.mjd == mjd { return p } }
+    fail std.NotFound {}
+}
+
+test "fink: brightness is the light of the reference image on the star plus the change, once per exposure" {
     let stars = read_fink(b(ALERT), b(FORCED))?
     assert stars.len() == 1
     let s = stars[0].clone()
     // It is where forced photometry was measured last, and not where its first alert was.
     assert s.id == "LSST 313761042408669249" && s.ra == 62.5002 && s.dec == -46.6
-    assert s.forced
-    assert s.points.len() == 2
-    // The brightness of forced photometry, which is measured at the star, and the warnings of the alert.
-    let p = s.points[0]
-    assert p.flux == 990.0 && p.err == 11.0 && p.mjd == 61401.19 && p.band == .I && p.place == .Some((62.5002, -46.6))
+    assert s.forced && s.unusable.is_empty()
+    // By hand: the median of 1010, 1020 and 1000 is 1010, and that of 700, 710 and 690 on the star is 700.
+    assert s.references == [Reference { band: .G, flux: 700.0 }, Reference { band: .I, flux: 1010.0 }]
+    assert s.points.len() == 7
+    // So 1010 - 20, 1010 + 15 and 1010 + 35. The error is that of the change.
+    for (mjd, flux, err) in [(61401.19f64, 990.0f64, 11.0f64), (61386.10, 1025.0, 12.0), (61385.10, 1045.0, 12.0), (61386.20, 712.0, 10.0)] {
+        let p = point_at(s, mjd)?
+        assert close(p.flux, flux, 1.0e-9) && p.err == err
+    }
+    // The warnings of the alert of the same exposure, and what both images show at the place.
+    let p = point_at(s, 61401.19)?
+    assert p.band == .I && p.place == .Some((62.5002, -46.6)) && p.visit == .Some(990.0) && p.reference == .Some(1010.0)
     assert p.dipole == .Some(false) && p.streak == .Some(false) && p.saturated == .Some(false)
-    // The difference image is the visit image minus the reference image: 990 - 1010 = -20.
-    assert p.reference == .Some(1010.0)
-    // A missing star is a measurement too.
-    assert s.points[1].flux == -3.0 && s.points[1].band == .G && s.points[1].reference == .Some(700.0)
-    assert s.points[1].place == .Some((62.5001, -46.6))
+    // A missing star is a measurement too: 700 - 703, 0.0001 degrees of right ascension or 0.25 arcsec off.
+    let gone = point_at(s, 61395.10)?
+    assert close(gone.flux, -3.0, 1.0e-9) && gone.band == .G && gone.dipole.is_none()
 }
 
-// The review of eab37fb: averaged over all alerts, stars seemed brighter now than in the reference image,
-// because alerts beside the star measure less of it there.
-test "fink: the reference image is read at the star, and not beside it" {
-    // A place 0.0001 degrees of right ascension off is 0.247 arcsec away here: 0.36 cos(46.6). More than a pixel.
-    let s = read_fink(b(ALERT), b(FORCED))?[0].clone()
-    assert s.references == [Reference { band: .I, flux: 1010.0 }]
-    // At 0.00007 degrees it is 0.173 arcsec.
-    let near = read_fink(b(ALERT), b(FORCED.replace("62.5001", "62.50013")))?[0].clone()
-    assert near.references == [Reference { band: .G, flux: 700.0 }, Reference { band: .I, flux: 1010.0 }]
+/// One row of forced photometry in this band, `arcsec` north of the star, with an error of 10. The reference image
+/// shows `reference` there.
+priv fn forced_row(band: str, mjd: f64, arcsec: f64, reference: f64, change: f64) -> str {
+    "{\"r:diaObjectId\": 313761042408669249, \"r:visit\": ${(1000.0 * mjd).to_u64()}, \"r:midpointMjdTai\": $mjd, \"r:band\": \"$band\", \"r:ra\": 62.5, \"r:dec\": ${-46.6 + arcsec / 3600.0}, \"r:scienceFlux\": ${reference + change}, \"r:psfFlux\": $change, \"r:psfFluxErr\": 10.0}"
 }
 
-/// One row of forced photometry, with an error of 10.
-priv fn forced_row(band: str, i: u64, change: f64) -> str {
-    "{\"r:diaObjectId\": 313761042408669249, \"r:visit\": ${i + 1}, \"r:midpointMjdTai\": ${61300 + i}.1, \"r:band\": \"$band\", \"r:ra\": 62.5, \"r:dec\": -46.6, \"r:scienceFlux\": 1000.0, \"r:scienceFluxErr\": 10.0, \"r:psfFlux\": $change}"
+/// The star with these rows, and a last one on the star in y, which says where the star is now.
+priv fn star_of(rows: Vec<str>, alerts: str = ALERT) -> Star fails { Bad } {
+    let all = rows.clone()
+    all.push(forced_row("y", 61402.0, 0.0, 100.0, 12.0))
+    read_fink(b(alerts), b("[${std.text.join(all, ", ")}]"))?[0].clone()
 }
 
-/// Forced photometry of one star with these changes in r, a night each, and ten large ones in g. Every error is 10.
-priv fn changed(changes: Vec<f64>) -> Star fails { Bad } {
-    let rows = Vec.from_fn(changes.len()) { i => forced_row("r", i, changes[i]) }
-    for i in 0..10 { rows.push(forced_row("g", 50 + i, 12.0)) }
-    read_fink(b(ALERT), b("[${std.text.join(rows, ", ")}]"))?[0].clone()
+// Rows of LSST 170028510466803872 in i, as Fink sent them on 2026-12-28. The search reported the first two nights
+// as a dip of 34%. The expected numbers come from a Python script that reads the same rows: the middle of the
+// reference light within 0.2 arcsec is 49986.3339, and the first row lies 0.63 arcsec off.
+test "fink: a star measured beside its place does not look fainter" {
+    let head = "\"r:diaObjectId\": 313761042408669249, \"r:band\": \"i\""
+    let rows = [
+        "{$head, \"r:visit\": 2026021900180, \"r:midpointMjdTai\": 61091.1644787513, \"r:ra\": 148.5961445038, \"r:dec\": 3.1675346658, \"r:scienceFlux\": 32733.926, \"r:psfFlux\": 2038.2738, \"r:psfFluxErr\": 302.75558}",
+        "{$head, \"r:visit\": 2026021900236, \"r:midpointMjdTai\": 61091.1965565696, \"r:ra\": 148.5961829917, \"r:dec\": 3.1674563615, \"r:scienceFlux\": 40538.887, \"r:psfFlux\": 293.4099, \"r:psfFluxErr\": 300.46115}",
+        "{$head, \"r:visit\": 2026022700521, \"r:midpointMjdTai\": 61099.3173475705, \"r:ra\": 148.5961999976, \"r:dec\": 3.1673964427, \"r:scienceFlux\": 54143.63, \"r:psfFlux\": 3865.6892, \"r:psfFluxErr\": 552.7851}",
+        "{$head, \"r:visit\": 2026120700468, \"r:midpointMjdTai\": 61382.3011688479, \"r:ra\": 148.5962212183, \"r:dec\": 3.1673782676, \"r:scienceFlux\": 50517.445, \"r:psfFlux\": 1042.6648, \"r:psfFluxErr\": 388.70044}",
+        "{$head, \"r:visit\": 2026120700475, \"r:midpointMjdTai\": 61382.3045212843, \"r:ra\": 148.5962208075, \"r:dec\": 3.1673777573, \"r:scienceFlux\": 50597.58, \"r:psfFlux\": 611.2461, \"r:psfFluxErr\": 342.1119}",
+    ]
+    let s = read_fink(b(ALERT), b("[${std.text.join(rows.to_vec(), ", ")}]"))?[0].clone()
+    assert s.references.len() == 1 && close(s.references[0].flux, 49986.3339, 1.0e-3)
+    assert s.points.len() == 4 && (try point_at(s, 61091.1644787513)) is .Err(_)
+    assert close(point_at(s, 61091.1965565696)?.flux, 50279.744, 1.0e-3) && close(point_at(s, 61382.3045212843)?.flux, 50597.58, 1.0e-3)
 }
 
-/// Whether each night in r has a reference image.
-priv fn compares(changes: Vec<f64>) -> Vec<bool> fails { Bad } { [p.reference.is_some() for p in changed(changes)?.measured(.R)] }
+// The rule of issue 93: at least three measurements within 0.2 arcsec, and none where half of a change is missed.
+test "fink: the light of the reference image is read on the star, from three measurements" {
+    for (arcsec, n) in [(0.19f64, 3u64), (0.21, 0)] {
+        let s = star_of([forced_row("r", 61390.0 + i.to_f64(), arcsec, 1000.0, 12.0) for i in 0..3])?
+        assert s.measured(.R).len() == n && s.reference(.R) == if n > 0 { .Some(1000.0) } else { .None }
+        assert s.unusable.contains(.R) == (n == 0)
+        // Two are too few.
+        assert star_of([forced_row("r", 61390.0 + i.to_f64(), 0.0, 1000.0, 12.0) for i in 0..2])?.unusable == [Band.R, Band.Y]
+    }
+    // The star is where it was measured last, in whatever order the rows come: this one is a day after the last row.
+    assert close(star_of([forced_row("r", 61403.0, 0.3, 1000.0, 12.0)])?.dec, -46.6 + 0.3 / 3600.0, 1.0e-9)
+    // A band that was not measured at all is not one that could not be used.
+    assert !star_of([])?.unusable.contains(.R)
+    // By hand: images of 0.68 arcsec miss half of a change at 0.68 / sqrt(2) = 0.481 arcsec.
+    for (arcsec, kept) in [(0.47f64, true), (0.49, false)] {
+        let rows = [forced_row("r", 61390.0 + i.to_f64(), 0.0, 1000.0, 12.0) for i in 0..3]
+        rows.push(forced_row("r", 61380.0, arcsec, 600.0, -50.0))
+        let s = star_of(rows)?
+        assert s.reference(.R) == .Some(1000.0) && s.measured(.R).len() == if kept { 4 } else { 3 }
+        if kept { assert s.measured(.R)[0].flux == 950.0 && s.measured(.R)[0].reference == .Some(600.0) }
+    }
+}
+
+/// How many nights in r are left of these changes, a night each. Every error is 10.
+priv fn left_of(changes: Vec<f64>) -> u64 fails { Bad } {
+    star_of(Vec.from_fn(changes.len()) { i => forced_row("r", 61300.0 + i.to_f64(), 0.0, 1000.0, changes[i]) })?.measured(.R).len()
+}
 
 // The recheck of a580451: LSST 313963359308874550 has a change of exactly 0 in all 69 rows in r. The reference image
 // was then taken to be the star itself, so that any dimming would have shown in it too.
-test "fink: a difference image with nothing in it is no difference image" {
+test "fink: a band without a difference image has no brightness" {
     // A single 0 is a missing image, and the other nights stand.
-    assert compares([0.0f64, 12.0, -9.0, 1.1])? == [false, true, true, true]
+    assert left_of([0.0f64, 12.0, -9.0, 1.1])? == 3
     // Less than a tenth of the error, on more than 3 nights of 10: the whole band has none. The error is 10.
-    assert compares([0.9f64, -0.9, 12.0, 12.0])? == [false, false, false, false]
-    assert compares([0.9f64, -0.9, 0.9, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0])? == Vec.filled(10, true)
-    assert compares([1.1f64, -1.1, 1.1, 12.0])? == [true, true, true, true]
-    // Each error counts, and each band by itself: with an error of 1 a change of 0.9 is one.
-    let precise = FORCED.replace("\"r:scienceFluxErr\": 11.0, \"r:psfFlux\": -20.0", "\"r:scienceFluxErr\": 1.0, \"r:psfFlux\": 0.9")
-    assert read_fink(b(ALERT), b(precise))?[0].measured(.I)[0].reference.is_some()
-    let empty = read_fink(b(ALERT), b(FORCED.replace("-20.0", "0.9")))?[0].clone()
-    assert empty.measured(.I)[0].reference.is_none() && empty.measured(.G)[0].reference == .Some(700.0)
-    // The star is still measured, there is no reference image to fade from, and the other bands keep theirs.
-    let s = changed([0.0f64, 0.0, 0.0])?
-    assert s.measured(.R).len() == 3 && s.measured(.R)[0].flux == 1000.0
-    assert s.reference(.R).is_none() && s.reference(.G) == .Some(988.0)
+    assert left_of([0.9f64, -0.9, 12.0, 12.0, 12.0, 12.0])? == 0
+    assert left_of([0.9f64, -0.9, 0.9, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0, 12.0])? == 10
+    assert left_of([1.1f64, -1.1, 1.1, 12.0])? == 4
+    // The band is named, and the others keep theirs.
+    let rows = [forced_row("r", 61390.0 + i.to_f64(), 0.0, 1000.0, 0.0) for i in 0..5]
+    for i in 0..3 { rows.push(forced_row("g", 61390.0 + i.to_f64(), 0.0, 500.0, 12.0)) }
+    let s = star_of(rows)?
+    assert s.unusable == [Band.R, Band.Y] && s.reference(.R).is_none() && s.reference(.G) == .Some(500.0) && s.measured(.G).len() == 3
 }
 
-test "fink: an alert that forced photometry does not have yet is used as it is" {
+/// Alerts in r on these dates, each compared with a reference image whose newest exposure has the second date.
+priv fn dated(alerts: Vec<(f64, f64)>) -> str {
+    let rows = ["{\"r:diaObjectId\": 313761042408669249, \"r:visit\": ${(1000.0 * a.0).to_u64()}, \"r:midpointMjdTai\": ${a.0}, \"r:band\": \"r\", \"r:ra\": 62.5, \"r:dec\": -46.6, \"r:templateMjdMax\": ${a.1}}" for a in alerts]
+    "[${std.text.join(rows, ", ")}]"
+}
+
+/// A star of 1000 in r, a night each for 30 nights, that fades to `left` at MJD 61310. From 61320 on the reference image
+/// shows it as it is then, and from 61324 on it is measured `arcsec` off. Every error is 10.
+priv fn replaced(left: f64, arcsec: f64 = 0.0) -> Vec<str> {
+    Vec.from_fn(30) { i =>
+        let light = if i < 10 { 1000.0 } else { left }
+        let shown = if i < 20 { 1000.0 } else { left }
+        forced_row("r", 61300.0 + i.to_f64(), if i < 24 { 0.0 } else { arcsec }, shown, light - shown + if i % 2 == 0 { 2.0 } else { -2.0 })
+    }
+}
+
+// The rule of issue 93. A step of 10% in the light of the reference image can be noise, so the dates have to tell.
+test "fink: each reference image has its own light" {
+    let rows = replaced(900.0)
+    let s = star_of(rows, dated([(61305.0, 61000.0), (61318.0, 61000.0), (61321.0, 61319.0), (61328.0, 61319.0)]))?
+    // Between the last alert with the old image and the first with the new one nobody knows which it was.
+    let nights = s.measured(.R)
+    assert nights.len() == 28 && (try point_at(s, 61319.0)) is .Err(_) && (try point_at(s, 61320.0)) is .Err(_)
+    for p in nights { assert close(p.flux, if p.mjd < 61310.0 { 1000.0 } else { 900.0 }, 2.0) }
+    // Fink sends the newest alert first.
+    let newest_first = dated([(61328.0, 61319.0), (61321.0, 61319.0), (61318.0, 61000.0), (61305.0, 61000.0)])
+    assert star_of(rows, newest_first)? == s
+    // The star is compared with the first image, or else the fade would not show.
+    assert s.reference(.R) == .Some(1000.0)
+    // If the alerts name one image the last ten nights look as bright as ever.
+    assert close(star_of(rows, dated([(61305.0, 61000.0), (61328.0, 61000.0)]))?.measured(.R)[29].flux, 1000.0, 2.0)
+    // Alerts in another band say nothing about this one.
+    let other = dated([(61305.0, 61000.0), (61318.0, 61319.5)]).replace("\"r:band\": \"r\"", "\"r:band\": \"g\"")
+    assert star_of(rows, other)?.measured(.R).len() == 30
+    // An exposure older than the newest one in the image was not compared with it.
+    assert star_of(rows, dated([(61328.0, 61304.5)]))?.measured(.R).len() == 25
+    // An image that never shows the star in its place three times has no light.
+    let brief = [rows[i].clone() for i in 0..23]
+    assert star_of(brief, dated([(61318.0, 61000.0), (61321.0, 61319.0)]))?.measured(.R).len() == 19
+}
+
+// A star that stays as faint as the new image shows it changes no more, and sends no alert that tells of that image.
+test "fink: a new reference image is noticed by its light, without an alert" {
+    let old = dated([(61305.0, 61000.0), (61318.0, 61000.0)])
+    for (left, seen) in [(600.0f64, true), (790.0, true), (810.0, false), (1300.0, true)] {
+        let s = star_of(replaced(left), old)?
+        let nights = s.measured(.R)
+        assert nights.len() == 30 && s.reference(.R) == .Some(1000.0)
+        assert close(nights[15].flux, left, 2.0) && close(nights[29].flux, if seen { left } else { 1000.0 }, 2.0)
+    }
+    // Three nights with the new image are enough, two are not.
+    for (n, seen) in [(23u64, true), (22, false)] {
+        let rows = replaced(600.0)
+        assert close(star_of([rows[i].clone() for i in 0..n], old)?.measured(.R)[n - 1].flux, if seen { 600.0 } else { 1000.0 }, 2.0)
+    }
+    // An alert of the new image, long after it came, leaves no gap.
+    assert star_of(replaced(600.0), dated([(61305.0, 61000.0), (61328.0, 61319.0)]))?.measured(.R).len() == 30
+    // The star fades again, and a third image shows that.
+    let third = replaced(600.0)
+    for i in 0..20 { third.push(forced_row("r", 61330.0 + i.to_f64(), 0.0, if i < 10 { 600.0 } else { 300.0 }, if i < 10 { -302.0 } else { 2.0 })) }
+    let nights = star_of(third, old)?.measured(.R)
+    assert nights.len() == 50 && close(nights[25].flux, 600.0, 2.0) && close(nights[35].flux, 298.0, 1.0e-9) && close(nights[49].flux, 302.0, 1.0e-9)
+    // Only measurements on the star can tell. The others go by the date.
+    let beside = star_of(replaced(600.0, 0.3), old)?.measured(.R)
+    assert beside.len() == 30 && close(beside[29].flux, 600.0, 2.0)
+    // The light of a star that is as faint as the noise tells nothing: 40 is a step of 4 errors.
+    let faint = Vec.from_fn(20) { i => forced_row("r", 61300.0 + i.to_f64(), 0.0, if i < 10 { 100.0 } else { 60.0 }, 12.0) }
+    assert star_of(faint, old)?.measured(.R).all({ p => close(p.flux, 92.0, 1.0e-9) })
+}
+
+// The second review of #107: the light that is added is the middle over all exposures. If most of them have the new image,
+// the nights with it show no more light than that, and the older nights show less.
+test "fink: a steady star whose image was replaced unnoticed has not changed" {
+    // 1000 in r and 800 in g on 52 nights. The last 12 have five exposures each and an image that is this much brighter.
+    for more in [0.12f64, 0.16, 0.19] {
+        let rows: Vec<str> = []
+        for i in 0..52 {
+            let late = i >= 40
+            let times: u64 = if late { 5 } else { 1 }
+            for (band, light) in [("r", 1000.0f64), ("g", 800.0)] {
+                for j in 0..times {
+                    let mjd = 61300.0 + i.to_f64() + 0.01 * j.to_f64() + if band == "g" { 0.1 } else { 0.0 }
+                    rows.push(forced_row(band, mjd, 0.0, if late { light * (1.0 + more) } else { light }, if late { -more * light } else { 0.0 } + [3.0f64, -2.0, 2.0, -3.0][i % 4]))
+                }
+            }
+        }
+        // By hand: the added light is 1120 in r with 12% more, so the star looks like 1120 before and like 1000 after.
+        let s = star_of(rows)?
+        assert close(s.reference(.R) ?? 0.0, 1000.0 * (1.0 + more), 1.0e-6)
+        let events = look(s, Limits.rubin())
+        assert !events.is_empty()
+        for e in events { assert outcome(checks(s, e, []), "another reference image") is .Explained }
+    }
+}
+
+test "fink: an exposure that only sent an alert has no brightness" {
     let s = read_fink(b(ALERT.replace("2026122600306", "2026122600999")), b(FORCED))?[0].clone()
-    assert s.points.len() == 3
-    let p = s.points[0]
-    assert p.flux == 900.0 && p.place == .Some((62.5, -46.6)) && p.reference == .Some(1000.0)
+    assert s.points.len() == 7 && point_at(s, 61401.19)?.dipole.is_none()
+}
+
+// By hand from the first alert: 2 sqrt(2 ln 2) sqrt((0.43081993 + 0.3699883) / 2) = 1.4900711 arcsec.
+test "fink: an alert tells the seeing of its exposure" {
+    let s = read_fink(b(ALERT), b(FORCED))?[0].clone()
+    assert s.seeings.len() == 1 && s.seeings[0].mjd == 61401.19 && close(s.seeings[0].fwhm, 1.4900710946712579, 1.0e-9)
+    // It is known whatever became of the star itself, and not from half of it.
+    assert read_fink(b(ALERT.replace("2026122600306", "2026122600999")), b(FORCED))?[0].seeings.len() == 1
+    for (old, new) in [("0.43081993", "null"), ("0.3699883", "null"), ("0.43081993", "0.0"), ("ixxPSF", "new")] { assert alert(old, new)?.seeings.is_empty() }
 }
 
 test "fink: every flag is read, and a missing or odd one is unknown" {
@@ -144,13 +292,13 @@ test "fink: every flag is read, and a missing or odd one is unknown" {
             (clean.clone(), .Some(false)), ("\"r:$key\": true", .Some(true)), ("\"r:$key\": null", .None), ("\"r:$key\": 1", .None), ("\"other\": true", .None),
         ]
         for (now, want) in cases {
-            let p = alert(clean, now)?.points[0]
+            let p = point_at(alert(clean, now)?, 61401.19)?
             let flags: Vec<Option<bool>> = [p.dipole, p.streak, p.saturated]
             for i in 0..3 { assert flags[i] == if i == of { want } else { .Some(false) } }
         }
     }
     // Forced photometry carries none.
-    let f = read_fink(b(ALERT), b(FORCED))?[0].points[1]
+    let f = point_at(read_fink(b(ALERT), b(FORCED))?[0], 61385.10)?
     assert f.streak.is_none() && f.dipole.is_none() && f.saturated.is_none()
 }
 
@@ -205,7 +353,7 @@ test "fink: no kind of variable, young star or galaxy is forgotten" {
 /// The star in `ALERT` when its two alerts carry these values of one column.
 priv fn two_alerts(column: str, first: str, second: str) -> Star fails { Bad } {
     let one = ALERT.replace("\"f:xm_simbad_otype\": \"Fail\"", "\"$column\": $first")
-    read_fink(b(one.replace("\"r:templateFlux\": 1010.0", "\"r:templateFlux\": 1010.0, \"$column\": $second")), b(FORCED))?[0].clone()
+    read_fink(b(one.replace("-46.6}]", "-46.6, \"$column\": $second}]")), b(FORCED))?[0].clone()
 }
 
 // Lookups are made for every alert, and Fink's real answers mix "Fail", "nan" and names.
@@ -260,25 +408,24 @@ test "fink: the shape on the difference image does not make a star a galaxy" {
 }
 
 test "fink: one bad row does not cost the rest" {
-    // The alert of the first visit is not complete, so its forced photometry is used. The second is.
-    let both = ALERT.replace("null, \"r:scienceFluxErr\": null", "5.0, \"r:scienceFluxErr\": 1.0")
-    for lost in ["900.0", "10.0", "61401.19", "2026122600306"] {
-        let s = read_fink(b(both.replace(": $lost", ": null")), b(FORCED))?[0].clone()
-        assert s.points.len() == 3 && s.points.any({ p => p.flux == 990.0 }) && s.points.any({ p => p.flux == 5.0 })
+    // The first alert is not complete, so its warnings are lost, and nothing else.
+    for lost in ["61401.19", "2026122600306"] {
+        let s = alert(": $lost", ": null")?
+        assert s.points.len() == 7 && point_at(s, 61401.19)?.dipole.is_none()
     }
-    for (old, new) in [("61395.10", "null"), ("\"g\"", "null"), ("\"g\"", "\"new\""), ("2026122000001", "null"), ("-3.0", "null")] {
-        assert read_fink(b(ALERT), b(FORCED.replace(old, new)))?[0].points.len() == 1
+    for (old, new) in [("61395.10", "null"), ("61395.10, \"r:band\": \"g\"", "61395.10, \"r:band\": \"new\""), ("2026122000001", "null"), (" -3.0", " null"), ("-703.0", "null"), ("-703.0, \"r:psfFluxErr\": 10.0", "-703.0, \"r:psfFluxErr\": null"), ("62.5001", "null")] {
+        assert FORCED.contains(old) && read_fink(b(ALERT), b(FORCED.replace(old, new)))?[0].points.len() == 6
     }
     // An object that has no alert has no known place.
-    let stranger = "[{\"r:diaObjectId\": 5, \"r:visit\": 1, \"r:midpointMjdTai\": 61395.1, \"r:band\": \"g\", \"r:scienceFlux\": 1.0, \"r:scienceFluxErr\": 1.0},"
+    let stranger = "[{\"r:diaObjectId\": 5, \"r:visit\": 1, \"r:midpointMjdTai\": 61395.1, \"r:band\": \"g\", \"r:scienceFlux\": 1.0, \"r:psfFlux\": 1.0},"
     assert read_fink(b(ALERT), b(FORCED.replace("[{", "$stranger {")))?.len() == 1
 }
 
 test "fink: an answer without a column it needs is an error, not a quiet sky" {
-    for column in ["diaObjectId", "visit", "midpointMjdTai", "band", "scienceFlux", "scienceFluxErr", "ra", "dec"] {
+    for column in ["diaObjectId", "visit", "midpointMjdTai", "band", "ra", "dec"] {
         assert (try read_fink(b(ALERT.replace("\"r:$column\"", "\"r:new\"")), b(FORCED))) is .Err(_)
     }
-    for column in ["diaObjectId", "visit", "midpointMjdTai", "band", "scienceFlux", "scienceFluxErr", "psfFlux", "ra", "dec"] {
+    for column in ["diaObjectId", "visit", "midpointMjdTai", "band", "scienceFlux", "psfFlux", "psfFluxErr", "ra", "dec"] {
         assert (try read_fink(b(ALERT), b(FORCED.replace("\"r:$column\"", "\"r:new\"")))) is .Err(_)
     }
     assert (try read_fink(b("[]"), b(FORCED))) is .Err(_)

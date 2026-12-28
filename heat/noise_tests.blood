@@ -1,8 +1,9 @@
 namespace heat
 
-/// The red dwarf of heat/testdata/noise.py, whose light at 12 micrometres is too bright. WISE lists it at 22 with S/N 2.5, or only a limit.
+/// The red dwarf of heat/testdata/noise.py, 3.3 errors too bright at 12 micrometres. WISE lists it at 22 with S/N 2.5, or only a limit.
 priv fn warm_dwarf(w4: f64, listed: bool) -> Star {
     let s = star_of([10.6, 11.8, 9.5, 8.1, 7.5, 7.25, 7.1, 6.95, 5.0, w4], .None)
+    s.snr3 = 4.0
     s.snr4 = if listed { 2.5 } else { 0.0 }
     s
 }
@@ -11,22 +12,24 @@ priv fn lifts(stars: [Star], tries: u64) -> Vec<Vec<Spike>> needs { std.tasks.Ta
     lifted_by_noise(stars, two_templates(), build(two_templates(), coarse_grid()), usual_flicker([]), tries, 3)
 }
 
-/// Whether noise lists it at magnitude `w4` with S/N 2.5, how often noise lifts it, and how often with noise one error wider and one higher.
-const LIFTED: [(f64, bool, f64, f64, f64); 5] = [
+/// At what magnitude it is listed, or the limit; whether it is listed; and how often noise lifts it. Then the same with noise one error
+/// wider, one higher, and with a link to the noise at 12 micrometres that is one error stronger.
+const LIFTED: [(f64, bool, [f64; 4]); 5] = [
     // The model that is brightest at 22 micrometres ends at S/N 4.4, and the faintest begins at 5.1: only part of the noise counts.
-    (0.3, true, 1.2106e-4, 1.5181e-4, 1.4940e-4), (1.3, true, 1.2811e-4, 1.6076e-4, 1.5813e-4), (1.7, true, 2.9953e-5, 3.9272e-5, 3.7659e-5),
+    (0.3, true, [1.5574e-4, 2.0797e-4, 1.7639e-4, 2.0406e-4]), (1.3, true, [1.6485e-4, 2.2039e-4, 1.8672e-4, 2.1606e-4]),
+    (1.7, true, [3.9404e-5, 5.5773e-5, 4.5129e-5, 5.2905e-5]),
     // Its error has to be worked out from the limit.
-    (0.3, false, 6.4100e-5, 8.0158e-5, 7.9005e-5), (1.3, false, 1.2076e-4, 1.5167e-4, 1.4911e-4),
+    (0.3, false, [8.6011e-5, 1.1449e-4, 9.7347e-5, 1.1253e-4]), (1.3, false, [1.5455e-4, 2.0688e-4, 1.7510e-4, 2.0267e-4]),
 ]
 
 // Expected values from heat/testdata/noise.py, which adds up the bell curve with numpy and draws nothing.
 test "noise brings a star through the cuts as often as numpy says" {
     provide { std.tasks.PoolTasks } {
-        for (w4, listed, plain, wider, higher) in LIFTED {
+        for (w4, listed, want) in LIFTED {
             let got = lifts([warm_dwarf(w4, listed)], 40_000)
-            let sums = [0.0f64; 3]
-            for s in got[0] { for k in 0..3 { sums[k] += s.chance[k] } }
-            assert near(sums[0] / plain, 1.0, 0.012) && near(sums[1] / wider, 1.0, 0.012) && near(sums[2] / higher, 1.0, 0.012)
+            let sums = [0.0f64; 4]
+            for s in got[0] { for k in 0..4 { sums[k] += s.chance[k] } }
+            for k in 0..4 { assert near(sums[k] / want[k], 1.0, 0.012) }
             for s in got[0] { assert s.found.star.snr4 >= MIN_SNR && s.found.star.mag[8] == 5.0 && s.found.fit.rmse <= MAX_RMSE }
         }
     }
@@ -56,17 +59,18 @@ test "noise does not help a star that fails another cut, or one with nothing ext
 }
 
 /// Spikes of one star with these chances.
-priv fn spikes(chances: [[f64; 3]]) -> Vec<Spike> {
+priv fn spikes(chances: [[f64; 4]]) -> Vec<Spike> {
     let fit = Fit { rmse: 0.1, template: 0, kelvin: 100.0, cover: 0.1, models: 1, mean_kelvin: 100.0, sd_kelvin: 0.0, mean_cover: 0.1, sd_cover: 0.0 }
     Vec.from_fn(chances.len()) { i => Spike { found: Excess { star: warm_dwarf(1.3, true), fit: fit.clone() }, chance: chances[i] } }
 }
 
 // By hand. Two stars give 3e-4 and 1e-4, each stands for 10,000: 4 stars. Their squares add up to 10e-8, or 3.162 stars. With wider
-// noise it is 5e-4 and with a higher middle 6e-4, so 1 and 2 stars more. Together 3.873.
+// noise it is 5e-4, with a higher middle 6e-4 and with a stronger link 7e-4, so 1, 2 and 3 stars more. Together the root of 24: 4.899.
 test "what noise gives is scaled to the stars searched, with the errors of the sample and of the noise" {
-    let (stars, error) = by_noise([spikes([[1.0e-4, 1.0e-4, 2.0e-4], [2.0e-4, 2.0e-4, 2.0e-4]]), spikes([[1.0e-4, 2.0e-4, 2.0e-4]])], 10_000.0)
-    assert near(stars, 4.0, 1.0e-9) && near(error, 3.873, 0.001)
-    // No star counts: at most as many as one would give that any noise over the cut lifts, 1.1943e-4 by the same numpy program.
+    let one = spikes([[1.0e-4, 1.0e-4, 2.0e-4, 3.0e-4], [2.0e-4, 2.0e-4, 2.0e-4, 2.0e-4]])
+    let (stars, error) = by_noise([one, spikes([[1.0e-4, 2.0e-4, 2.0e-4, 2.0e-4]])], 10_000.0)
+    assert near(stars, 4.0, 1.0e-9) && near(error, 4.899, 0.001)
+    // No star counts: at most as many as one would give that any noise over the cut lifts, 1.4448e-4 by the same numpy program.
     let (few, unsure) = by_noise([], 10_000.0)
-    assert near(few, 1.194, 0.001) && few == unsure
+    assert near(few, 1.445, 0.001) && few == unsure
 }
