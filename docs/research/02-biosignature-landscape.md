@@ -470,8 +470,11 @@ are none (2026-12-28).
   stands beside it.
 - The average is not quite that of the published visits: single bins differ by up to 262 ppm. The median differs by 1
   to 6. We do not know why.
-- **Offsets.** Before averaging, the authors moved the second detector of 2025-01-14 by +60 ppm and that of 2024-05-28
-  by -50, then each visit to the common mean (their appendix B). The zip also has averages without that (`direct`).
+- **Offsets: the visits did not agree at first.** Against the second visit with the same grating, the reduced
+  chi-squared was 1.97 (G235H), 1.34 and 1.79 (G395H). So before averaging the authors moved the second detector of
+  2025-01-14 by +60 ppm and that of 2024-05-28 by -50, both chosen by hand, then each visit to the common mean. After
+  that it was 1.05, 1.06 and 1.15 (their appendix B). They fitted spots on the star to each visit and think it unlikely
+  that these are the reason. With averages without the shifts (`direct`, also in the zip) they get nearly the same gases.
   Within one detector the two differ by a constant, give or take 5 ppm. Our fits free the offset of each detector, as
   for every other spectrum here, and that takes up the constant.
 - The zip also holds every visit alone, from two pipelines, and their own reduction of the NIRISS transit. We do not
@@ -838,7 +841,8 @@ where a planet has more than one.
   baseline model always holds CH4, so they ask how much of it there is, and not whether DMDS could stand in its place.
 - **K2-18 b against Hu et al.** Their table 4 weighs each gas in a model with nine of them, in three programs and four
   fits. `verify` does the same with eight, for our library has no CH3SH, and with their two NIRSpec averages and the
-  published NIRISS spectrum:
+  published NIRISS spectrum. Two more things differ. Three of the four fits in the paper also allow spots on the star,
+  and the paper has its own reduction of the NIRISS transit, where ours is that of Madhusudhan et al.:
 
   | Taken out | Table 4, ln B | Ours, error bars trusted as there | Ours with the extra noise of every other fit here |
   |---|---|---|---|
@@ -893,6 +897,13 @@ last column is false alarms: how often any of the 20 gases passed with nothing a
   bands in it are low. Only one of the four other airs can, and there DMS is found 94 times in 100. So "not
   identified" says very little about a weak band of DMS. CO2 is the same: even 60 ppm shows in one of the five airs
   only, and is found 8 times in 100 there.
+- **How much CH4 K2-18 b has is not measured here.** 31% is the best single guess of one fit. The four other airs, drawn
+  from the same fit, have 1 to 40%. Hu et al. get 7 to 10% in three programs, with errors that reach from 3 to 15%.
+- **"CH4 60 ppm" is not the CH4 that was found.** Two amounts of CH4 make a band of the same height, because much of it
+  makes the air heavy, and that flattens every band. The program always adds the smaller. In the best air of K2-18 b,
+  60 ppm is 0.7 parts of CH4 in a million: 60 ppm high at 3.3 µm and at most 16 in any other band. The air that was
+  found, with 31%, has a band of 85 ppm (75 with CO2 in the model) and 57 or more in every other. Of 100 noises, 85 ppm
+  as the program adds it (6 parts in a million) is found 64 times, and the best air as it is 98 times. We counted these two with the program's own code in a changed copy, for the table has fixed heights.
 - On TRAPPIST-1 b, c and d even 240 ppm is missed at least nine times in ten, and on f at least seven times in ten.
   Finding nothing there says little.
 - **One rate holds for one air.** CH4 at 60 ppm on K2-18 b is found 11 times in the best air and 90 times in another
