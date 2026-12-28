@@ -47,7 +47,8 @@ What chance and faults alone give, from searches where nothing real can be found
   compared with the 38. Of the 21, 17 lie where Iridium's satellites send. With the roles swapped it is 11 there, and
   chance alone gives a difference like that in about 1 of 6 cases. Two more do not move against the ground. The last
   two, from Lalande 21185, looked better than any other. By hand they turned out to be [lines of a GPS
-  satellite](docs/research/11-tones-from-gps.md). The table still counts them as not fully checked, as the program does.
+  satellite](docs/research/11-tones-from-gps.md). The table still counts them as not fully checked, as the program did
+  then. Now it explains both by itself.
 - **Heat:** where little dust glows, 30 stars were left before the last checks. Other infrared sources, put beside stars
   at random, give 11 to 31. That test misses some kinds of blend.
 - **Air:** dips in place of bumps, 0 in 52 tests. 20 gases tried on 8 spectra turned upside down, 0 found. The nine
