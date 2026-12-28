@@ -68,9 +68,9 @@ would really be left. Heat's row is its best case: swarms that take 3% of the li
 
 - **Known answers first.** `the-search verify` reproduces published results from real data: Voyager 1's radio
   signal, the ten stars of Project Hephaistos, CO2 on WASP-39 b, dippers seen by ZTF, pulsating stars in the first
-  Roman catalogues. It finds a satellite, Iridium 39, where its public orbit puts it. It explains blc1 as its
-  discoverers did, when it looks [where they found its copies](docs/research/06-blc1.md). All of this runs on every
-  change.
+  Roman catalogues. It finds two satellites where their public orbits put them: Iridium 39 by its bursts and a GPS satellite by
+  [the lines of its code](docs/research/11-tones-from-gps.md). It explains blc1 as its discoverers did, when it looks [where
+  they found its copies](docs/research/06-blc1.md). All of this runs on every change.
 - **It tries to explain everything away.** Each channel ships the ordinary explanations it tests. A check that could
   not run is shown as not run, never as passed.
 - **It searches where nothing can be**, to count its own false alarms.

@@ -85,9 +85,73 @@ An independent review repeated this with its own code and with the orbits that t
   enough for the scans of the star and too weak for the others.
 - **`false-alarms-nearby` did not help.** It found no other such tone in the band, and said itself that this does not show
   that the band is quiet.
-- **The program can learn this.** The orbits are public, and the code is short. Until then it goes on saying `NotRun` for
-  such tones ([issue 77](https://github.com/0xRowdy/the-search/issues/77)). No status hangs on it: with a check that did
-  not run no tone reaches `FollowUp`.
+- **The program now does tests like 2 and 4 by itself** (below). Until then it said `NotRun` for such tones. No status hung on
+  it: with a check that did not run no tone reaches `FollowUp`.
+
+## What the program does now
+
+For a tone from 1559 to 1610 MHz, `known-transmitters` asks each GPS satellite that was up in every scan of the target
+([`radio/gps.blood`](../../radio/gps.blood)):
+
+1. Which line of its code would the tone be? How strong are the 127 lines on each side of that, on the tone's own track,
+   moved by 1 to 127 kHz?
+2. If those are as strong as the code says, how strong should the tone's own line be? It needs at least half of the S/N
+   that the tone was found with.
+3. Does the code fit better than the same code turned by any number of lines, 1 to 1022?
+
+If one satellite passes 2 and 3 in every scan of the target, the tone is `Explained`. If not, the check is `NotRun` and
+says why. It is never `Survived`. The place of the tone within its kilohertz is no test of its own: if it were off, so
+would be the lines beside it.
+
+**Chosen before it saw these tones.** The rule and its two numbers were chosen on SIMULATED tones and the scans of Ross
+128, and [written down](https://github.com/0xRowdy/the-search/issues/77#issuecomment-8140771468) before the program read
+a scan of Lalande 21185. By then we knew this note, so it is no blind test.
+
+- *127 lines*, an eighth of the code, so that all of them pass the receiver much as the tone does. With 511 the tone's
+  line came out too weak.
+- *Half.* So whatever else is on the line is no stronger than the line. With 0.4 a copy of the rule in Python explains
+  111 of the 128 moving tones below, with 0.5 98 and with 0.6 79.
+
+**The two tones.** Both are explained by PRN 19, as the lines -5508 and -5745. S/N by the other lines, and as found, in
+the three scans of the star (`the-search verify satellites` repeats this from 27 MB of the original files):
+
+| Tone, MHz | | | |
+|---|---:|---:|---:|
+| 1569.912059 | 26.8 / 24.8 | 8.2 / 9.7 | 46.7 / 44.7 |
+| 1569.675059 | 22.0 / 21.3 | 6.1 / 8.6 | 43.1 / 41.8 |
+
+They are twins: 5508 and 5745 are 6 x 1023 less 630 and 393, and 630 + 393 = 1023. So the two rows are nearly one
+finding, not two.
+
+**The scans of Ross 128**, 1563.5 to 1587.3 MHz, 2016 May 24. The search follows 1426 tones there. 128 of them move by
+more than 0.1 Hz/s, as satellites do, and it explains 100. The other 1298 stand still. They are a comb 1 kHz apart that
+is made on the ground, and it explains none.
+
+**Steady tones that are not GPS.** SIMULATED ones, put into the same scans with S/N 10 to 50
+(`tools/check/gps_tones.py`):
+
+| Where | Put in | Found | Explained by a satellite | 95% limit |
+|---|---:|---:|---:|---:|
+| at random places and drifts | 6324 | 3295 | 1 | 0.14% |
+| on the lines of satellites that were up, moving as they do | 6324 | 1694 | 3 | 0.46% |
+| the same, within 1.1 MHz of 1575.42 MHz | 1600 | 95 | 8 | 14.7% |
+
+The plan allowed 1 in 100 in each of the first two groups. The third was not in the plan. We added it to see the worst
+place. All 12 lie on or within 11 Hz of a line that its satellite alone gives S/N 5.9 or more in every scan. 5 of these
+lines the search finds there with no tone put in. So this is what the check costs: a signal is lost if it lies on one of
+the strong lines near 1575.42 MHz and is no stronger than it. Near there the search also finds few tones at all, because
+the lines of a dozen satellites raise the noise.
+
+**What it misses.** 28 of those 128 moving tones stay `NotRun`. The ones we looked at are 10.23 MHz from the carrier and
+belong to another signal of GPS, or are the carrier itself, or another satellite's line crosses theirs, or their
+strength changes from scan to scan.
+
+**Other dates.** A list of orbits must be from within 20 days. There are three for GPS, of 2016 March 10, May 29 and
+November 7, which cover the scans searched so far. For any other date the check is `NotRun`, "no list of the GPS
+satellites from within 20 days", until a list is added in [`cli/orbits.blood`](../../cli/orbits.blood).
+
+Not covered: the other signals of GPS, and GLONASS, Galileo and BeiDou ([issue
+77](https://github.com/0xRowdy/the-search/issues/77)).
 
 ## Again
 
