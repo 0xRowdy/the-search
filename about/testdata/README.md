@@ -18,7 +18,7 @@ list of targets: 17 are left, or 8 in `listen-hd26965.html` and `listen-61cyga.h
 | `tic-ross128.json` | `dbo.catalogrecord`, `id = 325275315`, at <https://mast.stsci.edu/vo-tap/api/v0.1/tic/sync> | nothing |
 | `tic-gj667c.json`, `tic-gj1.json` | the same with `id = 154385809` and `id = 120461526` | nothing |
 | `tic-gj832.json`, `tic-hd26965.json`, `tic-61cyga.json`, `tic-luhman16.json`, `tic-sirius.json`, `tic-vb10.json` | the same with `id = ` 139754153, 67772871, 165602000, 119862115, 322899250 and 176178205 | nothing |
-| `tic-lalande21185.json` | the same with `id = 166646191` | nothing |
+| `tic-lalande21185.json`, `tic-kepler714.json` | the same with `id = ` 166646191 and 123499118 | nothing |
 | `planets-gj667c.json` | `ps` where `default_flag = 1` and `pl_name` is one of the six names in `lookup-gj667c.json`, at <https://exoplanetarchive.ipac.caltech.edu/TAP/sync> | nothing |
 | `planets-ross128.json` | the same for `Ross 128 b` | nothing |
 | `gaia-kic8462852.json` | `gaiadr3.gaia_source` within an arcminute of RA 301.564417, Dec 44.456883, by brightness, at <https://gea.esac.esa.int/tap-server/tap/sync> | all but the 6 brightest stars |

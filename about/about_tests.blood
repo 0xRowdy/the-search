@@ -123,21 +123,26 @@ test "the TESS Input Catalog places Ross 128" {
         // 3.37 parsecs: Bonfils et al. 2018, arXiv:1711.06177, Table 1, from a parallax of 296.309 mas.
         assert near(c.parsecs ?? 0.0, 1000.0 / 296.309, 0.01)
         // What the catalogue has no distance for is not at 0 parsecs.
-        let .Some(far) = read_tic(bytes(text_of("tic-ross128.json")?.replace("3.374540090560913", "null").replace("296.3070068359375", "null")))? else { fail Bad { why: "no star" } }
+        let .Some(far) = read_tic(bytes(text_of("tic-ross128.json")?.replace("3.374540090560913", "null")))? else { fail Bad { why: "no star" } }
         assert far.parsecs == .None && far.names == c.names && far.place == c.place && c.no_distance == "" && far.no_distance == "TESS Input Catalog has none"
     }
 }
 
-test "a well-known parallax counts and not the distance beside it" {
+test "a distance that the parallax beside it contradicts is not used" {
     provide { std.sys.Host } {
-        // The catalogue has 5.68 parsecs for Lalande 21185, with an error of 0.006, beside the parallax of Hipparcos, 392.4 mas. The star is
-        // 2.546 parsecs away: Gaia DR3, 392.7529 ± 0.0321 mas (source 762815470562110464).
+        // The catalogue has 5.68 parsecs for Lalande 21185, with an error of 0.006. The star is 2.546 away: Gaia DR3, 392.7529 ± 0.0321 mas
+        // (source 762815470562110464).
         let .Some(c) = read_tic(recorded("tic-lalande21185.json")?)? else { fail Bad { why: "no star" } }
-        assert near(c.parsecs ?? 0.0, 1000.0 / 392.7529, 0.01) && c.names == ["TIC 166646191", "2MASS 11032027+3558203"] && c.place.motion.is_some()
-        // From 20 times its error on. Below that the catalogue's distance counts, 10 parsecs here, and one of zero or less tells nothing.
-        for (parallax, error, parsecs) in [("50.0", "2.5", 20.0f64), ("50.0", "2.6", 10.0), ("50.0", "null", 10.0), ("0.0", "0.0", 10.0), ("-50.0", "-3.0", 10.0)] {
+        assert c.parsecs is .None && c.no_distance == "TESS Input Catalog has 5.68 parsecs, and beside it a parallax of 392.4 mas, which makes 2.55"
+        assert c.names == ["TIC 166646191", "2MASS 11032027+3558203"] && c.place.motion.is_some()
+        // Kepler-714 is far away. The catalogue has 2083 parsecs, and 1/parallax is 2219. Gaia DR3 has 2044 (Bailer-Jones et al. 2021,
+        // arXiv:2012.05220, `r_med_geo`), so the catalogue's is the better one.
+        let .Some(far) = read_tic(recorded("tic-kepler714.json")?)? else { fail Bad { why: "no star" } }
+        assert near(far.parsecs ?? 0.0, 2083.37, 0.01) && far.no_distance == ""
+        // 10 parsecs is 100 mas. A tenth apart is the limit, and only a parallax that is positive and known to a twentieth can contradict.
+        for (parallax, error, stays) in [("91.0", "1.0", true), ("90.8", "1.0", false), ("111.0", "1.0", true), ("111.2", "1.0", false), ("50.0", "2.5", false), ("50.0", "2.6", true), ("50.0", "null", true), ("null", "1.0", true), ("0.0", "0.0", true), ("-50.0", "-3.0", true)] {
             let .Some(x) = read_tic(bytes(one_row("[1,10.0,20.0,1.0,1.0,10.0,0.1,null,null,null,$parallax,$error]")))? else { fail Bad { why: "no star" } }
-            assert near(x.parsecs ?? 0.0, parsecs, 1.0e-6)
+            assert x.parsecs == (if stays { .Some(10.0) } else { .None })
         }
     }
 }

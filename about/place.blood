@@ -39,9 +39,11 @@ pub struct Catalogued {
 /// (Luhman 2013, arXiv:1303.2401), leads to one at 2245 ± 1641 parsecs that moves another way.
 const TIMES_ERROR: f64 = 5.0
 
-/// With a parallax this many times its error, 1/parallax is half a percent less than the likeliest distance where stars are spread
-/// evenly (Bailer-Jones 2015, arXiv:1507.02105, equation 14). Below that the catalogue's own distance is the better one.
+/// If a parallax is known this many times better than its error, one over it is good to a twentieth. A distance in the same row that is
+/// more than a tenth away from that is wrong. Among 4,254 stars with planets 7 are, and the next is 7% away: the catalogue's
+/// distances allow for what all of Gaia's parallaxes are off by, 0.03 mas, and that grows with distance (review of pull request 118).
 const WELL_KNOWN: f64 = 20.0
+const CONTRADICTED: f64 = 0.1
 
 /// `c`, or only its place, without a name, if `value` is not known well enough.
 priv fn believed(c: Catalogued, value: f64, error: f64, unit: str) -> Catalogued {
@@ -114,13 +116,15 @@ pub fn read_tic(json: [u8]) -> Option<Catalogued> fails { Bad } {
     let names: Vec<str> = ["TIC ${words(r[0])}"]
     for (i, survey) in [(7u64, "Gaia DR2"), (8, "2MASS"), (9, "AllWISE")] { if !words(r[i]).is_empty() { names.push("$survey ${words(r[i])}") } }
     let c = Catalogued { by: "TESS Input Catalog", names, place: Place { ra: given(r[1])?, dec: given(r[2])?, motion: motion(r[3], r[4])? }, parsecs: number(r[5])?, no_distance: "" }
-    // The parallax is what was measured. For Lalande 21185 the catalogue has one of 392.4 mas from Hipparcos, which is 2.55 parsecs,
-    // and beside it a distance of 5.68 parsecs with an error of 0.006 (TIC 166646191, asked on 2026-12-28).
-    if number(r[10])? is .Some(mas) && number(r[11])? is .Some(error) && mas > 0.0 && mas >= WELL_KNOWN * error { return .Some(Catalogued { parsecs: .Some(1000.0 / mas), ..c }) }
     let .Some(d) = c.parsecs else { return .Some(Catalogued { no_distance: "${c.by} has none", ..c }) }
     // A few bright stars have a distance without an error. Sirius has 1.63 parsecs, and is 2.64 away (Hipparcos: van
     // Leeuwen 2007, arXiv:0708.1752).
     let .Some(error) = number(r[6])? else { return .Some(Catalogued { parsecs: .None, no_distance: "${c.by} has one without an error", ..c }) }
+    // For Lalande 21185 the catalogue has 5.68 parsecs with an error of 0.006, and beside it a parallax from Hipparcos that is right:
+    // 392.4 mas, or 2.55 parsecs (TIC 166646191, asked on 2026-12-28).
+    if number(r[10])? is .Some(mas) && number(r[11])? is .Some(e) && mas > 0.0 && mas >= WELL_KNOWN * e && (1000.0 / mas / d - 1.0).abs() > CONTRADICTED {
+        return .Some(Catalogued { parsecs: .None, no_distance: "${c.by} has ${fixed(d, 2)} parsecs, and beside it a parallax of ${fixed(mas, 1)} mas, which makes ${fixed(1000.0 / mas, 2)}", ..c })
+    }
     .Some(believed(c, d, error, "parsecs"))
 }
 
