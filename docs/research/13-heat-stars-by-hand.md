@@ -231,6 +231,8 @@ pictures, for 3 and 4 to [Pan-STARRS](https://arxiv.org/abs/1612.05560).
 - **LoTSS told most.** It points at 9, 15 and, weakly, 14. As a check it would find about 5% of the blends that WISE
   shows, for 0.44% of ordinary stars lost. The three suggested the rule, so they are no test of it. What it needs
   before it may say `Explained` is in [issue 104](https://github.com/0xRowdy/the-search/issues/104).
+  **Since then the search asks LoTSS itself**, and explains 9 and 15 by it, but not 14, whose source is too weak. It takes
+  0.12% of ordinary stars ([note 15](15-radio-beside-heat-stars.md)).
 - **The report needed a control for noise.** It compared 30 stars with 15 to 26 galaxies by chance, and did not say
   that noise adds some. Since [issue 106](https://github.com/0xRowdy/the-search/issues/106) it does.
 
