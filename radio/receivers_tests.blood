@@ -2,30 +2,33 @@ namespace radio
 
 // All scans here are SIMULATED.
 
-test "the receiver is the one whose range fits the bands best, and the report knows how much of them it hears" {
+test "the receiver is the one whose files hold the bands, and the report knows how much of them it hears" {
     // The band, the receiver, and the share that it hears, in per cent.
     for (lo, hi, name, share) in [
-        // Enriquez et al. 2017, table 3: 660 of 800 MHz are left. Margot et al. 2023, table 4: 0.94 GHz in S band.
-        (1100.0f64, 1900.0f64, "L-band", 82.5f64), (1800.0, 2800.0, "S-band", 94.0),
-        // The files of Ross 128, and the two of Barnard's star (release results-2). By hand: 660 of 902.344 MHz, 610 of 750, 842.344 of 902.344.
-        (1023.926, 1926.270, "L-band", 73.143), (1126.465, 1876.465, "L-band", 81.333), (1818.457, 2720.801, "S-band", 93.351),
-        // In the filter alone.
-        (1250.0, 1300.0, "L-band", 0.0),
+        // Enriquez et al. 2017, table 3: 660 of 800 MHz are left.
+        (1100.0f64, 1900.0f64, "L-band", 82.5f64),
+        // The files of Ross 128, and the two of Barnard's star (release results-2). By hand: 660 of 902.344 MHz, 610 of 750, 821.543 of 902.344.
+        (1023.926, 1926.270, "L-band", 73.143), (1126.465, 1876.465, "L-band", 81.333), (1818.457, 2720.801, "S-band", 91.045),
+        // In the filter alone, below what the receiver hears, and the top of the files: 149.5 of 175.77 MHz.
+        (1250.0, 1300.0, "L-band", 0.0), (1023.926, 1041.0, "L-band", 0.0), (1750.5, 1926.270, "L-band", 85.054),
     ] {
         let .Some(r) = receiver_of(6, [(lo, hi)]) else { assert false; return }
         assert r.name == "Green Bank's $name receiver"
         assert (100.0 * share_heard(r, [(lo, hi)]) - share).abs() < 0.001
     }
-    // One scan in two bands, of which the first is lost and the second half heard.
-    let .Some(r) = receiver_of(6, [(1000.0, 1100.0), (1100.0, 1300.0)]) else { assert false; return }
-    assert (share_heard(r, [(1000.0, 1100.0), (1100.0, 1300.0)]) - 1.0 / 3.0).abs() < 1.0e-12
+    // One scan in two bands, of which the first is lost and 100 of 200 MHz of the second are heard.
+    let .Some(r) = receiver_of(6, [(1030.0, 1100.0), (1100.0, 1300.0)]) else { assert false; return }
+    assert (share_heard(r, [(1030.0, 1100.0), (1100.0, 1300.0)]) - 100.0 / 270.0).abs() < 1.0e-12
 }
 
 test "a receiver that the table does not have is not guessed" {
-    // Parkes, a file that does not say, X band, and a cut from where the two receivers overlap.
-    for (telescope, lo, hi) in [(4u64, 1100.0f64, 1900.0f64), (0, 1100.0, 1900.0), (6, 8418.0, 8421.0), (6, 1850.0, 1880.0)] {
-        assert receiver_of(telescope, [(lo, hi)]) is .None
-    }
+    // Parkes, a file that does not say, X band, three cuts from where the files of both receivers have data, and what the receiver PF2 covers
+    // (Green Bank Observatory, the table with the SEFD).
+    for (telescope, lo, hi) in [
+        (4u64, 1100.0f64, 1900.0f64), (0, 1100.0, 1900.0), (6, 8418.0, 8421.0), (6, 1850.0, 1880.0), (6, 1879.4, 1926.27), (6, 1905.8, 1926.27), (6, 910.0, 1230.0),
+    ] { assert receiver_of(telescope, [(lo, hi)]) is .None }
+    // A scan in two bands, of which one is in the files of the L-band receiver and the other in nobody's.
+    assert receiver_of(6, [(1500.0, 1520.0), (8418.0, 8421.0)]) is .None
 }
 
 test "a stretch is heard only if all of it is" {
@@ -55,49 +58,84 @@ priv fn from_telescope(file: std.bytes.Bytes, id: u32) -> std.bytes.Bytes {
 }
 
 /// Six scans of 11.7 MHz in four coarse channels, two on each side of `mid`, with a tone on each side that is only there on the target. At
-/// 1340 MHz the filter in L band ends.
+/// 1340 MHz the filter in L band ends. Only the last file is from `url`.
 priv fn at_the_edge(telescope: u32, url: str, parsecs: Option<f64>, mid: f64 = 1340.0) -> evidence.Report needs { std.tasks.Tasks } fails { Bad } {
     let foff = 187.5 / 64.0 / 16384.0
     let tones: Vec<(f64, f64, f64)> = [(20_000.0, 9.0, 60.0), (60_000.0, 9.0, 60.0)]
     let files = [from_telescope(wider(mid - 32_768.0 * foff, foff, 320.0 * i.to_f64(), if i % 2 == 0 { tones.view_of() } else { tones.view_of()[0..0] }, 40 + i), telescope) for i in 0..6]
     let from = evidence.Source { url: url.clone(), ..source() }
-    survey([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [from.clone() for _ in 0..6], .Real, FEW, [], parsecs)?
+    survey([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [if i == 5 { from.clone() } else { source() } for i in 0..6], .Real, FEW, [], parsecs)?
 }
 
-test "a tone where the receiver hardly hears is listed, not explained, and says so" {
-    provide { std.tasks.PoolTasks } {
-        let r = at_the_edge(6, "https://example.org/scan", .None)?
-        assert r.detections.len() == 2
-        let (cut, heard) = (r.detections[0].clone(), r.detections[1].clone())
-        assert cut.summary.starts_with("A tone at 1337.71") && heard.summary.starts_with("A tone at 1344.86")
-        assert outcome(cut, "through-the-receiver").clone() is .NotRun(why) && why.starts_with("the receiver hardly hears the sky at this frequency")
-        assert details(cut, "through-the-receiver") == "The scans are from Green Bank's L-band receiver, which hears 1100 to 1900 MHz, but for 1200 to 1340 MHz, which a filter takes out."
-        assert r.status(cut) == .Unvetted
-        // Nothing is said where there is nothing to say, and all other checks are the same.
-        assert !(heard.checks.any { c => c.name == "through-the-receiver" }) && cut.checks.len() == heard.checks.len() + 1
-        for c in heard.checks { assert cut.checks.any { x => x.name == c.name } }
+/// One scan of the target in files of 11.71875 MHz, four coarse channels each. A file `n` begins at 1238 + 11.71875 n MHz.
+priv fn in_bands(places: Vec<u64>) -> evidence.Report needs { std.tasks.Tasks } fails { Bad } {
+    let foff = 187.5 / 64.0 / 16384.0
+    let files = [from_telescope(wider(1238.0 + 11.71875 * places[i].to_f64(), foff, 0.0, [], 60 + i), 6) for i in 0..places.len()]
+    survey([f.view_of() for f in files], [true], [source() for _ in places], .Real, FEW, [], .Some(10.0))?
+}
+
+test "a tone where the receiver is not known to hear is listed, not explained, and says so" {
+    // Where the filter ends, and where the range of the receiver begins.
+    for (mid, below, above) in [(1340.0f64, "1337.71", "1344.86"), (1100.0, "1097.71", "1104.86")] {
+        provide { std.tasks.PoolTasks } {
+            let r = at_the_edge(6, "https://example.org/scan", .None, mid)?
+            assert r.detections.len() == 2
+            let (cut, heard) = (r.detections[0].clone(), r.detections[1].clone())
+            assert cut.summary.starts_with("A tone at $below") && heard.summary.starts_with("A tone at $above")
+            assert outcome(cut, "through-the-receiver").clone() is .NotRun(why) && why.starts_with("the receiver is not known to hear the sky at this frequency")
+            assert details(cut, "through-the-receiver") == "The scans are from Green Bank's L-band receiver, which hears 1100 to 1900 MHz, but for 1200 to 1340 MHz, which a filter takes out."
+            assert r.status(cut) == .Unvetted
+            // Nothing is said where there is nothing to say, and all other checks are the same.
+            assert !(heard.checks.any { c => c.name == "through-the-receiver" }) && cut.checks.len() == heard.checks.len() + 1
+            for c in heard.checks { assert cut.checks.any { x => x.name == c.name } }
+        }
     }
 }
 
 test "simulated tones are only put where the receiver hears, and say how strong a transmitter would be" {
     provide { std.tasks.PoolTasks } {
-        // 178.81 Hz wide channels and 292.06 s, by hand: 5.53e-26 W/m2 for S/N 1. At 10 parsecs 6.62e10 W, and 1.32e12 for S/N 20.
+        // 178.81 Hz wide channels and 292.06 s, by hand: 5.53e-26 W/m2 for S/N 1. That is 6.62e10 W at 10 parsecs, and 1.32e12 for S/N 20.
         let far = at_the_edge(6, "https://example.org/scan", .Some(10.0))?
         assert far.searched.contains(" That leaves 50.0% of the band.") && far.searched.contains(" Simulated tones were added at 2 places")
-        assert far.searched.contains(" S/N 1 in the longest scan is 5.5e-26 W/m2: 10 Jy (SEFD) in channels of 178.81 Hz over 292 s. At 10.0 parsecs, the distance given, that takes 6.6e10 W (EIRP).")
-        for i in 9..12 { assert far.recovered[i].signal.starts_with("steady tone followed and not heard elsewhere, S/N 20 in the longest scan (1.3e12 W at the star), drift ") }
+        assert far.searched.contains(" The receiver is not known to hear the rest, and no simulated tones were added there. Beside each S/N of the simulated tones stands the power (EIRP) that a transmitter at 10.0 parsecs, the distance given, needs for it.")
+        assert far.searched.contains(" It is nominal: 10 Jy (SEFD) in channels of 178.81 Hz over 292 s, and the receiver")
+        // A power stands only beside the share of tones that came back, never alone.
+        assert !far.searched.contains(" W ") && !far.searched.contains("W/m2")
+        // 15 channels in a scan are one per spectrum, so there is no faster tone to measure, and no power stands there.
+        for i in 9..11 { assert far.recovered[i].signal.starts_with("steady tone followed and not heard elsewhere, S/N 20 in the longest scan (1.3e12 W at the star), drift ") }
+        for x in far.recovered { assert x.signal.contains(" W at the star") == (x.rate.n > 0) }
+        assert far.recovered[11].rate.n == 0 && far.recovered[11].signal.contains(", S/N 20 in the longest scan, drift ")
         // Without a distance there is only the flux: 20 * 5.533e-26.
         let near = at_the_edge(6, "https://example.org/scan", .None)?
         assert near.recovered[9].signal.contains(", S/N 20 in the longest scan (1.1e-24 W/m2), drift ")
-        assert near.searched.contains(" The distance was not given, so the power of a transmitter (EIRP) is not known.")
-        // Voltages kept with 2 bits hold 0.8825 of the S/N: 1.50e12 W.
+        assert near.searched.contains(" stands the flux that it takes.") && near.searched.contains(" The distance was not given, so the power of a transmitter (EIRP) is not known.")
+        // Voltages kept with 2 bits hold 0.8825 of the S/N: 1.50e12 W. One such file is enough.
         let coarse = at_the_edge(6, "https://example.org/spliced_blc02030405_2bit_guppi_57457_48006_GJ699_0003.gpuspec.0000.h5", .Some(10.0))?
-        assert coarse.recovered[9].signal.contains(" (1.5e12 W at the star),") && coarse.searched.contains(" over 292 s, less the 12% that a recording in 2 bits loses. At 10.0 parsecs, the distance given, that takes 7.5e10 W (EIRP).")
+        assert coarse.recovered[9].signal.contains(" (1.5e12 W at the star),") && coarse.searched.contains(" over 292 s, less the 12% that a recording in 2 bits loses, and the receiver")
         // In S band, where the filter begins at 2300 MHz, inside the third coarse channel. By hand 6.859 of 11.719 MHz are left, and
         // 1.2 times the flux of L band.
         let high = at_the_edge(6, "https://example.org/scan", .None, 2299.0)?
         assert high.searched.contains(" That leaves 58.5% of the band.") && high.searched.contains(" Simulated tones were added at 2 places")
-        assert high.searched.contains(" S/N 1 in the longest scan is 6.6e-26 W/m2: 12 Jy (SEFD) in channels")
+        assert high.searched.contains(" 12 Jy (SEFD) in channels") && high.recovered[9].signal.contains(", S/N 20 in the longest scan (1.3e-24 W/m2), drift ")
+    }
+}
+
+test "of several bands each is judged by its own frequencies, and eight of the places that are heard are measured" {
+    provide { std.tasks.PoolTasks } {
+        // Eight coarse channels from 1238 to 1261.4 MHz, in the filter, and eight from 1531.0 to 1554.4.
+        let r = in_bands([0, 1, 25, 26])?
+        assert r.searched.contains(" That leaves 50.0% of the band.") && r.searched.contains(" Simulated tones were added at 8 places")
+        // No receiver has files that hold both 1531 and 2234 MHz.
+        assert in_bands([25, 85])?.searched.contains(" Which receiver recorded this is not known here.")
+    }
+}
+
+test "where nothing is heard no power is given, and where all is heard no rest is spoken of" {
+    provide { std.tasks.PoolTasks } {
+        let r = in_bands([1])?
+        assert r.searched.contains(" That leaves 0.0% of the band. The receiver is not known to hear the rest, and no simulated tones were added there. Completeness was not measured, so it is not known how strong a transmitter has to be.")
+        assert r.recovered.is_empty() && !r.searched.contains("EIRP") && !r.searched.contains("Jy")
+        assert in_bands([25])?.searched.contains(" That leaves 100.0% of the band. Beside each S/N")
     }
 }
 
@@ -114,9 +152,9 @@ test "of an unknown receiver nothing is claimed, and nothing else changes" {
 test "the longest scan of the target counts, not the first or one of another place" {
     provide { std.tasks.PoolTasks } {
         // 9 spectra of the target, 60 elsewhere, 50 of the target, each 16.777216 s: 838.86 s. In channels of 3.814697 Hz S/N 1 is
-        // 1e-25 * sqrt(3.814697 / 1677.72) = 4.77e-27 W/m2.
+        // 1e-25 * sqrt(3.814697 / 1677.72) = 4.77e-27 W/m2, and S/N 20 is 9.54e-26.
         let files = [from_telescope(lasting(n, after, [], seed), 6) for (n, after, seed) in [(9u64, 0.0f64, 1u64), (60, 1000.0, 2), (50, 3000.0, 3)]]
         let r = survey([f.view_of() for f in files], [true, false, true], [source() for _ in 0..3], .Real, FEW)?
-        assert r.searched.contains(" S/N 1 in the longest scan is 4.8e-27 W/m2: 10 Jy (SEFD) in channels of 3.81 Hz over 839 s. ")
+        assert r.searched.contains(" 10 Jy (SEFD) in channels of 3.81 Hz over 839 s, ") && r.recovered[9].signal.contains(" (9.5e-26 W/m2), ")
     }
 }

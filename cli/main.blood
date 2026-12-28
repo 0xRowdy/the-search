@@ -33,7 +33,7 @@ const USAGE: str = """
       --json             print the full result as JSON
       --from URL         the web folder the radio files were downloaded from, to name it in the report
       --parsecs PC       with radio: how far away the star is, as `about` prints it. Then the report says how
-                         strong a transmitter there has to be
+                         strong a transmitter there has to be for each S/N of the simulated tones
       --simulated        say that the radio scans are simulated, so that nothing found in them counts
       --live             with verify: ask the archives again instead of using recorded answers
     """
@@ -87,7 +87,7 @@ priv fn mistaken(args: Vec<str>) -> str {
         "sky" => "sky takes nothing, or RA DEC ARCSEC [MOST] in the ranges above. It cannot use \"$rest\""
         "verify" => "verify takes nothing, or one of the parts above. It cannot use \"$rest\""
         "about" => "about needs the name of a star"
-        "radio" => "radio needs the files of one scan or more, and after --parsecs a number above 0 and below 1e11"
+        "radio" => "radio needs the files of one scan or more"
         "page" => "page needs reports saved with --json"
         "fetch" => "fetch takes one address"
         "version" => "version takes nothing more"
@@ -111,8 +111,9 @@ priv fn run(all: Vec<str>) -> u8
     let folder = word_after(mut args, "--from")
     let far = word_after(mut args, "--parsecs")
     let parsecs: Option<f64> = if far is .Some(x) { .Some(std.num.parse_f64(x) ?? 0.0) } else { .None }
-    // Nothing that can be seen is 1e11 parsecs away. False for a NaN too.
-    let placed = if parsecs is .Some(d) { d > 0.0 && d < 1.0e11 } else { true }
+    // From less than the distance of the Sun to more than that of anything seen. False for a NaN too.
+    let placed = if parsecs is .Some(d) { args.len() >= 2 && args[0] == "radio" && d >= 1.0e-6 && d <= 1.0e11 } else { true }
+    if !placed || args.contains("--parsecs") { return refuse("--parsecs goes with radio and its files, and takes a number from 1e-6 to 1e11") }
     if args.len() == 1 && args[0] == "version" {
         std.sys.Stdio.write_out("$VERSION\n")?
         return 0
@@ -126,7 +127,7 @@ priv fn run(all: Vec<str>) -> u8
     if !args.is_empty() && args[0] == "sky" && sweep_of(args.slice(1, args.len())) is .Some(sweep) { return sky_now(sweep, json)? }
     if args.len() >= 1 && args[0] == "targets" { return show_targets(args.slice(1, args.len()), json)? }
     if args.len() >= 2 && args[0] == "about" { return about_command(args.slice(1, args.len()), json)? }
-    if args.len() >= 2 && args[0] == "radio" && placed { return show(radio_files(args.slice(1, args.len()), folder, origin, parsecs)?, json)? }
+    if args.len() >= 2 && args[0] == "radio" { return show(radio_files(args.slice(1, args.len()), folder, origin, parsecs)?, json)? }
     if args.len() >= 2 && args[0] == "page" { return show_page(args.slice(1, args.len()))? }
     if !args.is_empty() && args[0] == "air" { return air_command(args.slice(1, args.len()), json)? }
     if (args.len() == 1 || args.len() == 2) && args[0] == "heat" {
@@ -139,8 +140,12 @@ priv fn run(all: Vec<str>) -> u8
         std.sys.Stdio.write_out("${got.path} ${got.source.bytes} bytes\n")?
         return 0
     }
+    refuse(mistaken(args))
+}
+
+/// Prints the list of commands, and below it why the arguments cannot be used.
+priv fn refuse(why: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(USAGE)
-    let why = mistaken(args)
     if !why.is_empty() { let _ = complain(why) }
     2
 }

@@ -1,10 +1,12 @@
 namespace radio
 
-/// A receiver, and where it hears the sky, MHz.
+/// A receiver, and where it is known to hear the sky, MHz.
 priv struct Receiver {
     /// The telescope it belongs to, as `Header.telescope`.
     telescope: u64
     name: str
+    /// What its files hold.
+    files: (f64, f64)
     lo: f64
     hi: f64
     /// What a filter in it takes out between them.
@@ -15,30 +17,26 @@ priv struct Receiver {
 
 /// The receivers whose scans were searched so far.
 ///
-/// `lo` and `hi`: Price et al. 2020 (arXiv:1906.07750), table 1. `cut`: the same, section 2.3, and the GBT Proposer's Guide of 15 June
-/// 2017, section 4 (https://web.archive.org/web/20190922105547id_/https://science.nrao.edu/facilities/gbt/proposing/GBTpg.pdf). Breakthrough
-/// Listen always uses the filter in L band, and the one in S band cannot be taken out. `sefd`: Green Bank Observatory,
+/// `files`: those searched so far go from 1023.926 to 1926.270 MHz and from 1818.457 to 2720.801. Lebofsky et al. 2019 (arXiv:1906.07391),
+/// table 1, have 1025 to 1925 and 1820 to 2720. In S band all is allowed that Price et al. 2020 (arXiv:1906.07750), table 1, give the receiver.
+/// `lo` and `hi`: that table, but in S band 2700 and not its 2800, because Lebofsky et al. (figure 12) put what is above outside the bandpass.
+/// `cut`: Price et al., section 2.3, and the GBT Proposer's Guide of 15 June 2017, section 4
+/// (https://web.archive.org/web/20190922105547id_/https://science.nrao.edu/facilities/gbt/proposing/GBTpg.pdf). Breakthrough Listen
+/// always uses the filter in L band, and the one in S band cannot be taken out. `sefd`: Green Bank Observatory,
 /// https://gbtdocs.readthedocs.io/en/latest/references/backends/vlbi.html, "Available Receivers and Bands". For S band Price et al. have 10,
 /// with which a transmitter could be 1.2 times weaker. The larger number promises less.
 priv fn receivers() -> Vec<Receiver> {
     [
-        Receiver { telescope: 6, name: "Green Bank's L-band receiver", lo: 1100.0, hi: 1900.0, cut: (1200.0, 1340.0), sefd: 10.0 },
-        Receiver { telescope: 6, name: "Green Bank's S-band receiver", lo: 1800.0, hi: 2800.0, cut: (2300.0, 2360.0), sefd: 12.0 },
+        Receiver { telescope: 6, name: "Green Bank's L-band receiver", files: (1023.0, 1927.0), lo: 1100.0, hi: 1900.0, cut: (1200.0, 1340.0), sefd: 10.0 },
+        Receiver { telescope: 6, name: "Green Bank's S-band receiver", files: (1800.0, 2800.0), lo: 1800.0, hi: 2700.0, cut: (2300.0, 2360.0), sefd: 12.0 },
     ]
 }
 
-/// The receiver of a telescope that these bands fit best, each from its lowest to its highest frequency. No header names the receiver. `None`
-/// if the table has none, or two that fit equally well.
+/// The receiver of a telescope whose files hold all of these bands, each from its lowest to its highest frequency. No header names the
+/// receiver. `None` if the table has none, or two, as for a cut from where the files of both have data.
 priv fn receiver_of(telescope: u64, bands: Vec<(f64, f64)>) -> Option<Receiver> {
-    let best: Option<Receiver> = .None
-    let most = 0.0
-    for r in receivers() {
-        if r.telescope != telescope { continue }
-        let fits = 0.0
-        for (lo, hi) in bands { fits += common(lo, hi, r.lo, r.hi) }
-        if fits > most { best = .Some(r.clone()); most = fits } else if fits == most { best = .None }
-    }
-    best
+    let fits = receivers().filter { r => r.telescope == telescope && bands.all { b => b.0 >= r.files.0 && b.1 <= r.files.1 } }
+    if fits.len() == 1 { .Some(fits[0].clone()) } else { .None }
 }
 
 /// How much two stretches of band have in common.
@@ -62,14 +60,13 @@ priv fn hearing(r: Receiver) -> str {
     "${r.name}, which hears ${fixed(r.lo, 0)} to ${fixed(r.hi, 0)} MHz, but for ${fixed(r.cut.0, 0)} to ${fixed(r.cut.1, 0)} MHz, which a filter takes out"
 }
 
-/// Says of a tone that the receiver hardly hears the sky where it is. Then it may have come in behind the receiver, and not from the target.
-///
-/// That explains nothing. A filter weakens, and at its edges only a little: docs/adr/0005 has the numbers. A strong signal gets through.
+/// Says of a tone that the receiver is not known to hear the sky where it is. Then it may have come in behind the receiver, and not from the
+/// target. That explains nothing: a filter weakens, and nobody has measured how much S/N a signal loses in it (docs/adr/0005).
 priv fn through_the_receiver(r: Receiver, mhz: f64) -> Option<evidence.Check> {
     if hears(r, mhz, mhz) { return .None }
     .Some(evidence.Check {
         name: "through-the-receiver",
-        outcome: .NotRun("the receiver hardly hears the sky at this frequency, so the tone may have come in some other way, and nothing here can tell"),
+        outcome: .NotRun("the receiver is not known to hear the sky at this frequency, so the tone may have come in some other way, and nothing here can tell"),
         detail: "The scans are from ${hearing(r)}.",
     })
 }
@@ -103,12 +100,23 @@ priv fn scientific(x: f64) -> str requires x > 0.0 {
     "${fixed(x / std.f64.pow(10.0, power), 1)}e${power.to_i64()}"
 }
 
-/// What a report says of the receiver. `one` is the flux of a tone of S/N 1 in the longest scan of the target, of `seconds`.
-priv fn reception(receiver: Option<Receiver>, bands: Vec<(f64, f64)>, one: f64, width: f64, seconds: f64, kept: f64, parsecs: Option<f64>) -> str {
+/// What a report says of the receiver. Only if completeness was `measured` does it say how strong a transmitter has to be, and the numbers
+/// stand beside it: a power says nothing without the share of tones as strong that came back. The longest scan of the target has `seconds`.
+priv fn reception(receiver: Option<Receiver>, bands: Vec<(f64, f64)>, measured: bool, width: f64, seconds: f64, kept: f64, parsecs: Option<f64>) -> str {
     let .Some(r) = receiver else {
         return " Which receiver recorded this is not known here. So it is not known either how much of the band it hears, or how strong a transmitter has to be."
     }
+    let share = share_heard(r, bands)
+    let s = " The scans are from ${hearing(r)}. That leaves ${fixed(100.0 * share, 1)}% of the band."
+    if share < 1.0 { s.push(" The receiver is not known to hear the rest, and no simulated tones were added there.") }
+    if !measured {
+        s.push(" Completeness was not measured, so it is not known how strong a transmitter has to be.")
+        return s
+    }
     let bits = if kept < 1.0 { ", less the ${fixed(100.0 * (1.0 - kept), 0)}% that a recording in 2 bits loses" } else { "" }
-    let far = if parsecs is .Some(d) { "At $d parsecs, the distance given, that takes ${scientific(eirp(one, d))} W (EIRP)." } else { "The distance was not given, so the power of a transmitter (EIRP) is not known." }
-    " The scans are from ${hearing(r)}. That leaves ${fixed(100.0 * share_heard(r, bands), 1)}% of the band. The rest says next to nothing about the target, and no simulated tones were added there. S/N 1 in the longest scan is ${scientific(one)} W/m2: ${fixed(r.sefd, 0)} Jy (SEFD) in channels of ${fixed(width, 2)} Hz over ${fixed(seconds, 0)} s$bits. $far Both are nominal, because the receiver hears less at the edges of its band."
+    s.push(" Beside each S/N of the simulated tones stands ")
+    s.push(if parsecs is .Some(d) { "the power (EIRP) that a transmitter at $d parsecs, the distance given, needs for it" } else { "the flux that it takes" })
+    s.push(". Only with the share of them that came back is that a limit. It is nominal: ${fixed(r.sefd, 0)} Jy (SEFD) in channels of ${fixed(width, 2)} Hz over ${fixed(seconds, 0)} s$bits, and the receiver hears less at the edges of its band.")
+    if parsecs is .None { s.push(" The distance was not given, so the power of a transmitter (EIRP) is not known.") }
+    s
 }

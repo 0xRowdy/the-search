@@ -61,7 +61,7 @@ reports](https://github.com/0xRowdy/the-search/releases/tag/results-2) list ever
 | Air: gases on other planets | published James Webb spectra of 10 planets | 9 | 7 | 2 | 0 |
 | Sky: stars that dim or vanish | 514 stars for which Rubin sent an alert, in 35 days | 36 | 35 | 1 | 0 |
 
-\* The receiver does not hear all of it: 7 to 27% of each of these bands says nothing about the star.
+\* The receiver is not known to hear all of it: 9 to 27% of each of these bands may say nothing about the star.
 
 \*\* Five of these for Wolf 359 and one for Lalande 21185 rest on a check that explains too easily. Take them as open.
 

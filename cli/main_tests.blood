@@ -49,10 +49,7 @@ test "wrong arguments: the last line says which, and nothing is searched" {
         (["heat", "500"], "heat takes one number, the parsecs to search: more than 0 and at most 300. It cannot use \"500\""),
         (["sky", "--nope"], "sky takes nothing, or RA DEC ARCSEC [MOST] in the ranges above. It cannot use \"--nope\""),
         (["verify", "nope"], "verify takes nothing, or one of the parts above. It cannot use \"nope\""),
-        (["radio"], "radio needs the files of one scan or more, and after --parsecs a number above 0 and below 1e11"),
-        (["radio", "a.h5", "--parsecs", "near"], "radio needs the files of one scan or more, and after --parsecs a number above 0 and below 1e11"),
-        (["radio", "a.h5", "--parsecs", "-3.37"], "radio needs the files of one scan or more, and after --parsecs a number above 0 and below 1e11"),
-        (["radio", "a.h5", "--parsecs", "1e300"], "radio needs the files of one scan or more, and after --parsecs a number above 0 and below 1e11"),
+        (["radio"], "radio needs the files of one scan or more"),
         (["seach"], "there is no command \"seach\""),
     ]
     for (args, why) in cases {
@@ -65,6 +62,21 @@ test "wrong arguments: the last line says which, and nothing is searched" {
     provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         assert guarded(["--help"]) == 0
         assert std.sys.Fs.read_text("out")? == "$USAGE\n"
+    }
+}
+
+test "--parsecs is refused before anything is read if it holds no distance, or if the command does not use it" {
+    // There is no file a.h5. A number that no star can have would only show after the search, which can take an hour.
+    let cases: Vec<Vec<str>> = [
+        ["radio", "a.h5", "--parsecs", "near"], ["radio", "a.h5", "--parsecs", "-3.37"], ["radio", "a.h5", "--parsecs", "0"], ["radio", "a.h5", "--parsecs", "nan"],
+        ["radio", "a.h5", "--parsecs", "1e-200"], ["radio", "a.h5", "--parsecs", "1e300"], ["radio", "--parsecs", "3.37", "--parsecs", "3.37"],
+        ["verify", "radio-limits", "--parsecs", "3.37"], ["targets", "x", "--parsecs", "3.37"], ["radio", "a.h5", "b.h5", "--parsecs"],
+    ]
+    for args in cases {
+        provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+            assert guarded(args) == 2
+            assert std.sys.Fs.read_text("out")?.ends_with("\nthe-search: --parsecs goes with radio and its files, and takes a number from 1e-6 to 1e11\n")
+        }
     }
 }
 
@@ -100,9 +112,9 @@ test "radio: the distance given with --parsecs reaches the report, wherever it s
         let orders: Vec<Vec<str>> = [["radio", "a.fil", "--parsecs", "3.37", "--simulated"], ["radio", "--parsecs", "3.37", "a.fil", "--simulated"]]
         for args in orders {
             assert guarded(args) == 0
-            // By hand, for channels of 2.7939677 Hz and 292.06 s: 6.92e-27 W/m2, and 9.40e8 W at 3.37 parsecs.
+            // By hand, for channels of 2.7939677 Hz and 292.06 s: 6.92e-27 W/m2 for S/N 1, so 1.88e10 W at 3.37 parsecs for S/N 20.
             let out = std.sys.Fs.read_text("out")?
-            assert out.contains(" S/N 1 in the longest scan is 6.9e-27 W/m2: ") && out.contains(" At 3.37 parsecs, the distance given, that takes 9.4e8 W (EIRP).")
+            assert out.contains(" the power (EIRP) that a transmitter at 3.37 parsecs, the distance given, needs for it.") && out.contains(", S/N 20 in the longest scan (1.9e10 W at the star): ")
         }
     }
 }
@@ -110,4 +122,9 @@ test "radio: the distance given with --parsecs reaches the report, wherever it s
 test "verify: the published limits of three searches follow from their own numbers" {
     let k = published_limits()
     assert k.ok && k.detail.split("\n    same: ").len() == 4
+    // Table 3 of Enriquez et al. with 4% more, and with half: neither is the same.
+    for watts in [5.5e12f64, 2.6e12] {
+        let wrong = limits_again([("a wrong number", [25.0, 10.0, 3.0, 300.0, 1.0, 50.0], watts)])
+        assert !wrong.ok && wrong.detail.contains("DIFFERENT")
+    }
 }
