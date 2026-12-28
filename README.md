@@ -28,7 +28,7 @@ explanation, and how many made-up tones it would have missed. Then:
 |---|---|---|
 | `./the-search targets` | which planets and stars to look at first, and why | no time |
 | `./the-search about "Ross 128"` | one star: what each telescope has of it, James Webb, Roman and Rubin among them, and how to search that | a minute |
-| `./the-search sky` | tonight's part of the fields that Rubin watches most closely | some minutes |
+| `./the-search sky` | tonight's part of the fields that Rubin watches most closely, or with `--strip 5` another of the 16 parts | some minutes |
 | `./the-search heat 100` | the stars within 100 parsecs (326 light-years) | about ten minutes |
 | `./the-search air` | gases in the published James Webb spectra of 10 planets | half an hour on six cores |
 | `./the-search radio on1.h5 off1.h5 on2.h5 off2.h5 on3.h5 off3.h5` | scans that you have downloaded, in the order in which they were made | depends on them |
@@ -40,33 +40,29 @@ Add `--json` to save a report, and turn reports into one web page:
     ./the-search radio single_coarse_*.h5 --json > voyager.json
     ./the-search page voyager.json > page.html
 
-`about` takes saved reports too: `./the-search about "Ross 128" radio.json` adds what they say of that star.
-It also prints how far away the star is. With `--parsecs` and that number `radio` says how strong a transmitter there
-would have to be, if it knows the receiver.
+`about` takes saved reports too: `./the-search about "Ross 128" radio.json` adds what they say of that star. It also
+prints how far away the star is. With `--parsecs` and that number `radio` says how strong a transmitter there would
+have to be, if it knows the receiver.
 
 ## What it has found
 
 Real data, searched in December 2026. **[What these numbers mean, and what they do not](docs/results.md)** has the
 details: what chance alone gives, what would have been missed, and what was wrong in earlier versions. The [full
-reports](https://github.com/0xRowdy/the-search/releases/tag/results-2) list every check.
+reports](https://github.com/0xRowdy/the-search/releases/tag/results-3) list every check.
 
 | What it looks for | Searched | Found | Explained | Not fully checked | A person should look |
 |---|---|---:|---:|---:|---:|
 | Radio: tones a few hertz wide whose frequency drifts | the star Ross 128 (GJ 447), 1.0 to 1.9 GHz\* | 59,977 | 59,971 | 4 | 0 |
 | | Barnard's star (GJ 699), 1.1 to 1.9 GHz\* | 46,722 | 46,715 | 7 | 0 |
 | | Barnard's star, 1.8 to 2.7 GHz\* | 14,644 | 14,643 | 1 | 0 |
-| | Wolf 359 (GJ 406), 1.0 to 1.9 GHz\* | 53,549 | 53,549\*\* | 0 | 0 |
-| | Lalande 21185 (GJ 411), 1.0 to 1.9 GHz\* | 54,537 | 54,531\*\* | 6 | 0 |
-| Heat: starlight that comes back as heat | about 4.9 million stars within 300 parsecs (980 light-years), 326,455 of them seen well enough, in the surveys Gaia, 2MASS and WISE | 1,808 | 1,792 | 16 | 0 |
-| Air: gases on other planets | published James Webb spectra of 10 planets | 9 | 7 | 2 | 0 |
-| Sky: stars that dim or vanish | 514 stars for which Rubin sent an alert, in 35 days | 36 | 35\*\*\* | 1 | 0 |
+| | Wolf 359 (GJ 406), 1.0 to 1.9 GHz\* | 53,549 | 53,545 | 4 | 0 |
+| | Lalande 21185 (GJ 411), 1.0 to 1.9 GHz\* | 54,537 | 54,532 | 5 | 0 |
+| Heat: starlight that comes back as heat | about 4.9 million stars within 300 parsecs (980 light-years), 326,455 of them seen well enough, in the surveys Gaia, 2MASS and WISE | 1,808 | 1,793 | 15 | 0 |
+| Air: gases on other planets | published James Webb spectra of 10 planets | 10 | 9 | 1 | 0 |
+| Sky: stars that dim or vanish | 3,278 stars for which Rubin sent an alert, in 35 days | 18 | 7 | 11 | 0 |
+| | 203,334 stars in Roman's first catalogues, 200 exposures in 12 days | 438 | 108 | 330 | 0 |
 
 \* The receiver is not known to hear all of it: 9 to 27% of each of these bands may say nothing about the star.
-
-\*\* Five of these for Wolf 359 and one for Lalande 21185 rest on a check that explains too easily. Take them as open.
-
-\*\*\* One of these was explained wrongly: the star [really gets fainter](docs/results.md#sky-stars-that-dim-or-vanish),
-every 0.96977 days. Take it as open.
 
 Two more tones of Ross 128 are no stronger than noise in a search this size, so they are in no other column.
 
@@ -74,6 +70,12 @@ Two more tones of Ross 128 are no stronger than noise in a search this size, so 
 - **Not fully checked** means that a check could not run. It does not mean that anything passed.
 - **The two tones that looked best**, from Lalande 21185, turned out to be [lines of a GPS
   satellite](docs/research/11-tones-from-gps.md) when we checked them by hand. The program now finds that by itself.
+- **We looked at the 15 open heat stars by hand.** One is most likely noise, and two have a neighbour that may or may
+  not give the heat. Twelve stay open ([note 13](docs/research/13-heat-stars-by-hand.md)). Made-up noise alone leaves
+  0 to 8 such stars in one search.
+- **We looked at the 11 open Rubin dips by hand, and an ordinary cause fits each of them.** Five are most likely pairs
+  of stars that eclipse each other, the others faults of the measurement ([note
+  16](docs/research/16-rubin-dips-by-hand.md)). Roman's open dips were not looked at one by one.
 - **A zero is not "nothing is there".** The program would have missed most weak signals, and many strong ones.
 
 ## Why believe any of it
@@ -81,10 +83,9 @@ Two more tones of Ross 128 are no stronger than noise in a search this size, so 
 - **Known answers first.** `the-search verify` reproduces published results from real data: Voyager 1's tones, the ten
   stars that [Project Hephaistos](docs/research/05-reproducing-hephaistos.md) picked out for their heat, CO2 on the
   planet WASP-39 b, stars that the survey ZTF saw dim, pulsating stars in the first Roman catalogues, and stars that
-  dim there when an eclipse is due. It finds
-  [blc1](docs/research/06-blc1.md), a signal from the direction of Proxima Centauri that made headlines in 2020. It
-  explains it as its discoverers did, but only when it is told at which other frequencies to look for copies of it.
-  All of this runs on every change to the program.
+  dim there when an eclipse is due. It finds [blc1](docs/research/06-blc1.md), a signal from the direction of Proxima
+  Centauri that made headlines in 2020. It explains it as its discoverers did, but only when it is told at which other
+  frequencies to look for copies of it. All of this runs on every change to the program.
 - **It tries to explain everything away.** Each kind of search brings the ordinary explanations it tests. A check that
   could not run is shown as not run, never as passed.
 - **It searches where nothing can be**, to count its own false alarms.
@@ -112,4 +113,5 @@ night](https://github.com/0xRowdy/the-search/actions/workflows/search.yml).
 
 [Apache-2.0](LICENSE). Telescope data keeps the terms of the archive it came from. **Gaia data, and so the heat and
 sky reports and any page made from them, may not be used commercially** ([CC BY-NC 3.0
-IGO](https://creativecommons.org/licenses/by-nc/3.0/igo/)).
+IGO](https://creativecommons.org/licenses/by-nc/3.0/igo/)). The heat report also holds radio sources from the survey
+LoTSS DR3, under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
