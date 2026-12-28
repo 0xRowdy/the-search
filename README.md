@@ -19,63 +19,71 @@ were there wherever the telescope pointed, they list only the 100 loudest of eac
 | Radio: narrow tones that drift | the star Ross 128 (GJ 447), 1.0 to 1.9 GHz | 59,977 | 59,971 | 4 | 0 |
 | | Barnard's star (GJ 699), 1.1 to 1.9 GHz | 46,722 | 46,715 | 7 | 0 |
 | | Barnard's star, 1.8 to 2.7 GHz | 14,644 | 14,643 | 1 | 0 |
-| | Wolf 359 (GJ 406), 1.0 to 1.9 GHz | 53,549 | 53,549 | 0 | 0 |
-| | Lalande 21185 (GJ 411), 1.0 to 1.9 GHz | 54,537 | 54,531 | 6 | 0 |
+| | Wolf 359 (GJ 406), 1.0 to 1.9 GHz | 53,549 | 53,549\* | 0 | 0 |
+| | Lalande 21185 (GJ 411), 1.0 to 1.9 GHz | 54,537 | 54,531\* | 6 | 0 |
 | Heat: starlight turned into heat | about 4.9 million stars within 300 parsecs: Gaia, 2MASS, WISE | 1,808 | 1,792 | 16 | 0 |
 | Air: gases on other planets | published JWST spectra of 10 planets | 9 | 7 | 2 | 0 |
 | Sky: stars that dim or vanish | Rubin alerts of 35 days, in 2 of 16 strips of its deep fields: 514 stars | 36 | 35 | 1 | 0 |
 
-Each row of radio is six scans of 2016 from Green Bank, three of the star and three beside it. Two more radio
-detections are no stronger than noise in a search this size.
+\* Five of these for Wolf 359 and one for Lalande 21185 rest on a check that explains too easily. Take them as open (see
+"Corrected" below).
+
+Each row of radio is six scans of 2016 from Green Bank, three of the star and three beside it. Two more radio detections
+are no stronger than noise in a search this size. For Barnard's star the check for satellites did not run, for want of
+old orbits, and six of its seven open tones in the first row lie where Iridium's satellites send. So the rows do not
+compare the stars.
 
 - **Explained** means that an ordinary cause fits, not that it is proven. Of heat's 1,792, 1,526 were set aside only
-  because dust glows in that part of the sky, about half of it. In air it means that such a planet makes the gas
-  without life.
+  because dust glows in that part of the sky, about half of it. In air it means that such a planet makes the gas without
+  life.
 - **Not fully checked** means that a check could not run. It does not mean that anything passed.
 - **The zeros** say how far the checks go, not that nothing is there. In heat, air and sky one check can never run on
-  these data, and in radio the search for copies at other frequencies could not clear any of the tones listed.
+  these data, and in radio the search for copies at other frequencies let none of the tones listed pass.
 
 What chance and faults alone give, from searches where nothing real can be found:
 
 - **Radio:** 229,391 of the tones were also there when the telescope pointed elsewhere. Of the other 38, 21 were not
-  heard there, and for 17 the search could not tell. The same searches with the two roles swapped leave 65. So 21 is no
-  more than chance gives. 17 of them lie where Iridium's satellites send, and two do not move against the ground. The last
+  heard there, and for 17 the search could not tell. The same searches with the two roles swapped leave 65, to be
+  compared with the 38. Of the 21, 17 lie where Iridium's satellites send. With the roles swapped it is 11 there, and
+  chance alone gives a difference like that in about 1 of 6 cases. Two more do not move against the ground. The last
   two, from Lalande 21185, looked better than any other. By hand they turned out to be [lines of a GPS
   satellite](docs/research/11-tones-from-gps.md). The table still counts them as not fully checked, as the program does.
-- **Heat:** where little dust glows, 30 stars were left before the last checks. Other infrared sources, put beside
-  stars at random, give 11 to 31. That test misses some kinds of blend.
+- **Heat:** where little dust glows, 30 stars were left before the last checks. Other infrared sources, put beside stars
+  at random, give 11 to 31. That test misses some kinds of blend.
 - **Air:** dips in place of bumps, 0 in 52 tests. 20 gases tried on 8 spectra turned upside down, 0 found. The nine
   detections are gases on two planets. The two not fully checked are water on WASP-39 b, known from the papers, and a
-  bump there at methane's wavelengths that water can make too. On K2-18 b this search cannot tell methane, DMDS and
-  DMS apart, and finds none of them.
-- **Sky:** 35 of the 36 dips have a cause in the measurement. One fixed picture, measured at the same places, gives 39.
+  bump there at methane's wavelengths that water can make too. On K2-18 b this search cannot tell methane, DMDS and DMS
+  apart, and finds none of them.
+- **Sky:** 35 of the 36 dips have a cause in the measurement. For the last one too little was measured on those nights
+  to tell. One fixed picture, measured at the same places, gives 39 dips.
 
 And what would have been missed, from signals added to the same data:
 
 | Channel | Signal | Found again | 95% range |
 |---|---|---:|---:|
 | Radio | steady tone, S/N 20 in each scan, drifting 0.04 to 0.16 Hz/s | 92 to 98% | 69 to 100% |
-| Radio | the same, drifting 0.16 to 4.1 Hz/s | 10 to 12% | 7 to 17% |
+| Radio | the same, drifting 0.16 to 4.1 Hz/s | 10 to 13% | 7 to 17% |
 | Radio | the same at S/N 45 | 85 to 90% | 72 to 93% |
 | Heat | swarm at 200 K that takes half of the star's light | 22% | 18 to 27% |
 | Air | methane on K2-18 b, 120 ppm high | 25% | 17 to 34% |
 | Sky | star that loses 40% of its light for 50 days | 18 and 23% | 12 to 32% |
 
 - **Radio's** S/N is what a tone would have if it stayed in one channel. One that drifts by 4 Hz/s crosses 26 of them in
-  one spectrum, and that lowers its S/N about five times. So most of what is lost there is lost to physics.
-  Radio and sky were measured in each search: these are the lowest and the highest.
-- **Heat's** row is its best case: swarms that take 3% of the light are nearly all missed. Fewer than 1 star in 35,000
-  has a swarm like the one in the table, if any star is as likely to have one as any other.
-- **Air's** row holds for the air that fits K2-18 b best. In four others that fit nearly as well it is 44 to 84%.
+  one spectrum, and that lowers its S/N about five times. So most of what is lost there was lost when the files were
+  made, with one spectrum every 18 seconds, and not by the search. Radio and sky were measured in each search: these are
+  the lowest and the highest.
+- **Heat's** row is its best case: swarms that take 3% of the light are nearly all missed. With 95% confidence, fewer
+  than 1 star in 35,000 has a swarm like the one in the table, if any star is as likely to have one as any other.
+- **Air's** row holds for the air that fits K2-18 b best. In four others, drawn by how well they fit, it is 44 to 84%.
 - Heat and sky count a signal as found only if no check explains it away. Radio and air do not ask the checks, so fewer
   would really be left.
 
 **Corrected.** This replaces the first reports,
 [results-1](https://github.com/0xRowdy/the-search/releases/tag/results-1), in which the radio numbers were wrong. The
 search [made tones of its own](docs/adr/0004-radio-noise-is-local.md) where it took bright lines out. It [joined
-bursts](docs/adr/0005-explaining-a-radio-tone.md) that had nothing to do with each other into one tone. And it put
-five tones down to [satellites](docs/research/07-satellites-overhead.md) by a check that took the noise too large.
-None of those five is found any more. The check still explains too easily where bursts fill the whole band ([issue
+bursts](docs/adr/0005-explaining-a-radio-tone.md) that had nothing to do with each other into one tone. And it put five
+tones down to [satellites](docs/research/07-satellites-overhead.md) by a check that took the noise too large. The new
+report lists none of those five. The check still explains too easily where bursts fill the whole band ([issue
 76](https://github.com/0xRowdy/the-search/issues/76)). Six tones in the table count as explained by that check alone,
 five of Wolf 359 and one of Lalande 21185. Take them as open.
 
