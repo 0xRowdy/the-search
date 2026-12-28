@@ -33,19 +33,29 @@ are no stronger than noise in a search this size. For Barnard's star the check f
 old orbits, and six of its seven open tones in the first row lie where Iridium's satellites send. So the rows do not
 compare the stars.
 
+**The receiver does not hear all of that band.** Green Bank's L-band receiver has a filter that blocks 1.20 to 1.34 GHz,
+and is used from 1.10 to 1.90 GHz. In S band it blocks 2.30 to 2.36 GHz ([Price et al.
+2020](https://arxiv.org/abs/1906.07750), section 2.3). In the scans of Ross 128 the power at 1.27 GHz is 400 times lower
+than at 1.45 GHz. So about 27% of the band says nothing about Ross 128, Wolf 359 and Lalande 21185, and for Barnard's
+star it is 19% in the first row and 7% in the second. The reports do not say so yet ([issue
+85](https://github.com/0xRowdy/the-search/issues/85)).
+
 - **Explained** means that an ordinary cause fits, not that it is proven. Of heat's 1,792, 1,526 were set aside only
   because dust glows in that part of the sky, about half of it. In air it means that such a planet makes the gas without
   life.
 - **Not fully checked** means that a check could not run. It does not mean that anything passed.
 - **The zeros** say how far the checks go, not that nothing is there. In heat, air and sky one check can never run on
-  these data, and in radio the search for copies at other frequencies let none of the tones listed pass.
+  these data. In radio hardly any tone could have passed, however strong: the search for copies at other frequencies let
+  none of the 538 tones listed pass, and outside a few protected bands the check for known transmitters never lets one
+  pass.
 
 What chance and faults alone give, from searches where nothing real can be found:
 
 - **Radio:** 229,391 of the tones were also there when the telescope pointed elsewhere. Of the other 38, 21 were not
   heard there, and for 17 the search could not tell. The same searches with the two roles swapped leave 65, to be
-  compared with the 38. Of the 21, 17 lie where Iridium's satellites send. With the roles swapped it is 11 there, and
-  chance alone gives a difference like that in about 1 of 6 cases. Two more do not move against the ground. The last
+  compared with the 38. From search to search the two numbers differ more than chance alone would make them ([issue
+  60](https://github.com/0xRowdy/the-search/issues/60)), so they only say that such tones are common. Of the 21, 17 lie
+  where Iridium's satellites send, and 11 with the roles swapped. Two more do not move against the ground. The last
   two, from Lalande 21185, looked better than any other. By hand they turned out to be [lines of a GPS
   satellite](docs/research/11-tones-from-gps.md). The table still counts them as not fully checked, as the program does.
 - **Heat:** where little dust glows, 30 stars were left before the last checks. Other infrared sources, put beside stars
@@ -71,7 +81,8 @@ And what would have been missed, from signals added to the same data:
 - **Radio's** S/N is what a tone would have if it stayed in one channel. One that drifts by 4 Hz/s crosses 26 of them in
   one spectrum, and that lowers its S/N about five times. So most of what is lost there was lost when the files were
   made, with one spectrum every 18 seconds, and not by the search. Radio and sky were measured in each search: these are
-  the lowest and the highest.
+  the lowest and the highest. A tone counts by its strength against the noise in the file. So these numbers hold only
+  where the receiver hears.
 - **Heat's** row is its best case: swarms that take 3% of the light are nearly all missed. With 95% confidence, fewer
   than 1 star in 35,000 has a swarm like the one in the table, if any star is as likely to have one as any other.
 - **Air's** row holds for the air that fits K2-18 b best. In four others, drawn by how well they fit, it is 44 to 84%.
