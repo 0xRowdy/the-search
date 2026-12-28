@@ -286,6 +286,45 @@ more at high drift.
 | [Clusters 2026](https://arxiv.org/abs/2612.01554) | 18 galaxy clusters, MeerKAT | 0.544–1.712 | ±10, \|drift\| > 0.2 | < about 2 in 1e12 stars above 5e28 W |
 | [ATA-ASP 2026](https://arxiv.org/abs/2611.17376) | Anti-solar point pilot, uses bliss | 1–2.4 | ±4 | See paper |
 
+### How our limits are worked out
+
+Radio reports give the EIRP for each S/N at which simulated tones were added, beside the share of them that came back, and nowhere else. So a
+limit always has its completeness. Of tones at the threshold of the search, S/N 8, none came back. Where completeness was not measured there
+is no EIRP. The sum is that of
+[Margot+ 2023](https://arxiv.org/abs/2308.02712), equation 6:
+
+    EIRP = 4 pi d^2 * S/N * SEFD * sqrt(channel width / (2 polarisations * seconds)) / share of the S/N that the recording keeps
+
+The S/N is that of an injection: what the tone would have in the longest scan of the target if it stayed in one channel. A tone that drifts scores lower. That
+loss is in its completeness, so it does not belong in the sum as well. Published limits mostly leave it out (see "Efficiency" below).
+
+| Number | Value | Source |
+|---|---|---|
+| Green Bank, L band hears | 1.10 to 1.90 GHz | [Price+ 2020](https://arxiv.org/abs/1906.07750), table 1. NRAO has less: a nominal range of 1.15 to 1.73, and a widest filter of 1.1 to 1.8 (the Guide, as below). The scans have power up to 1.89 |
+| its filter | 1.20 to 1.34 GHz | the same, section 2.3; [GBT Proposer's Guide](https://web.archive.org/web/20190922105547id_/https://science.nrao.edu/facilities/gbt/proposing/GBTpg.pdf) of 15 June 2017, section 4, SHA-256 `accb2bf143f07c9ebb61a5dc21a8b87646d01f0cec879c91f8c9c1fda3ea3c0a` |
+| S band hears | 1.80 to 2.70 GHz | [Lebofsky+ 2019](https://arxiv.org/abs/1906.07391), figure 12: below and above is outside the bandpass. Price+, table 1, have 1.80 to 2.80. NRAO's nominal range is 1.73 to 2.60, and its widest filter ends at 2.65 |
+| its filter | 2.30 to 2.36 GHz | both, as above |
+| their files hold | 1.023 to 1.927 and 1.80 to 2.80 GHz | those searched go from 1023.926 to 1926.270 and from 1818.457 to 2720.801 MHz. Lebofsky+, table 1, have 1025 to 1925 and 1820 to 2720. A band that fits both, or neither, is of an unknown receiver |
+| SEFD in L and S | 10 and 12 Jy | [Green Bank Observatory](https://gbtdocs.readthedocs.io/en/latest/references/backends/vlbi.html). Price+ have 10 for both. The larger promises less |
+| kept by 2 bits | 0.8825 | Lebofsky+, section 2.5.4: Green Bank, about MJD 57402 to 57502. The names of those files hold `_2bit_` |
+
+Measured here, 2026-12-28: the median power of 20,000 channels in the first spectrum, in units of 1e9. It shows where the
+filters are, and not how much S/N a signal loses there ([ADR 0005](../adr/0005-explaining-a-radio-tone.md)).
+
+| L band, MHz (Ross 128) | 1030 | 1110 | 1190 | 1203 | 1230 | 1270 | 1310 | 1337 | 1350 | 1450 | 1650 | 1850 | 1890 | 1910 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| | 0.83 | 10 | 12 | 5.9 | 0.54 | 0.14 | 1.1 | 18 | 25 | 57 | 163 | 66 | 18 | 5.6 |
+
+| S band, MHz (Barnard's star) | 1822 | 1850 | 1900 | 2100 | 2290 | 2303 | 2330 | 2350 | 2357 | 2370 | 2500 | 2640 | 2680 | 2695 | 2719 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| | 1.1 | 4.8 | 20 | 48 | 90 | 124 | 2.0 | 5.7 | 130 | 158 | 186 | 135 | 84 | 65 | 8.7 |
+
+`the-search verify radio-limits` works out three published limits again. Not all numbers in these papers follow from what stands beside them:
+
+- Price+ 2020 write that their channels are 2.79 Hz wide. Their 2.1e12 W takes 3 Hz, as in the other two papers; 2.79 makes 2.04e12.
+- Their 9.1e12 W for Parkes takes 3 Hz and the 42.9 Jy of Enriquez+. Their own 34 Jy makes 7.2e12.
+- The 28 GW at 10 light years of Enriquez+ 2017, section 5.1, is for one polarisation. Their table 3 is for two.
+
 Tusay+ is a good model: it gives separate limits for slow and fast drift.
 
 **Gaps these papers admit:**

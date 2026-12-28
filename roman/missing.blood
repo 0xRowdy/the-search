@@ -13,10 +13,18 @@ pub enum Missing {
     Other
     /// The place is outside the exposure or at its edge.
     NotCovered
-    /// This exposure cannot tell: too few of its stars are where the others have them, or nothing is listed there and
-    /// a row does not say where it is.
+    /// This exposure cannot tell: too few of its stars are where the others have them, it does not say what it covered,
+    /// nothing is listed there and a row does not say where it is, or `Field.look` has not looked.
     NotKnown
-    /// Nothing is listed there. Where this was looked at, a neighbour's row had probably taken its light.
+    /// Nothing is listed there, and the pixel it falls on belongs to a neighbour's row: another curve, with a point in some
+    /// exposure in which this one has a point too. Mostly that row has the star's light as well.
+    Neighbour
+    /// Nothing is listed there, and the pixel belongs to a row that is never seen beside this star. It can be a neighbour,
+    /// or the star itself, fitted further off than `Other` allows.
+    Unclear
+    /// Nothing is listed there, and the pixel belongs to no row. That does not say that no light was there.
+    Unclaimed
+    /// Nothing is listed there, and whose pixel it is could not be read.
     NotListed
 }
 
@@ -32,57 +40,86 @@ const EDGE_MAS: f64 = 500.0
 
 /// The exposures in which a curve has no point, by their place in `Field.frames`, and why. A row without a usable fit
 /// comes before a measured one, even if that is closer: there are few of them, so one this near is hardly chance.
+/// `Frame.looks` has to hold what was found in the exposures that `Field.unexplained` names.
 pub fn Field.missing(f: Field, curve: u64, levels: Vec<Option<f64>>) -> Vec<(u64, Missing)> requires levels.len() == f.frames.len() {
     let c = f.curves[curve]
     let there = Vec.filled(f.frames.len(), false)
     for p in c.points { there[p.frame.to_u64()] = true }
-    let other = Vec.filled(f.frames.len(), false)
+    let other = others(f, c)
+    // Whether the row that has the star's pixel is another star's, and which row that is.
+    let beside = Vec.filled(f.frames.len(), false)
+    let owner: Vec<Option<u32>> = [match x.looks.lookup(curve) { .Some(Look { owner: .Row(row), .. }) => .Some(row), _ => .None } for x in f.frames]
+    for d in f.curves {
+        for p in d.points {
+            let i = p.frame.to_u64()
+            if owner[i] is .Some(row) && row == p.row { beside[i] = d.points.any { q => there[q.frame.to_u64()] } }
+        }
+    }
+    [(i, absence(c, f.frames[i], f.frames[i].looks.lookup(curve), other[i], beside[i], levels[i].is_some())) for i in 0..there.len() if !there[i]]
+}
+
+/// Whether nothing but the owner of its pixel can still say why a curve has no point in an exposure with a level. If not,
+/// the segmentation map need not be read.
+pub fn Field.unlisted(f: Field, frame: u64, curve: u64, look: Look) -> bool {
+    let c = f.curves[curve]
+    absence(c, f.frames[frame], .Some(Look { owner: .Unread, ..look }), others(f, c)[frame], false, true) == .NotListed
+}
+
+/// In which exposures something is measured near a curve's place.
+priv fn others(f: Field, c: LightCurve) -> Vec<bool> {
+    let out = Vec.filled(f.frames.len(), false)
     for d in f.curves {
         let (east, north) = offset(c, d.ra, d.dec)
         if std.f64.hypot(east, north) > SAME_MAS + f.radius_mas { continue }
         for p in d.points {
-            if std.f64.hypot(east + p.east.to_f64(), north + p.north.to_f64()) <= SAME_MAS { other[p.frame.to_u64()] = true }
+            if std.f64.hypot(east + p.east.to_f64(), north + p.north.to_f64()) <= SAME_MAS { out[p.frame.to_u64()] = true }
         }
     }
-    [(i, absence(c, f.frames[i], other[i], levels[i].is_some())) for i in 0..there.len() if !there[i]]
+    out
 }
 
-priv fn absence(c: LightCurve, x: Frame, other: bool, level: bool) -> Missing {
+priv fn absence(c: LightCurve, x: Frame, found: Option<Look>, other: bool, beside: bool, level: bool) -> Missing {
     // Its places may be wrong, and its outline with them: one exposure of programme 1055 is 22 arcseconds off.
     if !level { return .NotKnown }
-    let nearest: Option<(f64, Missing)> = .None
-    let known = true
-    for r in x.left_out {
-        let (east, north) = offset(c, r.ra, r.dec)
-        let apart = std.f64.hypot(east, north)
-        if !apart.is_finite() { known = false }
-        if apart <= SAME_MAS && (nearest is .None || apart < nearest.unwrap_or((0.0, .Other)).0) { nearest = .Some((apart, r.why)) }
-    }
-    if nearest is .Some((_, why)) { return why }
+    if far(x, c) { return .NotCovered }
+    let .Some(look) = found else { return .NotKnown }
+    if look.left_out is .Some(why) { return why }
     if other { return .Other }
     for (ra, dec) in x.crowded {
         let (east, north) = offset(c, ra, dec)
         if std.f64.hypot(east, north) <= SAME_MAS { return .Other }
     }
-    if !inside(x.outline, c.ra, c.dec) { return .NotCovered }
-    if known { .NotListed } else { .NotKnown }
+    let .Some(deep) = depth(x.outline, c) else { return .NotKnown }
+    if deep < EDGE_MAS { return .NotCovered }
+    if !look.placed { return .NotKnown }
+    match look.owner {
+        .Unread => .NotListed
+        .Nobody => .Unclaimed
+        .Row(_) => if beside { .Neighbour } else { .Unclear }
+    }
 }
 
-/// Whether a place is inside an outline and not near its edge. Each side is part of a great circle, and the place has
-/// to be on the same side of all of them.
-priv fn inside(outline: Vec<(f64, f64)>, ra: f64, dec: f64) -> bool {
-    let s = unit(ra, dec)
-    let edge = std.f64.sin(EDGE_MAS / MAS * std.f64.PI / 180.0)
-    let (left, right) = (0u64, 0u64)
+/// Whether a star is so far outside an exposure that nothing of it can be listed there.
+priv fn far(x: Frame, c: LightCurve) -> bool { (depth(x.outline, c) ?? 0.0) < -EDGE_MAS }
+
+/// How far inside an outline a curve's place is, in mas: the distance to the nearest side, below zero if it is outside.
+/// `.None` without an outline that has an inside. Each side is part of a great circle, and inside is on the same side of all of them.
+priv fn depth(outline: Vec<(f64, f64)>, c: LightCurve) -> Option<f64> {
+    if outline.is_empty() { return .None }
+    let s = unit(c.ra, c.dec)
+    let (least, most) = (std.f64.INFINITY, -std.f64.INFINITY)
     for i in 0..outline.len() {
         let next = outline[(i + 1) % outline.len()]
         let (a, b) = (unit(outline[i].0, outline[i].1), unit(next.0, next.1))
         let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-        let depth = (n[0] * s[0] + n[1] * s[1] + n[2] * s[2]) / std.f64.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
-        if depth >= edge { left += 1 }
-        if depth <= -edge { right += 1 }
+        let sine = (n[0] * s[0] + n[1] * s[1] + n[2] * s[2]) / std.f64.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
+        if sine.is_nan() { return .None }
+        let mas = std.f64.asin(std.num.clamp(sine, -1.0, 1.0)) * 180.0 / std.f64.PI * MAS
+        least = std.num.min(least, mas)
+        most = std.num.max(most, mas)
     }
-    left == outline.len() || right == outline.len()
+    // The corners can run either way round.
+    .Some(std.num.max(least, -most))
 }
 
 /// The direction of a place on the sky.
