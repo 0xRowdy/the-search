@@ -56,7 +56,8 @@ priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys
         archive.Error.Digest { url, want, got } => complain("$url has SHA-256 $got, expected $want")
         air.Bad.Format { detail } => complain("cannot use this spectrum: $detail")
         archive.Error.Changed { url, want, got } => complain("$url changed while it was read: $got, not $want")
-        std.sys.IoError { path, kind } => complain("$path: $kind${if kind is .Denied && "$path/".starts_with("$CACHE/") { ". What is downloaded goes into the folder $CACHE, where the program is started. Start it in a folder that you may write to" } else { "" }}")
+        // A file that the user named was only to be read.
+        std.sys.IoError { path, kind } => complain("$path: $kind${if locked(kind) && "$path/".starts_with("$CACHE/") && !args.contains(path) { ". What is downloaded goes into the folder $CACHE, where the program is started. Start it in a folder that you may write to" } else { "" }}")
         heat.Bad.Column { name } => complain("the archive's answer has no column $name")
         heat.Bad.Row { line, why } => complain("line $line of the archive's answer: $why")
         heat.Bad.RoundedIds => complain("the star ids were rounded by a floating-point number")
@@ -73,12 +74,21 @@ priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys
     }
 }
 
+/// Whether this is what a place says where nothing may be written.
+priv fn locked(kind: std.sys.IoKind) -> bool {
+    match kind {
+        .Denied | .NotPermitted => true
+        .Other { code } => code == std.os.EROFS
+        _ => false
+    }
+}
+
 /// An address without the long question at its end, which would hide what went wrong.
 priv fn briefly(url: str) -> str { if url.len() <= 200 { url.clone() } else { "${url.split("?")[0]}?..." } }
 
 /// Says why the arguments cannot be used, and where the list of commands is. The list itself would hide the one line that helps.
-priv fn refuse(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
-    let _ = complain(mistaken(args))
+priv fn refuse(why: str) -> u8 needs { std.sys.Stdio } {
+    let _ = complain(why)
     std.sys.Stdio.eprintln("`the-search help` lists the commands, their parts and their options.")
     2
 }
@@ -90,11 +100,10 @@ priv fn mistaken(args: Vec<str>) -> str requires !args.is_empty() {
         "sky" => "sky takes nothing, or RA DEC ARCSEC [MOST]: a place in degrees (RA from 0 to below 360, Dec from -90 to 90), up to ${fixed(WIDEST_ARCSEC, 0)} arcsec around it, and up to $MOST_STARS stars. It cannot use \"$rest\""
         "verify" => "verify takes nothing, or the name of one part. It cannot use \"$rest\""
         "about" => "about needs the name of a star"
-        "air" => "air takes nothing, or one file with a spectrum. It cannot use \"$rest\""
         "radio" => "radio needs the files of one scan or more"
         "page" => "page needs reports saved with --json"
-        "fetch" => "fetch takes one address"
-        "version" => "version takes nothing more"
+        "fetch" => "fetch takes one address, which starts with https://"
+        "version" | "--version" => "version takes nothing more"
         _ => "there is no command \"${args[0]}\""
     }
 }
@@ -119,35 +128,44 @@ priv fn run(all: Vec<str>) -> u8
         args = [args[k].clone() for k in 0..args.len() if k != i && k != i + 1]
         break
     }
+    if args.is_empty() {
+        if !all.is_empty() { return refuse("there is no command, only options") }
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    // `roman` has options and a help of its own.
+    if args[0] == "roman" { return roman_command(args.slice(1, args.len()), json)? }
+    if args[0] == "help" || args[0] == "-h" || args.contains("--help") {
+        std.sys.Stdio.write_out("$USAGE\n")?
+        return 0
+    }
+    // A misspelt option would be taken for a file, or for a part of a star's name. One dash can be a part of one: BD -12 4523.
+    for i in 0..args.len() {
+        if args[i] == "--from" { return refuse("--from takes the address of one web folder") }
+        if args[i].starts_with("--") && (i > 0 || args[0] != "--version") { return refuse("there is no option ${args[i]}") }
+    }
     if args.len() == 1 && (args[0] == "version" || args[0] == "--version") {
         std.sys.Stdio.write_out("$VERSION\n")?
         return 0
     }
-    if args.len() == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
-        std.sys.Stdio.write_out("$USAGE\n")?
-        return 0
-    }
     if args.len() == 1 && args[0] == "verify" { return verify(live) }
     if args.len() == 2 && args[0] == "verify" && known_answers(args[1], live)? is .Some(known) { return show_known(known)? }
-    if !args.is_empty() && args[0] == "sky" && sweep_of(args.slice(1, args.len())) is .Some(sweep) { return sky_now(sweep, json)? }
+    if args[0] == "sky" && sweep_of(args.slice(1, args.len())) is .Some(sweep) { return sky_now(sweep, json)? }
     if args.len() >= 1 && args[0] == "targets" { return show_targets(args.slice(1, args.len()), json)? }
     if args.len() >= 2 && args[0] == "about" { return about_command(args.slice(1, args.len()), json)? }
     if args.len() >= 2 && args[0] == "radio" { return show(radio_files(args.slice(1, args.len()), folder, origin)?, json)? }
     if args.len() >= 2 && args[0] == "page" { return show_page(args.slice(1, args.len()))? }
-    if !args.is_empty() && args[0] == "air" { return air_command(args.slice(1, args.len()), json)? }
+    if args[0] == "air" { return air_command(args.slice(1, args.len()), json)? }
     if (args.len() == 1 || args.len() == 2) && args[0] == "heat" {
         let pc = if args.len() == 2 { std.num.parse_f64(args[1]) ?? 0.0 } else { heat.MAX_PC }
         if pc > 0.0 && pc <= heat.MAX_PC { return show(heat_search(pc)?, json)? }
     }
-    if !args.is_empty() && args[0] == "roman" { return roman_command(args.slice(1, args.len()), json)? }
-    if args.len() == 2 && args[0] == "fetch" {
+    if args.len() == 2 && args[0] == "fetch" && args[1].starts_with("https://") {
         let got = archive.fetch_live(CACHE, args[1], MAX_BYTES, false)?
         std.sys.Stdio.write_out("${got.path} ${got.source.bytes} bytes\n")?
         return 0
     }
-    if !args.is_empty() { return refuse(args) }
-    std.sys.Stdio.eprintln(USAGE)
-    2
+    refuse(mistaken(args))
 }
 
 /// A saved report, from any channel. Whatever else was saved beside it is left alone: the page works out the
@@ -190,7 +208,7 @@ priv fn sources_of(paths: Vec<str>, folder: Option<str>) -> Vec<evidence.Source>
     let digests = std.tasks.for_n_bounded(paths.len(), paths.len()) { i => try archive.digest_file(paths[i]) }
     let sources: Vec<evidence.Source> = []
     for i in 0..paths.len() {
-        let (sha256, bytes) = match digests[i] { .Ok(d) => d.clone(), .Err(e) => { fail e.clone() } }
+        let (sha256, bytes) = match digests[i] { .Ok(d) => d.clone(), .Err(e) => { fail std.sys.IoError { path: paths[i].clone(), ..e.clone() } } }
         sources.push(evidence.Source { url: address(paths[i], folder), sha256, bytes })
     }
     sources
