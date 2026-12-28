@@ -674,7 +674,7 @@ out, and 44 of the 49 elsewhere.
   each other. Copies of the first star, hidden in 500 others, lose 12% of their deep measurements, and 18 of 489 lose all of them without
   being named ([the second review](https://github.com/0xRowdy/the-search/pull/135#issuecomment-8161864467); our own copies lose 11%).
 - **A change that is over half in one colour and hardly there in another,** also if it lasts for days: a made-up dip of 10 days that takes 90%
-  in g and 12% in z loses 9% of its deepest measurements (the second review; 8 to 11% in ours, by where the dip lies). Before the rows of
+  in g and 12% in z loses 9% of its deepest measurements (the second review; 6 to 11% in ours, by where the dip lies). Before the rows of
   three stayed in it lost 71%, and even then the search found it as often (the first review).
 - **The usual light is the middle of all exposures, not of all nights.** In 80% of the bands half of the exposures or more are from three
   nights or fewer (the first review). A dip on those nights becomes the usual light of that band, which then contradicts the others. The
