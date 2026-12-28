@@ -15,11 +15,35 @@ pub const SEED: u64 = 1987
 /// Searches real light curves, tries to explain what it finds, repeats the search on the same light
 /// curves turned upside down, and measures what it would have missed.
 pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report needs { std.tasks.Tasks } {
-    let known = with_seeing(stars)
+    let seen = with_seeing(stars)
+    let known = [s.without_failed() for s in seen]
     let (r, quiet) = found(known, limits, about)
+    r.searched.push(left_out(seen, known))
     if r.targets > 0 { r.controls.push(by_chance(known, r.detections, limits)) }
     r.recovered = completeness(quiet, known, limits, .AnyDay)
     r
+}
+
+/// How many measurements were left out because they most likely failed, and the stars that may really go dark for minutes. Empty
+/// if there are none.
+priv fn left_out(seen: Vec<Star>, known: Vec<Star>) -> str {
+    let out = ""
+    let (failed, stars): (u64, u64) = (0, 0)
+    for i in 0..seen.len() {
+        let n = seen[i].points.len() - known[i].points.len()
+        failed += n
+        if n > 0 { stars += 1 }
+    }
+    if failed > 0 { out.push(" In $failed measurement(s) of $stars star(s) over half of the light was gone, and at most 15 minutes away it was not. They were left out, because most such measurements failed at the edge of a chip. An eclipse of minutes looks the same if it is measured only once or twice, and is left out too.") }
+    let dark: Vec<str> = []
+    for s in seen {
+        let (_, rows) = s.losses()
+        if rows.is_empty() { continue }
+        let when = std.text.join(["${d.band.name()} from MJD ${places(d.from, 4)} to ${places(d.to, 4)}${if d.full { ", maybe too bright for the camera" } else { "" }}" for d in rows], "; ")
+        dark.push("${s.id} ($when)")
+    }
+    if !dark.is_empty() { out.push(" In ${dark.len()} star(s) that happened three or more times in a row in one band. Those measurements were kept, and no check has looked at them. A person should look at each star, because a short eclipse looks like this: ${std.text.join(dark, ", ")}.") }
+    out
 }
 
 /// The report before its slowest parts, the shuffled nights and what the search would have missed, and the light curves
@@ -381,7 +405,7 @@ priv fn comes_back(s: Star, signal: Signal, field: [Star], limits: Limits, deepe
         .AnyDay => nights[0] + r.unit() * (s.last() - nights[0])
         .MeasuredNight => nights[r.below(nights.len())]
     }
-    let star = inject(s, signal, mid, mut r)
+    let star = inject(s, signal, mid, mut r).without_failed()
     // A star that is gone may be left with too few nights to be searched.
     if !limits.can_search(star) { return false }
     for e in look(star, limits) {

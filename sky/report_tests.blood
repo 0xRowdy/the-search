@@ -161,6 +161,81 @@ test "control: the first exposure of a night is searched against the others of t
     assert single.controls.len() == 2
 }
 
+// Issue 128. On three nights in a row the first exposure in either band failed. A minute later the star is there. Less
+// light has less noise, so a failed exposure outweighs the others of its night.
+test "report: failed exposures make no dip, and it says how many were left out" {
+    let stars = simulated(2, 120)
+    for k in 0..2 {
+        stars[k].points = made_up(120, []).points
+        stars[k].forced = true
+        // No made-up signal goes into a galaxy, which keeps this test short.
+        stars[k].catalogue.galaxy = .Listed { what: "a galaxy" }
+    }
+    for i in 0..240 {
+        let p = stars[0].points[i]
+        stars[0].points.push(Point { mjd: p.mjd + 0.001, ..p })
+        if i / 2 >= 60 && i / 2 < 63 { stars[0].points[i] = Point { flux: 0.1 * p.flux, err: 0.3 * p.err, ..p } }
+    }
+    assert look(stars[0], Limits.published()).len() == 1
+    let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }) }
+    assert r.targets == 2 && r.detections.is_empty()
+    assert r.searched.contains(" In 6 measurement(s) of 1 star(s) over half of the light was gone, and at most 15 minutes away it was not. ")
+    assert r.searched.contains("An eclipse of minutes looks the same") && !r.searched.contains("in a row")
+    assert left_out([stars[1].clone()], [stars[1].without_failed()]) == ""
+    // The other star goes dark in g for three exposures in a row, and in r a minute later it does not. A person has to hear of it.
+    let p = stars[1].points[21]
+    for k in 1..4 { stars[1].points.push(Point { mjd: p.mjd + 0.001 * k.to_f64(), flux: 0.1 * p.flux, ..p }) }
+    stars[1].points.push(Point { mjd: p.mjd + 0.004, ..stars[1].points[20] })
+    let said = left_out(stars, [s.without_failed() for s in stars])
+    assert said.contains(" In 6 measurement(s) of 1 star(s) over half") && said.contains(" In 1 star(s) that happened three or more times in a row in one band. ")
+    let when = "a short eclipse looks like this: ${stars[1].id} (g from MJD ${places(p.mjd + 0.001, 4)} to ${places(p.mjd + 0.003, 4)}"
+    assert said.contains("$when).")
+    // The same star at magnitude 13.9 in sharp images may be the camera, and the report says so.
+    let times = 1.0e7 / p.flux
+    let bright = Star { points: [Point { flux: times * q.flux, err: times * q.err, seeing: .Some(0.7), ..q } for q in stars[1].points], ..stars[1].clone() }
+    assert left_out([bright.clone()], [bright.without_failed()]).contains("$when, maybe too bright for the camera).")
+}
+
+// The review of #135: the search did not see the failed exposures, but nothing held the controls and the made-up signals to that.
+test "report: everything in it is the same with failed exposures and without them" {
+    let clean = simulated(6, 30)
+    for k in 0..6 {
+        clean[k].points = made_up(30, []).points
+        clean[k].forced = true
+        // Made-up signals go into the first one only, which keeps this test short. The others are its neighbours.
+        if k > 0 { clean[k].catalogue.galaxy = .Listed { what: "a galaxy" } }
+    }
+    let bad = clean.clone()
+    // On ten nights the first exposure in both bands and in every star failed.
+    for k in 0..6 { for i in 20..40 {
+        let p = clean[k].points[i]
+        bad[k].points.push(Point { mjd: p.mjd - 0.001, flux: 0.1 * p.flux, err: 0.3 * p.err, ..p })
+    } }
+    let about = About { searched: "", terms: [], sources: [] }
+    let a = provide { std.tasks.PoolTasks } { report(clean, Limits.rubin(), about) }
+    let b = provide { std.tasks.PoolTasks } { report(bad, Limits.rubin(), about) }
+    assert a.targets == 6 && rate_of(a, "even dip, 40% deep, 10 days wide") > 0.3
+    assert b.targets == a.targets && b.detections == a.detections && b.controls == a.controls && b.recovered == a.recovered
+}
+
+// In each night the first exposure has 52% of the light and stays. With 4 to 12% less it is under half, and the next one has lost less
+// than a quarter as much. So it would be left out in a real dip, and that night would look bright.
+test "completeness: a made-up signal loses the same exposures as a real one" {
+    let steady = made_up(120, [])
+    steady.forced = true
+    let uneven = steady.clone()
+    for p in steady.points {
+        uneven.points.push(Point { mjd: p.mjd - 0.002, flux: 0.52 * p.flux, err: 0.52 * p.err, ..p })
+        uneven.points.push(Point { mjd: p.mjd - 0.001, ..p })
+    }
+    assert uneven.without_failed() == uneven
+    let dip = Signal { kind: .Dip, depth: 0.1, days: 50.0 }
+    for (s, some) in [(steady, true), (uneven, false)] {
+        let back = [comes_back(s, dip, [s.clone()], Limits.published(), .MeasuredNight, k) for k in 0u64..20]
+        assert (back.count { b => b } >= 5) == some && back.any({ b => b }) == some
+    }
+}
+
 // The second review of #107: more tests give more false dips, and no control said how many.
 test "control: nights in another order show how often bad nights fall together" {
     let name = "dips with the nights shuffled, in 50 rounds together. In one search like this that is "
