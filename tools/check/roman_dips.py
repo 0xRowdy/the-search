@@ -2,13 +2,14 @@
 reads the files, a k-d tree joins them, and the chance of a dip is counted with exact fractions. Run as
   the-search roman 1018 --json > dips.json
   uv run --no-project --with pyarrow --with scipy python3 -I tools/check/roman_dips.py dips.json data"""
-import io, json, re, sys
+import io, json, re, sys, warnings
 from fractions import Fraction
 from math import comb, log
 import numpy as np, pyarrow.parquet as pq
 from scipy.ndimage import median_filter
 from scipy.spatial import cKDTree
 
+warnings.filterwarnings("ignore", "All-NaN slice")  # a star without a point in a run
 said, data = json.load(open(sys.argv[1])), sys.argv[2]
 files = {}
 for s in said["read"]:
@@ -58,7 +59,7 @@ for r in runs:
     light = flux[:, r]; mid = np.nanmedian(light, 1); limit = mid - 3 * np.maximum(typical * mid, spread(light))
     for i in np.flatnonzero(((light <= limit[:, None]).sum(1) >= 3) & (np.isfinite(light).sum(1) >= 10)):
         there = np.flatnonzero(np.isfinite(light[i])); faint = light[i, there] <= limit[i]
-        row, last = max((len(m[0]), m.end() - 1) for m in re.finditer("1+", "".join("01"[int(b)] for b in faint)))
+        row, last = max(((len(m[0]), m.end() - 1) for m in re.finditer("1+", "".join("01"[int(b)] for b in faint))), key=lambda m: m[0])
         n, f = len(there), int(faint.sum()); expected = Fraction((n - row + 1) * comb(n - row, f - row), comb(n, f))
         p = min(1, float(expected)); inside = there[last - row + 1:last + 1]
         if p * places <= 0.01 and (i not in found or p < found[i][0]): found[i] = (p, row, at[r[inside[0]]], at[r[inside[-1]]], 1 - np.nanmedian(light[i, inside]) / mid[i])

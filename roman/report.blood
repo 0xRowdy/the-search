@@ -21,22 +21,42 @@ priv struct Search {
     trials: f64
 }
 
+/// The search by itself: the dip of each star in `ranked` that has one.
+pub fn Field.dips(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>) -> Vec<Event>
+    needs { std.tasks.Tasks }
+    requires levels.len() == f.frames.len()
+{
+    some(f.look_at_all(f.search(levels, ranked).0))
+}
+
+/// What to search, and in how many runs each star was measured often enough.
+priv fn Field.search(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>) -> (Search, Vec<u64>) needs { std.tasks.Tasks } {
+    let runs = [r.clone() for r in f.runs(levels) if r.len() >= MIN_RUN]
+    let measured = std.tasks.par_map_dynamic(ranked, 1000) { star => runs.count { run => (f.light(star.curve, levels, run).count { x => !x.is_nan() }) >= MIN_RUN } }
+    let trials = std.num.max(measured.fold(0u64) { n, m => n + m }, 1).to_f64()
+    (Search { levels: levels.clone(), ranked: ranked.clone(), runs, trials }, measured)
+}
+
+priv fn Field.look_at_all(f: Field, s: Search) -> Vec<Option<Event>> needs { std.tasks.Tasks } {
+    std.tasks.par_map_dynamic(s.ranked, 1000) { star => f.look(s, star, .AsMeasured) }
+}
+
+priv fn some(found: Vec<Option<Event>>) -> Vec<Event> {
+    let out: Vec<Event> = []
+    for e in found { if e is .Some(e) { out.push(e.clone()) } }
+    out
+}
+
 /// Looks for stars that dim for hours, tries to explain what it finds, repeats the search where nothing can have dimmed,
 /// and measures what it misses. `ranked` holds the stars to search.
 pub fn Field.dimming(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>, with: Context) -> evidence.Report
     needs { std.tasks.Tasks }
     requires with.parts.len() == f.frames.len() && levels.len() == f.frames.len()
 {
-    let runs = [r.clone() for r in f.runs(levels) if r.len() >= MIN_RUN]
-    let s = Search { levels: levels.clone(), ranked: ranked.clone(), runs: move runs, trials: 1.0 }
-    let measured = std.tasks.par_map_dynamic(s.ranked, 1000) { star => s.runs.count { run => (f.light(star.curve, levels, run).count { x => !x.is_nan() }) >= MIN_RUN } }
-    let (trials, targets): (u64, u64) = (0, 0)
-    for n in measured { trials += n; if n > 0 { targets += 1 } }
-    s.trials = std.num.max(trials.to_f64(), 1.0)
-
-    let found = std.tasks.par_map_dynamic(s.ranked, 1000) { star => f.look(s, star, .AsMeasured) }
-    let events: Vec<Event> = []
-    for e in found { if e is .Some(e) { events.push(e.clone()) } }
+    let (s, measured) = f.search(levels, ranked)
+    let targets = measured.count { n => n > 0 }
+    let found = f.look_at_all(s)
+    let events = some(found)
     let detections = std.tasks.par_map_dynamic(events, 1) { e => f.detection(s, e, with) }
     let quiet = [s.ranked[i] for i in 0..found.len() if found[i] is .None && measured[i] > 0]
     let controls: Vec<evidence.Control> = []

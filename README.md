@@ -32,8 +32,8 @@ explanation, and how many made-up tones it would have missed. Then:
 | `./the-search heat 100` | the stars within 100 parsecs (326 light-years) | about ten minutes |
 | `./the-search air` | gases in the published James Webb spectra of 10 planets | half an hour on six cores |
 | `./the-search radio on1.h5 off1.h5 on2.h5 off2.h5 on3.h5 off3.h5` | scans that you have downloaded, in the order in which they were made | depends on them |
-| `./the-search roman 1018` | joins Roman's first public catalogues into the brightness over time of about 100,000 stars. It does not search them yet | some minutes |
-| `./the-search verify` | does the published results that it should reproduce, one after the other | some minutes, 500 MB |
+| `./the-search roman 1018` | joins Roman's first public catalogues into the brightness over time of about 100,000 stars, and looks for stars that dim for hours. [What it finds](docs/research/12-roman-dips.md) are nearly all pairs of stars, as far as one can tell from one day | some minutes, 600 MB |
+| `./the-search verify` | does the published results that it should reproduce, one after the other | some minutes, 570 MB |
 
 Add `--json` to save a report, and turn reports into one web page:
 
@@ -75,7 +75,8 @@ Two more tones of Ross 128 are no stronger than noise in a search this size, so 
 
 - **Known answers first.** `the-search verify` reproduces published results from real data: Voyager 1's tones, the ten
   stars that [Project Hephaistos](docs/research/05-reproducing-hephaistos.md) picked out for their heat, CO2 on the
-  planet WASP-39 b, stars that the survey ZTF saw dim, pulsating stars in the first Roman catalogues. It finds
+  planet WASP-39 b, stars that the survey ZTF saw dim, pulsating stars in the first Roman catalogues, and
+  stars that dim there when an eclipse is due. It finds
   [blc1](docs/research/06-blc1.md), a signal from the direction of Proxima Centauri that made headlines in 2020. It
   explains it as its discoverers did, but only when it is told at which other frequencies to look for copies of it.
   All of this runs on every change to the program.

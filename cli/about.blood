@@ -70,6 +70,8 @@ struct Scans {
 struct Told {
     file: str
     channel: evidence.Channel
+    /// Whether it read Roman's catalogues. The sky channel reads those of two telescopes.
+    roman: bool
     simulated: bool
     /// How many targets it searched.
     targets: u64
@@ -401,10 +403,13 @@ priv fn told_by(
     alerts: Vec<about.Alerted>, files: Vec<about.Scan>, spectra: Vec<about.Spectrum>,
 ) -> Told {
     let names = [file_name(s.url) for s in r.sources]
+    let roman = r.sources.any { s => s.url.contains("/roman/public/") }
     let searched: Option<bool> = if r.targets == 0 { .Some(false) } else { match r.channel {
         // The first file points at the target. The star of the others is only there for comparison.
         .Radio => .Some(!names.is_empty() && files.any { f => f.file() == names[0] })
         .Air => .Some(names.any { n => spectra.any { x => file_name(x.spec_path) == n } })
+        // It searches every star that one detector saw, and names those that dimmed.
+        .Sky if roman => .None
         // The questions to the broker name the stars, and the text names those that it did not answer for.
         .Sky => .Some(alerts.any { x => r.sources.any({ s => s.url.contains("${x.id}") }) && !r.searched.contains("LSST ${x.id}") })
         .Heat => .None
@@ -421,7 +426,7 @@ priv fn told_by(
     let recovered = if r.channel is .Air && r.targets != 1 { r.recovered.filter { x => star.planets.any { p => x.signal.contains(" of $p,") || x.signal.contains(" on $p,") } } } else { r.recovered.clone() }
     Told {
         // The full path would tell readers about this computer.
-        file: file_name(file), channel: r.channel, simulated: r.origin is .Simulated, targets: r.targets,
+        file: file_name(file), channel: r.channel, roman, simulated: r.origin is .Simulated, targets: r.targets,
         searched: if found.is_empty() { searched } else { .Some(true) }, read,
         statuses: [r.status(d) for d in found], detections: found, recovered,
     }
