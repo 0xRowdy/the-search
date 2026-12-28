@@ -1,9 +1,10 @@
 """Finds again the dips that `the-search roman` reports, from the same bytes in data/. Shares no code with it: pyarrow
 reads the files, a k-d tree joins them, and the chance of a dip is counted with exact fractions. Run as
   the-search roman 1018 --json > dips.json
-  uv run --no-project --with pyarrow --with scipy python3 -I tools/check/roman_dips.py dips.json data ident.dat ecl.dat
-The last two are optional: OGLE's pairs of stars that eclipse each other, from
-https://www.astrouw.edu.pl/ogle/ogle4/OCVS/lmc/ecl/. With them it also holds each dip against OGLE's eclipse times."""
+  uv run --no-project --with pyarrow --with scipy python3 -I tools/check/roman_dips.py dips.json data ident.dat ecl.dat rrlyr.dat
+The last three are optional, from https://www.astrouw.edu.pl/ogle/ogle4/OCVS/lmc/: ecl/ident.dat and ecl/ecl.dat, OGLE's pairs of
+stars that eclipse each other, and rrlyr/ident.dat, its RR Lyrae stars. With them it also holds each dip against OGLE's eclipse
+times, and measures how far the light of a star that varies is shared."""
 import io, json, re, sys, warnings
 from fractions import Fraction
 from math import comb, log
@@ -84,25 +85,51 @@ known = np.array([any(c["name"] == "known variable star" and "Explained" in str(
 mag = lambda f: 31.4 - 2.5 * np.log10(f); all_mag = mag(usual[(measured >= need).any(0)]); dip_mag = mag(usual[cKDTree(stars).query(tree.data)[1]])
 for a, b in ((17, 19), (19, 20), (20, 21), (21, 22), (22, 23)): print(f"AB {a} to {b}: {((all_mag >= a) & (all_mag < b)).sum()} stars, {(o := (dip_mag >= a) & (dip_mag < b)).sum()} dips, {(o & known).sum()} at a star that OGLE lists")
 
-# How often some neighbour changes enough to explain a dip, in three errors of its medians and in three times the scatter of
-# one exposure: beside the stars that dim, and beside six other stars as bright at the same times, which is chance.
-all_at, rng = cKDTree(everywhere), np.random.default_rng(3)
-def beside(star, inside, r, lost):
-    near = light_of[[j for j in all_at.query_ball_point(stars[star], 4000) if np.hypot(*(everywhere[j] - stars[star])) > 1]]
-    near = near[(np.isfinite(near) & np.isfinite(flux[star])).any(1)][:, r]; then, rest = near[:, inside], near[:, ~inside]
-    n, m = np.isfinite(then).sum(1), np.isfinite(rest).sum(1); ok = (n >= 3) & (m >= 3); then, rest, n, m = then[ok], rest[ok], n[ok], m[ok]
-    change, noise = np.nanmedian(rest, 1) - np.nanmedian(then, 1), 3 * spread(rest); fits = (change >= lost) | (change <= -lost / 2)
-    return [(fits & (abs(change) >= limit)).any() for limit in (noise * 1.2533 * np.sqrt(1 / n + 1 / m), noise)]
-here, chance = [], []
-for i, (_, _, a, b, _, k) in found.items():
-    r = runs[k]; inside = (at[r] >= a) & (at[r] <= b); lost = np.nanmedian(flux[i, r][~inside]) - np.nanmedian(flux[i, r][inside])
-    here.append(beside(i, inside, r, lost)); chance += [beside(j, inside, r, lost) for j in rng.choice(np.flatnonzero(abs(usual / usual[i] - 1) < 0.1), 6)]
-print("a neighbour changed enough by three errors of its medians, and by three times its scatter: beside", np.sum(here, 0), "dips; beside other stars", (np.mean(chance, 0) * len(here)).round(1))
+inside = [(at[r := runs[f[5]]] >= f[2]) & (at[r] <= f[3]) for f in found.values()]
+gone = np.array([[(np.isnan(flux[i, runs[f[5]]]) & w).sum(), w.sum(), np.isnan(flux[i, runs[f[5]]][~w]).sum(), (~w).sum()] for (i, f), w in zip(found.items(), inside)])
+print(f"{(gone[:, 0] > 0).sum()} dips in which the star is not measured each time: {gone[:, 0].sum()} of {gone[:, 1].sum()} exposures inside the dips, {gone[:, 2].sum()} of {gone[:, 3].sum()} outside")
 
+# Whether a neighbour changes enough to explain a dip and by three times the scatter of one exposure, or may have within three
+# errors of its medians. Beside the stars that dim, and beside 12 other stars as bright at the same times, which is chance.
+all_at, rng = cKDTree(everywhere), np.random.default_rng(3)
+def near(place, seen_in, far): return [j for j in all_at.query_ball_point(place, far) if np.hypot(*(everywhere[j] - place)) > 1 and (np.isfinite(light_of[j]) & seen_in).any()]
+def beside(star, w, r, lost, far):
+    may = False
+    for j in near(stars[star], np.isfinite(flux[star]), far):
+        then, rest = (x[np.isfinite(x)] for x in (light_of[j, r][w], light_of[j, r][~w])); usually = np.nanmedian(light_of[j])
+        if min(len(then), len(rest)) >= 3:
+            change, noise = np.median(rest) - np.median(then), 3 * spread(rest); error = noise * 1.2533 * np.sqrt(1 / len(then) + 1 / len(rest))
+            if abs(change) >= noise and (change >= lost or change <= -lost / 2): return "changed"
+            may |= change + error >= lost or change - error <= -lost / 2
+        else: may |= np.median(rest) >= lost if len(rest) >= 3 else (np.median(then) if len(then) >= 3 else usually) >= lost / 2
+    return "may have" if may else "cannot have"
+for far in (4000, 2000, 1000, 500):
+    here, chance = [], []
+    for (i, f), w in zip(found.items(), inside):
+        r = runs[f[5]]; lost = np.nanmedian(flux[i, r][~w]) - np.nanmedian(flux[i, r][w]); here.append(beside(i, w, r, lost, far))
+        chance += [beside(j, w, r, lost, far) == "changed" for j in rng.choice(np.flatnonzero(abs(usual / usual[i] - 1) < 0.1), 12)]
+    print(f"a neighbour within {far / 1000} arcsec changed enough for {here.count('changed')} dips, by chance for {np.mean(chance) * len(here):.1f}; it cannot have for {here.count('cannot have')}, may have for {here.count('may have')}")
+
+angle = lambda t: (-1 if t[0] == "-" else 1) * sum(abs(float(x)) / 60 ** i for i, x in enumerate(t.split(":")))
+places_in = lambda path: [(w[0], 15 * angle(w[2]), angle(w[3])) for w in map(str.split, open(path))]
+if len(sys.argv) > 5:
+    # What share of a known variable star's change shows in the steady stars around it, and in those around four other stars.
+    listed = flat(*np.array([p[1:] for p in places_in(sys.argv[3]) + places_in(sys.argv[5])]).T); d, i = cKDTree(stars).query(listed, distance_upper_bound=500)
+    varies, edges = cKDTree(listed).query(everywhere)[0] < 500, np.array([0, 0.5, 0.75, 1, 1.5, 2, 3, 4]); shares = {}
+    for star in np.unique(i[np.isfinite(d)]):
+        for r in runs:
+            if np.isfinite(v := flux[star, r]).sum() < 20 or spread(v) < 5 * typical[star] * usual[star]: continue
+            for k, c in enumerate([star, *rng.choice(np.flatnonzero(abs(usual / usual[star] - 1) < 0.1), 4)]):
+                for j in near(stars[c], np.isfinite(flux[c]), 4000):
+                    if varies[j] or (ok := np.isfinite(v + light_of[j, r])).sum() < 15: continue
+                    a, b = v[ok] - v[ok].mean(), light_of[j, r][ok] - light_of[j, r][ok].mean(); share = a @ b / (a @ a)
+                    shares.setdefault((np.searchsorted(edges, np.hypot(*(everywhere[j] - stars[c])) / 1000), k > 0), []).append((share, ((b - share * a) ** 2).sum() / (ok.sum() - 2) / (a @ a) + 1e-4))
+    for (m, other), x in sorted(shares.items()):
+        x, w = np.array(x)[:, 0], 1 / np.array(x)[:, 1]; mean = w @ x / w.sum()
+        print(f"{edges[m - 1]} to {edges[m]} arcsec from {'other stars' if other else 'variable stars'}: {100 * mean:.2f}% of the change, give or take {100 * np.sqrt((w ** 2 @ (x - mean) ** 2)) / w.sum():.2f}, in {len(x)} light curves")
 if len(sys.argv) > 4:
     times = {w[0]: (float(w[3]), float(w[4])) for w in map(str.split, open(sys.argv[4])) if len(w) > 4 and w[3] != "-" and w[4] != "-"}
-    angle = lambda t: (-1 if t[0] == "-" else 1) * sum(abs(float(x)) / 60 ** i for i, x in enumerate(t.split(":")))
-    pairs = [(w[0], 15 * angle(w[2]), angle(w[3])) for w in map(str.split, open(sys.argv[3])) if w[0] in times]
+    pairs = [p for p in places_in(sys.argv[3]) if p[0] in times]
     d, near = tree.query(flat(*np.array([p[1:] for p in pairs]).T)); found_at = cKDTree(stars[list(found)]); hits, chance, other = 0, [], []
     for i in np.flatnonzero(d < 500):
         off, k = found_at.query(flat(theirs[near[i]]["target"]["ra"], theirs[near[i]]["target"]["dec"])[0])

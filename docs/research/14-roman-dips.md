@@ -1,14 +1,14 @@
-# 12. Stars that dim for hours in Roman's light curves
+# 14. Stars that dim for hours in Roman's light curves
 
 `the-search roman 1018` joins the catalogues of the Roman Space Telescope into light curves of about 100,000 stars of
 the Large Magellanic Cloud, and searches them for stars that dim. Measured on 2026-12-28. The plan, with every limit, was
 [written down](https://github.com/0xRowdy/the-search/issues/89) before the program looked for anything.
 
-**What came of it.** Two of the 18 detectors were searched, 200 of 795 exposures each. The search lists 438 dips. 118 have
-an ordinary cause that was found, and 320 are not fully checked. Of the 79 at a star that OGLE's catalogue of variable stars
-lists, 74 are pairs of stars that eclipse each other. The others may be more of the same, too faint for that catalogue. One
-filter over 28 hours cannot show that for any single one. So nothing here can get further than "not fully checked", and no star
-stands out as one that a person should look at first.
+**What came of it.** Two of the 18 detectors were searched, 200 of 795 exposures each. The search lists 438 dips. For 108 an
+ordinary cause fits, and 330 are not fully checked. 79 of the 438 are at a star that OGLE's catalogue of variable stars lists, and
+74 of those are pairs of stars that eclipse each other. The others may be more of the same, too faint for that catalogue. One
+filter over 28 hours cannot show that for any single one: one of the checks can never pass on these data. So no dip could have
+become one that a person should look at, and none stands out among the rest.
 
 ## What can be seen in these data
 
@@ -40,8 +40,8 @@ For each star and each run:
 **A run needs enough measurements to be searched at all.** The row that is hardest to get by chance holds all faint points, and
 these are nearly half of all. With 199,255 stars and runs to search, even that row passes only from 32 measurements on. So a star
 is searched only in runs in which it was measured that often, the number follows from how many stars and runs are left, and
-the report names each run, how many stars were searched in it, and the runs that were left out. With none left the program says
-that nothing was searched, and ends with 1.
+the report gives each run with how many stars were searched in it, and says how many runs were left out and how long the longest of
+them is. With none left the program says that nothing was searched, and ends with 1.
 
 | Exposures read | 7-hour run | 21-hour run |
 |---|---|---|
@@ -65,12 +65,14 @@ each with its period and the time of one eclipse ([Glowacki et al. 2024](https:/
 times of every pair by a random share of its period, 1000 times: 5.3 of the 25 are then at an eclipse on average, and never more
 than 12.
 
-In the full search, 74 of the dips are at one of OGLE's pairs:
+In the search of 200 exposures, 74 of the dips are at one of OGLE's pairs:
 
 | | Dips at a listed pair | At a predicted eclipse | By chance |
 |---|---:|---:|---:|
 | Detector 1 | 36 | 34 | 8.4 |
 | Detector 2 | 38 | 32 | 7.7 |
+
+With 100 exposures it is 52 dips, 47 at a predicted eclipse and 11.0 by chance.
 
 The last column is the sum of 2 × (length / period + 0.04) over the dips, which is what random times give on average. The first
 version of these notes gave 3.1 and 2.5 here. It had left out the shifts that land on an eclipse, which are most of what chance does
@@ -85,8 +87,9 @@ in this collection.
 ## What the search found
 
 The limits were set on detector 1, after looking at its light curves. Detector 2 was then searched once, with those limits, and
-gave 223 dips. **It is no longer unseen.** After a [review](https://github.com/0xRowdy/the-search/pull/102#pullrequestreview-6529221222) the rule for short runs and the check of neighbours were changed,
-with these results known. The same 223 dips are listed, and 58 of them are explained, as many as before.
+gave 223 dips. **It is no longer unseen.** After a [first review](https://github.com/0xRowdy/the-search/pull/102#pullrequestreview-6529221222) the rule for short
+runs was changed, and after that and a [second one](https://github.com/0xRowdy/the-search/pull/102#pullrequestreview-6529907498) the check of neighbours,
+with these results known. The search lists the same 223 dips. Of these, 58 were explained before, and 52 are now.
 
 | | Detector 1 | Detector 2 |
 |---|---:|---:|
@@ -94,14 +97,26 @@ with these results known. The same 223 dips are listed, and 58 of them are expla
 | Stars and runs searched | 193,941 | 164,701 |
 | Dips in the 7-hour run | 11 | 6 |
 | Dips in the 21-hour run | 204 | 217 |
-| Explained | 60 | 58 |
-| Not fully checked | 155 | 165 |
+| An ordinary cause fits | 56 | 52 |
+| Not fully checked | 159 | 171 |
 | A person should look | 0 | 0 |
 | The same, light curves upside down | 2 | 0 |
 | The same, exposures in random order | 0 | 0 |
 
-With `--exposures 100`, which is the default, detector 1 gives 115 dips, 34 of them explained, and detector 2 gives 137 and 33. All
-are in the 21-hour run, and neither control shows any.
+**These 200 exposures were not searched again with the last version of the check of neighbours**, to spare the archive another 1.4 GB. The
+check now explains nothing. Ten dips, 4 and 6, had been explained by the older one alone, so they are counted as open here.
+All else in the table does not depend on it.
+
+What follows was measured with the program as it is now, with the default of 100 exposures. All dips are in the 21-hour run:
+
+| | Detector 1 | Detector 2 |
+|---|---:|---:|
+| Stars searched | 103,472 | 97,199 |
+| Dips | 115 | 137 |
+| An ordinary cause fits | 32 | 29 |
+| Not fully checked | 83 | 108 |
+| A person should look | 0 | 0 |
+| Upside down, and in random order | 0, 0 | 0, 0 |
 
 **What the controls do not show.** Random order makes the exposures independent, so it tests whether the chance is worked out right,
 not whether one exposure tells something about the next. Upside down, a fault that only takes light away cannot show. A reviewer
@@ -111,41 +126,73 @@ time, and are no nearer to its edge than all stars. One exposure of a star goes 
 **The two that pass upside down** are stars that brighten: OGLE-LMC-ECL-13780, a pair of stars that fades by 8% over ten
 hours, and one of AB 20.9 that gains 9% within a quarter of an hour and loses it over four hours, as a flare does.
 
-**How each check came out**, over both detectors. A dip can have more than one cause:
+**How each check came out** with 100 exposures, over the 252 dips of both detectors. A dip can have more than one cause:
 
 | Ordinary cause | Explains | Finds nothing | Could not run |
 |---|---:|---:|---:|
-| Detector, ice or telescope: a third of the 30 nearest stars dim too | 0 | 438 | 0 |
-| Light of a neighbour within 4″ that dims or brightens more | 10 | 13 | 415 |
-| Two stars taken for one: the place moves by more than 5 mas | 12 | 426 | 0 |
-| Edge of the detector, within 0.5″ | 0 | 438 | 0 |
-| Saturation or a bad fit during the dip | 0 | 438 | 0 |
-| Exposures that STScI advises against | 0 | 438 | 0 |
-| Known variable star of OGLE within 0.5″ | 79 | 359 | 0 |
-| Pulsating star or pair of stars: the light repeats within the run | 31 | 0 | 407 |
+| Detector, ice or telescope: a third of the 30 nearest stars dim too | 0 | 252 | 0 |
+| Light of a neighbour within 1″ that dims or brightens as much | never | 175 | 77 |
+| Two stars taken for one: the place moves by more than 5 mas | 7 | 245 | 0 |
+| Edge of the detector, within 0.5″ | 0 | 252 | 0 |
+| Saturation or a bad fit during the dip | 0 | 252 | 0 |
+| Exposures that STScI advises against | 0 | 252 | 0 |
+| Known variable star of OGLE within 0.5″ | 55 | 197 | 0 |
+| Pulsating star or pair of stars: the light repeats within the run | 1 | 0 | 251 |
 
-**A neighbour can rarely be ruled out.** The stars stand so close here that a dip has some 35 others within 4″. In 415 cases at least
-one of them, and nine in the middle case, is so bright, or so seldom listed then, that it could have lost as much light as the star, or gained half of it, within
-three times the error of its own medians. That check is then "not run". The first version of the program said "finds nothing" in nearly
-all of these.
+With 200 exposures two stars taken for one fit 12 of the 438 dips, a known variable star 79 and light that repeats 31. The detector, its
+edge, a bad fit and the exposures explained none there either.
 
-**The ten that a neighbour explains may be chance.** The neighbour has to change by three times the scatter of one exposure. Beside other
-stars as bright, at the same times, a neighbour does so just as often: 11.8 times in 438. Three errors of the medians would explain 28,
-and 32.7 beside other stars. So there is no sign that neighbours make these dips, and the check costs about 3 in 100 real ones.
+**How far light is shared.** OGLE's variable stars show it: when one changes, how much of that change does a star beside it show?
+Measured on the default exposures of both detectors, against stars that lie as close to one that is not known to vary:
+
+| Distance | Beside a variable star, detector 1 | Detector 2 | Light curves | Beside other stars |
+|---|---:|---:|---:|---:|
+| 0.5 to 0.75″ | 0.91 ± 0.10% | 0.76 ± 0.09% | 135 | −0.07, −0.05% |
+| 0.75 to 1″ | 0.46 ± 0.06% | 0.44 ± 0.08% | 163 | −0.01, 0.01% |
+| 1 to 1.5″ | 0.16 ± 0.03% | 0.18 ± 0.04% | 594 | 0.03, −0.02% |
+| 1.5 to 2″ | 0.12 ± 0.03% | 0.09 ± 0.03% | 751 | 0.00, −0.03% |
+| 2 to 3″ | 0.05 ± 0.02% | 0.02 ± 0.02% | 2,131 | −0.02, 0.00% |
+| 3 to 4″ | 0.01 ± 0.02% | −0.02 ± 0.02% | 2,977 | 0.00, −0.01% |
+
+Closer than 0.5″ there are seven light curves, too few to say. Beyond 1″ it is about 0.2% or less, so a neighbour there would have to
+lose some 500 times as much light as the star. The check therefore asks only about neighbours within 1″. Up to the second review it asked
+within 4″. It is still cautious: it leaves a dip open for a neighbour that may have lost as much light as the star, while at 0.5 to 1″ one
+would have to lose 100 times as much or more.
+
+**A neighbour never explains a dip.** That would need one that changes about as much as the star, by more than its own scatter. Such a neighbour
+is no more common beside the dips than beside other stars as bright at the same times, whatever the distance:
+
+| Neighbours within | Would explain | By chance | Cannot have done it | May have |
+|---|---:|---:|---:|---:|
+| 4″ | 5 | 5.9 | 9 | 239 |
+| 2″ | 1 | 1.9 | 61 | 191 |
+| **1″** | 0 | 0.5 | 176 | 77 |
+| 0.5″ | 0 | 0.3 | 229 | 24 |
+
+These are the 253 dips that the independent program below lists. "May have" says that a neighbour is so noisy, or so seldom listed then, that it
+could have lost as much light as the star, or gained half of it, within three times the error of its medians. The check is then "not
+run". Otherwise it finds nothing.
 
 "Known variable" takes in eclipsing pairs, RR Lyrae and delta Scuti stars and all kinds of Cepheids. 74 of the 79 are eclipsing pairs
-and five are RR Lyrae stars. Moved by 5″ or 8″, none of the dips of detector 1 lies at one of OGLE's stars.
+and five are RR Lyrae stars. With 100 exposures it is 52 and three. Moved by 5″ or 8″, none of the dips of detector 1 lies at one of OGLE's stars.
 
 **The last check never passes.** It would take a second colour or a second eclipse to rule out a companion star. So it is
 "not run" unless it explains the dip, and no dip can get beyond `Unvetted`.
 
-**What the 320 open ones look like.** In the middle case the star has AB 21.4 and loses 16% of its light at most.
-Two lose just over half (53% at most).
+**A star can lose more light than any measurement of it shows.** It is not always listed while it is faint. In 26 of the 252 dips, 13
+on each detector, it was not measured in some of the exposures. Inside the dips that is so for 58 of 3,120 exposures, outside
+them for 27 of 15,096. So most of these points are probably missing because the star was too faint. The report says for each such dip
+in how many exposures the star was not measured, and that it may have lost more. How many of the 438 it concerns was not counted.
+
+**What the open ones look like.** Of the 191 with 100 exposures, the star in the middle case has AB 21.3, and has lost 18% of its light at its
+faintest measurement. The largest such loss is 51%.
+
+Two things were seen with 200 exposures:
 
 - **They follow on from the known ones.** Dips are about as common among faint stars as among bright ones, but nine in ten of
   OGLE's pairs are brighter than its magnitude I = 20, which is about AB 21 here:
 
-  | AB magnitude | Stars | Dips | For each 10,000 stars | At a star that OGLE lists |
+  | AB magnitude | Stars | All dips | For each 10,000 stars | At a star that OGLE lists |
   |---|---:|---:|---:|---:|
   | 17 to 19 | 16,157 | 15 | 9 | 14 |
   | 19 to 20 | 9,798 | 34 | 35 | 24 |
@@ -162,6 +209,7 @@ None of this is a check, and the program does not count it as one.
 and joins the same bytes, and the chances are counted with exact fractions. On detector 1 it finds 215 dips, 214 of them ours, and on
 detector 2 the same 223. For five of them it puts one or two exposures more or fewer into the dip. For the rest number, time and
 depth agree, and the natural log of the chance within 0.75. The reviewer's own program found the same 223 on detector 2.
+With 100 exposures the script finds the same 115 on detector 1, and on detector 2 our 137 and one more.
 
 ## What is missed
 
@@ -169,6 +217,9 @@ Made-up dips were added to real light curves in which nothing was found, 100 of 
 counts as found if it passes the search and no check explains it away. Points that become fainter than what the catalogues
 list are taken out. The dips go in after the exposures were joined and levelled and the steady stars picked, so what is lost
 there is not counted. Only stars that were measured often enough in the run get one: see the table above for how many are not.
+
+**The numbers for 200 exposures are a little too low.** They were measured when the check of neighbours still explained dips away, and it
+did so for about 3 in 100 of the made-up ones. Those for 100 exposures are of the program as it is now.
 
 Found again in the **21-hour run** with 200 exposures, in percent, on detector 1 and on detector 2:
 
@@ -193,18 +244,18 @@ With the default of 100 exposures the 7-hour run is not searched. In the 21-hour
 | Width at half its depth | 5% deep | 10% | 20% | 40% | 80% |
 |---|---:|---:|---:|---:|---:|
 | 1 hour | 0, 0 | 0, 0 | 4, 6 | 28, 32 | 24, 21 |
-| 2 hours | 7, 5 | 48, 45 | 76, 67 | 74, 63 | 61, 53 |
-| 4 hours | 7, 11 | 48, 51 | 81, 74 | 80, 68 | 72, 59 |
-| 8 hours | 1, 1 | 7, 5 | 19, 17 | 26, 19 | 21, 16 |
+| 2 hours | 7, 5 | 48, 45 | 80, 68 | 76, 63 | 62, 53 |
+| 4 hours | 8, 11 | 49, 52 | 84, 74 | 82, 68 | 74, 59 |
+| 8 hours | 1, 1 | 8, 5 | 19, 18 | 26, 19 | 21, 16 |
 
 By the star's brightness, for dips 2 hours wide and 10% deep:
 
 | AB magnitude | 21-hour run, 200 exposures | 7-hour run, 200 | 21-hour run, 100 |
 |---|---:|---:|---:|
 | 17 to 19 | 91, 93 | 24, 25 | 85, 77 |
-| 19 to 20 | 91, 92 | 15, 15 | 80, 83 |
-| 20 to 21 | 83, 90 | 7, 12 | 60, 71 |
-| 21 to 22 | 66, 79 | 5, 9 | 35, 41 |
+| 19 to 20 | 91, 92 | 15, 15 | 80, 84 |
+| 20 to 21 | 83, 90 | 7, 12 | 64, 75 |
+| 21 to 22 | 66, 79 | 5, 9 | 35, 44 |
 | 22 to 23 | 36, 51 | 1, 1 | 4, 10 |
 
 Each number is uncertain by up to 10.
@@ -225,7 +276,7 @@ Each number is uncertain by up to 10.
   list of variable stars is read, and that check is then "not run".
 
 If STScI's page of recommended visits does not answer, the command says so and reads from all 865 exposures. That happened
-once here: detector 1 then gave 197 dips, 139 of them open, and 3 upside down, with the check of the exposures "not run".
+once here: detector 1 then gave 197 dips, and 3 upside down, with the check of the exposures "not run".
 
 ## How to get these numbers again
 
@@ -233,9 +284,11 @@ once here: detector 1 then gave 197 dips, 139 of them open, and 3 upside down, w
     bin/the-search roman 1018 --detector 1 --exposures 200 --json > d1.json    # 2.4 GB the first time, then a minute
     bin/the-search roman 1018 --detector 2 --exposures 200 --json > d2.json
     curl -O https://www.astrouw.edu.pl/ogle/ogle4/OCVS/lmc/ecl/ident.dat -O https://www.astrouw.edu.pl/ogle/ogle4/OCVS/lmc/ecl/ecl.dat
-    uv run --no-project --with pyarrow --with scipy python3 -I tools/check/roman_dips.py d1.json data ident.dat ecl.dat
+    curl -o rrlyr.dat https://www.astrouw.edu.pl/ogle/ogle4/OCVS/lmc/rrlyr/ident.dat
+    uv run --no-project --with pyarrow --with scipy python3 -I tools/check/roman_dips.py d1.json data ident.dat ecl.dat rrlyr.dat
 
-The reports hold what the checks and the made-up dips gave. The script gives the dips at OGLE's pairs and by chance, those by brightness,
-and what neighbours do beside other stars. The section "What can be seen", OGLE's light curves of the eight exceptions and the look at the
+Leave out `--exposures 200` for the default. The reports hold what the checks and the made-up dips gave. The script gives the dips at
+OGLE's pairs and by chance, those by brightness, those with missing points, what neighbours do beside other stars and how far light is
+shared. The section "What can be seen", OGLE's light curves of the eight exceptions and the look at the
 shapes are not in it. The numbers here were made without the closer look at missing points, which reads two thirds of the 2.4 GB and does
 not change them.

@@ -38,9 +38,11 @@ pub fn variables(text: str) -> Vec<Variable> fails { Bad } {
 /// A variable star this close is taken for the star itself. On detector 1 of programme 1018, dips lie this close to 42 of
 /// OGLE's stars, and to none if they are moved by 5 or 8 arcseconds.
 const VARIABLE_MAS: f64 = 500.0
-/// Light from a neighbour can reach this far.
-const NEIGHBOUR_MAS: f64 = 4000.0
-/// The share of the star's loss that a neighbour has to gain to explain it.
+/// Light from a neighbour can reach this far. When one of OGLE's variable stars changes in programme 1018, a star 0.5 to 0.75
+/// arcseconds away shows 0.8% of that change, one 0.75 to 1 away 0.4%, and one farther away 0.2% or less. From there a neighbour
+/// would have to lose some 500 times as much light as the star (tools/check/roman_dips.py, docs/research/14-roman-dips.md).
+const NEIGHBOUR_MAS: f64 = 1000.0
+/// The share of the star's loss that a neighbour may have taken over.
 const GAINED: f64 = 0.5
 /// The median of n measurements scatters by this much more than their mean, which scatters by 1 / sqrt(n) of one of
 /// them: the root of pi / 2, for many measurements with normal noise (Kenney and Keeping 1962, Mathematics of Statistics).
@@ -113,7 +115,10 @@ priv fn Field.detector_fault(f: Field, e: Event, levels: Vec<Option<f64>>, ranke
 
 /// A star beside it that dims takes some of its light along, and one whose row in the catalogue took its light seems to
 /// brighten. A bright neighbour can hide such a change in its noise, and one that is not listed then can have lost all its
-/// light. If there is one of these, nothing is said.
+/// light. If any may have changed like that, nothing is said.
+///
+/// This never explains a dip. Neighbours change that much beside other stars too: in programme 1018 it would explain none of
+/// 253 dips, and 0.5 by chance (docs/research/14-roman-dips.md).
 ///
 /// A neighbour is measured beside the star in some exposure. A source that never is may be the star itself, measured
 /// off its place, as in `Field.missing`.
@@ -123,42 +128,37 @@ priv fn Field.neighbour_light(f: Field, e: Event, levels: Vec<Option<f64>>) -> e
     let own = usual - now
     let here = Vec.filled(f.frames.len(), false)
     for p in f.curves[e.star.curve].points { here[p.frame.to_u64()] = true }
-    let (asked, hidden): (u64, u64) = (0, 0)
+    let (asked, open): (u64, u64) = (0, 0)
     for i in f.around(e, Vec.from_fn(f.curves.len()) { i => i }, NEIGHBOUR_MAS) {
         if !(f.curves[i].points.any { p => here[p.frame.to_u64()] }) { continue }
         asked += 1
-        let (lost, err, shows) = f.lost(i, e, levels)
-        if shows && (lost >= own || lost <= -GAINED * own) {
-            let (east, north) = offset(f.curves[e.star.curve], f.curves[i].ra, f.curves[i].dec)
-            return sky.check(name, .Explained, "a star ${say(std.f64.hypot(east, north) / 1000.0, 1)} arcsec away ${if lost > 0.0 { "lost" } else { "gained" }} ${say(lost.abs() / own, 1)} times as much light then")
-        }
-        if lost + err >= own || lost - err <= -GAINED * own { hidden += 1 }
+        let (least, most) = f.lost(i, e, levels)
+        if most >= own || least <= -GAINED * own { open += 1 }
     }
     let of = "$asked stars measured beside it within ${say(NEIGHBOUR_MAS / 1000.0, 0)} arcsec"
-    if hidden > 0 { return sky.check(name, sky.not_run("$hidden of the $of could have lost as much light then, or gained half of it, without showing it"), "") }
-    sky.check(name, .Survived, "none of the $of lost as much light then or gained half of it")
+    if open > 0 { return sky.check(name, sky.not_run("$open of the $of may have lost as much light then, or gained half of it"), "") }
+    sky.check(name, .Survived, "none of the $of can have lost as much light then or gained half of it")
 }
 
-/// The light, in nJy, that a source lost during an event, below zero if it gained, how much more or less it can have been,
-/// and whether such a change shows in single exposures. Without measurements to compare, it can have lost no more than it
-/// had, or gained no more than it has.
-///
-/// The error of the two medians does not say that a change shows. Beside the dips of programme 1018, some neighbour changed by
-/// more than three times that error, and enough to explain the dip, for 28 of 438. Beside other stars at the same times, 33
-/// would (docs/research/12-roman-dips.md).
-priv fn Field.lost(f: Field, curve: u64, e: Event, levels: Vec<Option<f64>>) -> (f64, f64, bool) {
+/// The least and the most light, in nJy, that a source can have lost during an event, below zero if it gained: three times the
+/// error of the medians on either side. Without measurements to compare, it can have lost no more than it had, or gained no
+/// more than it has.
+priv fn Field.lost(f: Field, curve: u64, e: Event, levels: Vec<Option<f64>>) -> (f64, f64) {
     let light = f.light(curve, levels, e.run)
     let during = [light[i] for i in e.dip.from..e.dip.to + 1 if !light[i].is_nan()]
     let other = outside(light, e.dip)
     match (other.len() >= FEW, during.len() >= FEW) {
         (true, true) => {
             let lost = median(other.clone()) - median(during.clone())
-            let noise = sky.PEAK * spread(other.clone())
-            (lost, noise * MEDIAN_ERROR * std.f64.sqrt(1.0 / during.len().to_f64() + 1.0 / other.len().to_f64()), lost.abs() >= noise)
+            let err = sky.PEAK * MEDIAN_ERROR * spread(other.clone()) * std.f64.sqrt(1.0 / during.len().to_f64() + 1.0 / other.len().to_f64())
+            (lost - err, lost + err)
         }
-        (true, false) => { let half = median(other) / 2.0; (half, half, false) }
-        (false, true) => { let half = median(during) / 2.0; (-half, half, false) }
-        (false, false) => (0.0, median([p.flux.to_f64() for p in f.curves[curve].points]), false)
+        (true, false) => (0.0, median(other))
+        (false, true) => (-median(during), 0.0)
+        (false, false) => {
+            let usual = median([p.flux.to_f64() for p in f.curves[curve].points])
+            (-usual, usual)
+        }
     }
 }
 
