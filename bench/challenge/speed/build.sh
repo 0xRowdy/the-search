@@ -22,6 +22,7 @@ blood=$("$work/src/tools/install-blood.sh" ${BLOOD_DIR:+"$BLOOD_DIR"})
 (cd "$work/src" && HOME=$work/home "$blood/blood" pkg fetch)         # what the release's package.lock names, by hash
 if [ -n "$from" ]; then
   if grep -rnE '^ *test\b' --include='*.blood' --exclude='*_tests.blood' "$from"; then echo "tests go into *_tests.blood" >&2; exit 1; fi
+  if grep -rnw 'perf' --include='*.blood' --exclude='*_tests.blood' "$from"; then echo "std.perf has a clock in it, so nothing in radio/ may be called perf" >&2; exit 1; fi
   find "$work/src/radio" -maxdepth 1 -name '*.blood' ! -name package.blood ! -name '*_tests.blood' -delete
   find "$from" -maxdepth 1 -type f -name '*.blood' ! -name package.blood ! -name '*_tests.blood' -exec cp {} "$work/src/radio/" \;
 fi

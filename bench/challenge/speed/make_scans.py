@@ -25,7 +25,7 @@ MEAN_OF = round(SECONDS * MHZ * 1e6)     # powers averaged in one sample: 51
 STARTS = np.array([0, 324, 651, 1001, 1360, 1710]) / 16     # of blc44_guppi_59103_03070 to _04780, in seconds
 STEEPEST = 392 / 15                      # channels per spectrum: the steepest line the search tries
 SAMPLED = range(2, 34, 4)                # the windows in which the search adds simulated tones of its own, so it searches them 8 times
-LONGEST = 22                             # the last window with a crowd, and the one that takes longest
+TURNS = 8                                # ways to turn the band by 4 windows, so that sampled windows stay sampled: see sky()
 WORK = 0.0181                            # lines nearby, squared, for each channel of a crowd with density 1
 BAD = np.nan, np.inf, -np.inf, 3e25, -1e30       # what a damaged file may hold: no power at all, and larger than any receiver gives
 ONE = 1 / np.sqrt(ROWS * MEAN_OF)        # power per spectrum, in units of the noise level, that gives a still tone S/N 1
@@ -65,7 +65,7 @@ def add_lines(power, at, moves, strength):
     np.add.at(power, chan[ok], share[ok].astype(np.float32))
 
 
-def sky(seed):
+def sky(seed, turn):
     """How many coarse channels there are, and everything that is not noise: lines, and stretches of band whose level is lifted."""
     r = stream(seed, "sky")
     windows = int(r.choice(SIZES))
@@ -76,13 +76,13 @@ def sky(seed):
     snr = lambda n, lo, hi: np.exp(r.uniform(np.log(lo), np.log(hi), n))
     each = lambda s, who: s[:, None] * who
     # Which windows are crowded changes with the seed. How crowded does not, or a program would be faster with some seeds than with others.
-    # The window that takes longest is always the same. It is late, so at the end the other threads wait for it, about as they do for the real
-    # scan, and equally long with every seed. After it nothing takes long: all else that is crowded or loud in sampled windows comes before.
-    places = [int(w) for w in r.permutation(LONGEST)]
-    early_u, early_s = [w for w in places if w not in SAMPLED], [w for w in places if w in SAMPLED]
-    crowded = early_u[:8] + [LONGEST] + early_s[:2]
-    quiet_u = [int(w) for w in r.permutation(windows) if w not in SAMPLED and w not in crowded]
-    crowds = zip(crowded, (20, 20, 20, 24, 30, 30, 30, 30, 10, 12, 30), (0.7, 0.5, 0.4, 0.3, 0.12, 0.12, 0.05, 0.05, 0.4, 0.2, 0.03))
+    # Without a turn, window 22 takes longest by far, as it is crowded and searched 8 times. All else that takes long comes before it, so at the
+    # end the other threads wait for it, about as they do for the real scan. Each turn moves the first 32 windows on by 4, in a ring: then
+    # it comes earlier or later, another one may be last, and how long threads wait depends on the turn and not on the seed.
+    ring = lambda ws: [(w + 4 * turn) % 32 if w < 32 else w for w in ws]
+    crowded = [int(w) for w in r.permutation(22) if w not in SAMPLED][:8] + [22, 2, 6]
+    quiet = [int(w) for w in r.permutation(windows) if w not in SAMPLED and w not in crowded]
+    crowds = zip(ring(crowded), (20, 20, 20, 24, 30, 30, 30, 30, 10, 12, 30), (0.7, 0.5, 0.4, 0.3, 0.12, 0.12, 0.05, 0.05, 0.4, 0.2, 0.03))
     for k, (w, blocks, dense) in enumerate(crowds):
         # Carriers side by side, each some blocks wide and with a comb of its own. They are the same ones for every seed, in another order.
         c = stream(b"", f"crowd {k}")
@@ -108,7 +108,7 @@ def sky(seed):
         at, v = w * COARSE + r.uniform(1000, COARSE - 1000, 4), np.array([1, -1, 1, -1]) * r.uniform(0.97, 0.999, 4) * STEEPEST
         lines.append((at, v, each(snr(4, 30, 60) * np.sqrt(1 + np.abs(v)), on | True), None))
     # Bursts: all of their channels in one spectrum, 11 blocks wide, as the satellite phones at 1616 to 1626 MHz send.
-    for w in quiet_u[:3] + early_s[2:3]:
+    for w in ring(quiet[:3] + [10]):
         for b in r.permutation(42):
             scan, row, a = int(b) % SCANS, int(r.integers(ROWS)), w * COARSE + int(r.integers(0, 52)) * BLOCK
             at = np.sort(r.uniform(a, a + 11 * BLOCK, 1500))
@@ -127,7 +127,7 @@ def sky(seed):
         lines.append((at, np.full(4, v), np.where(np.arange(4)[:, None] == 0, on, True) * snr(4, 20, 60)[:, None], None))
     # Humps narrower than a block, as of a transmitter that sends speech.
     c = stream(b"", "humps")
-    for w in quiet_u[3:9] + early_s[3:5]:
+    for w in ring(quiet[3:9] + [14, 18]):
         for _ in range(3):
             a = w * COARSE + int(r.integers(2000, 60000))
             lifted.append((a, a + int(c.integers(30, 250)), 10, c.uniform(8, 60) * ONE, c.normal(1, 0.05, (SCANS, ROWS))))
@@ -186,12 +186,12 @@ def header(seed, i, windows):
     return out + word("HEADER_END")
 
 
-def make(seed, folder, threads=2, which=range(SCANS)):
-    """Makes the scans of a 32-byte seed, or some of them, and gives their paths."""
+def make(seed, folder, threads=2, which=range(SCANS), turn=None):
+    """Makes the scans of a 32-byte seed, or some of them, and gives their paths. The seed also gives the turn, unless one is asked for."""
     assert len(seed) == 32
     os.makedirs(folder)
     names = [f"{x:06x}.fil" for x in stream(seed, "names").choice(1 << 24, SCANS, replace=False)]
-    what = sky(seed)
+    what = sky(seed, seed[1] % TURNS if turn is None else turn)
     with ThreadPoolExecutor(threads) as pool:
         return list(pool.map(lambda i: scan(seed, i, os.path.join(folder, names[i]), *what), which))
 

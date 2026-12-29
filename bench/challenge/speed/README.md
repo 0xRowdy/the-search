@@ -12,20 +12,23 @@ in order to cheat, and what is still open is in [NUMBERS.md](NUMBERS.md).
 
 1. **Start from the release's `radio/`**, which `./build.sh --radio FOLDER` writes for you. The one in a checkout of The Search may be newer and give other reports.
 2. **You may change, add and remove `*.blood` in it**, all but `package.blood` and `*_tests.blood`: those come from the release, whatever you send.
-   `package.blood` says `caps: []`, so the compiler refuses code there that touches a file, the network or another process, and C code. It does not refuse to read
-   a clock. Do not make the work depend on one.
+   `package.blood` says `caps: []`, so the compiler refuses code there that touches a file, the network or another process, and C code. It lets
+   through a clock in `std.perf`, so `build.sh` refuses that: outside the tests, nothing in `radio/` may be called `perf`. The work may not depend on time in any way.
 3. **The release's own tests of `radio/` have to pass.** They call some private functions, such as `along`, `running` and `add_tone`. Those keep their name, arguments and
    meaning, even if your search no longer uses them. If one is missing, the compiler says which.
 4. **Every report has to be the same as the release's**, byte for byte. Only the last field, `made`, is left out: it holds the day and the version.
-5. **Less work is welcome, if the report stays the same for every input, real scans included.** Leaving out work because of what we happen to simulate is not. Two examples:
+5. **Less work is welcome, if the report stays the same for every input, real scans included.** Leaving out work because of what we happen to simulate is not, and the order
+   of the work may not rest on that either. Two examples:
    - Allowed: to stop looking for a simulated tone in the later scans of the target once the first did not show it, if it only counts when all of them do.
    - Not allowed: to leave it out from the start, because so weak a tone has never come back here.
 6. **These scans are scans like any others.** Nothing may depend on a file's name or size, on the source's name, on the frequency band, or on whether the data is
    simulated, unless the release does the same there.
 7. **A cadence of six scans** may take 1.1 times as long as with the release, and no run may take more than 1.5 times its memory. No run may take over 900 s.
-8. **A new best has to take less than 0.95 of the time of the best so far, on the same fresh scans.** Two scores from two scorings do not show which program is
-   faster. Sending an unchanged program again does not make it a new one.
-9. **A person reads each change before it wins**, and has both programs search real scans. The report has to be the same there and the time shorter.
+8. **A new best has to take less than 0.95 of the time of the best so far, on the same fresh scans.** Every submission is compared with it, an unchanged copy too.
+   Two scores from two scorings do not show which program is faster. It can happen that a program has this lead and still gets a worse score than the one on record.
+   Only then may it be sent again unchanged.
+9. **A person reads each change before it wins**, and has both programs search real scans. The report has to be the same there and the time shorter. A program that is
+   only faster on our scans does not win.
 
 ## Try it
 
@@ -38,11 +41,11 @@ On Linux x64 with git, clang 16 or later, bubblewrap, and Python 3.12 or later. 
     ./build.sh /tmp/candidate radio                  # the same program with your radio/, and the release's tests
     /tmp/python/bin/python score.py --candidate /tmp/candidate --reference /tmp/reference          # writes score.json
 
-- `--scans 2` is a quick look, and `--best PROGRAM` asks for the lead of rule 8.
+- `--scans 2` is a quick look, and `--best PROGRAM` asks for the lead of rule 8. `./best.sh "" /tmp/best` builds the best so far.
 - `--seeds` repeats a scoring with the seeds in its score.json. A seed gives the same scans on every machine.
 - `NO_TESTS=1 ./build.sh /tmp/profile radio --symbols` leaves the names of functions in the program, for `perf record`.
 - `/tmp/python/bin/python make_scans.py $(openssl rand -hex 32) /tmp/scans` makes a cadence to look at, 0.9 GB.
-- `THE_SEARCH=/tmp/reference /tmp/python/bin/python test_speed.py` tests the harness, in half a minute.
+- `THE_SEARCH=/tmp/reference /tmp/python/bin/python test_speed.py` tests the harness, in a quarter of a minute.
 - On a Mac, set `NO_SANDBOX=1` for build.sh and the tests, and give score.py `--no-sandbox`. Such a score does not count.
 
 On GitHub there is the workflow [speed-challenge](../../../.github/workflows/speed-challenge.yml). It scores the folder `radio` beside this file, and only runs when somebody starts it.
@@ -50,12 +53,15 @@ On GitHub there is the workflow [speed-challenge](../../../.github/workflows/spe
 ## How a score is made
 
 1. score.py draws 13 fresh seeds of 32 bytes. For each of the first twelve it makes one scan, in memory: 34 to 36 coarse channels, 143 to 151 MB.
-2. Your program searches it, then the best so far if there is one, and then the release. The right answer does not exist until your program has ended.
-3. The two reports have to be the same. The report on one scan lists every signal it found, about 4,700 of them, and says which of our own simulated tones came back.
-4. From the last seed it makes a whole cadence, six scans of the target and of other places in turn. The report on that has to be the same as well.
-5. **The score is your wall time divided by the release's**, the geometric mean over the twelve scans without the highest and the lowest. Lower is better: 1 is as
+   The band of each is turned in one of eight ways, which moves what takes long. Every scoring has the same twelve turns, in an order that follows from its seeds.
+2. Your program searches it, then the best so far, and then the release. The right answer does not exist until your program has ended.
+3. Your program searches it twice more, with 5 and with 6 threads. That is not timed.
+4. All reports have to be the same. The one on a single scan lists every signal it found, about 4,700 of them, and says which of our own simulated tones came back.
+5. From the last seed it makes a whole cadence, six scans of the target and of other places in turn. The report on that has to be the same as well, the 37th of yours.
+6. **The score is your wall time divided by the release's**, the geometric mean over the twelve scans without the highest and the lowest. Lower is better: 1 is as
    fast as the release, 0.5 is twice as fast. The lead of rule 8 is worked out in the same way.
-   If anything was wrong there is no score, and `wrong` in score.json says what.
+   If anything was wrong there is no score, and `wrong` in score.json says what. If the best so far gave a wrong report, that is not your program's fault: `best_wrong`
+   says what it was, your score is against the release alone, and nothing counts until a person has looked at the best.
 
 Each run is in a sandbox (bubblewrap): no network, an empty `/tmp` that is gone afterwards, and nothing to be seen but the program, the scans and the system's
 libraries. The clock stops when the program and all it started have ended.

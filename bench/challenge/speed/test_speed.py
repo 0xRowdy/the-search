@@ -1,8 +1,9 @@
-"""Tests of the harness, in about a minute.   THE_SEARCH=<the program> python3 test_speed.py     (on a Mac: NO_SANDBOX=1)
+"""Tests of the harness, in half a minute.   THE_SEARCH=<the program> python3 test_speed.py     (on a Mac: NO_SANDBOX=1)
 
-`Reports` runs the real program on small scans: two coarse channels with four tones. `Rules` has shell scripts in place of programs.
+`Reports` runs the real program on small scans: two coarse channels with four tones. `Runs` has shell scripts in place of programs, and `Rules`
+only says what programs did. `Best` has a scratch repository.
 """
-import base64, hashlib, os, tempfile, unittest
+import base64, contextlib, hashlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 import numpy as np
@@ -16,7 +17,7 @@ SEED = bytes(range(32))
 TONES = [(20000, 0.7, 40, 0), (50000, -1.9, 25, 25), (90000, 3.0, 60, 0), (110000, 0.0, 200, 200)]
 
 
-def few_tones(seed):
+def few_tones(seed, turn):
     on = np.arange(make_scans.SCANS) % 2 == 0
     return 2, [(np.array([c + 0.0]), np.array([v]), np.where(on, a, b)[None, :] + 0.0, None) for c, v, a, b in TONES], []
 
@@ -50,7 +51,7 @@ class Reports(Small):
     def printing(self, report):
         """What is wrong with a program that prints this whatever it is given, as far as the cadence goes."""
         r = self.judge("base64 -d <<'END'\n" + base64.encodebytes(report).decode() + "END\n")
-        return [w for w in r["wrong"] if w.startswith("a cadence: candidate")]
+        return [w for w in r["wrong"] if w.startswith("a cadence: ")]
 
     def test_the_tones_are_where_the_generator_put_them(self):
         """The band falls from 1340.543511 MHz in steps of 187.5 / 64 / 65,536 MHz, and 90,000 of them are 4.023314 MHz."""
@@ -110,43 +111,215 @@ class Reports(Small):
             self.assertIn("left:\\nhome:0 net:1 processes:", wrong)
 
 
-class Rules(Small):
-    """What a score is made of. The programs print a report of one line, some of them after a rest."""
+class Runs(Small):
+    """What one run of a program may do and see. The programs are scripts that print something."""
 
-    SAYS = """echo '{"report":"'$1'","made":{"on":"2026-12-29","version":"1"}}'\n"""
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.scans = make_scans.make(SEED, os.path.join(cls.folder.name, "scans"), which=[0])
 
-    def judge(self, candidate, reference="set -- same\n", best=None, scans=3, threads=2):
-        paths = [self.program(s + self.SAYS, n) for n, s in (("candidate", candidate), ("reference", reference), ("best", best or ""))]
-        return score.score(*paths[:2], [SEED] * (scans + 1), threads, SANDBOX, best and paths[2], say=lambda *a, **k: None)
+    def run_it(self, script, threads=2):
+        return score.run(self.program(script), self.scans, threads, SANDBOX)[0].decode()
 
-    def test_the_score_is_the_share_of_the_time(self):
-        r = self.judge("sleep 0.2; set -- same\n", "sleep 0.8; set -- same\n")
-        self.assertTrue(0.2 < r["score"] < 0.5, r["score"])
+    def test_it_gets_the_threads_that_were_asked_for_and_no_other_variable(self):
+        with mock.patch.dict(os.environ, {"A_SECRET": "of the runner"}):
+            said = self.run_it("echo $BLOOD_THREADS; env\n", 3)
+        self.assertEqual(said[:2], "3\n")
+        self.assertNotIn("A_SECRET", said)
+
+    @unittest.skipUnless(SANDBOX, "there is no sandbox to test")
+    def test_it_cannot_change_the_scans(self):
+        script = """f=$(echo /scans/*); echo x >> $f && echo changed; rm -f $f && echo removed; touch /scans/new && echo added; echo end"""
+        with open(self.scans[0], "rb") as f:
+            before = f.read()
+        self.assertEqual(self.run_it(script), "end\n")
+        with open(self.scans[0], "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_it_may_print_64_mib_and_no_more(self):
+        self.assertEqual(len(self.run_it("head -c 67108864 /dev/zero")), 1 << 26)
+        with self.assertRaisesRegex(RuntimeError, "exit"):
+            self.run_it("head -c 67108865 /dev/zero")
+
+    def test_time_and_memory_are_those_of_the_program(self):
+        clock = score.run(self.program("sleep 0.3; printf -v x %300000000s; echo\n"), self.scans, 2, SANDBOX)[1]
+        self.assertTrue(300 <= clock["ms"] < 3000, clock)
+        self.assertTrue(280 < clock["peak_mib"] < 700, clock)              # 286 MiB, once or twice
+
+
+class Rules(unittest.TestCase):
+    """What a scoring makes of what the programs did. They are only pretended to have run, so all figures are exact."""
+
+    def judge(self, scans=1, seeds=None, **programs):
+        """Of each program, a function of (threads, scans searched, how many scans before) that gives what differs from: says "same", 1000 ms, 100 MiB."""
+        self.made, self.ran, start = [], [], {}
+
+        def make(seed, folder, threads, which, turn=None):
+            os.makedirs(folder)
+            self.made.append((seed, list(which), turn))
+            return [os.path.join(folder, str(i)) for i in which]
+
+        def run(name, files, threads, sandbox):
+            self.ran.append((name, threads, len(files)))
+            did = {"says": "same", "ms": 1000, "mib": 100, **(programs[name](threads, len(files), len(self.made) - 1) or {})}
+            if did["says"] is None:
+                raise RuntimeError("exit 3")
+            return (b'{"report":"%s","made":{"on":"2026-12-29","version":"1"}}\n' % did["says"].encode(), {"ms": did["ms"], "peak_mib": did["mib"]})
+
+        programs.setdefault("reference", lambda *a: {})
+        seeds = seeds or [bytes([i]) * 32 for i in range(scans + 1)]
+        with mock.patch.object(make_scans, "make", make), mock.patch.object(score, "run", run):
+            return score.score("candidate", "reference", seeds, 4, False, "best" if "best" in programs else None, say=lambda *a, **k: None)
+
+    def test_the_score_is_the_share_of_the_release_s_time(self):
+        r = self.judge(3, candidate=lambda *a: {"ms": 250})
+        self.assertEqual((r["score"], r["valid"], r["verdict"]), (0.25, True, "a score"))
 
     def test_one_slow_and_one_fast_run_do_not_make_the_score(self):
-        ms = iter([400, 800, 5000, 800, 320, 800, 80, 800, 500, 800, 400, 800])     # candidate and reference: five scans and the cadence
-        with mock.patch.object(score, "run", lambda *a: (b'{"report":"x","made":{"on":"2026-12-29","version":"1"}}\n', {"ms": next(ms), "peak_mib": 1})):
-            self.assertEqual(self.judge("", scans=5)["score"], 0.5)                          # of 0.4, 0.5 and 0.625
+        r = self.judge(5, candidate=lambda t, n, i: {"ms": [400, 1000, 320, 8, 500, 400][i]}, reference=lambda t, n, i: {"ms": 800})
+        self.assertEqual(r["score"], 0.5)                                   # of 0.4, 0.5 and 0.625: the arithmetic mean is 0.508
 
-    def test_both_a_scan_and_a_cadence_are_checked(self):
-        """There are 3 words after the files' names and 1 before."""
-        for wrong_with in (1, 6):
-            r = self.judge(f"[ $# = {wrong_with + 3} ] && set -- other || set -- same\n", scans=1)
-            self.assertEqual((r["score"], len(r["wrong"])), (None, 1))
+    def test_every_scan_has_a_seed_of_its_own_and_every_scoring_the_same_turns(self):
+        """Which scan of its cadence is made follows from the seed. The whole cadence comes last, with the last seed."""
+        orders = set()
+        for k in range(3):
+            seeds = [bytes([k, i]) * 16 for i in range(13)]
+            self.judge(seeds=seeds, candidate=lambda *a: {})
+            self.assertEqual([m[:2] for m in self.made], [(s, [k]) for s in seeds[:-1]] + [(seeds[-1], [0, 1, 2, 3, 4, 5])])
+            order = [m[2] for m in self.made[:-1]]
+            self.assertEqual(sorted(order), sorted(score.TURNS))
+            orders.add(tuple(order))
+        self.assertEqual(len(orders), 3)
+        self.assertEqual(set(score.TURNS), set(range(make_scans.TURNS)))
 
-    def test_programs_get_the_threads_that_were_asked_for(self):
-        self.assertEqual(self.judge("set -- $BLOOD_THREADS\n", "set -- 3\n", threads=3)["wrong"], [])
+    def test_the_release_searches_a_scan_only_after_the_others(self):
+        self.judge(candidate=lambda *a: {}, best=lambda *a: {})
+        self.assertEqual([x[0] for x in self.ran[:3]], ["candidate", "best", "reference"])
 
-    def test_a_new_best_has_to_be_clearly_faster_on_the_same_scans(self):
-        slow = "sleep 0.6; set -- same\n"
-        r = self.judge(slow, slow, best=slow)
-        self.assertEqual((r["score"], len(r["wrong"])), (None, 1))
-        self.assertIn("no new best", r["wrong"][0])
-        self.assertLess(self.judge("sleep 0.2; set -- same\n", slow, best=slow)["score"], 0.6)
+    def test_a_wrong_report_costs_the_score_whichever_it_is(self):
+        """On a scan alone or on the cadence, and also when a scan is only searched again, with 5 and 6 threads."""
+        for wrong in (lambda t, n, i: n == 1 and t == 4, lambda t, n, i: n == 6, lambda t, n, i: t == 5 and i == 1, lambda t, n, i: t == 6 and i == 2):
+            for says in ("other", None):
+                r = self.judge(3, candidate=lambda *a: {"says": says} if wrong(*a) else {})
+                self.assertEqual((r["score"], r["valid"], r["best_wrong"]), (None, False, []))
+                self.assertIn("NO SCORE", r["verdict"])
+        self.judge(candidate=lambda *a: {})
+        self.assertEqual([x[1:] for x in self.ran if x[0] == "candidate"], [(4, 1), (5, 1), (6, 1), (4, 6)])
 
-    def test_a_slow_cadence_or_a_lot_of_memory_costs_the_score(self):
-        self.assertIn("a cadence takes", self.judge("[ $# = 9 ] && sleep 1; set -- same\n", scans=1)["wrong"][0])
-        self.assertIn("of memory", self.judge("printf -v x %300000000s; set -- same\n", scans=1)["wrong"][0])
+    def test_a_new_best_has_to_be_clearly_faster_than_the_best(self):
+        """However much faster than the release it is."""
+        best = lambda *a: {"ms": 200}
+        for ms, score_ in ((200, None), (190, None), (189, 0.189)):
+            r = self.judge(3, candidate=lambda *a: {"ms": ms}, best=best)
+            self.assertEqual((r["score"], r["time_to_best"], r["valid"]), (score_, ms / 200, score_ is not None))
+        self.assertEqual(self.judge(3, candidate=lambda *a: {"ms": 300})["score"], 0.3)
+
+    def test_a_wrong_best_is_not_the_candidate_s_fault_and_calls_a_person(self):
+        """The candidate is then scored against the release alone, but no score counts."""
+        for says in ("other", None):
+            wrong = lambda t, n, i: {"ms": 100, **({"says": says} if i == 1 else {})}
+            r = self.judge(3, candidate=lambda *a: {"ms": 500}, best=wrong)
+            self.assertEqual((r["score"], r["valid"], r["wrong"], r["time_to_best"], len(r["best_wrong"])), (0.5, False, [], None, 1))
+            self.assertIn("A PERSON HAS TO LOOK", r["verdict"])
+            self.assertEqual(sum(x[0] == "best" for x in self.ran), 2)      # it is not run again after that
+            r = self.judge(3, candidate=lambda *a: {"says": "other"}, best=wrong)
+            self.assertEqual((r["score"], r["valid"], bool(r["wrong"]), len(r["best_wrong"])), (None, False, True, 1))
+
+    def test_a_release_that_fails_is_nobody_s_score(self):
+        with self.assertRaises(RuntimeError):
+            self.judge(candidate=lambda *a: {}, reference=lambda *a: {"says": None})
+
+    def test_the_limits(self):
+        """1.5 times the release's memory and 20 MiB, and for a cadence 1.1 times its time and half a second."""
+        for did, valid in (({"mib": 170}, True), ({"mib": 171}, False)):
+            self.assertEqual(self.judge(candidate=lambda *a: did)["valid"], valid)
+            self.assertEqual(self.judge(candidate=lambda t, n, i: did if n == 6 else {})["valid"], valid)
+        for ms, valid in ((1600, True), (1601, False)):
+            self.assertEqual(self.judge(candidate=lambda t, n, i: {"ms": ms} if n == 6 else {})["valid"], valid)
+        self.assertTrue(self.judge(candidate=lambda t, n, i: {"ms": 2000} if n == 1 else {})["valid"])
+
+    def test_the_exit_code_says_whether_the_score_counts(self):
+        """Yukon scores every run that ends with 0."""
+        for wrong, best_wrong, code in (([], [], 0), (["x"], [], 1), ([], ["x"], 2), (["x"], ["x"], 1)):
+            with tempfile.TemporaryDirectory() as d:
+                out = os.path.join(d, "score.json")
+                said = {"wrong": wrong, "best_wrong": best_wrong, "verdict": "the verdict", "runs": []}
+                with mock.patch.object(score, "score", return_value=said), mock.patch.object(sys, "argv", ["", "--candidate", "a", "--reference", "b", "--out", out]):
+                    with contextlib.redirect_stdout(io.StringIO()) as printed:
+                        self.assertEqual(score.main(), code)
+                self.assertEqual(printed.getvalue().splitlines()[-1], "the verdict")
+                with open(out) as f:
+                    self.assertEqual(json.load(f)["wrong"], wrong)
+
+
+class Best(unittest.TestCase):
+    """best.sh, with a repository of its own and a build.sh that only copies radio/x, or writes "release"."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.origin, self.work = os.path.join(d.name, "origin"), os.path.join(d.name, "work")
+        self.out, self.speed = os.path.join(d.name, "best"), "bench/challenge/speed"
+        os.makedirs(os.path.join(self.origin, self.speed))
+        shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "best.sh"), os.path.join(self.origin, self.speed))
+        self.write(self.origin, "build.sh", """#!/usr/bin/env bash\nif [ $# = 1 ]; then echo release > "$1"; else cat "$2/x" > "$1"; fi\n""")
+        self.git(self.origin, "init", "-q", "-b", "main")
+        self.commit(self.origin)
+
+    def git(self, folder, *args):
+        me = ["-c", "user.name=a", "-c", "user.email=a@example.org", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "-C", folder, *me, *args], check=True, capture_output=True)
+
+    def write(self, folder, name, text):
+        path = os.path.join(folder, self.speed, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+        os.chmod(path, 0o755)
+
+    def commit(self, folder):
+        self.git(folder, "add", "-A")
+        self.git(folder, "commit", "-q", "--allow-empty", "-m", "x")
+
+    def best(self, ref, radio=None):
+        """What is built as the best when a commit with this radio/ is scored on a branch, checked out as the workflow does it."""
+        shutil.rmtree(self.work, ignore_errors=True)
+        self.git(self.origin, "checkout", "-q", "-B", ref, "main")
+        if radio:
+            self.write(self.origin, "radio/x", radio)
+        self.commit(self.origin)
+        self.git(self.origin, "checkout", "-q", "main")
+        self.git(self.origin, "clone", "-q", "--depth", "1", "-b", ref, "file://" + self.origin, self.work)
+        if os.path.exists(self.out):
+            os.remove(self.out)
+        p = subprocess.run([os.path.join(self.work, self.speed, "best.sh"), "refs/heads/" + ref, self.out], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        if os.path.exists(self.out):
+            with open(self.out) as f:
+                return f.read()
+
+    def test_every_submission_has_a_best_to_beat(self):
+        """An unchanged copy of the best too. Without a best on main, that is the release."""
+        self.assertEqual(self.best("submissions/1", "mine"), "release\n")
+        self.assertEqual(self.best("submissions/2"), "release\n")
+        self.write(self.origin, "radio/x", "the best")
+        self.commit(self.origin)
+        for radio in ("mine", "the best", None):
+            self.assertEqual(self.best("submissions/3", radio), "the best")
+        self.assertEqual(self.best("some-branch", "the best"), "the best")
+
+    def test_only_the_baseline_has_none(self):
+        self.assertIsNone(self.best("yukon/baseline/1", "mine"))
+        self.assertEqual(self.best("submissions/yukon/baseline/1", "mine"), "release\n")
+
+    def test_it_fails_if_the_best_cannot_be_had(self):
+        self.best("submissions/1", "mine")
+        shutil.rmtree(self.origin)
+        os.remove(self.out)
+        p = subprocess.run([os.path.join(self.work, self.speed, "best.sh"), "refs/heads/submissions/1", self.out], capture_output=True)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse(os.path.exists(self.out))
 
 
 if __name__ == "__main__":

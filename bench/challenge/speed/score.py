@@ -3,13 +3,16 @@
     score.py --candidate PROGRAM --reference PROGRAM [--best PROGRAM] [--out score.json] [--scans 12] [--threads 4] [--seeds HEX,HEX,...]
 
 For each scan: draw a seed, make a scan from it (make_scans.py), time the candidate and then the reference, and compare the reports.
-The reference runs last, so until the candidate has ended its answer does not exist anywhere. At the end both search a whole cadence. Its
-report has to be the same too, but only that of a scan alone lists every signal and shows what the weakest simulated tones do.
+The reference runs last, so until the candidate has ended its answer does not exist anywhere. Then the candidate searches the scan AGAIN,
+without a clock, so that one that is wrong now and then is found. At the end both search a whole cadence. Its report has to be the
+same too, but only that of a scan alone lists every signal and shows what the weakest simulated tones do.
 
 The score is the candidate's wall time / the reference's, the geometric mean over the scans without the highest and the lowest:
 1 is as fast as the release, 0.5 is twice as fast.
 With --best, the best program so far searches the same scans. Then there is a score only if the candidate takes less than BETTER of
-its time. If anything is wrong, there is no score, `wrong` in score.json says why, and the exit code is 1.
+its time. If anything is wrong with the candidate, there is no score, `wrong` in score.json says why, and the exit code is 1.
+If the best is wrong, `best_wrong` says why. That is not the candidate's fault: its score is against the release alone, the exit code is 2,
+and a person has to look before anything counts. `verdict` says in words which of the three it is.
 """
 import argparse, ctypes, json, os, re, resource, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
 
@@ -19,6 +22,10 @@ LIMIT = 900                              # seconds that one run may take
 BIGGEST = 1 << 26                        # bytes that a program may print: ten times what a scan alone gives
 MEMORY, SLOWER = 1.5, 1.1                # how much more memory a program may take than the release, and how much longer for a cadence
 BETTER = 0.95                            # of the best's time, for a new best. NUMBERS.md says how that was measured
+AGAIN = 2                                # more searches of each scan by the candidate, with one thread more each time: its report may not depend on that
+# How far the band of each scan is turned (make_scans.py), in an order that follows from the seeds. How much faster a program is depends on it,
+# so every scoring has the same ones, and no single one decides, as the lowest ratio is left out.
+TURNS = 0, 1, 1, 2, 3, 4, 5, 5, 6, 6, 7, 7
 # The day, in UTC, and the version of the program, at the very end of a report. Everything else has to be the same.
 MADE = re.compile(rb',"made":\{"on":"\d{4}-\d\d-\d\d","version":"[^"\\]{1,40}"\}\}\n\Z')
 
@@ -101,45 +108,63 @@ def together(ratios):
 
 def score(candidate, reference, seeds, threads, sandbox, best=None, folder=None, say=print):
     """Scores a program on one scan from each seed but the last, and on the cadence of the last. Gives what score.json holds."""
-    runs, wrong = [], []
+    runs, wrong, best_wrong = [], [], []
 
-    def compare(what, seed, which, programs):
-        scans = make_scans.make(seed, os.path.join(work, str(len(runs))), threads, which)
-        clocks, reports, faults = {"seed": seed.hex()}, {}, []
-        for name, program in programs.items():
+    def compare(what, seed, which, turn, programs):
+        scans = make_scans.make(seed, os.path.join(work, str(len(runs))), threads, which, turn)
+        faults = {name: [] for name in programs}
+
+        def search(name, threads):
+            """A program's report and clocks, or None if it fails."""
             try:
-                reports[name], clocks[name] = run(program, scans, threads, sandbox)
+                return run(programs[name], scans, threads, sandbox)
             except RuntimeError as e:
-                if name != "candidate":
+                if name == "reference":
                     raise
-                faults.append(str(e))
-        shutil.rmtree(os.path.dirname(scans[0]))
-        c, r = clocks.get("candidate"), clocks["reference"]
-        for name, report in reports.items():
-            why = difference(report, reports["reference"])
-            if why:
-                faults.append(f"{name}: {why}")
-        if c and c["peak_mib"] > MEMORY * r["peak_mib"] + 20:
-            faults.append(f"it takes {c['peak_mib']} MiB of memory, more than {MEMORY} times the release's {r['peak_mib']}")
-        if c and len(scans) > 1 and c["ms"] > SLOWER * r["ms"] + 500:
-            faults.append(f"a cadence takes {c['ms']} ms, more than {SLOWER} times the release's {r['ms']}")
-        wrong.extend(f"{what}: {f}" for f in faults)
-        say(f"{what}:", *faults or ["the same report"], *(f"{n} {clocks[n]['ms']} ms" for n in programs if n in clocks), sep="  ", flush=True)
-        return clocks
+                faults[name].append(str(e))
 
-    three = {"candidate": candidate, **({"best": best} if best else {}), "reference": reference}
+        def check(name, got):
+            why = got and difference(got[0], done["reference"][0])
+            if why:
+                faults[name].append(why)
+
+        done = {name: search(name, threads) for name in programs}
+        for name in programs:
+            check(name, done[name])
+        for more in range(1, AGAIN + 1):
+            if len(scans) == 1 and not faults["candidate"]:
+                check("candidate", search("candidate", threads + more))
+        shutil.rmtree(os.path.dirname(scans[0]))
+        clocks = {name: got[1] for name, got in done.items() if got}
+        c, r = clocks.get("candidate"), clocks["reference"]
+        if c and c["peak_mib"] > MEMORY * r["peak_mib"] + 20:
+            faults["candidate"].append(f"it takes {c['peak_mib']} MiB of memory, more than {MEMORY} times the release's {r['peak_mib']}")
+        if c and len(scans) > 1 and c["ms"] > SLOWER * r["ms"] + 500:
+            faults["candidate"].append(f"a cadence takes {c['ms']} ms, more than {SLOWER} times the release's {r['ms']}")
+        wrong.extend(f"{what}: {f}" for f in faults["candidate"])
+        best_wrong.extend(f"{what}: {f}" for f in faults.get("best", []))
+        said = [f"{name}: {f}" for name in programs for f in faults[name]]
+        say(f"{what}:", *said or ["the same report"], *(f"{name} {clock['ms']} ms" for name, clock in clocks.items()), sep="  ", flush=True)
+        return {"seed": seed.hex(), "turn": turn, **clocks}
+
+    order = make_scans.stream(b"".join(seeds), "turns").permutation(len(seeds) - 1)
     with tempfile.TemporaryDirectory(dir=folder) as work:
-        for seed in seeds[:-1]:
-            runs.append(compare(f"scan {len(runs) + 1} of {len(seeds) - 1}", seed, [seed[0] % make_scans.SCANS], three))
-        cadence = compare("a cadence", seeds[-1], range(make_scans.SCANS), {"candidate": candidate, "reference": reference})
+        for i, seed in enumerate(seeds[:-1]):
+            three = {"candidate": candidate, **({"best": best} if best and not best_wrong else {}), "reference": reference}
+            runs.append(compare(f"scan {i + 1} of {len(seeds) - 1}", seed, [seed[0] % make_scans.SCANS], TURNS[order[i] % len(TURNS)], three))
+        cadence = compare("a cadence", seeds[-1], range(make_scans.SCANS), None, {"candidate": candidate, "reference": reference})
     share = lambda a, b: together([r[a]["ms"] / r[b]["ms"] for r in runs])
-    to_best = share("candidate", "best") if best and not wrong else None
+    to_best = share("candidate", "best") if best and not wrong and not best_wrong else None
     if to_best and to_best >= BETTER:
         wrong.append(f"no new best: it takes {to_best} of the time of the best so far on the same scans, and less than {BETTER} is needed")
+    verdict = f"NO SCORE. {wrong[0]}" if wrong else "a score"
+    if best_wrong:
+        verdict = f"A PERSON HAS TO LOOK AT THE BEST SO FAR, it is wrong. {best_wrong[0]}. The candidate " + (
+            f"is wrong too. {wrong[0]}" if wrong else "is not. Its score is against the release alone, and does not count before the best is taken back")
     return {
-        "score": None if wrong else share("candidate", "reference"), "unit": "wall time / the release's on the same scans, lower is better",
-        "valid": not wrong, "wrong": wrong, "time_to_best": to_best, "release": release(), "threads": threads, "sandbox": sandbox,
-        "machine": machine(), "runs": runs, "cadence": cadence,
+        "verdict": verdict, "score": None if wrong else share("candidate", "reference"), "unit": "wall time / the release's on the same scans, lower is better",
+        "valid": not wrong and not best_wrong, "wrong": wrong, "best_wrong": best_wrong, "time_to_best": to_best, "release": release(), "threads": threads,
+        "sandbox": sandbox, "machine": machine(), "runs": runs, "cadence": cadence,
     }
 
 
@@ -178,7 +203,8 @@ def main():
     with open(a.out, "w") as f:
         json.dump(result, f, indent=1)
     print(json.dumps({k: v for k, v in result.items() if k != "runs"}, indent=1))
-    return 0 if result["valid"] else 1
+    print(result["verdict"])
+    return 1 if result["wrong"] else 2 if result["best_wrong"] else 0
 
 
 if __name__ == "__main__":
