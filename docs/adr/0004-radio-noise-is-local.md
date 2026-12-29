@@ -76,6 +76,9 @@ are the close lines that got lost. All but one of the 217 are heard elsewhere to
 search has two like it. In GPS a line of the code often gave several tones side by side, and now gives one: 159 of the old tones had another within 100 Hz, and now 74 have. Nine old ones
 have nothing within 100 Hz of them now, and eight new ones had nothing there before.
 
+In the whole search of Lalande 21185, from 1024 to 1926 MHz, 54,255 tones were followed and now 54,418 are. 448 of them had none within 100 Hz before, and 48 of the old ones have none now. All
+of these are heard elsewhere too. The five that are not heard elsewhere are the same as before, and 78 are left with the roles of target and elsewhere swapped, as before.
+
 It takes less time because a hit is measured again only without the lines that can have spilled into it.
 
 SIMULATED tones, added one at a time to those cuts, come back as often as before: 1,308 of 2,800, and 1,310 with 0.3.0. In the crowded cut it is 221 of 560 and in the quiet one 588 of 1,120, both times;
