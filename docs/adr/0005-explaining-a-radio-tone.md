@@ -150,6 +150,31 @@ review](https://github.com/0xRowdy/the-search/pull/82#pullrequestreview-65301301
 catch the tone.
 [Research note 11](../research/11-tones-from-gps.md) has the measurements.
 
+**Cordless phones have a band of their own, and explain nothing.** From 1920 to 1930 MHz the United States allow unlicensed devices "typified by time-division voice systems"
+([47 CFR 15.301, 15.303 and 15.323](https://www.ecfr.gov/current/title-47/chapter-I/subchapter-A/part-15/subpart-D)). Each has to look for a free channel and time before it sends, so what is on there changes by itself. In the six scans of GJ 699 of 2016 October 28
+494 tones lie there that only three scans added up show ([0007](0007-three-scans-added-up.md)) and that are quiet elsewhere. We looked at the spectra (`tools/check/cordless_phones.py`), and they fit phones of the DECT standard:
+
+- *The time pattern.* DECT repeats its slots in frames of 10 ms ([ETSI EN 300 175-2 V2.8.1](https://www.etsi.org/deliver/etsi_en/300100_300199/30017502/02.08.01_60/en_30017502v020801p.pdf), clause 4.2.1), so its spectrum is a comb of lines 100 Hz apart. That is what is there, in all six scans, also in those
+  that point elsewhere. Moved by whole numbers of 100 Hz the spectrum is like itself: 0.15 to 1.0 within 0.3 MHz of the carriers, where 0 is no comb and 1 a perfect one. For 130 Hz it is 0.01 at most.
+- *The channels.* Five carriers of the standard lie in the band, 1.728 MHz apart, from 1921.536 to 1928.448 MHz (its table F.1). The comb is around all five. Half-way between two of them it is 0.00, but for the first two (up to 0.13).
+- *The tones.* A carrier with 1,152 symbols in a millisecond is some 1.152 MHz wide, and 477 of the 494 lie within half of that of one. By chance it would be 285. 412 stand in 30 groups of four or more within 20 kHz, and in most of these all tones are whole numbers of 100 Hz apart: the
+  median agreement is 0.99, where 1 is perfect and chance gives 0.31.
+
+So the band is in the table (`radio/bands.blood`), and false alarms are counted in it by themselves. Of the tones of the sum that are quiet elsewhere, and of those with the roles swapped:
+
+| MHz | Quiet elsewhere | With the roles swapped |
+|---|---:|---:|
+| 1710 to 2170, one band before | 522 | 200 |
+| 1710 to 1920 | 7 | 8 |
+| 1920 to 1930 | 494 | 192 |
+| 1930 to 2170 | 21 | 0 |
+
+That is at `f669b04`, with and without this band. Phones took 44 of the 100 places in the list, and now the last 20. No tone has another status. Of the 21 from 1930 to 2170 MHz other checks explain 19, and `false-alarms-nearby` stays `NotRun` for all, because a false alarm as loud could have been missed. Two tones that each scan
+shows, at 2000.000001 and 2002.929689 MHz, survive it now, and two other checks explain both.
+
+`known-transmitters` names the phones and stays `NotRun`, because nobody lists which of them were on. To lie in the band explains no tone, and we do not test each one against the comb. One tone that we published in results-2 and results-3 lies there, at 1928.503200 MHz, as `Unvetted`.
+In the first scan, and in the second, which points elsewhere, there is a line at each of the 60 places 100, 200, … 3,000 Hz to both sides of it, half of them as loud as the tone or louder, and none half-way between them. Results-4 does not list it.
+
 **Does interference pass the same test here?** With the roles of target and elsewhere swapped, `off-source` can pass nothing that comes
 from the target. So what passes is a false alarm, and `false-alarms-nearby` gives both numbers for the band around each tone. The
 reasons for each choice:
@@ -165,6 +190,7 @@ reasons for each choice:
   could turn up anywhere in one, so all of it counts. The simulated tones of a search may all lie outside such a band, so a report can say that none of them
   got to `FollowUp` where a tone inside could have ([issue 162](https://github.com/0xRowdy/the-search/issues/162)). Width matters: within 0.1 MHz of the 14 satellite-phone tones below there is
   no false alarm at all, and within 1 MHz there is one near each of them.
+- *One band was added later.* 1920 to 1930 MHz, for cordless phones, was cut out of the gap from 1710 to 2170 MHz after we had seen what comes and goes there. Its limits are those of the regulation and not of the tones ("Cordless phones", above).
 - *How many.* One is enough. Where fewer than one in 100 cadences has a false alarm, as `evidence.NOISE_P` asks of noise, seeing one is
   that rare too. "As many as on the target" would let more interference by in a busy band, as the table shows.
 - *Not `Explained`.* A count says what the band does, not what this tone is, and it would reject every real tone in a
