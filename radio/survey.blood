@@ -168,7 +168,13 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     let alone = [k.clone() for k in tracks if !k.also_elsewhere()]
     for x in quiet { alone.push(x.1.clone()) }
     let nearby = Nearby { here: passing(tracks, on, rows, h), there: passing(swapped, [!x for x in on], rows, h), all_here: places_of(alone, h), all_there: alarms.clone() }
-    let found = detections(listed, nearby, heard, on, starts, rows, sources, origin, h, whole, limits, receiver)
+    let target = [i for i in 0..n if on[i]]
+    let recorded: Vec<BandFiles> = []
+    for b in 0..bands {
+        recorded.push(BandFiles { first: firsts[b], files: [File.open(files[i * bands + b])? for i in target], heads: [heads[b][i].clone() for i in target] })
+    }
+    let last = counted_over(rows)
+    let found = with_echoes(detections(listed, nearby, heard, on, starts, rows, sources, origin, h, whole, limits, receiver), listed, recorded, last, limits.min_snr)?
     let report = evidence.Report {
         channel: .Radio,
         origin,
@@ -180,19 +186,15 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
         terms: ["Breakthrough Listen states no data licence: link to the data, do not copy it."],
         sources: sources.clone(),
     }
-    let target = [i for i in 0..n if on[i]]
-    let recorded: Vec<BandFiles> = []
-    for b in 0..bands {
-        recorded.push(BandFiles { first: firsts[b], files: [File.open(files[i * bands + b])? for i in target], heads: [heads[b][i].clone() for i in target] })
-    }
     // One tone at a time beside what is really there: they do not count as copies of each other.
     let judged = std.num.min(tones.len(), JUDGED)
     let some = [tones[i * tones.len() / judged].clone() for i in 0..judged]
-    let checked = detections(some, Nearby { here: passing(some, on, rows, h), all_here: places_of(some, h), ..nearby }, heard, on, starts, rows, sources, .Simulated, h, whole, limits, receiver)
+    let judged_alone = detections(some, Nearby { here: passing(some, on, rows, h), all_here: places_of(some, h), ..nearby }, heard, on, starts, rows, sources, .Simulated, h, whole, limits, receiver)
+    let checked = with_echoes(judged_alone, some, recorded, last, limits.min_snr)?
     // Nobody asks which satellites were overhead: that can explain a tone and never clears one, so just as many pass.
     let around = std.text.join([fixed(x.1, 1) for x in sampled], ", ")
     let ceilings: Vec<ceiling.Ceiling> = if !(report.recovered.any { x => x.rate.n > 0 }) { [] } else { [ceiling.of("steady tones, S/N ${fixed(LEVELS[LEVELS.len() - 1], 0)} in the longest scan, hidden around $around MHz and nowhere else", checked)] }
-    (with_satellites(move report, listed, recorded, counted_over(rows), limits.min_snr, orbits)?, ceilings)
+    (with_satellites(move report, listed, recorded, last, limits.min_snr, orbits)?, ceilings)
 }
 
 /// The lowest and the highest frequency of channels `from..to`, MHz.

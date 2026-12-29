@@ -179,6 +179,62 @@ shows, at 2000.000001 and 2002.929689 MHz, survive it now, and two other checks 
 `known-transmitters` names the phones and stays `NotRun`, because nobody lists which of them were on. To lie in the band explains no tone, and we do not test each one against the comb. One tone that we published in results-2 and results-3 lies there, at 1928.503200 MHz, as `Unvetted`.
 In the first scan, and in the second, which points elsewhere, there is a line at each of the 60 places 100, 200, … 3,000 Hz to both sides of it, half of them as loud as the tone or louder, and none half-way between them. Results-4 does not list it.
 
+**A tone near the border of a coarse channel can be an echo.** Green Bank's recorder first cuts the band into coarse channels of 187.5 / 64 MHz and samples
+each just often enough ([MacMahon et al. 2018](https://arxiv.org/abs/1707.06024), section 2.2). Its filter is not sharp at the border. So what lies just
+beyond one edge of a coarse channel is folded in at the other, and is heard once more exactly one coarse channel away
+([issue 201](https://github.com/0xRowdy/the-search/issues/201)). The check `echo-in-the-recorder` asks it of every tone:
+
+- *The borders come from the file.* They are known if it says that it is from Green Bank and holds a whole number of coarse channels, each a whole number of
+  channels wide. We know no other telescope's. For those, and if the source lies outside the file or data are missing there, the check is `NotRun`. So no tone
+  from another telescope can reach `FollowUp` until somebody looks up how its recorder cuts the band.
+- *How strong the echo is, is measured in the scan.* No formula gives it: near loud transmitters it is 0.27 to 4.5 times what a filter gives that fits
+  elsewhere ([review of pull request 204](https://github.com/0xRowdy/the-search/pull/204#issuecomment-8200827494)). So we compare, sample by sample, the fine
+  structure within 2.9 kHz of the tone with that at the source. Noise is folded in like all else, so this needs no loud signal. The tone's own channels are left
+  out: a tone must not be put down to an echo because something happens to lie one coarse channel away.
+- *It explains a tone only if nobody would have found it without the echo.* For a tone that each scan shows, it is enough if too little is left in one of them.
+  For a tone of the sum ([0007](0007-three-scans-added-up.md)) too little has to be left of the sum: a single scan has less than the limit anyway. And at least
+  half of the S/N there has to be echo, as for a satellite of GPS, so that a real tone just above the limit is not explained by a little help. We count the
+  least that the error of the strength allows.
+- *`Survived` if it would have been found even without the most that the error allows.* If the answer lies between the two, the check is `NotRun`.
+- *Farther than 0.4 MHz from a border it is `Survived` too*, and nothing is measured. Less than 7 millionths of a loud line come through there
+  (`tools/check/echoes.py loud`). Where the receiver hears there is no check `through-the-receiver`, because that a tone lies there does not show how
+  it came in. Here the cause itself is ruled out: we know how loud its echo could be.
+
+*What it says of tones we know.* It explains the three of issue 201, each of which was found in one scan of its star only because of the echo, and four that only the sum shows:
+
+| Tone, MHz | Star | Source, MHz | Scan | S/N there | What the echo adds | At least |
+|---|---|---|---|---|---|---|
+| 1624.350863 | Ross 128 | 1621.421176 | first | 14.0 | 11.9 | 10.4 |
+| 1624.351598 | GJ 406 | 1621.421910 | second | 10.5 | 12.0 | 11.3 |
+| 1621.463025 | Lalande 21185 | 1618.533338 | second | 17.7 | 13.9 | 11.5 |
+| 1378.487589 | Lalande 21185 | 1381.417276 | second | 12.8 | 11.2 | 11.1 |
+| 1536.655452 | Lalande 21185 | 1539.585139 | all three | 15.2, 14.7, 12.1 | 14.9, 14.6, 12.0 | 14.7, 14.5, 11.9 |
+| 1542.455006 | Lalande 21185 | 1539.525318 | all three | 16.4, 11.8, 15.6 | 16.2, 11.8, 15.7 | 15.9, 11.7, 15.6 |
+| 1548.144954 | Lalande 21185 | 1545.215266 | all three | 9.5, 20.5, 16.9 | 10.9, 21.6, 20.1 | 10.0, 19.3, 18.1 |
+
+*How many real tones it explains wrongly.* We added 1,000 SIMULATED tones with S/N 5.5 to 20 in each scan of the target to scans of these three stars, at ten borders. Six of these are beside
+loud transmitters (`tools/check/echo_tones.py`):
+
+| From the nearest border | Found | Explained | Left open |
+|---|---:|---:|---:|
+| less than 60 kHz | 66 | 0 | 9 |
+| 60 to 160 kHz | 124 | 0 | 6 |
+| 160 to 400 kHz | 291 | 0 | 3 |
+| farther | 124 | 0 | 0 |
+
+So it is less than one in a hundred beside a border (none of 481), and none farther away, where nothing is measured. To see rarer cases, we asked the check alone about 34,275 SIMULATED tones within 0.4 MHz of the
+same borders, most of them just above the limit. It explained 6, four of them on the path of an echo by chance and two because the echo was measured too strong, and left 1,403 open: 17% of those less than 60 kHz from a border, 5% from 60 to 160 and 1% from there on
+(the counts and the code are in the pull request that closes issue 201). An open check keeps a tone from `FollowUp`, and that is the price near loud transmitters.
+
+What it cannot do:
+
+- In Iridium's band the strength is wrong more often than its error says. On random paths beside two borders there it gave 51 echoes with S/N 5 or more, and 5 of these were at least 3 below the least it allows. Beside two
+  borders elsewhere it was none of 171. We think that lines at the two places coincide by chance and are taken for one. The first three tones above lie in this band; what is there fits what the echo gives.
+- A tone of its own on the path of a louder echo is taken for the echo.
+- The strength changes with the distance from the border, by up to 7% within the 2.9 kHz. At 1548.144954 MHz it makes the echo up to a fifth louder than all that is there.
+- The source has to be in the same file. If a scan comes in several bands, a source in the next one leaves the check `NotRun`.
+- The completeness beside a null result counts tones that are found, with or without this check. How far they get, the ceiling says: its SIMULATED tones are asked too.
+
 **Does interference pass the same test here?** With the roles of target and elsewhere swapped, `off-source` can pass nothing that comes
 from the target. So what passes is a false alarm, and `false-alarms-nearby` gives both numbers for the band around each tone. The
 reasons for each choice:

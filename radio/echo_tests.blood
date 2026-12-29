@@ -1,0 +1,122 @@
+namespace radio
+
+// All scans here are SIMULATED: Gaussian noise, a transmitter whose power goes up and down, and what a recorder that is not sharp at its borders makes of
+// it one coarse channel away. How strong an echo is, is put in by hand, so the answers are known without the program.
+
+/// Channels of a coarse channel. Transmitters here send 300 of them from a border, which is 107 kHz.
+const FOLDS: u64 = 8192
+/// From one channel to the next: 187.5 / 64 MHz over 8192.
+const FOLDS_MHZ: f64 = 0.0003576278686523438
+const SENDS: u64 = 16_684
+const ECHOED: u64 = 8492
+
+/// Six scans of three coarse channels, and what is in those of the target.
+priv struct Folded {
+    telescope: u32 = 6
+    /// From one channel to the next, MHz.
+    step: f64 = FOLDS_MHZ
+    /// Where the transmitter sends: above the lower border of the third coarse channel. Its echo is in the second.
+    sends: u64 = SENDS
+    echo: u64 = ECHOED
+    /// S/N of its steady line in each scan of the target. For 600 channels to each side its power is anything from 0 to `beside`, in units of the noise of one sample.
+    line: [f64; 3] = [300.0, 300.0, 300.0]
+    beside: f64 = 10.0
+    /// The share of all of this that is in the echo.
+    part: f64 = 0.1
+    /// S/N in each scan of a tone that is really there, on the path of the echo.
+    tone: [f64; 3] = [0.0, 0.0, 0.0]
+    /// Whether a spectrum of the second scan of the target was lost where the transmitter sends.
+    lost: bool = false
+}
+
+priv fn folded(m: Folded, i: u64) -> std.bytes.Bytes {
+    let rng = std.rand.seeded(700 + i)
+    let n = 3 * FOLDS
+    let v: Vec<f64> = []
+    for _ in 0..16 * n { v.push(1000.0 + 30.0 * rng.normal()) }
+    for t in 0..16 {
+        // Six channels in a scan. An S/N of 1 is a standard deviation of the sum of 16 samples.
+        let along = std.f64.round(6.0 * (320.0 * i.to_f64() / (15.0 * 18.253611) + t.to_f64() / 15.0)).to_u64()
+        if i % 2 == 0 {
+            for c in 0..1200 { v[t * n + m.sends + c - 600] += 30.0 * m.beside * rng.unit() }
+            v[t * n + m.sends + along] += m.line[i / 2] * 120.0 / 16.0
+        }
+        // The noise that comes with the transmitter is folded in with it.
+        for c in 0..FOLDS { v[t * n + c + m.echo / FOLDS * FOLDS] += m.part * (v[t * n + c + m.sends / FOLDS * FOLDS] - 1000.0) }
+        if i % 2 == 0 { v[t * n + m.echo + along] += m.tone[i / 2] * 120.0 / 16.0 }
+        if m.lost && i == 2 && t == 5 { for c in 0..1200 { v[t * n + m.sends + c - 600] = 0.0 } }
+    }
+    written(1700.0, m.step, 320.0 * i.to_f64(), n, [x.to_f32() for x in v], m.telescope)
+}
+
+/// What the check says of the tone in the place of the echo, or in another.
+priv fn asked_echo(m: Folded, at: Option<u64> = .None) -> evidence.Check needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } {
+    let r = surveyed([folded(m, i) for i in 0..6], .Real)?
+    let mhz = 1700.0 + (at ?? m.echo).to_f64() * m.step
+    let there = [d.clone() for d in r.detections if ((std.num.parse_f64(d.summary.split("tone at ")[1].split(" MHz")[0]) ?? 0.0) - mhz).abs() < 5.5 * m.step]
+    assert there.len() == 1
+    let said = there[0].checks.filter { c => c.name == "echo-in-the-recorder" }
+    assert said.len() == 1
+    said[0].clone()
+}
+
+const NONE: [f64; 3] = [0.0, 0.0, 0.0]
+
+test "a tone that is only the echo of a transmitter one coarse channel away is explained, at either border" {
+    provide { std.tasks.PoolTasks } {
+        let up = asked_echo(Folded {})?
+        assert up.outcome == .Explained
+        // The transmitter is at 1700 MHz + 16684 / 8192 * 187.5 / 64 MHz.
+        assert up.detail.contains("107 kHz from the border") && up.detail.contains(" 1705.966663 MHz")
+        let down = asked_echo(Folded { sends: FOLDS - 300, echo: 2 * FOLDS - 300 })?
+        assert down.outcome == .Explained
+        // 7892 / 8192 of a coarse channel above 1700 MHz.
+        assert down.detail.contains(" 1702.822399 MHz")
+    }
+}
+
+test "a tone is explained if it needs an echo in one scan, and not if it would have been found without" {
+    provide { std.tasks.PoolTasks } {
+        let once: [f64; 3] = [0.0, 300.0, 0.0]
+        assert asked_echo(Folded { line: once, tone: [60.0, 0.0, 60.0] })?.outcome == .Explained
+        assert asked_echo(Folded { line: once, tone: [60.0, 60.0, 60.0] })?.outcome == .Survived
+        assert asked_echo(Folded { line: NONE, tone: [60.0, 60.0, 60.0] })?.outcome == .Survived
+    }
+}
+
+test "a tone that only the sum shows is explained if the sum needs the echo, and not because one scan does" {
+    provide { std.tasks.PoolTasks } {
+        // Found above S/N 10. Three times S/N 9 are 15.6 together.
+        assert asked_echo(Folded { line: [90.0, 90.0, 90.0] })?.outcome == .Explained
+        assert asked_echo(Folded { line: NONE, tone: [9.0, 9.0, 9.0] })?.outcome == .Survived
+        // 9, 5 and 9 are 13.3 together.
+        assert asked_echo(Folded { line: [0.0, 40.0, 0.0], tone: [9.0, 5.0, 9.0] })?.outcome == .Survived
+    }
+}
+
+test "an echo too weak to be measured beside a very loud line leaves the question open" {
+    provide { std.tasks.PoolTasks } {
+        // An S/N of 30, whether it is echo or not.
+        assert asked_echo(Folded { line: [7500.0, 7500.0, 7500.0], beside: 0.0, part: 0.004 })?.outcome is .NotRun(_)
+        assert asked_echo(Folded { line: [7500.0, 7500.0, 7500.0], beside: 0.0, part: 0.0, tone: [30.0, 30.0, 30.0] })?.outcome is .NotRun(_)
+    }
+}
+
+test "where no echo is heard a tone survives, however loud the line one coarse channel away" {
+    provide { std.tasks.PoolTasks } {
+        // 2000 channels are 715 kHz.
+        let c = asked_echo(Folded { sends: 2 * FOLDS + 2000, echo: FOLDS + 2000, line: [7500.0, 7500.0, 7500.0], part: 0.0, tone: [30.0, 30.0, 30.0] })?
+        assert c.outcome == .Survived && c.detail.contains("0.72 MHz away")
+    }
+}
+
+test "nobody can tell where an echo would come from if the borders are not known, and what lies there may be lost or outside the file" {
+    provide { std.tasks.PoolTasks } {
+        assert asked_echo(Folded { telescope: 4 })?.outcome is .NotRun(_)
+        // 8110.9 channels in 187.5 / 64 MHz.
+        assert asked_echo(Folded { step: 0.0003612 })?.outcome is .NotRun(_)
+        assert asked_echo(Folded { lost: true })?.outcome is .NotRun(_)
+        // The transmitter's own line: what could be folded in there lies above the file.
+        assert asked_echo(Folded {}, .Some(SENDS))?.outcome is .NotRun(_)
+    }
+}
