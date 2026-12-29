@@ -64,6 +64,17 @@ number for both, the lists are the same.
 level of a block is too low at one end and too high at the other, which gives false signals. And where the level takes a step inside a block, the
 smaller side gets any S/N at all: see below. Blocks that overlap by three quarters still spread from 520 to 614 for the first line of the table.
 
+A real step is where two coarse channels meet at 1609.863 MHz in a scan of M 31, `blc73_guppi_58832_16209_MESSIER031_0057`: the level is 26% higher on one side
+([issue 142](https://github.com/0xRowdy/the-search/issues/142)). Where two others meet at 1674.316 MHz it is 6%. We searched the three coarse channels around each.
+Tones reported within 4,096 channels of the step, by the least S/N asked for:
+
+| | 10 | 8 | 6.95 | 6 |
+|---|---:|---:|---:|---:|
+| 1609.863 MHz, 0.2.0 | 4, up to S/N 25.8 | 2 | 2 | 3 |
+| 1609.863 MHz, around each channel | 0 | 0 | 0 | 0 |
+| 1674.316 MHz, 0.2.0 | 0 | 1 | 3 | 4 |
+| 1674.316 MHz, around each channel | 0 | 0 | 0 | 0 |
+
 **How much hung on the place of the blocks.** The whole scans of Ross 128, searched with the blocks of version 0.2.0, with those begun 512 channels
 earlier, and with the noise around each channel:
 
@@ -79,10 +90,47 @@ earlier, and with the noise around each channel:
 So one tone in twenty came and went with the blocks. Of the 12 not heard elsewhere none kept that verdict when they moved: 9 were not followed any more,
 and 3 were heard elsewhere.
 
-In the scans of Lalande 21185, 0.2.0 has 498,630 signals and 54,537 tones, and now it is 486,375 and 54,255. Not heard elsewhere are 7 tones and now 5: the two
-lines of GPS are among them both times, the others are not the same. With the roles swapped it is 22 and now 35. We do not know why it is more. Of the slow SIMULATED
-tones, up to 0.16 Hz/s, 2961 of 4480 came back for Ross 128 and now 2924, and for Lalande 21185 2865 of 4312 and now 2897. Together that is 5826 and 5821. The scans
-of Wolf 359 have not been searched again.
+**The same in the scans of three stars**, as in the release `results-3`, which was made with 0.2.0, and now:
+
+| | Ross 128 | Wolf 359 | Lalande 21185 |
+|---|---:|---:|---:|
+| Signals above S/N 8 in the scans of the target | 452,965, now 446,063 | 399,651, now 392,418 | 498,630, now 486,375 |
+| Tones followed | 59,977, now 59,766 | 53,549, now 53,261 | 54,537, now 54,255 |
+| Tones not heard elsewhere | 12, now 4 | 10, now 10 | 7, now 5 |
+| Of these in both lists | 1 | 3 | 2 |
+| Of these open | 4, now 4 | 4, now 4 | 5, now 2 |
+| Open in both | 1 | 0 | 0 |
+| With the roles of target and elsewhere swapped | 1, now 4 | 10, now 8 | 22, now 35 |
+| Slow SIMULATED tones that come back, up to 0.16 Hz/s | 2961 of 4480, now 2924 | 2933 of 4424, now 2963 of 4480 | 2865 of 4312, now 2897 |
+| Faster ones | 1470 of 4424, now 1476 of 4480 | 1465 of 4424, now 1483 | 1440 of 4256, now 1443 |
+
+Of all the slow ones 66.3% came back and now 66.2%, of the faster ones 33.4% and now 33.5%.
+
+**Why more tones of Lalande 21185 are left with the roles swapped.** Of the 35 now, 18 lie from 1206.3 to 1208.0 MHz, in a band of navigation
+satellites. Of the 22 before it is 4. They are lines of one signal: all lie on one grid of 50 Hz, off by 1.0 Hz (rms), and none of 400 sets of random
+places comes near that. Without this signal it is 18 and now 17. The signal is not only elsewhere. In the first and third scan of the star it
+has lines with the same drift. But its lines lie on each other's tracks, so it cannot be told what is on one of them, and the count of swapped tones takes such a
+tone for one that is not heard on the star.
+
+How many are counted hangs on the place of the blocks more than on anything else. We searched 1200 to 1212, 1524 to 1572 and 1616 to 1628 MHz
+again with version 0.2.0 and its blocks begun 0, 128, 512 and 640 channels earlier, in builds that also print these tones. The ranges are
+where most of them lay in the searches above:
+
+| | 0, as released | 128 | 512 | 640 | Around each channel |
+|---|---:|---:|---:|---:|---:|
+| Tones with the roles swapped | 19 | 25 | 53 | 40 | 33 |
+| Of these in the one signal | 4 | 12 | 34 | 26 | 18 |
+| Of all of them, nothing heard in any scan of the star | 7 | 8 | 12 | 7 | 10 |
+| Tones not heard elsewhere | 7 | 10 | 15 | 11 | 5 |
+| Of these, nothing heard in any scan elsewhere | 5 | 8 | 6 | 10 | 3 |
+
+So the release had the place that gives the fewest swapped tones of the four, by chance. The noise around each channel gives a number
+within what blocks give. It left fewer tones that are not heard elsewhere than any of the four. That is one star and three ranges, and Wolf 359 has 10 both times, so we do not say
+that it explains more. More cadences would tell, each searched whole with several places of the blocks.
+
+**An open tone among the bursts of Iridium says little, before and now.** Of the 21 tones of the three stars that were open before or are now, and are not open in
+both, 20 lie from 1616 to 1626.5 MHz. We looked at each. In one scan the line is hardly above S/N 8, or several lines through one burst do as
+well, or what is on the track elsewhere is just loud enough to count or just not. A small change of the noise then decides.
 
 **What is missed now.** A signal that fills more than half of the 1,024 channels, about 1.4 kHz, is taken for noise in its middle, and so are the lines
 in it. With blocks that hung on luck. 1533.561353 MHz in Ross 128 lies in a signal that fills 90% of the channels around it. In the first scan it had S/N 172
