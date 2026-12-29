@@ -12,6 +12,9 @@ step() { printf '\n== %s\n' "$*"; }
 command -v blood >/dev/null 2>&1 || {
   echo "blood is not on PATH. Run: export PATH=\"\$(tools/install-blood.sh):\$PATH\"" >&2; exit 1; }
 
+# A test may take 60 seconds and not 30. The slowest take 26 on a usual macOS runner of the CI, and some of those runners are slower by a fifth or more.
+export BLOOD_TEST_TIMEOUT_MS=60000
+
 # Dependencies are pinned by hash in package.lock.
 if [ -f package.lock ]; then step fetch; blood pkg fetch; fi
 
@@ -19,7 +22,7 @@ if [ "${1:-}" != slow ]; then
   # `blood test` passes even when a definition no test reaches is refused, so check comes first.
   step check; blood check
   step lint; blood lint
-  step "test (debug)"; blood test --slowest 40
+  step "test (debug)"; blood test
 fi
 [ "${1:-}" = fast ] && exit 0
 
