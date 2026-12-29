@@ -25,7 +25,7 @@ completeness, which takes most of its time (5 s instead of 22 s for a scene). In
 The real scans are named in [`study/real-scans.txt`](study/real-scans.txt). They are not copied here, because we found no licence for them. The two files that `candidates.py`
 reads, `injections-in-58832.csv` and `false-alarms-in-58832.csv`, are cut from the hit lists of [`bench/radio`](../../radio), which are too large for the repository.
 
-The scores were measured before the sandbox was there. The Search and turboSETI give the same scores for the same scenes in it (scenes 0 and 1 of the first secret).
+The scores were measured before the sandbox was there. In it the plain search and The Search 0.2.0 find the same signals with the same ranks in all 20 scenes of the first secret (`--again study/results/loose.csv`), and turboSETI gets the same score in the two that we tried.
 
 ## Four ways to score, tried on real data
 
