@@ -43,6 +43,8 @@ pub struct Track {
     pub ln_p: f64
     /// Places noise had to do it: start channels, drifts, and choices of partner in later scans.
     pub looks: f64
+    /// Whether it took the scans of the target added up to find it (`follow_added`). Then nothing says that each of them has it.
+    pub added: bool = false
 }
 
 /// What was heard along a track in one scan that points elsewhere.
@@ -180,6 +182,37 @@ pub fn follow(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limits) ->
         tracks.push(judge(on, looks, seen, ons, offs, axis, choices, limits.min_snr))
     }
     tracks
+}
+
+/// Tones that only the scans of the target added up show (`add_up`), the loudest first, listened for elsewhere as `follow` does. Those that belong
+/// to one of `tracks`, which `follow` gave, are left out: it says more of them. Nothing if the scans cannot be added.
+pub fn follow_added(looks: Vec<Look>, seen: Vec<Found>, tracks: Vec<Track>, axis: Axis, limits: Limits) -> Vec<Track>
+    needs { std.tasks.Tasks }
+    requires seen.len() == looks.len()
+{
+    if !can_add(looks) { return [] }
+    let ons = scans_where(looks, true)
+    let s = looks[ons[0]].s
+    // It may begin in every channel and end in each that the largest drift reaches by the end of the last scan, on every bend.
+    let whole = (looks[ons[ons.len() - 1]].start - looks[ons[0]].start) / axis.tsamp + (s.rows - 1).to_f64()
+    let choices = axis.channels * 2.0 * limits.max_steps.to_f64() * whole / s.last().to_f64() * BENDS.to_f64()
+    let added = [a.clone() for a in add_up(looks, seen, axis, limits) if !(tracks.any { k => belongs(a, k) })]
+    std.tasks.par_map_dynamic(added, 16) { a =>
+        let k = judge([signal_of(h, s) for h in a.on], looks, seen, ons, scans_where(looks, false), axis, choices, limits.min_snr)
+        // Where samples were left out, or belong to louder lines, the sum knows better.
+        Track { snr: a.snr, ln_p: evidence.ln_power_sf(a.snr, k.shape), added: true, ..k }
+    }
+}
+
+/// Whether a line is part of a track: in two of the three scans it begins where the signal does, or right beside it.
+priv fn belongs(a: Added, k: Track) -> bool {
+    let n: u64 = 0
+    for i in 0..a.on.len() {
+        let (h, g) = (a.on[i], k.on[i])
+        let near = BESIDE + (h.wide + g.line.wide).to_f64()
+        if h.chan.to_f64() >= g.low.to_f64() - near && h.chan.to_f64() <= g.high.to_f64() + near { n += 1 }
+    }
+    n >= 2
 }
 
 /// Channels a signal fills at one time. Any line through a broad signal stays inside it, so its

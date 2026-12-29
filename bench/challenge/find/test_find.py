@@ -141,6 +141,18 @@ class Run(unittest.TestCase):
     def test_the_sandbox_refuses_other_processors(self):
         with mock.patch("platform.machine", return_value="aarch64"), self.assertRaisesRegex(SystemExit, "only tried on x86-64"): box.boxed(["true"], {}, {})
 
+    def test_without_a_sandbox_it_stops_at_once(self):
+        """bubblewrap is not found, or this is no x86-64. It says so before it looks for the scenes to make again, which are not there either."""
+        with tempfile.TemporaryDirectory() as tmp:
+            done = subprocess.run([sys.executable, f"{run.HERE}/run.py", f"{tmp}/out.csv", "a=false", "--again", f"{tmp}/none.csv"], capture_output=True, text=True, env={**os.environ, "PATH": tmp})
+            self.assertEqual((done.returncode, done.stdout, os.listdir(tmp)), (1, "", []))
+            self.assertRegex(done.stderr, "^(There is no bubblewrap|The sandbox was only tried on x86-64).* --no-sandbox$")
+
+    def test_an_entry_that_cannot_be_started_gets_0_and_the_run_goes_on(self):
+        with mock.patch.object(run, "command", side_effect=[(["true", 3_000_000 * "x"], []), (["true"], [])]): rows = ask("too long", "true")
+        self.assertRegex(rows[0][9], "^exit code 126: it could not be started: .*Argument list too long")
+        self.assertEqual((rows[0][7], rows[1][9]), ("", "exit code 1: no list"))
+
     def test_every_run_has_a_new_secret_and_can_be_made_again(self):
         new = [run.scenes(None, 2, 1) for _ in range(2)]
         self.assertEqual([[(i, kinds) for _, i, kinds in n] for n in new], 2 * [[(0, scene.KINDS), (1, scene.KINDS), (2, scene.ODD)]])
@@ -194,12 +206,30 @@ class Sandbox(unittest.TestCase):
                        "try: open('/dev/shm/x', 'wb').write(bytes(65 << 20))\nexcept OSError as e: say.append(e.strerror)\nsys.exit(' '.join(say))")
         self.assertEqual(self.said(tries), ["/dev/shm /tmp /tmp:1024 /dev/shm:64 No space left on device"])
 
-    def test_every_run_has_a_session_keyring_of_its_own(self):
-        """The number of the keyring, from keyctl(KEYCTL_GET_KEYRING_ID, KEY_SPEC_SESSION_KEYRING, 0)."""
-        code = "import ctypes; k = ctypes.CDLL(None).syscall(250, 0, -3, 0)"
-        here = {}; exec(code, here)
-        rings = [int(s) for s in self.said(*2 * [python(f"{code}; sys.exit(str(k))")])]
-        self.assertEqual((min(rings) > 0, len({here["k"], *rings})), (True, 3))
+    def test_an_entry_cannot_use_the_kernels_key_store(self):
+        """add_key, request_key and keyctl; nor System V shared memory (shmget); nor any call as an x32 program makes it (getpid) and as a 32-bit program does (getpid by `int 0x80`). 1 is EPERM."""
+        calls = python("import ctypes, mmap; c = ctypes.CDLL(None, use_errno=True); say = [(c.syscall(*a), ctypes.get_errno()) for a in ((248, b'user', b'x', b'y', 1, -4), "
+                       "(249, b'user', b'x', None, -4), (250, 0, -4, 1), (29, 0, 4096, 0o1600), (0x40000000 + 39, 0))]; m = mmap.mmap(-1, 4096, prot=7); m.write(bytes.fromhex('53b814000000cd805bc3')); "
+                       "say.append(ctypes.CFUNCTYPE(ctypes.c_int)(ctypes.addressof(ctypes.c_char.from_buffer(m)))()); sys.exit(str(say))")
+        self.assertEqual(self.said(calls), [f"[{4 * '(-1, 1), '}(-1, 1), -1]"])
+
+    def test_an_entry_has_only_so_many_processes_and_no_sandbox_of_its_own(self):
+        """unshare(2) makes a user or network namespace, which it takes for one. If memory runs out the kernel stops the entry first (1000), and it cannot change that."""
+        look = python("import ctypes, resource; say = [resource.getrlimit(resource.RLIMIT_NPROC), [ctypes.CDLL(None).unshare(n) for n in (1 << 28, 1 << 30)], int(open('/proc/self/oom_score_adj').read()), os.uname().nodename]\n"
+                      "try: open('/proc/self/oom_score_adj', 'w').write('0')\nexcept OSError as e: say.append(e.strerror)\nsys.exit(str(say))")
+        self.assertEqual(self.said(look), ["[(8192, 8192), [-1, -1], 1000, 'sandbox', 'Read-only file system']"])
+
+    def test_a_sandbox_that_cannot_start_gives_0_and_the_run_goes_on(self):
+        with mock.patch.object(box, "TASKS", 1): self.assertRegex(ask("true")[0][9], "^exit code 1: bwrap: .*Resource temporarily unavailable")
+        self.assertEqual(ask("true")[0][9], "exit code 1: no list")
+
+    def test_a_sandbox_ends_with_its_program(self):
+        """Even without bubblewrap's own --die-with-parent, and with something still at work in it. And if a thread of ours ends just then."""
+        inside = [w for w in box.boxed(["sh", "-c", "sleep 20 & echo done"], {}, {"PATH": "/usr/bin"}) if w != "--die-with-parent"]
+        for gone in [], ["/proc/self/task/0/children"]:
+            with self.subTest(gone), mock.patch.object(box.glob, "glob", lambda path, there=glob.glob: gone + there(path)):
+                code, said, _, clock = box.run(inside, 30, 100)
+                self.assertEqual((code, said, clock["ms"] < 10_000), (0, b"done\n", True))
 
     def test_a_linked_python_shows_the_link_and_nothing_beside_it(self):
         """A link to the program, and one to its folder. With --see for the folder they are in, all of that is there. That folder is

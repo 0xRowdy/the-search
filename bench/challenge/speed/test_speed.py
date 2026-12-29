@@ -1,7 +1,7 @@
-"""Tests of the harness, in half a minute.   THE_SEARCH=<the program> python3 test_speed.py     (on a Mac: NO_SANDBOX=1)
+"""Tests of the harness, in a quarter of a minute.   THE_SEARCH=<the program> python3 test_speed.py     (on a Mac: NO_SANDBOX=1)
 
 `Reports` runs the real program on small scans: two coarse channels with four tones. `Runs` has shell scripts in place of programs, and `Rules`
-only says what programs did. `Best` has a scratch repository.
+only says what programs did. `Best` and `Build` have scratch repositories, and `Build` a compiler that only copies.
 """
 import base64, contextlib, hashlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
@@ -70,9 +70,18 @@ class Reports(Small):
         self.assertGreater(r["runs"][0]["candidate"]["cpu_s"], 0.05)       # of the program, and not only of the sandbox around it
 
     def test_accepts_another_day_and_version_and_nothing_else(self):
-        other = self.report[:self.report.rindex(b',"made"')] + b',"made":{"on":"2030-01-31","version":"9.9.9"}}\n'
-        self.assertEqual(self.printing(other), [])
-        self.assertIn("no report", self.printing(other[:-2] + b',"more":1}\n')[0])
+        """What comes after them counts as well."""
+        made = b',"made":{"on":"2030-01-31","version":"9.9.9"}'
+        start, _, rest = self.report.partition(b',"made":{')
+        end = rest.partition(b"}")[2]
+        self.assertIn(b'"ceilings"', end)
+        self.assertEqual(self.printing(start + made + end), [])
+        whole = start + made + end
+        for bad in (start + end[:-2] + made + b"}\n", whole[:-1], whole + b"\n",          # `made` in another place, a report cut short, one that goes on
+                    start + made + end[:-2] + b',"more":1}\n', start + made + b"}\n", start + made + end.replace(b"[", b"[1", 1)):
+            self.assertIn("byte ", self.printing(bad)[0])
+        for bad in (start + end, start + made + made + end, start + made.replace(b"9.9.9", b"9" * 41) + end, start + made.replace(b"2030-01-31", b"today") + end):
+            self.assertIn("no report", self.printing(bad)[0])
 
     def test_rejects_one_changed_byte(self):
         at = self.report.index(b"S/N ", len(self.report) // 2) + 4       # the first digit of an S/N
@@ -153,7 +162,7 @@ class Rules(unittest.TestCase):
 
     def judge(self, scans=1, seeds=None, **programs):
         """Of each program, a function of (threads, scans searched, how many scans before) that gives what differs from: says "same", 1000 ms, 100 MiB."""
-        self.made, self.ran, start = [], [], {}
+        self.made, self.ran = [], []
 
         def make(seed, folder, threads, which, turn=None):
             os.makedirs(folder)
@@ -253,19 +262,31 @@ class Rules(unittest.TestCase):
                     self.assertEqual(json.load(f)["wrong"], wrong)
 
 
-class Best(unittest.TestCase):
-    """best.sh, with a repository of its own and a build.sh that only copies radio/x, or writes "release"."""
+class Turns(unittest.TestCase):
+    def test_a_turn_moves_the_first_32_windows_on_by_4_in_a_ring(self):
+        """Of the same seed, from make() to what scan() gets. The windows with more than 500 lines are those with crowds and bursts."""
+        def full(turn):
+            with mock.patch.object(make_scans, "scan", lambda seed, i, path, windows, lines, lifted: np.concatenate([l[0] for l in lines])), tempfile.TemporaryDirectory() as d:
+                at = make_scans.make(SEED, os.path.join(d, "scans"), which=[0], turn=turn)[0]
+            return {int(w) for w in np.flatnonzero(np.bincount(at.astype(int) // 65536) > 500)}
+        self.assertGreater(len(full(0)), 10)
+        for turn in range(1, 8):
+            self.assertEqual(full(turn), {(w + 4 * turn) % 32 for w in full(0)})
 
-    def setUp(self):
+
+class Scratch(unittest.TestCase):
+    """A repository with one of our scripts in it."""
+
+    def start(self, script):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.origin, self.work = os.path.join(d.name, "origin"), os.path.join(d.name, "work")
-        self.out, self.speed = os.path.join(d.name, "best"), "bench/challenge/speed"
+        self.out, self.speed, self.tmp = os.path.join(d.name, "out"), "bench/challenge/speed", os.path.join(d.name, "tmp")
+        self.env = {**{k: v for k, v in os.environ.items() if k != "NO_TESTS"}, "TMPDIR": self.tmp}
+        os.mkdir(self.tmp)
         os.makedirs(os.path.join(self.origin, self.speed))
-        shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "best.sh"), os.path.join(self.origin, self.speed))
-        self.write(self.origin, "build.sh", """#!/usr/bin/env bash\nif [ $# = 1 ]; then echo release > "$1"; else cat "$2/x" > "$1"; fi\n""")
+        shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), script), os.path.join(self.origin, self.speed))
         self.git(self.origin, "init", "-q", "-b", "main")
-        self.commit(self.origin)
 
     def git(self, folder, *args):
         me = ["-c", "user.name=a", "-c", "user.email=a@example.org", "-c", "commit.gpgsign=false"]
@@ -282,6 +303,77 @@ class Best(unittest.TestCase):
         self.git(folder, "add", "-A")
         self.git(folder, "commit", "-q", "--allow-empty", "-m", "x")
 
+    def built(self):
+        """What the program is, if there is one. Nothing may be left in the folder for temporary files."""
+        self.assertEqual(os.listdir(self.tmp), [])
+        if os.path.exists(self.out):
+            with open(self.out) as f:
+                return f.read()
+
+
+class Build(Scratch):
+    """build.sh, with a release and a compiler of our own. The program it "builds" is a list of all that is in radio/."""
+
+    def setUp(self):
+        self.start("build.sh")
+        self.radio = os.path.join(self.origin, self.speed, "radio")
+        self.theirs = {"a.blood": "old", "gone.blood": "old", "a_tests.blood": "the release's", "package.blood": "caps: []"}
+        for name, text in self.theirs.items():
+            self.write(self.origin, "../../../radio/" + name, text)
+        self.write(self.origin, "../../../tools/install-blood.sh", '#!/usr/bin/env bash\ncd "$(dirname "$0")" && pwd\n')
+        self.write(self.origin, "../../../tools/blood", """#!/usr/bin/env bash
+case "$1" in
+  build) for f in radio/*; do echo "$f: $(cat "$f")"; done > "$4";;
+  test) echo spoiled > ../program; if grep -q wrong radio/a.blood; then exit 1; fi;;
+esac
+""")
+        self.commit(self.origin)
+        commit = subprocess.run(["git", "-C", self.origin, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout
+        self.write(self.origin, "release", "v0 " + commit)
+
+    def build(self, **files):
+        """The program from a radio/ with these files, or from the release's, and what build.sh says."""
+        for name, text in files.items():
+            self.write(self.origin, "radio/" + name.replace("__", "."), text)
+        p = subprocess.run([os.path.join(self.origin, self.speed, "build.sh"), self.out, *([self.radio] if files else [])], env=self.env, capture_output=True, text=True)
+        program = self.built()
+        self.assertEqual(p.returncode == 0, program is not None, p.stderr)
+        return program, p.stdout + p.stderr
+
+    def test_without_a_folder_it_is_the_release(self):
+        self.assertEqual(self.build()[0], "radio/a.blood: old\nradio/a_tests.blood: the release's\nradio/gone.blood: old\nradio/package.blood: caps: []\n")
+
+    def test_the_tests_and_the_package_are_the_release_s(self):
+        """Whatever a contestant sends. The tests run after the program is built, and cannot change it."""
+        mine = self.build(a__blood="new", b__blood="new", a_tests__blood="mine", b_tests__blood="mine", package__blood="caps: [.Fs]", notes__txt="mine")[0]
+        self.assertEqual(mine, "radio/a.blood: new\nradio/a_tests.blood: the release's\nradio/b.blood: new\nradio/package.blood: caps: []\n")
+
+    def test_the_release_s_tests_have_to_pass(self):
+        self.assertIsNone(self.build(a__blood="wrong", a_tests__blood="mine")[0])
+        self.env["NO_TESTS"] = "1"
+        self.assertIn("radio/a.blood: wrong", self.build(a__blood="wrong")[0])
+
+    def test_words_that_can_be_clocks_are_refused(self):
+        for word in ("std.perf.now_ns()", "use std.perf", "sleep(1)", "wait_clock_ns()", "x.lock_timeout(1)"):
+            program, said = self.build(a__blood="let x = 1\n" + word)
+            self.assertIsNone(program, word)
+            self.assertIn("clocks", said)
+        self.assertIsNotNone(self.build(a__blood="a perfect timeout, asleep", a_tests__blood="std.perf")[0])
+
+    def test_tests_among_the_work_are_refused(self):
+        program, said = self.build(a__blood='test "mine" {}')
+        self.assertIsNone(program)
+        self.assertIn("_tests.blood", said)
+
+
+class Best(Scratch):
+    """best.sh, with a build.sh that only copies radio/x, or writes "release"."""
+
+    def setUp(self):
+        self.start("best.sh")
+        self.write(self.origin, "build.sh", """#!/usr/bin/env bash\nif [ $# = 1 ]; then echo release > "$1"; else cat "$2/x" > "$1"; fi\n""")
+        self.commit(self.origin)
+
     def best(self, ref, radio=None):
         """What is built as the best when a commit with this radio/ is scored on a branch, checked out as the workflow does it."""
         shutil.rmtree(self.work, ignore_errors=True)
@@ -293,11 +385,9 @@ class Best(unittest.TestCase):
         self.git(self.origin, "clone", "-q", "--depth", "1", "-b", ref, "file://" + self.origin, self.work)
         if os.path.exists(self.out):
             os.remove(self.out)
-        p = subprocess.run([os.path.join(self.work, self.speed, "best.sh"), "refs/heads/" + ref, self.out], capture_output=True, text=True)
+        p = subprocess.run([os.path.join(self.work, self.speed, "best.sh"), "refs/heads/" + ref, self.out], env=self.env, capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
-        if os.path.exists(self.out):
-            with open(self.out) as f:
-                return f.read()
+        return self.built()
 
     def test_every_submission_has_a_best_to_beat(self):
         """An unchanged copy of the best too. Without a best on main, that is the release."""

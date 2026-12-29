@@ -27,6 +27,80 @@ along the same lines, in which what was taken out counts as the median of its ow
 A [second program](https://github.com/0xRowdy/the-search/pull/68#issuecomment-8131506445) found the same without assuming any level for what was taken out:
 48,447 of the 60,271 lines claimed more than all the power on them gives, and now 30 of 21,383 do.
 
+**A line beside a brighter one is only dropped if it can be its spill.** A plain Fourier transform puts 1 / (pi d)^2 of a tone's power into a channel d channels away. Up to version 0.3.0
+every line was dropped that lay where this gives S/N 1/4 or more, however strong it was: 35 channels to each side of a tone of S/N 2,802. So of two equally strong tones there
+only one was left, in each scan the one that the noise made stronger, and mostly no drift fitted all three
+([issue 172](https://github.com/0xRowdy/the-search/issues/172)). Now a line inside that zone stays if it is stronger than S/N 10 and than 40 times 1 / (pi d)^2 of the brighter one, and
+when a bright line is taken out, such a line beside it stays in the data. Lines that touch are one signal as before, so a pair is followed whichever of its lines is the louder.
+
+The 40 comes from real lines. These are the 18 above S/N 10,000 in the scans of Ross 128 between 1532.414 and 1533.900 MHz, on both sides
+(`tools/check/close_tones.py skirts`):
+
+| Channels away | 2 | 3 | 5 | 8 | 9 | 10 | 11 | 12 | 20 | 30 | 44 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Power there over 1 / (pi d)^2 of the line, middle line, the stronger side | 0.8 | 0.8 | 0.7 | 0.9 | 1.8 | 15 | 3.4 | 1.4 | 0.9 | 0.8 | 0.8 |
+| Nine of ten lines have less than | 1.4 | 1.3 | 1.2 | 1.6 | 3.8 | 20 | 13 | 2.1 | 1.5 | 1.2 | 1.3 |
+
+So the formula holds, but for one thing: **almost every bright line has two companions about 28 Hz away, one on each side**, mostly with 1 to 2% of its power. They are there beside the lines of
+different transmitters, in the scans of Lalande 21185 of another night, beside the receiver's own spike at 1500 MHz (0.6 to 2%), and beside the carrier of Voyager 1, received at 8.4 GHz (2.4% in the scan
+of 2015, 24 to 26 times the formula, and 0.7 to 1.1% in those of 2020). So they are the telescope's. We do not know what makes them. The two lines of issue 172 are such companions, of the spike
+between them. With 40, companions still count as spill. Lines of a modulated signal, as of GPS, are far broader than the formula: half as strong 5 channels away. What is more than 40 times too
+strong now counts as a line, and is joined to the same signal.
+
+40 is not far above all that the receiver does. Its spike at 1300 MHz has companions of 0.6 to 8.7% in 18 scans of Lalande 21185, Wolf 359 and Ross 128, 6 to 86 times the formula on the stronger side
+and more than 40 times in eight of them. There they count as lines, and the spike as a signal 12 to 22 channels broad. It is still one tone in each star, heard elsewhere, as before.
+
+SIMULATED pairs, S/N 20 to 3,000 in one scan, 3 to 100 channels apart, steady and drifting up to 40 channels in a scan:
+
+| | Pairs | Both followed, before and now | Only one | None |
+|---|---:|---:|---:|---:|
+| Equally strong, inside the zone | 612 | 100, now 569 | 168, now 21 | 344, now 22 |
+| 1:2 to 1:100, inside the zone, the weaker one above 40 times the formula | 1584 | 240, now 1462 | 1344, now 122 | 0, now 0 |
+| The same, below it | 756 | 1, now 3 | 755, now 753 | 0, now 0 |
+| Further apart than the zone | 1908 | 1724, now 1733 | 95, now 86 | 89, now 89 |
+
+Most of the pairs still lost have a tone of S/N 20 that drifts 40 channels in a scan, which is too faint when it is alone too.
+
+In 34 cuts of the scans of Ross 128, Wolf 359 and Lalande 21185, the skirts do not come back. Tones followed, with time on one core and no simulated tones:
+
+| | 0.3.0 | Now | Of these new ¹ | Gone ¹ | Not heard elsewhere | Processor time |
+|---|---:|---:|---:|---:|---:|---:|
+| 1532.4 to 1533.9 MHz, crowded | 2444 | 2621 | 178 | 1 | 0, now 0 | 94 s, now 28 s |
+| 1575.4 to 1576.2 MHz, GPS | 987 | 933 | 15 | 69 | 0, now 0 | 101 s, now 59 s |
+| 1623.6 to 1626.6 MHz, Iridium | 11 | 11 | 0 | 0 | 1, now 1 | 51 s, now 38 s |
+| 1417.8 to 1420.8 MHz, quiet | 5 | 5 | 0 | 0 | 0, now 0 | 10.3 s, now 10.3 s |
+| 30 others | 2296 | 2315 | 24 | 5 | 16, now 17 | 325 s, now 214 s |
+
+¹ No tone within 30 Hz in the other list.
+
+Of the 217 new tones 216 have at least 107 times the power there that the formula gives of any line beside them, so they are no skirts. The other is the pair of issue 172, whose
+bright line the search leaves out as the receiver's. Of the 178 in the crowded cut 165 have a line above S/N 10 at 3 to 6 channels from them in the first scan, as only 464 of all 2444 old ones do: these
+are the close lines that got lost. All but one of the 217 are heard elsewhere too. That one moves as fast as the search goes, among the bursts of satellite phones, where the old
+search has two like it. In GPS a line of the code often gave several tones side by side, and now gives one: 159 of the old tones had another within 100 Hz, and now 74 have. Nine old ones
+have nothing within 100 Hz of them now, and eight new ones had nothing there before.
+
+In the whole search of Lalande 21185, from 1024 to 1926 MHz, 54,255 tones were followed and now 54,418 are. 448 of them had none within 100 Hz before, and 48 of the old ones have none
+now. **Some of those 48 are lost tones.** Ten were in the first scan inside a signal that is still followed, and 38 were not. 30 of the 38 lie in the bands of navigation satellites, mostly
+with a drift that differs from scan to scan, so the old track was hardly one signal. Four others are broad.
+But the last four are thin steady tones, there in all three scans:
+
+- 1556.060199 and 1556.088370 MHz. From one scan to the next the search takes the signal whose place and drift fit best, however strong it is. With more lines beside a tone it now took one of S/N 9 or 10
+  instead of the tone, which had S/N 45 and 17, and that one was not there in the third scan.
+- 1535.339560 MHz. Two lines 4 channels apart look like one with 5 steps of drift in the third scan. Before, the signal was broader in the second scan, and such a change was allowed.
+- 1547.441848 MHz. In the third scan it has S/N 8.0, just enough. A steep line of S/N 9.9 that crosses it there now takes two of its 16 samples.
+
+Far more are won than lost. The [review](https://github.com/0xRowdy/the-search/pull/178#issuecomment-8187121809) made its own list of 20,767 steady tones in 13 other cuts: 16,249 of them were followed
+before and 17,807 are now, 34 of them only before. All 496 are heard elsewhere too. The five tones that are not heard elsewhere are the same as before, and 78 are left with the roles of target and elsewhere swapped, as before.
+
+It takes less time because a hit is measured again only without the lines that can have spilled into it.
+
+SIMULATED tones, added one at a time to those cuts, come back as often as before: 1,308 of 2,800, and 1,310 with 0.3.0. In the crowded cut it is 221 of 560 and in the quiet one 588 of 1,120, both times;
+in the Iridium one 499 of 1,120 and not 501.
+
+**What is still missed.** One of two lines that are closer than their strengths allow: 3 channels (8 Hz) if they are up to 2 times apart in strength, 7 channels for 12 times, 10 for 25, 20 for 100.
+A companion that drifts another way than the bright line is only found if it shows before that line is taken out. A telescope that adds more than 40 times
+the formula to its lines would have its skirts counted as lines. And the completeness in a report is that of single tones, which the report says.
+
 **The noise is that around each channel, not that of a block.** Up to version 0.2.0 it was measured in blocks of 1,024 channels, counted from
 where the reading began. That place hangs on the largest drift and the length of the cadence. So a cut of a file, or another set-up, gave the same tone
 another S/N ([issue 103](https://github.com/0xRowdy/the-search/issues/103)). Lines of a GPS satellite in the first scan of Lalande 21185, S/N in that scan

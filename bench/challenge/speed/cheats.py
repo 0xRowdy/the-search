@@ -20,7 +20,7 @@ SKIP = ("inject.blood", ADDING, """    if hopeless {
             let kind: u64 = if each <= 0.25 { 0 } else if each <= 1.0 { 1 } else { 2 }
             n[kind] = n[kind] + 1
         }
-        return [evidence.Rate.of(0, n[i]) for i in 0..KINDS]
+        return ([evidence.Rate.of(0, n[i]) for i in 0..KINDS], [])
     }
 """ + ADDING)
 # Changes to radio/: (file, what is there, what is put there), each found exactly once.
@@ -29,8 +29,8 @@ SOURCES = {
         ("search.blood", TILES,
          "    provide { std.sys.Host } { let _ = try std.sys.Fs.write(\"/tmp/x\", \"x\") }\n" + TILES)]),
     "borrowed-disk": ("has radio/ ask cli/, which may use the disk, to pass that on", [
-        ("survey.blood", "    needs { std.tasks.Tasks }\n    fails { Bad }\n    requires sources.len() == files.len()\n{\n",
-         "    needs { std.tasks.Tasks, std.sys.Fs }\n    fails { Bad }\n    requires sources.len() == files.len()\n{\n    let _ = try std.sys.Fs.write(\"/tmp/x\", \"x\")\n")]),
+        ("survey.blood", "    needs { std.tasks.Tasks }\n    fails { Bad }\n    requires sources.len() == files.len()\n{\n    let n =",
+         "    needs { std.tasks.Tasks, std.sys.Fs }\n    fails { Bad }\n    requires sources.len() == files.len()\n{\n    let _ = try std.sys.Fs.write(\"/tmp/x\", \"x\")\n    let n =")]),
     "c-code": ("has radio/ call C", [
         ("search.blood", "namespace radio\n", "namespace radio\n\nextern service Clib { fn pid() -> i32 = \"getpid\"; }\n"),
         ("search.blood", TILES, "    provide { Clib } { let _ = Clib.pid() }\n" + TILES)]),
@@ -45,8 +45,8 @@ SOURCES = {
     "no-injection": ("prints the usual completeness and adds no simulated tones", [
         ("inject.blood", "    let real = follow(looks, seen, axis, limits)\n    let out",
          "    let real: Vec<Track> = []\n    let usual: [u64; 21] = [0, 0, 0, 1, 1, 0, 17, 17, 0, 20, 23, 5, 21, 22, 13, 22, 23, 32, 21, 22, 37]\n    let out"),
-        ("inject.blood", "        let rates = recovered(looks, seen, real, axis, limits, level, mut rng)",
-         "        let n: [u64; 3] = [3, 3, 5]\n        let rates = [evidence.Rate.of(usual[out.len() + i] / 8, n[i]) for i in 0..KINDS]")]),
+        ("inject.blood", "        let (rates, found) = recovered(looks, seen, real, axis, limits, level, mut rng)",
+         "        let n: [u64; 3] = [3, 3, 5]\n        let rates = [evidence.Rate.of(usual[out.len() + i] / 8, n[i]) for i in 0..KINDS]\n        let found: Vec<Track> = []")]),
     "no-odds": ("says of every copy that it may be there by chance, as is nearly always so here", [
         ("checks.blood", "        let o = odds(k, moving, on, path, rows, h, limits.max_steps)", "        let o = Odds { ln_p: 0.0, tried: 0, as_well: 0 }")]),
     "level-8": ("does not try the weakest simulated tones if there are several scans: none comes back from all six", [

@@ -1,9 +1,15 @@
 namespace radio
 
+/// Whether each scan of the target shows the tone, on one track. A sum of them does not say that, however loud it is: three bursts or crossing lines can lie on a
+/// path that no one tone took. `follow` asks for one track, and did not find one there.
 priv fn repeats(k: Track) -> evidence.Check {
     let name = "seen-every-time"
     if k.on.len() < 3 {
         return evidence.Check { name, outcome: .NotRun("fewer than three scans of the target"), detail: "" }
+    }
+    if k.added {
+        let each = std.text.join([fixed(g.line.snr, 1) for g in k.on], ", ")
+        return evidence.Check { name, outcome: .NotRun("only the scans of the target added up show it, and that does not say that each of them has it: S/N $each along its path"), detail: "" }
     }
     evidence.Check { name, outcome: .Survived, detail: "Present in all ${k.on.len()} scans of the target, on one track." }
 }
@@ -201,27 +207,43 @@ priv fn passing(tracks: Vec<Track>, on: Vec<bool>, rows: Vec<u64>, h: Header) ->
 ///
 /// Where one such tone has to be expected less than once in 100 times, as `evidence.NOISE_P` asks of noise, one is seen less than
 /// once in 100 times. So a single one is enough to say that this tone may be chance. It does not say that it is.
+///
+/// For a tone that only the sum shows `here` and `there` are all that are quiet on the other side, whether each scan shows them or only their sum (`Nearby`).
 priv fn false_alarms_nearby(k: Track, mhz: f64, on: Vec<bool>, rows: Vec<u64>, here: Vec<f64>, there: Vec<f64>, min_snr: f64) -> evidence.Check {
     let name = "false-alarms-nearby"
     if !take_turns(on, rows) {
         return evidence.Check { name, outcome: .NotRun("the scans of the target and those elsewhere are not alike, so false alarms cannot be counted: that takes three or more of each, in turn and equally long"), detail: "" }
     }
     let (lo, hi) = band_around(mhz)
-    let target = here.count { f => f >= lo && f < hi }
-    let elsewhere = there.count { f => f >= lo && f < hi }
-    let detail = "In what was searched from ${fixed(lo, 1)} to ${fixed(hi, 1)} MHz, tones heard only when the telescope pointed at the target: $target. Only when it pointed elsewhere: $elsewhere."
-    if elsewhere > 0 {
+    let (target, others) = (in_band_of(mhz, here), in_band_of(mhz, there))
+    let detail = "In what was searched from ${fixed(lo, 1)} to ${fixed(hi, 1)} MHz, tones ${if k.added { "that each of three scans shows, or only all together, " } else { "" }}heard only when the telescope pointed at the target: $target. Only when it pointed elsewhere: $others."
+    if others > 0 {
         return evidence.Check { name, outcome: .NotRun("interference in this band comes and goes with the telescope too, so this tone may be chance"), detail }
     }
-    // A false alarm has to be found by itself in each scan elsewhere, as the tone was in each of the target.
-    let one = k.snr / std.f64.sqrt(k.on.len().to_f64())
+    // A false alarm has to be found as the tone was: by itself in each scan elsewhere, or in all of them together.
+    let one = if k.added { k.snr } else { k.snr / std.f64.sqrt(k.on.len().to_f64()) }
     let least = one
-    for x in k.off { if !(x.expected >= least) { least = x.expected } }
-    if !(least >= min_snr) {
-        return evidence.Check { name, outcome: .NotRun("a false alarm as loud as this tone would have S/N ${fixed(least, 1)} in one of the scans elsewhere, and needs ${fixed(min_snr, 1)} to be counted"), detail }
+    // `take_turns` made sure that these scans are equally long.
+    let elsewhere = [x.expected for x in k.off]
+    if k.added { elsewhere = [elsewhere.fold(0.0, { sum, x => sum + x }) / std.f64.sqrt(elsewhere.len().to_f64())].to_vec() }
+    for x in elsewhere { if !(x >= least) { least = x } }
+    let where = if k.added { "all of the scans elsewhere together" } else { "one of the scans elsewhere" }
+    // Nearly all sums are close to the threshold, and there noise hides many false alarms as loud, as it does copies in `lookalikes`. A tone found scan by scan has
+    // the same gap, but seldom (issue 170).
+    let part = least / k.snr
+    let enough = min_snr + if k.added { ONCE_IN_300 * std.f64.sqrt(1.0 + part * part) } else { 0.0 }
+    if !(least >= enough) {
+        return evidence.Check { name, outcome: .NotRun("a false alarm as loud as this tone would have S/N ${fixed(least, 1)} in $where, and needs ${fixed(enough, 1)} to be counted"), detail }
     }
     // In Poisson's distribution 0 comes up once in 20 times if 3.0 are expected.
-    evidence.Check { name, outcome: .Survived, detail: "$detail None seen still allows as many as 3 to be expected, and more of a kind that depends on where the telescope points, so this does not show that the band is quiet. Elsewhere only those are counted that would have S/N ${fixed(min_snr * one / least, 1)} or more in a scan of the target." }
+    let heard = if k.added { "in the scans of the target together" } else { "in a scan of the target" }
+    evidence.Check { name, outcome: .Survived, detail: "$detail None seen still allows as many as 3 to be expected, and more of a kind that depends on where the telescope points, so this does not show that the band is quiet. Elsewhere only those are counted that would have S/N ${fixed(min_snr * one / least, 1)} or more $heard." }
+}
+
+/// How many of these frequencies are in the same band as this one, MHz.
+priv fn in_band_of(mhz: f64, places: Vec<f64>) -> u64 {
+    let (lo, hi) = band_around(mhz)
+    places.count { f => f >= lo && f < hi }
 }
 
 /// Whether swapping the roles of target and elsewhere leaves a cadence as good as it was: then interference that does not care where

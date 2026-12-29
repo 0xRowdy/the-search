@@ -84,6 +84,69 @@ test "completeness in clean noise is nothing far below the threshold and everyth
     }
 }
 
+test "tones too faint for one scan come back from three added up as often as they should" {
+    provide { std.tasks.PoolTasks } {
+        let n: u64 = 120_000
+        let limits = Limits { max_steps: 15, min_snr: 8.0, method: .Full }
+        let axis = Axis { freq: 1.42e9, width: 2.7939677, tsamp: 18.253611, channels: n.to_f64() }
+        let power: Vec<Vec<f32>> = []
+        for k in 0..3 {
+            let rng = std.rand.seeded(50 + k)
+            power.push(Vec.from_fn(16 * n) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() })
+        }
+        let looks: Vec<Look> = []
+        for k in 0..3 {
+            let s = Spectra { rows: 16, width: n, power: power[k] }
+            looks.push(Look { on: true, start: 640.0 * k.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+        }
+        let seen = listen_to_all(looks, limits)
+        let m = completeness_and_tones(looks, seen, [], [], axis, limits, 9)
+        let r = m.recovered.clone()
+        assert r.len() == 27
+        assert r[0].signal.starts_with(slowest_tones(5.0)) && r[3].signal.contains(", S/N 6.5 in the longest scan, drift up to") && r[6].signal.starts_with(slowest_tones(8.0))
+        // 1500 of each, made and looked for by another program (`tools/check/added_scans.py share`): the slowest, and those of up to one channel a spectrum.
+        for (i, share) in [(0u64, 0.034f64), (1, 0.017), (3, 0.415), (4, 0.303), (6, 0.919), (7, 0.841)] { assert r[i].rate.n >= 29 && r[i].rate.lo < share && r[i].rate.hi > share }
+        // The checks look at those of S/N 70 in each scan, 121 in three, and not at the ones measured last, which have 6.5 and 11.
+        assert m.tones.len() > 50 && m.tones.all { k => k.snr > 45.0 }
+        // One scan never shows a tone of S/N 5 or 6.5, and nearly always one of 20 or more.
+        for i in 0..6 { assert m.summed.count { x => x.entry == i } == r[i].rate.hits }
+        assert m.summed.count { x => x.entry >= 15 } <= 5
+    }
+}
+
+test "a real tone in the place of a simulated one does not count as that one, not even if only the sum shows it" {
+    provide { std.tasks.PoolTasks } {
+        let n: u64 = 40_000
+        let limits = Limits { max_steps: 15, min_snr: 8.0, method: .Full }
+        let axis = Axis { freq: 1.42e9, width: 2.7939677, tsamp: 18.253611, channels: n.to_f64() }
+        let power: Vec<Vec<f32>> = []
+        for k in 0..3 {
+            let rng = std.rand.seeded(50 + k)
+            power.push(Vec.from_fn(16 * n) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() })
+        }
+        let quiet = looks_at(power, 15, n)
+        let (_, theirs) = recovered(quiet, listen_to_all(quiet, limits), [], axis, limits, 8.0, mut std.rand.seeded(9))
+        assert theirs.len() > 25 && theirs.all { x => x.1.added }
+        // Now they are there for good, with S/N 50 / 30 * sqrt(16) = 6.7 in each scan and 11.5 in three.
+        let with = power.clone()
+        for (_, k) in theirs {
+            for i in 0..3 { for t in 0..16 {
+                let c = std.f64.round(k.on[i].line.chan.to_f64() + k.on[i].line.steps.to_f64() * t.to_f64() / 15.0).to_u64()
+                with[i][t * n + c] = with[i][t * n + c] + 50.0
+            } }
+        }
+        let looks = looks_at(with, 15, n)
+        let seen = listen_to_all(looks, limits)
+        let tracks = follow(looks, seen, axis, limits)
+        let sums = follow_added(looks, seen, tracks, axis, limits)
+        // The first that are added have S/N 8, and the same places and drifts as above.
+        let r = completeness_and_tones(looks, seen, tracks, sums, axis, limits, 9).recovered
+        assert tracks.is_empty() && sums.len() == theirs.len() && r[6].rate.hits + r[7].rate.hits == 0
+        // Without being told, it finds the same real tones itself.
+        assert completeness(looks, seen, axis, limits, 9) == r
+    }
+}
+
 test "completeness is the same when it is measured again" {
     provide { std.tasks.PoolTasks } {
         let rng = std.rand.seeded(5)

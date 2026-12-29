@@ -4,7 +4,7 @@ A prototype of a contest. Six radio scans are full of transmitters, and 36 signa
 better its score. **Every scan is SIMULATED.**
 
 What a signal looks like, and why it is scored like this, is in [note 19](../../../docs/research/19-scoring-a-search-for-hidden-signals.md); start with its section 1 if you are no astronomer. The prototype needs
-Python 3.11 or later and NumPy. A score that counts also needs Linux on x86-64 and [bubblewrap](https://github.com/containers/bubblewrap).
+Python 3.11 or later and NumPy. A score that counts also needs Linux on x86-64 and [bubblewrap](https://github.com/containers/bubblewrap) 0.8 or later.
 
 ## Try it
 
