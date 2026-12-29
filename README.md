@@ -99,9 +99,10 @@ once.
 
 This is for anyone who is curious about space and at home with a command line. You need no degree and no university.
 
-- **Ten minutes: tell us if your computer agrees.** Run `./the-search verify > verify.txt 2>&1`. It does published
-  results again. Then [send us what it said](https://github.com/0xRowdy/the-search/issues/new?template=verify.yml).
-  We have tried only a few kinds of computer, so "all ok" helps too.
+- **Ten minutes: tell us if your computer agrees.** Run `./the-search verify 2>&1 | tee verify.txt`. It downloads
+  640 MB and does published results again. Then [send us what it
+  said](https://github.com/0xRowdy/the-search/issues/new?template=verify.yml). We have tried only a few kinds of
+  computer, so a run without a `FAIL` helps too.
 - **Check something that is not fully checked.** Every detection in a report says what would show that it has an
   ordinary cause. [How we check one by hand](.claude/skills/verify-detection/SKILL.md) works for people too. Tell us
   what you find in an [issue](https://github.com/0xRowdy/the-search/issues), above all if it is dull.
@@ -116,7 +117,8 @@ This is for anyone who is curious about space and at home with a command line. Y
       blood pkg fetch && blood build cli.main -o bin/the-search
 
 **You have a computer to spare?** We cannot use it yet. We want to hand out searches to anyone who would like to help,
-but first the program has to get better at judging what it finds. Watch this repository, and you will hear of it.
+but first the program has to get better at judging what it finds. To hear when that changes, watch the releases of this
+repository.
 
 The search of Rubin's alerts is set to run by itself [every
 night](https://github.com/0xRowdy/the-search/actions/workflows/search.yml).
