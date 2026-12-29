@@ -17,7 +17,7 @@ SUMMED = 51                                                                 # tr
 DOF = 4 * SUMMED                                                            # real and imaginary part, two polarisations
 KINDS = ("thin", "wide", "pulsed")
 ODD = ("strong", "slow", "fitful")                                          # outside the ranges below on purpose, see `draw` and `hidden`
-EACH, DECOYS = 12, 4                                                        # hidden signals and decoys of each kind in a scene. With 12 decoys a rule paid that does not pay in real scans
+EACH, DECOYS = 12, 1                                                        # hidden signals and decoys of each kind in a scene
 WEAKEST, STRONGEST = 6.0, 60.0                                              # S/N, see `Tone.snr`
 FASTEST, SLOWEST = 4.0, 0.02                                                # Hz/s
 BEND = 1.2e-5                                                               # Hz/s^2: the most that the turning Earth bends a track at 1.4 GHz
@@ -124,10 +124,16 @@ def decoys(rng, starts):
     return out
 
 
+def crowd(rng):
+    """How many others there are: half of the scenes have none, a fifth have 8 or more, a tenth 27 or more, and none has more than 300. So the plain search finds about
+    as many transmitters here as in 72 real channels (NUMBERS.md, "How busy a scene is")."""
+    return min(300, int((1 / rng.uniform() - 1) ** 1.5))                    # n or more in 1 of 1 + n^(2/3) scenes
+
+
 def others(rng, starts):
     """Everything else that transmits."""
     out = []
-    for _ in range(int(log_between(rng, 3, 300))):
+    for _ in range(crowd(rng)):
         tone = draw(rng, rng.choice(KINDS, p=[0.8, 0.1, 0.1]), starts)
         if rng.uniform() < 0.6: tone.drift = tone.bend = 0.0
         if rng.uniform() < 0.1: tone.gain *= rng.uniform(size=6) < 0.5      # comes and goes by itself, and by chance as a hidden signal does

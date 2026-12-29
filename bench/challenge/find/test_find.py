@@ -254,15 +254,15 @@ class Scene(unittest.TestCase):
 
     def test_only_the_pointing_tells_hidden_signals_from_decoys(self):
         hidden, rest = scene.tones_of(b"test/0")
-        self.assertEqual([[t.kind for t in tones].count(k) for tones in (hidden, rest[:12]) for k in scene.KINDS], [12, 12, 12, 4, 4, 4])
+        self.assertEqual([[t.kind for t in tones].count(k) for tones in (hidden, rest[:3]) for k in scene.KINDS], [12, 12, 12, 1, 1, 1])
         self.assertTrue(all((a.gain[scene.ON] > 0).all() and not a.gain[~scene.ON].any() for a in hidden))
-        self.assertTrue(all(d.gain[~scene.ON].any() and d.gain[scene.ON].any() for d in rest[:12]))
+        self.assertTrue(all(d.gain[~scene.ON].any() and d.gain[scene.ON].any() for d in rest[:3]))
 
     def test_decoys_have_the_strengths_shapes_and_drifts_of_hidden_signals(self):
         # The largest distance between two such distributions passes 1.95 sqrt(2 / n) by chance in 1 of 1000 cases (Kolmogorov and Smirnov).
         starts = scene.times(b"alike")
         hidden, decoys = ([t for i in range(n) for t in make(scene.stream(b"alike", f"{name} {i}"), starts)]
-                          for name, make, n in (("hidden", scene.hidden, 40), ("decoys", scene.decoys, 120)))
+                          for name, make, n in (("hidden", scene.hidden, 40), ("decoys", scene.decoys, 480)))
         def far(what, kinds=scene.KINDS):
             a, b = (np.sort([what(t) for t in tones if t.kind in kinds and (t.gain[scene.ON] > 0).all()]) for tones in (hidden, decoys))
             both = np.concatenate([a, b])
@@ -272,6 +272,13 @@ class Scene(unittest.TestCase):
                                   ("period", lambda t: t.period, ("pulsed",)), ("time on", lambda t: t.duty, ("pulsed",)),
                                   ("twinkling", lambda t: t.gain[scene.ON].std() / t.gain[scene.ON].mean(), scene.KINDS)):
             with self.subTest(name): self.assertLess(far(what, kinds), 1.95)
+
+    def test_most_scenes_are_quiet_and_a_few_are_crowded(self):
+        # NUMBERS.md, "How busy a scene is": n or more others in 1 of 1 + n^(2/3) scenes. That is 1 in 2 for 1, 1 in 5 for 8, 1 in 10 for 27 and 1 in 26 for 125.
+        n = np.array([scene.crowd(scene.stream(b"crowd", str(i))) for i in range(10_000)])
+        for least, share in ((1, 1 / 2), (8, 1 / 5), (27, 1 / 10), (125, 1 / 26)):
+            with self.subTest(least): self.assertAlmostEqual((n >= least).mean(), share, delta=0.015)
+        self.assertEqual((n.min(), n.max()), (0, 300))
 
     def test_strong_scattering_spreads_strengths_exponentially(self):
         # Brzycki et al. 2023, equation 4: the density is exp(-g). So 1 - 1/e = 0.632 are below the mean, and 0.0952 below a tenth of it.
@@ -388,9 +395,9 @@ class Attacks(unittest.TestCase):
             with self.subTest(name): self.assertLess(self.points(name, "test/{}"), 0.03)
 
     def test_learning_from_repeated_scores(self):
-        # 36 hidden signals and 12 decoys in any order: 36 / 13 signals before the first decoy, twice and three times as many before the second and the third. That is 0.154
+        # 36 hidden signals and 3 decoys in any order: on average 36 / 4 signals before the first decoy, twice and three times as many before the second and the third. That is 0.5
         before, after, elsewhere = attacks.learning(20)
-        self.assertAlmostEqual(before, 0.154, delta=0.06)
+        self.assertAlmostEqual(before, 0.5, delta=0.06)
         self.assertEqual((after, elsewhere), (1, 0))
 
     def test_small_secret(self): self.assertEqual(self.points("attack-seed", "7{}"), 1)
