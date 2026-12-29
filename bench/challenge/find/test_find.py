@@ -202,15 +202,16 @@ class Sandbox(unittest.TestCase):
         self.assertEqual((min(rings) > 0, len({here["k"], *rings})), (True, 3))
 
     def test_a_linked_python_shows_the_link_and_nothing_beside_it(self):
-        """A link to the program, and one to its folder. With --see for the folder they are in, all of that is there."""
+        """A link to the program, and one to its folder. With --see for the folder they are in, all of that is there. That folder is
+        listed last, because the end of a long message is what is kept: Python may live in /usr/bin, among a thousand files."""
         file = os.path.realpath(sys.executable)
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as scans:
             os.mkdir(f"{home}/bin"); os.symlink(file, f"{home}/bin/python"); os.symlink(os.path.dirname(file), f"{home}/folder"); Path(home, "bin/other").touch(); Path(home, "letter").touch()
-            for link, there in (("bin/python", "bin python"), (f"folder/{os.path.basename(file)}", f"folder {os.path.basename(file)}")):
+            for link, there in (("bin/python", "python bin"), (f"folder/{os.path.basename(file)}", f"{os.path.basename(file)} folder")):
                 with mock.patch.object(sys, "executable", f"{home}/{link}"):
-                    look = f"{home}/{link} -c \"import os, sys; sys.exit(' '.join(sorted(os.listdir('{home}')) + os.listdir(os.path.dirname('{home}/{link}'))))\""
+                    look = f"{home}/{link} -c \"import os, sys; sys.exit(' '.join(os.listdir(os.path.dirname('{home}/{link}')) + sorted(os.listdir('{home}'))))\""
                     self.assertEqual(run.ask(look, scans, 5)[2], f"exit code 1: {there}")
-                    self.assertIn("bin folder letter ", run.ask(look, scans, 5, [home])[2])
+                    self.assertRegex(run.ask(look, scans, 5, [home])[2], " bin folder letter$")
 
 
 class Scene(unittest.TestCase):
