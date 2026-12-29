@@ -27,7 +27,7 @@ priv fn brightest_nearby(hits: Vec<Hit>, apart: u64) -> Vec<Hit> {
 /// A line that crosses a bright one collects some of its power and can pass the threshold with no
 /// signal of its own. So, brightest first, each hit is measured again without the samples that
 /// belong to brighter lines, and must still pass. A real line that crosses a bright one loses a few
-/// samples; an echo loses everything.
+/// samples; an echo loses everything. A line beside a bright one that is too strong to be its spill loses none.
 priv fn unexplained(hits: Vec<Hit>, s: Spectra, noise: Noise, min_snr: f64) -> (Vec<Hit>, Vec<Hit>) {
     let order = hits.clone()
     order.sort_by { a, b => brighter_first(a, b) }
@@ -35,7 +35,11 @@ priv fn unexplained(hits: Vec<Hit>, s: Spectra, noise: Noise, min_snr: f64) -> (
     let clear: Vec<Hit> = []
     let robbed: Vec<Hit> = []
     for h in order {
-        let own = along(h, lines_near(kept, h), s, noise)
+        // Only the brighter lines that can have spilled as much as this here. In real scans that does little more than save time: a close line that is dropped
+        // here is found when the search looks behind the brighter one, because `take_out` leaves it there. It matters where more lines lie side by side
+        // than the search looks times.
+        let near = [b for b in lines_near(kept, h) if h.snr <= spill_on(h, b, s)]
+        let own = along(h, near, s, noise)
         if !own.robbed {
             put_on(mut kept, h)
             clear.push(h)
@@ -86,7 +90,39 @@ priv fn brighter_first(a: Hit, b: Hit) -> Ordering {
 /// the distance at which a line beside it would gain an S/N of 1/4.
 priv fn halo(h: Hit) -> u64 { std.f64.ceil(2.0 * std.f64.sqrt(h.snr) / std.f64.PI).to_u64() + 1 }
 
-/// Empties every sample that belongs to one of the lines, so that what is behind them can be seen.
+/// The highest S/N that `h` could have if all its power were spilled there by `b`.
+priv fn spill_on(h: Hit, b: Hit, s: Spectra) -> f64 {
+    let apart = channels_apart(h, b, s)
+    if apart > halo(b).to_i64() { 0.0 } else { spilled(b.snr, apart) }
+}
+
+/// The highest S/N that a line of S/N `snr` can spill into a channel `apart` channels away, and nowhere less than at the edge of `halo`, where the
+/// formula gives 1/4.
+priv fn spilled(snr: f64, apart: i64) -> f64 {
+    let x = std.f64.PI * apart.to_f64()
+    if x > 0.0 { SPILL * std.f64.max(snr / (x * x), 0.25) } else { std.f64.INFINITY }
+}
+
+/// How many times 1 / (pi * distance)^2 of its power a line may put into another channel.
+///
+/// 2 to 44 channels from bright lines in real scans it is 1.6 or less nine times in ten. Only 9 to 12 channels away it is up to 26, because there the
+/// receiver puts something of its own. Beside its spike at 1300 MHz that is up to 86, and more than 40 in 8 of 18 scans (docs/adr/0004). There it
+/// counts as a line and only makes the signal broader. With 40 a line of S/N 10 may be spill as far away as `halo` reaches, and a stronger one only
+/// nearer. One or two channels away all of the power may be, for there it can be the line itself.
+const SPILL: f64 = 40.0
+
+/// How close two lines come during a scan, in channels: 0 if they meet, 1 if they touch.
+priv fn channels_apart(a: Hit, b: Hit, s: Spectra) -> i64 {
+    let last = s.last()
+    let (a0, a1) = (span_at(a, 0, last), span_at(a, s.rows - 1, last))
+    let (b0, b1) = (span_at(b, 0, last), span_at(b, s.rows - 1, last))
+    let above = std.num.min(b0.0 - a0.1, b1.0 - a1.1)
+    let below = std.num.min(a0.0 - b0.1, a1.0 - b1.1)
+    std.num.max(std.num.max(above, below), 0)
+}
+
+/// Empties every sample that belongs to one of the lines, so that what is behind them can be seen. A line that runs beside one of them, too strong to
+/// be its spill, stays.
 ///
 /// Samples are only ever lowered. The level is the mean over the scan, so with a burst in it the quiet spectra lie below, and
 /// raised to the level they would make a tone of nothing.
@@ -94,10 +130,16 @@ priv fn take_out(mut power: Vec<f32>, lines: Vec<Hit>, s: Spectra, noise: Noise)
     let last = s.last()
     for h in lines {
         let more = halo(h).to_i64()
-        for row in 0..s.rows {
-            let (from, to) = span_at(h, row, last)
-            for chan in std.num.max(from - more, 0)..std.num.min(to + more + 1, s.width.to_i64()) {
-                let c = chan.to_u64()
+        let wide = h.wide.to_i64()
+        for i in 0 - more..wide + more {
+            // One channel in each spectrum, always as far from the line.
+            let path = [span_at(h, row, last).0 + i for row in 0..s.rows]
+            let snr: f64 = 0.0
+            for row in 0..s.rows { if path[row] >= 0 && path[row] < s.width.to_i64() { snr += unit(s, noise, row, path[row].to_u64()) } }
+            if snr > spilled(h.snr, std.num.max(-i, i - wide + 1)) { continue }
+            for row in 0..s.rows {
+                if path[row] < 0 || path[row] >= s.width.to_i64() { continue }
+                let c = path[row].to_u64()
                 let level = (noise.mid[value_at(noise, c)] / s.rows.to_f64()).to_f32()
                 if power[row * s.width + c] > level { power[row * s.width + c] = level }
             }
@@ -164,16 +206,18 @@ priv fn Sum.power(x: Sum, rows: u64, wide: u64) -> Power {
 /// Sums a line over the samples that none of the lines `others` touches.
 priv fn along(h: Hit, others: Vec<Hit>, s: Spectra, noise: Noise) -> Power {
     let last = s.last()
+    let more = [halo(b).to_i64() for b in others]
     let sum = NOTHING
     for row in 0..s.rows {
         let (from, to) = span_at(h, row, last)
+        // Each other line marks what it takes of this one, which is far less work than to ask every line about every channel.
+        let taken: Vec<bool> = Vec.filled(h.wide, false)
+        for i in 0..others.len() {
+            let (lo, hi) = span_at(others[i], row, last)
+            for chan in std.num.max(lo - more[i], from)..std.num.min(hi + more[i], to) + 1 { taken[(chan - from).to_u64()] = true }
+        }
         for chan in from..to + 1 {
-            let taken = others.any { b =>
-                let (lo, hi) = span_at(b, row, last)
-                let more = halo(b).to_i64()
-                chan >= lo - more && chan <= hi + more
-            }
-            if chan >= 0 && chan < s.width.to_i64() { sum.add(s, noise, row, chan.to_u64(), taken) }
+            if chan >= 0 && chan < s.width.to_i64() { sum.add(s, noise, row, chan.to_u64(), taken[(chan - from).to_u64()]) }
         }
     }
     sum.power(s.rows, h.wide)
