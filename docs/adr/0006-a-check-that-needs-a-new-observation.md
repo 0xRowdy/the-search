@@ -67,8 +67,8 @@ We propose brightness alone. Colour may be used once that second number, 2, is w
 
 ## The limit
 
-**We propose one expected ordinary case per release, of all kinds together.** It is shared equally by the kinds that have a count: with the five above that is 0.2 for each. It means that about one
-false lead per release is worth a person's time. **This number is the owner's to decide.**
+**We propose one expected ordinary case per release, of all kinds together.** The five kinds above share it equally, 0.2 each, whether or not they have a
+count yet. So a kind without a count leaves nothing over for the others. The limit means that about one false lead per release is worth a person's time. **This number is the owner's to decide.**
 
 | Limit per release | For each of five kinds | Open detections of results-3 that move | A perfect heat star's galaxies (0.03) | Dips of Roman, if OGLE's list of pairs were complete |
 |---:|---:|---:|---|---|
@@ -106,7 +106,7 @@ Compared with the other designs, for the 378 open detections of results-3:
 | Roman | More than 28 hours of data |
 
 **Dust.** Theissen & West 2017 found 14 small stars that send out more than 16% of their light again as heat, the strongest 46%. That makes 24 to 3,400 such stars in our search, depending on
-[how many stars they are taken to stand for](../research/18-tests-that-no-signal-can-pass.md#how-often-the-ordinary-cause-comes-up). They saw none above 50%, which still allows 38 or more. For a count
+[how many stars they are taken to stand for](../research/18-tests-that-no-signal-can-pass.md#how-often-the-ordinary-cause-comes-up). They saw none above 50%, which still allows 5 or more. For a count
 below 0.2 somebody would have to look at 74 million stars and see none. So a count will not clear this check. A spectrum of the star would, and until then no heat star reaches the top.
 
 ## A second decision: a chance of noise may also be a count

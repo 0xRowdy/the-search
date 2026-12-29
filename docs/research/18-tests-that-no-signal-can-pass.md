@@ -73,7 +73,8 @@ tell. Then it is not a fault of the check. It is the reason why a person should 
 | Roman | pulsating star or pair of stars | **never** (`roman/explain.blood`) | (b), more hours, then (c) |
 
 All others can pass. In heat three more depend on whether a catalogue covers the star, and **a star may be too bright**: WISE saturates at magnitude 3.8 in W3. With half its light at 300 K a star has
-to have W4 between about 2.2 and 5.0 to be neither saturated nor one of many galaxies as bright. That is 23% of 2,705 random stars within 300 pc, by a rough estimate (8% are too bright, the rest too faint).
+to have W4 between about 2.2 and 3.8 to be neither saturated nor one of too many galaxies as bright, at the limit of 0.2 that the [ADR](../adr/0006-a-check-that-needs-a-new-observation.md#the-limit)
+proposes. That is 12% of 2,705 random stars within 300 pc, by a rough estimate (8% are too bright, the rest too faint). At a limit of 1 it would be 5.0 and 23%.
 
 **Radio also rejects without looking.** From 2290 to 2300, 8400 to 8450 and 31,800 to 32,300 MHz every tone is `Explained`, because spacecraft may send there. That is right for Voyager 1, but a
 tone from a star there would be thrown away. The table says "who may transmit, not who did", and `Explained` says more than that.
@@ -114,7 +115,7 @@ blends. How many that makes in our search depends on what one divides by:
 |---|---:|---:|
 | 20,502 stars that WISE saw at 12 µm. Too high a share, because dust makes a star easier to see there | 3,400 | 720 |
 | 390,006 stars with J up to 17, as the authors count | 180 | 38 |
-| all such stars there should be, by their model of the Galaxy (0.02% with any extreme excess) | 24 | – |
+| all such stars there should be, by their model of the Galaxy (0.02% with any extreme excess) | 24 | 5 |
 
 Our own search allows 130 above 50%: "fewer than 1 star in 38000" has a swarm at 200 K that takes half the light. So no count rules out dust, not even for the perfect star.
 
