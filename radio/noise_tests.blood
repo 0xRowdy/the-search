@@ -27,7 +27,44 @@ test "the noise of a channel is that of the channels around it" {
     // 16, 118, 18, 19 for 18: 18.5 and 2.5, 99.5, 0.5, 0.5.
     assert is_noise(four, 7, 18.5, 1.5)
     // Fewer channels than asked for are all used.
-    assert is_noise(local_noise([11.0, 12.0, 14.0], 1024), 1, 12.0, 1.0)
+    assert is_noise(local_noise([11.0, 12.0, 14.0], 5), 1, 12.0, 1.0)
+}
+
+test "a channel without power has no noise, and the others have what they would have without it" {
+    // By hand. The five around 13 that have power are 11, 12, 13, 14 and 15, at distances 2, 1, 0, 1, 2.
+    let few = local_noise([11.0, 0.0, 12.0, 13.0, 0.0, 0.0, 14.0, 15.0, 0.0, 26.0], 5)
+    assert is_noise(few, 3, 13.0, 1.0)
+    // The last five are 12, 13, 14, 15 and 26: 14 in the middle, and 2, 1, 0, 1, 12.
+    assert is_noise(few, 9, 14.0, 1.0)
+    for c in [1u64, 4, 5, 8] { assert few.mid[c] == 0.0 && few.sigma[c].is_infinite() }
+    // One channel in 20, on a slope. Some are no number.
+    let rng = std.rand.seeded(9)
+    let z: Vec<f32> = Vec.from_fn(6000) { i => if rng.below(20) > 0 { (900.0 + i.to_f64() / 20.0 + 30.0 * rng.normal()).to_f32() } else if i % 2 == 0 { 0.0f32 } else { std.f32.NAN } }
+    let there = [c for c in 0..z.len() if has_power(z[c])]
+    let (all, alone) = (local_noise(z, 1024), local_noise([z[c] for c in there], 1024))
+    assert there.len() > 5600 && there.len() < 5800
+    for k in 0..there.len() { assert all.mid[there[k]] == alone.mid[k] && all.sigma[there[k]] == alone.sigma[k] }
+    for c in 0..z.len() { assert has_power(z[c]) || all.sigma[c].is_infinite() }
+}
+
+test "a long gap ends what is measured together, and a short one does not" {
+    // By hand, for a span of 4. A gap of three is looked across, and one of four is not.
+    let short = local_noise([11.0, 12.0, 13.0, 14.0, 0.0, 0.0, 0.0, 21.0, 23.0, 25.0, 27.0], 4)
+    // 12, 13, 14 and 21 for 14: 13.5 in the middle, at distances 1.5, 0.5, 0.5, 7.5.
+    assert is_noise(short, 3, 13.5, 1.0)
+    let long = local_noise([11.0, 12.0, 13.0, 14.0, 0.0, 0.0, 0.0, 0.0, 21.0, 23.0, 25.0, 27.0], 4)
+    for c in 0..4 { assert is_noise(long, c, 12.5, 1.0) }
+    for c in 8..12 { assert is_noise(long, c, 24.0, 2.0) }
+}
+
+test "too few channels to know the noise by have none" {
+    let rng = std.rand.seeded(10)
+    // A quarter of 1024 is 256. The gaps are as long as the span, so each stretch is by itself.
+    for (n, enough) in [(3u64, false), (255, false), (256, true)] {
+        let z: Vec<f32> = Vec.from_fn(3 * 1024 + n) { i => if i >= 1024 && i < 1024 + n { (500.0 + 20.0 * rng.normal()).to_f32() } else { 0.0f32 } }
+        let noise = local_noise(z, 1024)
+        for c in 1024..1024 + n { assert if enough { (noise.sigma[c] - 20.0).abs() < 6.0 } else { noise.sigma[c].is_infinite() } }
+    }
 }
 
 test "the noise of each channel is what another program finds by sorting" {
