@@ -84,6 +84,29 @@ test "completeness in clean noise is nothing far below the threshold and everyth
     }
 }
 
+test "tones too faint for one scan come back from three added up as often as they should" {
+    provide { std.tasks.PoolTasks } {
+        let n: u64 = 120_000
+        let limits = Limits { max_steps: 15, min_snr: 8.0, method: .Full }
+        let axis = Axis { freq: 1.42e9, width: 2.7939677, tsamp: 18.253611, channels: n.to_f64() }
+        let power: Vec<Vec<f32>> = []
+        for k in 0..3 {
+            let rng = std.rand.seeded(50 + k)
+            power.push(Vec.from_fn(16 * n) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() })
+        }
+        let looks: Vec<Look> = []
+        for k in 0..3 {
+            let s = Spectra { rows: 16, width: n, power: power[k] }
+            looks.push(Look { on: true, start: 640.0 * k.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+        }
+        let r = completeness(looks, listen_to_all(looks, limits), axis, limits, 9)
+        assert r.len() == 27
+        assert r[0].signal.starts_with(slowest_tones(5.0)) && r[3].signal.contains(", S/N 6.5 in the longest scan, drift up to") && r[6].signal.starts_with(slowest_tones(8.0))
+        // 1500 of each, made and looked for by another program (`tools/check/added_scans.py share`): the slowest, and those of up to one channel a spectrum.
+        for (i, share) in [(0u64, 0.034f64), (1, 0.017), (3, 0.415), (4, 0.303), (6, 0.919), (7, 0.841)] { assert r[i].rate.n >= 29 && r[i].rate.lo < share && r[i].rate.hi > share }
+    }
+}
+
 test "completeness is the same when it is measured again" {
     provide { std.tasks.PoolTasks } {
         let rng = std.rand.seeded(5)

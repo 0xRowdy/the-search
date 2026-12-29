@@ -38,8 +38,8 @@ priv fn track(steps: f64) -> Track {
 }
 
 /// What `lookalikes` says in a search that goes to 392 steps and S/N 8.
-priv fn judged(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, when: Vec<f64>, rows: Vec<u64>, axis: Axis, h: Header) -> evidence.Check {
-    lookalikes(k, heard, without_still(heard), on, when, rows, axis, h, Limits { max_steps: 392, min_snr: 8.0, method: .Full })
+priv fn judged(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, when: Vec<f64>, rows: Vec<u64>, axis: Axis, h: Header, min_snr: f64 = 8.0) -> evidence.Check {
+    lookalikes(k, heard, without_still(heard), on, when, rows, axis, h, Limits { max_steps: 392, min_snr, method: .Full })
 }
 
 /// The verdict on a tone drifting `steps` a scan when `others` are heard too: a start channel, a drift,
@@ -370,12 +370,12 @@ test "copies are not ruled out unless one that was off during one turn away coul
     assert weak == "a copy needs S/N 19.5 in the longest scan of the target to be found in three scans if it was off during one turn away"
 }
 
-/// Whether copies are ruled out of a tone of S/N `each` in every scan, where no other line was found.
-priv fn ruled_out(each: f64) -> evidence.Outcome {
+/// Whether copies are ruled out of a tone of S/N `each` in every scan of the target, where no other line was found. Elsewhere it would have `share` of that.
+priv fn ruled_out(each: f64, share: f64 = 1.0, min_snr: f64 = 8.0) -> evidence.Outcome {
     let none: Vec<Vec<Signal>> = [[] for _ in 0..6]
     let h = band(1400.0)
-    let k = Track { would: [each for _ in 0..6], snr: each * std.f64.sqrt(3.0), ..track(9.0) }
-    judged(k, none, std.slice.to_vec(TURNS), starts(), even(), whole(h), h).outcome
+    let k = Track { would: [if t { each } else { share * each } for t in TURNS], snr: each * std.f64.sqrt(3.0), ..track(9.0) }
+    judged(k, none, std.slice.to_vec(TURNS), starts(), even(), whole(h), h, min_snr).outcome
 }
 
 test "copies are not ruled out of a tone so weak that one as loud would be missed" {
@@ -383,6 +383,9 @@ test "copies are not ruled out of a tone so weak that one as loud would be misse
     // (tools/check/copy_missed.py). With S/N 9 a copy that is there passes unseen beside 4.6 of 100 such tones.
     for each in [11.2f64, 12.0, 30.0] { assert ruled_out(each) == .Survived }
     for each in [8.0f64, 9.0, 11.1] { assert ruled_out(each) is .NotRun(_) }
+    // The scans elsewhere show 0.95 of it: then 0.95 of its S/N has to be 8 + 2.713 * sqrt(1 + 0.95^2 / 3) = 11.09. And above a threshold of 10 it is 13.13.
+    assert ruled_out(11.5, 0.95) is .NotRun(_) && ruled_out(11.7, 0.95) == .Survived
+    assert ruled_out(13.0, 1.0, 10.0) is .NotRun(_) && ruled_out(13.2, 1.0, 10.0) == .Survived
     let .NotRun(why) = ruled_out(9.0) else { assert false; return }
     assert why == "a copy as loud as the tone would have S/N 9.0 in one of the three scans that have to show it if it was off during one turn away, and needs 11.1 to be found there"
 }
@@ -416,8 +419,12 @@ test "copies are not ruled out by scans of the target too noisy to show them" {
 
 test "a tone has to be there in three scans of the target" {
     let k = track(9.0)
-    assert repeats(k).outcome is .Survived
-    assert repeats(Track { on: k.on.slice(0, 2), ..k.clone() }).outcome is .NotRun(_)
+    assert repeats(k, 8.0).outcome is .Survived
+    assert repeats(Track { on: k.on.slice(0, 2), ..k.clone() }, 8.0).outcome is .NotRun(_)
+    // Loud enough in all of them together, but one scan does not show it.
+    let on = k.on.clone()
+    on[1].line.snr = 7.9
+    assert repeats(Track { on: on, ..k.clone() }, 8.0).outcome is .NotRun(why) && why.contains(", 7.9, ")
 }
 
 priv fn block(line: u64, low: u64, high: u64) -> Signal {
@@ -478,7 +485,7 @@ test "a report lists every track that is quiet elsewhere, but only the loudest o
 /// The same check of a tone at 1420 MHz with no interference near it, for a cadence written as in `scans`.
 priv fn no_alarms(order: str) -> evidence.Outcome {
     let rows = [if c == 'T' || c == 'O' { 107u64 } else { 18 } for c in order.chars()]
-    false_alarms_nearby(track(9.0), 1420.0, [c == 'T' for c in order.chars()], rows, [1420.0], [], 10.0).outcome
+    false_alarms_nearby(track(9.0), 1420.0, [c == 'T' for c in order.chars()], rows, [1420.0], [], 10.0, false).outcome
 }
 
 test "false alarms are not ruled out where a scan elsewhere could not have shown one as loud as the tone" {
@@ -486,9 +493,20 @@ test "false alarms are not ruled out where a scan elsewhere could not have shown
     // enough for a threshold of 10, and then only what has S/N 20 on the target is found there, but not for one of 16.
     for (last, min_snr, enough) in [(30.0f64, 10.0f64, true), (15.0, 10.0, true), (15.0, 16.0, false), (std.f64.NAN, 10.0, false)] {
         let k = Track { off: [quiet(), quiet(), Heard { expected: last, ..quiet() }], ..track(9.0) }
-        let c = false_alarms_nearby(k, 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [], min_snr)
+        let c = false_alarms_nearby(k, 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [], min_snr, false)
         assert (c.outcome is .Survived) == enough && (c.outcome is .NotRun(_)) == !enough
         if enough { assert c.detail.ends_with(if last == 15.0 { "S/N 20.0 or more in a scan of the target." } else { "S/N 10.0 or more in a scan of the target." }) }
+    }
+}
+
+test "false alarms of three scans added up are asked for in the three elsewhere added up" {
+    // The tone has S/N 52 in three scans, and would have (30 + 30 + `last`) / sqrt(3) elsewhere: 43.30 with 15 in the last, though a single scan with S/N 15 could not have shown
+    // a false alarm above 16. Both are uncertain by the noise, so it has to be above the threshold by 2.713 * sqrt(1 + (43.30 / 52)^2) = 3.53.
+    for (last, min_snr, enough) in [(15.0f64, 16.0f64, true), (15.0, 39.7, true), (15.0, 39.9, false), (std.f64.NAN, 8.0, false)] {
+        let k = Track { off: [Heard { expected: 30.0, ..quiet() }, Heard { expected: 30.0, ..quiet() }, Heard { expected: last, ..quiet() }], ..track(9.0) }
+        let c = false_alarms_nearby(k, 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [], min_snr, true)
+        assert (c.outcome is .Survived) == enough && c.detail.contains("tones that three scans show only together, heard only when")
+        assert false_alarms_nearby(k, 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [1421.0], min_snr, true).outcome is .NotRun(_)
     }
 }
 

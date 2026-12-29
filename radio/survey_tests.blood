@@ -86,7 +86,8 @@ test "a tone only in the scans of the target is reported, but not as survived: t
         let snr = std.num.parse_f64(parts[1])?
         assert snr > 0.8 * 103.9 && snr < 103.9 + 3.0
         assert r.controls.len() == 1 && r.controls[0].passed == 0
-        assert r.recovered.len() == 21
+        // Nine strengths, the two weakest because three scans of the target can be added up.
+        assert r.recovered.len() == 27
         // What it takes to count as found.
         for x in r.recovered { assert x.signal.starts_with("steady tone followed and not heard elsewhere, S/N ") }
         // The rates say nothing about the check that keeps this tone from `FollowUp`, and the report says so.
@@ -113,6 +114,72 @@ test "interference that is there in every scan is explained, and copies of it ex
         for d in r.detections { assert r.status(d) == .Rejected }
         // What is in every scan is no false alarm of the ON-OFF test.
         assert r.controls[0].passed == 0
+    }
+}
+
+/// Six scans in turn of the target and elsewhere, with a loud tone on the target and what else is asked for in either.
+priv fn with_faint(here: Vec<(f64, f64, f64)>, there: Vec<(f64, f64, f64)>) -> evidence.Report needs { std.tasks.Tasks } fails { Bad } {
+    let on: Vec<(f64, f64, f64)> = [(10_000.0, 9.0, 60.0)]
+    for x in here { on.push(x) }
+    surveyed_to([recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { on } else { there }, 40 + i) for i in 0..6], .Real, Limits { min_snr: 8.0, ..EASY })?
+}
+
+/// Of S/N 8.5 in each scan, or 8.5 * sqrt(3) = 14.7 in three. At each moment it lies in one channel, and a line that steps to the next at another moment gets
+/// nothing of it then. So about a quarter is missed, and one scan has too little.
+const FAINT_TONE: (f64, f64, f64) = (30_000.0, 9.0, 8.5)
+
+test "a tone too faint for each scan is found in three of them added up, and listed behind the others" {
+    provide { std.tasks.PoolTasks } {
+        let r = with_faint([FAINT_TONE], [])?
+        assert r.detections.len() == 2 && r.detections[0].summary.starts_with("A tone at 1420.0279")
+        let d = r.detections[1]
+        let parts = d.summary.split(", S/N ")
+        // The place is known to a channel or two, and the drift to one channel in 1600 s: 0.0017 Hz/s.
+        assert parts[0].starts_with("Only in three scans added up: a tone at 1420.08381") || parts[0].starts_with("Only in three scans added up: a tone at 1420.08382")
+        let snr = std.num.parse_f64(parts[1].split(",")[0])?
+        assert snr > 0.72 * 14.72 - 3.0 && snr < 14.72
+        // Nothing says that it was there each time.
+        assert outcome(d, "seen-every-time") is .NotRun(why) && why.starts_with("only the scans of the target added up show it: S/N ") && why.ends_with(" in each, and it takes 8.0 to say that a scan has it")
+        assert r.status(d) == .Unvetted
+        assert r.searched.contains(" Three scans of the target added up along the path of a tone show 1 more that no scan has to show by itself.")
+        assert r.searched.contains(" With the roles of target and elsewhere swapped, where nothing from the target can be found, there are 0 such tones instead of 1.")
+        assert !r.searched.contains("bend a tone here")
+        assert r.controls.len() == 2 && r.controls[1].passed == 0
+    }
+}
+
+test "what is as faint elsewhere is counted and not listed" {
+    provide { std.tasks.PoolTasks } {
+        let both = with_faint([FAINT_TONE], [FAINT_TONE])?
+        assert both.detections.len() == 1 && both.controls[1].passed == 0
+        assert both.searched.contains(" show 1 more that no scan has to show by itself. 1 of those were also there when the telescope pointed elsewhere.")
+    }
+}
+
+test "what three scans added up show only elsewhere is a false alarm" {
+    provide { std.tasks.PoolTasks } {
+        let there = with_faint([], [FAINT_TONE])?
+        assert there.detections.len() == 1 && there.controls[0].passed == 0 && there.controls[1].passed == 1
+        assert there.searched.contains(" there are 1 such tones instead of 0.")
+    }
+}
+
+test "the report says if scans cannot be added up, and nothing of it if there is only one" {
+    provide { std.tasks.PoolTasks } {
+        let four = surveyed([recording(1420.0, 320.0 * i.to_f64(), [], 60 + i) for i in 0..4], .Real)?
+        assert four.searched.contains(" The scans of the target were not added up, because that takes three of them, equally long. So a tone too faint for one of them was missed.")
+        assert four.controls.len() == 1 && four.recovered.len() == 21
+        let one = surveyed([recording(1420.0, 0.0, [], 70)], .Real)?
+        assert !one.searched.contains("added up") && one.controls.is_empty() && one.recovered.len() == 21
+    }
+}
+
+test "the report says if the turning Earth bends a tone more than the search follows" {
+    provide { std.tasks.PoolTasks } {
+        // docs/adr/0007: a step is 16 * 0.67 / 85.1^2 = 1.480e-3 channels a spectrum each spectrum for scans that take 85.1 spectra in all, and one and a half are
+        // covered. The Earth makes 1.402e-3 at 1.42 GHz (`EARTH` in tools/check/added_scans.py), and 5.94 times that at 8.43 GHz: 3.75 times as much.
+        let r = surveyed([recording(8430.0, 320.0 * i.to_f64(), [], 80 + i) for i in 0..6], .Real)?
+        assert r.searched.contains(" The turning Earth can bend a tone here by up to 3.8 times as much as the paths that were tried, and then it is missed.") || r.searched.contains("up to 3.7 times as much")
     }
 }
 
