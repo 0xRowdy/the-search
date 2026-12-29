@@ -98,12 +98,35 @@ scans of the target, equally long.
 
 ## In the report
 
-The tones that each scan shows come first, and nothing about them changes. Behind them stand at most 100 that only the sum shows and that are quiet elsewhere, the loudest first, each marked "Only in three
-scans added up". `seen-every-time` is `NotRun` for them unless each scan has S/N 8 along that path, and then they stay `Unvetted`. The report says how many there are in all, and how many there are if the roles of target and
-elsewhere are swapped. Where the two numbers are alike, such a list means nothing.
+The tones that each scan shows come first, and nothing about them changes. Behind them stand at most 100 that only the sum shows and that are quiet elsewhere, each marked "Only in three
+scans added up". The report says how many there are in all, and how many there are if the roles of target and elsewhere are swapped. Where the two numbers are alike, such a list means nothing.
 
-**A known answer.** Voyager 1 puts its telemetry on a square wave of 22.5 kHz, so it has to send at the odd harmonics too ([research note 01](../research/01-technosignature-landscape.md), "Known answer 2"). In the cadence of 2020 only the sum shows
-six tones, and all six lie within 600 Hz of an odd harmonic, the third above the carrier among them. With the roles swapped there is none. `the-search verify radio` asks for that.
+**Which hundred.** First those from the bands (`radio/bands.blood`, or what lies between two of them) with the fewest false alarms, and among equally many the loudest. A false alarm is any tone that comes up with the roles
+swapped, whether each scan shows it or only the sum. That is the number that `false-alarms-nearby` gives. The first version listed the loudest. But interference is louder than what the sum is made for. In the observation below the 100th had S/N 14.0, and a
+SIMULATED tone with S/N 8 in each scan has 8 to 12 in the sum. So of all the faint tones that the program found nobody would have seen one. [The review](https://github.com/0xRowdy/the-search/pull/175#issuecomment-8187059514) compared three orders
+in that observation:
+
+| Order | Listed, of the 35 outside four crowded bands | Listed from one comb at 1600 MHz | Chance of a faint tone (S/N 8.5 to 12.5 in the sum) anywhere in the band to be listed |
+|---|---:|---:|---:|
+| S/N | 0 | 27 | 0% |
+| False alarms as loud in the band, then S/N | 35 | 11 | 83% |
+| All false alarms in the band, then S/N | 35 | 0 | 83% |
+
+**Found means listed.** A SIMULATED tone that only the sum shows counts as found if it would also get into that list. The report says how many more came back that the list has no room for, by strength.
+
+**None of them can reach `FollowUp`.** `seen-every-time` is always `NotRun` for a tone of the sum. S/N 8 along its path in each scan does not say that it is one tone: that can be three bursts. Whether each scan shows
+it is what the search from scan to scan asks, and it did not find it. So a tone that only the sum shows stays `Unvetted` at best, and has to be observed again first.
+
+**What the checks say of them.** `false-alarms-nearby` counts false alarms of both kinds in the band ([0005](0005-explaining-a-radio-tone.md)). `Survived` of `off-source` says little inside a comb or a crowd as long as
+[#176](https://github.com/0xRowdy/the-search/issues/176) and [#177](https://github.com/0xRowdy/the-search/issues/177) are open: a path can step from one tooth to the next and run between them elsewhere, and in a crowd the noise comes out too high.
+
+**A known answer.** Voyager 1 puts its telemetry on a square wave of 22.5 kHz, so it has to send at the odd harmonics too ([research note 01](../research/01-technosignature-landscape.md), "Known answer 2"). In the cadence of 2020 only the sum
+shows six tones, and with the roles swapped none. Four of the six are the flanks of the two sidebands, which every scan shows already. **Two are new: the third harmonic above the carrier and the fifth below it.** `the-search verify radio` asks for
+both, and that nothing is listed away from an odd harmonic.
+
+It also shows a loss. The third harmonic below the carrier is louder than any of the six, S/N 21.3 in the sum. It is not listed, because `off-source` calls it "also there", for S/N 4.5 in one scan elsewhere. A script that
+shares no code with the program (`tools/check/voyager_harmonics.py`) sees nothing there in the scans elsewhere, S/N -0.7. So a real line of Voyager 1 is lost, and we do not know why. It is not the rule for all broad lines: of 796 SIMULATED ones that the sum shows, 20 to 215 channels wide and with nothing elsewhere,
+none was called "also there". The fifth above the carrier is not found at all. So the known answer shows that the sum finds a signal that no scan shows, and that it makes up nothing beside it. It does not show how much is missed. The table below does.
 
 **What it finds.** SIMULATED tones in the six scans of GJ 699 of 2016 March 10 (1126.5 to 1876.5 MHz, Green Bank), followed or found in the sum, and not heard elsewhere. S/N is that in each scan. Before is the search of each scan by itself:
 
