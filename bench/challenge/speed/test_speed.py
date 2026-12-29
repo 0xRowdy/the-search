@@ -360,6 +360,15 @@ esac
             self.assertIn("clocks", said)
         self.assertIsNotNone(self.build(a__blood="a perfect timeout, asleep", a_tests__blood="std.perf")[0])
 
+    def test_files_that_git_itself_reads_are_refused(self):
+        for name in (".gitattributes", "more/.gitattributes", ".gitignore"):
+            self.write(self.origin, "radio/" + name, "")
+            program, said = self.build(a__blood="new")
+            self.assertIsNone(program, name)
+            self.assertIn(f"radio/{name}\nradio/ may not have files that git itself reads", said)
+            os.remove(os.path.join(self.radio, name))
+        self.assertIsNotNone(self.build(a__blood="new", git__txt="mine")[0])
+
     def test_tests_among_the_work_are_refused(self):
         program, said = self.build(a__blood='test "mine" {}')
         self.assertIsNone(program)

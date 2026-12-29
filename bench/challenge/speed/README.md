@@ -11,7 +11,7 @@ in order to cheat, and what is still open is in [NUMBERS.md](NUMBERS.md).
 ## Rules
 
 1. **Start from the release's `radio/`**, which `./build.sh --radio FOLDER` writes for you. The one in a checkout of The Search may be newer and give other reports.
-2. **You may change, add and remove `*.blood` in it**, all but `package.blood` and `*_tests.blood`: those come from the release, whatever you send.
+2. **You may change, add and remove `*.blood` in it**, all but `package.blood` and `*_tests.blood`: those come from the release, whatever you send. No file or folder in it may have a name that begins with `.git`.
    `package.blood` says `caps: []`, so the compiler refuses code there that touches a file, the network or another process, and C code. It lets
    through the clocks of the standard library, so `build.sh` refuses the words `perf`, `sleep`, `wait_clock_ns` and `..._timeout` in `radio/`, outside the tests. The work may not depend on time in any way.
 3. **The release's own tests of `radio/` have to pass.** They call some private functions, such as `along`, `running` and `add_tone`. Those keep their name, arguments and
