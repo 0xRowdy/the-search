@@ -87,6 +87,12 @@ at the top, the checks may be the reason. It says nothing about places without a
 **Perfect signal**: the best injection a channel can be given: loud, seen every time, with nothing ordinary about it. A test in each channel
 names the checks that hold it back today.
 
+**Scene**: six SIMULATED scans of one stretch of frequencies, made from a secret to test a search. It holds **hidden signals** and **decoys**.
+
+**Hidden signal**: an injection whose place only the scorer knows. It is there in the ON scans and never in the OFF scans.
+
+**Decoy**: an injection of the same strengths and shapes that is there in an OFF scan too. A search that lists it raises a false alarm.
+
 **Limit**: what a null result rules out, such as the weakest transmitter that would have been seen.
 
 **EIRP**: the power of a transmitter that sends equally in all directions and is as loud here as the one in question. One that aims
