@@ -41,11 +41,14 @@ The 40 comes from real lines. These are the 18 above S/N 10,000 in the scans of 
 | Power there over 1 / (pi d)^2 of the line, middle line, the stronger side | 0.8 | 0.8 | 0.7 | 0.9 | 1.8 | 15 | 3.4 | 1.4 | 0.9 | 0.8 | 0.8 |
 | Nine of ten lines have less than | 1.4 | 1.3 | 1.2 | 1.6 | 3.8 | 20 | 13 | 2.1 | 1.5 | 1.2 | 1.3 |
 
-So the formula holds, but for one thing: **every bright line has two companions about 28 Hz away, one on each side**, with 1.5% of its power. They are there beside the lines of different
-transmitters, in the scans of Lalande 21185 of another night, beside the receiver's own spike at 1500 MHz (0.6 to 2%), and beside the carrier of Voyager 1, received at 8.4 GHz (2.4%, 24 to 26 times the
-formula). So they are the telescope's. We do not know what makes them. The two lines of issue 172 are such companions, of the spike between them. With 40, companions still
-count as spill. Lines of a modulated signal, as of GPS, are far broader than the formula: half as strong 5 channels away. What is more than 40 times too strong now
-counts as a line, and is joined to the same signal.
+So the formula holds, but for one thing: **almost every bright line has two companions about 28 Hz away, one on each side**, mostly with 1 to 2% of its power. They are there beside the lines of
+different transmitters, in the scans of Lalande 21185 of another night, beside the receiver's own spike at 1500 MHz (0.6 to 2%), and beside the carrier of Voyager 1, received at 8.4 GHz (2.4% in the scan
+of 2015, 24 to 26 times the formula, and 0.7 to 1.1% in those of 2020). So they are the telescope's. We do not know what makes them. The two lines of issue 172 are such companions, of the spike
+between them. With 40, companions still count as spill. Lines of a modulated signal, as of GPS, are far broader than the formula: half as strong 5 channels away. What is more than 40 times too
+strong now counts as a line, and is joined to the same signal.
+
+40 is not far above all that the receiver does. Its spike at 1300 MHz has companions of 0.6 to 8.7% in 18 scans of Lalande 21185, Wolf 359 and Ross 128, 6 to 86 times the formula on the stronger side
+and more than 40 times in eight of them. There they count as lines, and the spike as a signal 12 to 22 channels broad. It is still one tone in each star, heard elsewhere, as before.
 
 SIMULATED pairs, S/N 20 to 3,000 in one scan, 3 to 100 channels apart, steady and drifting up to 40 channels in a scan:
 
@@ -77,8 +80,17 @@ search has two like it. In GPS a line of the code often gave several tones side 
 have nothing within 100 Hz of them now, and eight new ones had nothing there before.
 
 In the whole search of Lalande 21185, from 1024 to 1926 MHz, 54,255 tones were followed and now 54,418 are. 448 of them had none within 100 Hz before, and 48 of the old ones have none
-now. We looked at the nine of these between 1537.7 and 1538.5 MHz: each lies inside a broader signal that is still followed. All 496 are heard elsewhere too. The five tones that are not heard
-elsewhere are the same as before, and 78 are left with the roles of target and elsewhere swapped, as before.
+now. **Some of those 48 are lost tones.** Ten were in the first scan inside a signal that is still followed, and 38 were not. 30 of the 38 lie in the bands of navigation satellites, mostly
+with a drift that differs from scan to scan, so the old track was hardly one signal. Four others are broad.
+But the last four are thin steady tones, there in all three scans:
+
+- 1556.060199 and 1556.088370 MHz. From one scan to the next the search takes the signal whose place and drift fit best, however strong it is. With more lines beside a tone it now took one of S/N 9 or 10
+  instead of the tone, which had S/N 45 and 17, and that one was not there in the third scan.
+- 1535.339560 MHz. Two lines 4 channels apart look like one with 5 steps of drift in the third scan. Before, the signal was broader in the second scan, and such a change was allowed.
+- 1547.441848 MHz. In the third scan it has S/N 8.0, just enough. A steep line of S/N 9.9 that crosses it there now takes two of its 16 samples.
+
+Far more are won than lost. The [review](https://github.com/0xRowdy/the-search/pull/178#issuecomment-8187121809) made its own list of 20,767 steady tones in 13 other cuts: 16,249 of them were followed
+before and 17,807 are now, 34 of them only before. All 496 are heard elsewhere too. The five tones that are not heard elsewhere are the same as before, and 78 are left with the roles of target and elsewhere swapped, as before.
 
 It takes less time because a hit is measured again only without the lines that can have spilled into it.
 
