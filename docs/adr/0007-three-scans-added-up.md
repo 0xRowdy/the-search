@@ -100,6 +100,7 @@ scans of the target, equally long.
 
 The tones that each scan shows come first, and nothing about them changes. Behind them stand at most 100 that only the sum shows and that are quiet elsewhere, each marked "Only in three
 scans added up". The report says how many there are in all, and how many there are if the roles of target and elsewhere are swapped. Where the two numbers are alike, such a list means nothing.
+On the web page (`the-search page`) they have a heading of their own with both numbers beside it, and count neither as "Not fully checked" nor as anything else.
 
 **Which hundred.** First those from the bands (`radio/bands.blood`, or what lies between two of them) with the fewest false alarms, and among equally many the loudest. A false alarm is any tone that comes up with the roles
 swapped, whether each scan shows it or only the sum. That is the number that `false-alarms-nearby` gives. The first version listed the loudest. But interference is louder than what the sum is made for. In the observation below the 100th had S/N 14.0, and a

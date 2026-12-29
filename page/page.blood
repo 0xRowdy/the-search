@@ -9,6 +9,9 @@ const FOLD: u64 = 20
 /// Bytes shown of an address. Some are whole questions to an archive, thousands of characters long.
 const ADDRESS: u64 = 160
 
+/// How the radio channel begins the summary of a tone that no scan has to show by itself (docs/adr/0007).
+const ADDED: str = "Only in three scans added up"
+
 const PROJECT: str = "https://github.com/0xRowdy/the-search"
 
 /// Where the reports of the project's own searches are.
@@ -54,8 +57,13 @@ priv fn next(mut s: str) {
     s.push("<li><b>Read the reports</b> that such a page is made from. Those of the project's own searches are <a href=\"$PUBLISHED\">published</a>.</li>\n</ul>\n</section>\n")
 }
 
+/// Whether a detection stands in the list for tones that only the sum of three scans shows, and counts nowhere else: many of them are false alarms. One that a
+/// person should look at never does.
+priv fn is_apart(r: evidence.Report, d: evidence.Detection) -> bool { d.channel is .Radio && d.summary.starts_with(ADDED) && !(r.status(d) is .FollowUp) }
+
+/// The detections with one status, but for those of the sum.
 priv fn having(r: evidence.Report, status: evidence.Status) -> Vec<evidence.Detection> {
-    [d.clone() for d in r.detections if r.status(d) == status]
+    [d.clone() for d in r.detections if r.status(d) == status && !is_apart(r, d)]
 }
 
 /// How many detections stand on each rung, over all real data, and what those numbers leave out.
@@ -98,6 +106,9 @@ priv fn counts(mut s: str, reports: Vec<evidence.Report>, files: Vec<File>) {
     if unknown > 0 { s.push(" In $unknown of ${real.len()} searches the report does not say how far simulated signals got.") }
     let idle = real.count { r => r.targets == 0 }
     if idle > 0 { s.push(" $idle of ${real.len()} searches had nothing to search, and say nothing about any target.") }
+    let apart: u64 = 0
+    for r in real { apart += r.detections.count { d => is_apart(r, d) && d.origin is .Real } }
+    if apart > 0 { s.push(" Radio tones that only three scans added up show are not counted here: $apart. They have a list of their own, beside the number of false alarms.") }
     s.push("</p>\n")
 }
 
@@ -109,7 +120,7 @@ priv fn reach(mut s: str, real: Vec<evidence.Report>) {
     let settled: u64 = 0
     for r in real {
         for d in r.detections {
-            if d.origin is .Simulated { continue }
+            if d.origin is .Simulated || is_apart(r, d) { continue }
             let ran = !d.checks.is_empty() && !d.checks.any({ c => c.outcome is .NotRun(_) })
             if d.checks.any({ c => c.outcome is .Explained }) { if ran { settled += 1 }; continue }
             left += 1
@@ -184,6 +195,7 @@ priv fn section(mut s: str, r: evidence.Report, number: u64, of: u64, file: Opti
         if some.len() > SHOWN { s.push("<p class=\"small\">And ${some.len() - SHOWN} more, $whole.</p>\n") }
         if folded { s.push("</details>\n") }
     }
+    apart(mut s, r, whole)
     completeness(mut s, r)
     if r.targets > 0 { how_far(mut s, if file is .Some(f) { f.ceilings.clone() } else { [] }) }
     s.push("<h3>The same search where nothing real can be found</h3>\n")
@@ -200,6 +212,37 @@ priv fn section(mut s: str, r: evidence.Report, number: u64, of: u64, file: Opti
     if r.sources.len() > SHOWN { s.push("<li>And ${r.sources.len() - SHOWN} more, $whole.</li>\n") }
     for t in r.terms { s.push("<li>${said(t)}</li>\n") }
     s.push("</ul></details>\n</section>\n")
+}
+
+/// The tones that only three scans added up show, in the order of the report, behind how many of them are likely false alarms. `whole` says where all are listed.
+priv fn apart(mut s: str, r: evidence.Report, whole: str) {
+    let some = [d.clone() for d in r.detections if is_apart(r, d)]
+    if some.is_empty() { return }
+    s.push("<h3>$ADDED: ${some.len()}</h3>\n<p>${false_alarms(r.searched)} None of them can get to “A person should look” before the target is observed again.</p>\n")
+    let shown = std.num.min(some.len(), SHOWN)
+    s.push("<details class=\"group\"><summary>$shown of the ${some.len()} that the report lists</summary>\n")
+    for d in some.slice(0, shown) {
+        for (status, class, name) in rungs() { if r.status(d) == status { detection(mut s, d, status, r.origin, "<i class=\"$class\"></i>$name. ") } }
+    }
+    if some.len() > shown { s.push("<p class=\"small\">And ${some.len() - shown} more, $whole.</p>\n") }
+    s.push("</details>\n")
+}
+
+/// How many tones only the sum shows, how many of these come up where nothing can be, and what follows. Both numbers are those that `searched` gives.
+priv fn false_alarms(searched: str) -> str {
+    if number_between(searched, "where nothing from the target can be found, there are ", " such tones instead of ") is .Some(swapped) && number_between(searched, " such tones instead of ", ".") is .Some(quiet) {
+        let so = if swapped == 0 { "That does not clear them: interference comes and goes too." }
+            else if swapped >= quiet { "So all of them may be false alarms." }
+            else { "So about $swapped of the $quiet are likely false alarms, and the others may be too." }
+        return "Heard only at the target, it seems: <b>$quiet</b>. With the roles of target and elsewhere swapped, where nothing from the target can be found: <b>$swapped</b>. $so"
+    }
+    "How many of them are false alarms was not measured."
+}
+
+/// The number that stands between two pieces of a text.
+priv fn number_between(text: str, before: str, after: str) -> Option<u64> {
+    let digits = part(text, before, after) ?? return .None
+    .Some(std.num.parse_u64(digits) ?? return .None)
 }
 
 /// When and with what a search was run, and which of the two the report does not say.
@@ -255,9 +298,10 @@ priv fn part(text: str, before: str, after: str) -> Option<str> {
     .Some(text[from..to].clone())
 }
 
-priv fn detection(mut s: str, d: evidence.Detection, status: evidence.Status, from: evidence.Origin) {
+/// `rung` stands before it where the list holds more than one status.
+priv fn detection(mut s: str, d: evidence.Detection, status: evidence.Status, from: evidence.Origin, rung: str = "") {
     // A simulated report says so once, at the top.
-    let label = if d.origin is .Simulated && from is .Real { "<b>Simulated.</b> " } else { "" }
+    let label = "$rung${if d.origin is .Simulated && from is .Real { "<b>Simulated.</b> " } else { "" }}"
     let name = if d.summary.starts_with(d.target.name) { "" } else { "${said(d.target.name)}: " }
     s.push("<details>\n<summary>$label$name${said(d.summary)}</summary>\n<table class=\"checks\">\n")
     let open = false
