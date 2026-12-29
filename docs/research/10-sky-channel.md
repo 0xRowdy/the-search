@@ -16,6 +16,8 @@ the brightness of Rubin's stars, its two strips, replaced images and what is mis
 3. **Vanished stars**, ours: there from the start, then measured and missing on every later night, in both
    bands. "From the start" means that the reference image shows it, if there is one, and so do nine in ten
    of the nights before it was last seen. Without that rule a supernova looks like a star that vanished.
+   "Missing" means that no night shows light, alone or together with all later ones, that Gaussian noise would show less
+   than once in 100 such stars ([below](#a-star-that-is-gone-for-longer)).
    Nights too shallow to show the star do not count either way. This needs forced photometry, which
    measures a place whether or not anything is seen there. ZTF data releases list detections only, so on ZTF
    the answer is "cannot tell".
@@ -783,6 +785,61 @@ over 50 days came back without any check and 18 with them. "Bad subtraction" alo
 look like a bright spot next to a dark one, and 43% of the alerts of these stars do. Now that the brightness comes
 from the difference image, that check asks about the right image.
 
+#### A star that is gone for longer
+
+Until [issue 151](https://github.com/0xRowdy/the-search/issues/151) one night with 3 errors of light was enough to say that a star is
+still there. Gaussian noise does that once in 741 nights, so a star was reported less often the longer it was gone. Now the limit follows from
+how many nights there are, from 3.0 errors for two nights in each band to 4.3 for 300. Every night has to stay below it, alone and
+together with all later nights of its band. So a star that only became faint does not count as gone after enough nights, nor one that comes
+back faintly for long enough. After 60 dark nights and two with 2 errors of light about 67 of 100 still count as gone, because noise shows
+that much light too, and after five such nights 6. One that was back so faintly for 17 nights in the middle of 300, and is dark again,
+counts as gone in about 6 of 10 cases. SIMULATED, reported as gone in percent of 1000 steady stars, **with Gaussian noise**:
+
+| Nights after, in each of two bands | 2 | 10 | 60 | 150 | 300 |
+|---|---:|---:|---:|---:|---:|
+| No light left, before | 99.3 | 97.3 | 84.3 | 65.7 | 44.2 |
+| No light left, now | 99.2 | 99.4 | 99.7 | 99.2 | 99.5 |
+| 1 error of light left each night, before | 90.5 | 62.5 | 4.8 | 0.2 | 0 |
+| 1 error of light left each night, now | 83.7 | 30.3 | 0 | 0 | 0 |
+| 2 errors of light left each night, before | 48.5 | 3.3 | 0 | 0 | 0 |
+| 2 errors of light left each night, now | 28.4 | 0 | 0 | 0 | 0 |
+| As in the first line, and then 17 nights with 2 errors of light, before | 0.6 | 0.4 | 0.6 | 0.2 | 0.2 |
+| As in the first line, and then 17 nights with 2 errors of light, now | 0 | 0 | 0 | 0 | 0 |
+
+**Rubin's nights stray further than that, and nobody knows yet what it costs in long light curves**
+([issue 160](https://github.com/0xRowdy/the-search/issues/160)). In 257 bands in which the star is fainter than 3 errors in one exposure,
+1.4% of 4,280 nights are 3 errors above the middle night of their band and 0.9% as far below. For a Gaussian it is 0.13%.
+
+**That was measured in u, which this search hardly uses.** 256 of the 257 bands are u and one is g. Stars that vanish are looked for in
+the two bands with most nights, and u is one of them for 22 of the 3,276 stars searched. So these numbers say little about the other bands,
+in either direction. With nights drawn from these bands a star that is gone is reported this often:
+
+| Nights gone, in each of two bands | 5 | 10 |
+|---|---:|---:|
+| Nights of one band, before | 89% | 83% |
+| Nights of one band, now | 90% | 86% |
+| Nights of any band, before | 88% | 77% |
+| Nights of any band, now | 90% | 83% |
+
+No band has more than 20 nights, so this cannot say more. Given Gaussian nights in the same bands it returns 89 to 98% for the old rule at
+60 nights, in 12 draws, where 85% is right.
+
+**In the 16 strips it changes almost nothing yet,** because the light curves are short. On the same answers of the brokers no star is
+reported as gone, before or now, and every detection, control and other completeness is the same. Of 1,600 stars gone for 60 days 384
+come back and not 381. We hid one in each of the 3,180 light curves without a change to see what loses the others: 2,165 had fewer than
+ten nights left from before, 38 were measured on fewer than two nights after, and the checks explain 303 of the 969 that are found.
+The other 8 are missed nearly all for noise, and before it was 18. **All of these are for Gaussian noise:** a made-up star that is gone keeps
+nothing of the real night, so what Rubin's own noise costs is not in our completeness.
+
+**We have no control for stars that vanish.** None of the 3,276 real stars has two nights without light in both bands, and one has a
+single such night. So whatever the rule about light is, it finds none among them, also with the nights in another order or with time
+running backwards. That none was found speaks for the data and not for the rule. The rule has only been tried on simulated stars. A
+control that can fail is a task in issue 160.
+
+**A star that keeps a trace of its light can be found by nothing.** Of made-up fades that take 99% for the last 150 days the search now
+reports 15 of 1,202 as gone, and 44 before. In 312 of them it finds no change at all, and in 297 before. A fade needs nights on which
+the star still shows 3 errors.
+
 ### Things to know about these data
 
 - **Most measurements carry no flags.** Only alerts say whether an exposure was misaligned, crossed by a satellite
@@ -838,7 +895,8 @@ from the difference image, that check asks about the right image.
 
   ZTF gives no reason either way: 0 of 82 stars at 5 and at 3, and 0 upside down.
 - **Vanished:** two nights seen and two missing in each band, half the usual brightness in the reference
-  image, and one night in ten allowed to fail before that.
+  image, and one night in ten allowed to fail before that. After that Gaussian noise may cost 1 star in 100
+  (`evidence.NOISE_P`).
 - **Checks:** at least three nights in each band before a check says anything, and 60 days that count as a gap. A
   night too shallow to show the star at half its brightness does not end a gap. For the colour of dust, each of
   the three nights in one band needs its own night in the other, at most a day away. The camera check asks
@@ -895,6 +953,8 @@ from the difference image, that check asks about the right image.
   and by place on the chip come from `tools/check/rubin_dips.py failed`, which shares no code with the program and leaves out the same
   measurements but for two: 7,925, and the 16 reports add up to 7,923. In those two bands the program reckons with more than one
   reference image, and the script with one. The two tables on stars too bright for the camera still count these exposures: `bright_dips` does not leave them out.
+- *A star that is gone for longer*: the 16 strips were run before and after from the brokers' answers of 2026-12-28. The programs that
+  made the other numbers are in the [pull request](https://github.com/0xRowdy/the-search/pull/156) and in issue 160.
 - Rubin's fields, neighbours, shapes and places were counted from the brokers' answers of that day, with scripts
   that are not kept here. The 22 objects with colours unlike a star's are from our first search, of 100 objects
   around RA 62, Dec -48 (commit b63105b).
