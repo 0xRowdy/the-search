@@ -15,7 +15,7 @@ import run, scene
 from scene import CHANS, DOF, SPECTRA
 
 VIEWS = ("as observed", "played backwards", "each scan reversed", "spectra shuffled")
-LIMIT = float(os.environ.get("LIMIT", run.LIMIT))   # seconds for one channel
+LIMIT = float(os.environ.get("LIMIT", 300))   # seconds for one channel. The most crowded one took 169 s
 
 
 def read(path, channel=None):

@@ -129,6 +129,10 @@ class Run(unittest.TestCase):
             row = ask(python(f"open(sys.argv[2], 'w').write({HEAD!r})\n{work}"))[0]
             self.assertTrue(least <= float(row[8]) <= most and not row[9], row)
 
+    def test_each_entry_can_have_a_limit_of_its_own(self):
+        limits = {f"{name}={python('time.sleep(2)')}": seconds for name, seconds in (("a", 1), ("b", 20))}
+        self.assertEqual([r[9] for r in run.compare({(1, 0): six}, list(limits), limit=limits, see=() if BOXED else None)], ["longer than 1 s", "exit code 1: no list"])
+
     def test_no_more_is_read_than_a_list_may_hold(self):
         """Even if more comes out."""
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(run, "ASK", "head -c 9000000 /dev/zero"), mock.patch.object(score, "read", wraps=score.read) as read:
@@ -149,7 +153,7 @@ class Run(unittest.TestCase):
             self.assertRegex(done.stderr, "^(There is no bubblewrap|The sandbox was only tried on x86-64).* --no-sandbox$")
 
     def test_an_entry_that_cannot_be_started_gets_0_and_the_run_goes_on(self):
-        with mock.patch.object(run, "command", side_effect=[(["true", 3_000_000 * "x"], []), (["true"], [])]): rows = ask("too long", "true")
+        with mock.patch.object(run, "command", side_effect=[(["true", 3_000_000 * "x"], {}), (["true"], {})]): rows = ask("too long", "true")
         self.assertRegex(rows[0][9], "^exit code 126: it could not be started: .*Argument list too long")
         self.assertEqual((rows[0][7], rows[1][9]), ("", "exit code 1: no list"))
 

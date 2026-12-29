@@ -52,12 +52,32 @@ To add a build of The Search, on the same scenes and channels:
 - **Found** means: within 50 Hz, plus half the signal's width, both at the start and at the end of the first scan.
 - **Score of a scene:** the share of the hidden signals found before the first false alarm, before the second and before the third, averaged. Thin, wide and pulsed
   signals count the same. A signal listed twice counts once and is no false alarm the second time.
-- **If something goes wrong** your program gets 0 for that scene, and `run.py` says why: it crashed, took more than 300 s, wrote no list, or one that is not UTF-8, larger than 2 MB,
+- **If something goes wrong** your program gets 0 for that scene, and `run.py` says why: it crashed, took more than 200 s, wrote no list, or one that is not UTF-8, larger than 2 MB,
   or has a row that is not three finite numbers. Its other scenes count as usual, and so do all other entries.
 - **If something goes wrong with the best so far,** nobody's score counts until a person has looked. `run.py` says so and ends with exit code 2. The best is `search`, or what `--best` names.
 
 `--odd 4` adds four scenes with signals from outside the usual ranges: ten times stronger, five times slower, or there in one scan and almost gone in the next. Their score is
 shown and does not count. If it falls while the other one rises, a program has learned the generator and not the sky.
+
+## An entry for the contest
+
+The contest is not open yet, but its scoring is built. An entry is a folder with a `run.sh`, and `sh run.sh SCANS LIST.csv` has to write the list. [`entry`](entry) is the plain search as such a
+folder. Put yours in its place:
+
+    python3 contest.py check entry                                        # is it allowed, and does it build?
+    python3 contest.py part /tmp/part.json entry --scenes 4 --odd 0       # searches four new scenes, as the contest does
+
+1. **Source code that a person can read:** text files, at most 200,000 bytes together, and at most 50,000 once they are compressed with `xz`. A trained model that fits is allowed.
+2. **`build.sh` is for what has to be compiled.** It runs once, in its folder, for at most 120 s and without a network. There are gcc 13, clang 18, Rust 1.100 and
+   [Blood](../../../tools/install-blood.sh). `run.sh` has Python 3.12 with [NumPy and SciPy](requirements.txt), the modules of this folder, and what `build.sh` left in its own.
+3. **What a program lists may depend on the scans alone,** not on the date, the computer or chance. Give random numbers a fixed seed. No program can see whether it is the entry or the best so far.
+4. **200 s for a scene are by the clock, and GitHub's computers differ:** the plain search takes 37 to 90 s there. If yours takes no more than twice as long as `search` on your computer, it is safe.
+   Four scenes are searched at once on four cores, so more threads do not help.
+
+The workflow [find-challenge](../../../.github/workflows/find-challenge.yml) scores the folder `entry`, and only runs when somebody starts it. Ten jobs build your program and the best so far. Only then
+does each draw a secret and make 20 new scenes, and 4 with odd signals, and both programs search them. The last job adds up, after 10 to 45 minutes in all. No score of a single scene is printed.
+
+**There is a score only for a new best,** with the full lead of 1 point and 4 standard errors. Otherwise the run says by how much it was missed, and ends as failed. A copy of the best gets nothing.
 
 ## Files
 
@@ -68,10 +88,11 @@ shown and does not count. If it falls while the other one rises, a program has l
 | `search.py` | the search to beat |
 | `example.py` | a small entry to start from |
 | `run.py` | makes scenes, runs entries on them in the sandbox, writes one row for each hidden signal |
+| `contest.py`, `entry` | the scoring on GitHub: which entries may take part, one job of ten, and the sum |
 | [`../box.py`](../box.py) | the sandbox, shared with the [speed challenge](../speed/README.md) |
 | `entries.py` | makes The Search and turboSETI answer as an entry does |
 | `attacks.py` | programs that try to win without searching |
-| `test_find.py` | tests of all of this: `python3 -m unittest -v test_find`, about a minute |
+| `test_find.py`, `test_contest.py` | tests of all of this: `python3 -m unittest -v test_find test_contest`, about two minutes |
 | [NUMBERS.md](NUMBERS.md), `study/` | what was measured, and how to repeat it; a contest does not need it |
 
 The same seed gives the same scans only with the same NumPy: its
