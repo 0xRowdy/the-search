@@ -221,8 +221,13 @@ priv fn section(mut s: str, r: evidence.Report, number: u64, of: u64, file: Opti
 priv fn apart(mut s: str, r: evidence.Report, whole: str) {
     let some = [d.clone() for d in r.detections if is_apart(r, d)]
     if some.is_empty() { return }
-    s.push("<h3>$ADDED: ${some.len()}</h3>\n<p>${false_alarms(r.searched, "<b>", "</b>")} None of them can get to “A person should look” before the target is observed again.</p>\n")
     let shown = std.num.min(some.len(), SHOWN)
+    let states = [r.status(d) for d in some]
+    let (open, noise, explained) = (states.count({ x => x is .Unvetted }), states.count({ x => x is .Noise }), states.count({ x => x is .Rejected }))
+    s.push("<h3>$ADDED: ${some.len()}</h3>\n<p>${false_alarms(r, "<b>", "</b>")}</p>\n")
+    s.push("<p>Of the ${some.len()} listed: $open not fully checked, $noise no stronger than noise, $explained with an ordinary explanation.")
+    if some.len() > shown { s.push(" This page shows the first $shown.") }
+    s.push(" None of them can get to “A person should look” before the target is observed again.</p>\n")
     s.push("<details class=\"group\"><summary>$shown of the ${some.len()} that the report lists</summary>\n")
     for d in some.slice(0, shown) {
         for (status, class, name) in rungs() { if r.status(d) == status { detection(mut s, d, status, r.origin, "<i class=\"$class\"></i>$name. ") } }
@@ -231,22 +236,26 @@ priv fn apart(mut s: str, r: evidence.Report, whole: str) {
     s.push("</details>\n")
 }
 
-/// How many tones only the sum shows, how many of these come up where nothing can be, and what follows. Both numbers are those that `searched` gives, and
-/// stand between `open` and `close`.
-pub fn false_alarms(searched: str, open: str = "", close: str = "") -> str {
-    if number_between(searched, "where nothing from the target can be found, there are ", " such tones instead of ") is .Some(swapped) && number_between(searched, " such tones instead of ", ".") is .Some(quiet) {
-        let so = if swapped == 0 { "That does not clear them: interference comes and goes too." }
-            else if swapped >= quiet { "So all of them may be false alarms." }
-            else { "So about $swapped of the $quiet are likely false alarms, and the others may be too." }
-        return "Heard only at the target, it seems: $open$quiet$close. With the roles of target and elsewhere swapped, where nothing from the target can be found: $open$swapped$close. $so"
-    }
-    "How many of them are false alarms was not measured."
+/// How many tones only the sum shows, how many of them `r` lists, how many come up where nothing from the target can be, and what follows. The first and the third
+/// number are those that `r` gives in words, and stand between `open` and `close`.
+pub fn false_alarms(r: evidence.Report, open: str = "", close: str = "") -> str {
+    let .Some((swapped, quiet)) = numbers_of_sum(r.searched) else { return "The report does not say how many of them are false alarms." }
+    let listed = r.detections.count { d => is_added(d) }
+    let so = if swapped == 0 { "That alone does not show that a tone comes from the target, because interference comes and goes." }
+        else if swapped >= quiet { "So all of those at the target are likely false alarms." }
+        else { "So about $swapped of the $quiet ${if swapped == 1 { "is likely a false alarm" } else { "are likely false alarms" }}, and the rest may be too, because interference comes and goes." }
+    "Such tones that seem to be heard only at the target: $open$quiet$close. The report lists ${if listed == quiet { "all" } else { "$listed" }} of them. As a test the program swapped the roles of target and elsewhere: it looked for tones that are heard only when the telescope points elsewhere, which cannot come from the target. It found $open$swapped$close. $so"
 }
 
-/// The number that stands between two pieces of a text.
-priv fn number_between(text: str, before: str, after: str) -> Option<u64> {
-    let digits = part(text, before, after) ?? return .None
-    .Some(std.num.parse_u64(digits) ?? return .None)
+/// How many such tones there are with the roles swapped, and how many at the target, in the words of radio. They are looked for from the end, because the name of
+/// the target stands before them and comes from a file.
+priv fn numbers_of_sum(searched: str) -> Option<(u64, u64)> {
+    let told = searched.split("where nothing from the target can be found, there are ")
+    if told.len() < 2 { return .None }
+    let both = told[told.len() - 1].split(" such tones instead of ")
+    if both.len() < 2 { return .None }
+    let quiet = both[1][0..both[1].find(".") ?? return .None]
+    .Some((std.num.parse_u64(both[0]) ?? return .None, std.num.parse_u64(quiet) ?? return .None))
 }
 
 /// When and with what a search was run, and which of the two the report does not say.
