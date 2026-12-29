@@ -49,12 +49,15 @@ pub struct Track {
     pub left: Option<Left> = .None
 }
 
-/// S/N of what is left of a line of the sum.
+/// What is left of a line of the sum without the signals that are also there elsewhere: too little to be found.
 @derive(Eq, Show)
 pub struct Left {
+    /// S/N of the sum.
     pub snr: f64
-    /// The same in each scan of the target.
-    pub each: Vec<f64>
+    /// S/N in each scan of the target, and the share of the samples it is from.
+    pub each: Vec<(f64, f64)>
+    /// Whether that is too little for a tone, and not only from too few samples to find one (`may_be_a_tone`).
+    pub tested: bool
 }
 
 /// What was heard along a track in one scan that points elsewhere.
@@ -76,11 +79,7 @@ priv fn is_loud(ln_p: f64) -> bool { ln_p <= std.f64.ln(evidence.NOISE_P) }
 /// all of them are a little loud (Fisher's method: -2 times the sum of ln p follows chi-squared with twice as
 /// many degrees of freedom as there are scans). With three tests, noise alone passes for a copy up to three
 /// times as often as `evidence.NOISE_P`. That errs on the side of an ordinary explanation.
-///
-/// So is a path that is only loud because it leads through signals that are there elsewhere too, though the path itself is quiet there: in a comb it can step from one tooth to the next
-/// from scan to scan, and runs between two of them when the telescope points elsewhere.
 pub fn Track.also_elsewhere(k: Track) -> bool {
-    if k.left is .Some(_) { return true }
     if k.together is .Some(p) { if is_loud(p) { return true } }
     let n: u64 = 0
     let sum: f64 = 0.0
@@ -95,6 +94,10 @@ pub fn Track.also_elsewhere(k: Track) -> bool {
     if !sum.is_finite() || is_loud(evidence.ln_p_global(least, n.to_f64())) { return true }
     is_loud(ln_fisher(sum, n))
 }
+
+/// Whether it is quiet elsewhere and has power of its own. A path can be loud only because it leads through signals that are there elsewhere too, though the path itself is
+/// quiet there: in a comb it can step from one tooth to the next from scan to scan, and run between two of them when the telescope points elsewhere.
+pub fn Track.is_quiet(k: Track) -> bool { k.left is .None && !k.also_elsewhere() }
 
 /// Fisher's method: ln of the chance that `n` independent chances have a product as small as exp(-`sum`), or smaller. That is the tail of
 /// chi-squared for 2`n` degrees of freedom.
@@ -236,9 +239,10 @@ priv fn left_alone(a: Added, target: Vec<Look>, looks: Vec<Look>, seen: Vec<Foun
         if some.is_empty() { return .None }
         others.push(some)
     }
-    let rest = without(Through { on: [a.on[0], a.on[1], a.on[2]], snr: a.snr }, others, target)
-    let each = [h.snr for h in rest.on]
-    if rest.snr >= min_snr && is_each_time(each) { .None } else { .Some(Left { snr: rest.snr, each }) }
+    let line = Through { on: [a.on[0], a.on[1], a.on[2]], snr: a.snr }
+    let (rest, share) = without(line, others, target)
+    if rest.snr >= min_snr && is_each_time([h.snr for h in rest.on]) { return .None }
+    .Some(Left { snr: rest.snr, each: [(rest.on[k].snr, share[k]) for k in 0..SCANS], tested: !may_be_a_tone(rest, share, line, min_snr) })
 }
 
 /// Everything a signal fills, as one line. Falling lines are counted from their upper side.
