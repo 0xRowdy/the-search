@@ -21,7 +21,7 @@ This does not prove that the tone was there each time. Of 238 SIMULATED tones wi
 enough noise in the third. If a loud line crosses there it is 21 of 238. So the S/N in each scan is kept beside that of the sum, and a check that needs the tone in every scan has
 to look at it.
 
-**What noise does.** In 308 stretches of 2^20 channels of SIMULATED noise like that of Green Bank's fine files, three scans each, no line has S/N 8. That is more than a whole observation, which has 256.
+**What noise does.** In 308 stretches of 2^20 channels of SIMULATED noise like that of Green Bank's fine files, three scans each, no line has S/N 8. That is as much as one whole observation: 902 MHz are 308 coarse channels of 2.93 MHz.
 The loudest has 7.3; 40 have 6.5 or more, 4 have 7 or more, and none has 7.5. The tail of a normal curve falls by another factor of 2000 from 7 to 8. The review came to about 0.01 lines with S/N 8 in as many
 stretches, to a factor of a few, from its own count at lower S/N. So what the search lists is interference or a signal, and hardly ever noise.
 
@@ -46,7 +46,8 @@ of each width:
 than one of the averaged channels it is found in. So lines four or more channels wide that move by no more than their width are laid again, channel by channel, with place, movement and
 width free. They drift only if the square of their S/N is more by 16 than that of the best line that stands still: 4 sigma for one free number. Else a signal that stands still would seem to drift, by the noise at its edges.
 
-SIMULATED signals found, of 24 each. The turning Earth alone gives up to 0.16 Hz/s at 1.4 GHz. Of 408 as broad that stand still, with S/N 7, 12 or 30 in each scan, 2 seem to drift.
+SIMULATED signals found, of 24 each. The turning Earth alone gives up to 0.16 Hz/s at 1.4 GHz. Of 408 as broad that stand still, with S/N 7, 12 or 30 in each scan, 2 seem to drift. In [the review](https://github.com/0xRowdy/the-search/pull/167#issuecomment-8180976504)
+20 of 280 with S/N 30 in each scan did, 100 and 200 channels wide: a narrow remnant at the edge of a loud signal is not laid again. And a loud broad signal that does drift can give several lines.
 
 | Width, channels | S/N in each scan | 0.02 to 0.08 Hz/s | 0.08 to 0.15 Hz/s |
 |---:|---:|---:|---:|
@@ -55,6 +56,8 @@ SIMULATED signals found, of 24 each. The turning Earth alone gives up to 0.16 Hz
 | 100 | 9 | 14 | 24 |
 | 100 | 20 | 24 | 24 |
 | 200 | 20 | 23 | 24 |
+
+**What that costs.** Slow signals 4 to 10 channels wide are lost more often. In the review 135 of 240 with S/N 6 in each scan and 0.006 to 0.023 Hz/s were found, and 177 before.
 
 A tone that turns round, so that its bend takes back its drift, can move less than 2.3 channels too. Then it counts as standing still. In the review that was so for 19 of 55 tones that drift by 0.02 to 0.1
 channels in a spectrum against the Earth's bend.
