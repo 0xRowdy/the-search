@@ -39,6 +39,15 @@ each time the telescope points at it (**ON**) and never when it does not (**OFF*
 **Track**: a radio signal followed from one ON scan to the next. A track is not a detection until its checks
 have been written down.
 
+**Added tone**: a tone that is loud enough only when the three scans of the target are added up along its path. In one scan it may be too faint to be seen, so it is not
+a **track** (docs/adr/0007). _Avoid_: stacked, co-added.
+
+**Path**: where a tone would be in each spectrum of all scans, if it had a certain start, drift and **bend**.
+
+**Bend**: how much a drift changes while we look. The turning Earth bends every tone from the sky, and so does the motion of the planet that it comes from.
+
+**Layer**: the scans with 2, 4 or more channels averaged to one, up to 128. Wide and steep lines are looked for in them.
+
 **Copy**: a tone at another frequency that moves as a track does. One that is also there in the OFF scans
 explains the track as interference. The papers on blc1 call it a lookalike.
 

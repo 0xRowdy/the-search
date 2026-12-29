@@ -31,22 +31,15 @@ priv fn brightest_nearby(hits: Vec<Hit>, apart: u64) -> Vec<Hit> {
 priv fn unexplained(hits: Vec<Hit>, s: Spectra, noise: Noise, min_snr: f64) -> (Vec<Hit>, Vec<Hit>) {
     let order = hits.clone()
     order.sort_by { a, b => brighter_first(a, b) }
-    // Kept hits by start channel, so only lines that could meet are compared.
-    let near: Map<u64, Vec<Hit>> = Map.new()
-    let reach: u64 = 1
-    for h in hits { reach = std.num.max(reach, 2 * (h.steps.abs().to_u64() + h.wide + halo(h))) }
+    let kept = shelf_for(hits, [])
     let clear: Vec<Hit> = []
     let robbed: Vec<Hit> = []
     for h in order {
-        let cell = h.chan / reach
         // The brighter lines beside it, each with the most that it could have spilled there.
         let brighter: Vec<(Hit, f64)> = []
-        for c in cell.saturating_sub(1)..cell + 2 {
-            let .Some(list) = near.get_view(c) else { continue }
-            for b in list {
-                let most = spill_on(h, b, s)
-                if most > 0.0 { brighter.push((b, most)) }
-            }
+        for b in lines_near(kept, h) {
+            let most = spill_on(h, b, s)
+            if most > 0.0 { brighter.push((b, most)) }
         }
         // What is left of it may be less than was found, and never more.
         let left = h
@@ -64,10 +57,34 @@ priv fn unexplained(hits: Vec<Hit>, s: Spectra, noise: Noise, min_snr: f64) -> (
             if left.snr < min_snr { break }
         }
         if left.snr < min_snr { continue }
-        near.push_entry(cell, left)
+        put_on(mut kept, left)
         if shares { robbed.push(left) } else { clear.push(left) }
     }
     (clear, robbed)
+}
+
+/// Lines by the channel they start in, so that only those that could meet are compared.
+priv struct Shelf {
+    reach: u64
+    cells: Map<u64, Vec<Hit>>
+}
+
+/// An empty one for lines no longer, wider and louder than these.
+priv fn shelf_for(a: Vec<Hit>, b: Vec<Hit>) -> Shelf {
+    let reach: u64 = 1
+    for h in a { reach = std.num.max(reach, 2 * (h.steps.abs().to_u64() + h.wide + halo(h))) }
+    for h in b { reach = std.num.max(reach, 2 * (h.steps.abs().to_u64() + h.wide + halo(h))) }
+    Shelf { reach, cells: Map.new() }
+}
+
+priv fn put_on(mut s: Shelf, h: Hit) { s.cells.push_entry(h.chan / s.reach, h) }
+
+/// Every line that could meet `h`.
+priv fn lines_near(s: Shelf, h: Hit) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    let cell = h.chan / s.reach
+    for c in cell.saturating_sub(1)..cell + 2 { if s.cells.get_view(c) is .Some(list) { out.append_copy(list) } }
+    out
 }
 
 priv fn brighter_first(a: Hit, b: Hit) -> Ordering {
