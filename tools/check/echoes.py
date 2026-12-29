@@ -6,7 +6,7 @@
 STAR is gj447, gj406 or gj411, FOLDER holds the six scans of its search, REPORT is its radio-STAR.json of the release results-4 (for loud and listed).
 
 Green Bank's recorder cuts its band into coarse channels of 187.5 / 64 MHz and samples each just often enough, "critically" (MacMahon et al. 2018,
-arXiv:1707.06024, section 4). Its filter is not sharp at the border, so what lies just beyond one edge of a channel is folded in at the other edge: moved
+arXiv:1707.06024, section 2.2). Its filter is not sharp at the border, so what lies just beyond one edge of a channel is folded in at the other edge: moved
 by exactly one coarse channel, not mirrored. Just above a border it comes back one channel lower, just below a border one channel higher.
 
   loud    the echo of each listed tone within 0.6 MHz of a border against the tone itself, against what the filter lets through, and at the mirrored places
@@ -24,7 +24,8 @@ NEAR = 0.4                             # MHz from a border, beyond which the fil
 
 
 def leak(mhz):
-    """How much of its power a tone so far inside its own channel has in the next one. A filter of 12 taps with a Hamming window: fits what `loud` measures, 8 or 16 taps do not."""
+    """How much of its power a tone so far inside its own channel has in the next one. A filter of 12 taps with a Hamming window: chosen because it
+    fits what `loud` measures. 8 or 16 taps do not, though the paper (section 5) says "8x overlapped"."""
     t = (np.arange(12 * 64) + 0.5) / 64 - 6
     h = np.sinc(t) * (0.54 + 0.46 * np.cos(2 * np.pi * t / 12))
     gain = lambda x: abs((h * np.exp(-2j * np.pi * x * t)).sum()) ** 2
