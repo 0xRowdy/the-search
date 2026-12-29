@@ -154,32 +154,39 @@ pub fn follow(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limits) ->
     let tracks: Vec<Track> = []
     if ons.is_empty() { return tracks }
     for first in seen[ons[0]].signals {
-        let on: Vec<Signal> = [first]
-        let choices = axis.channels * 2.0 * limits.max_steps.to_f64()
-        // Its drift in channels per second, and by how much that may be wrong. The brightest line of a broad signal may cross it from side
-        // to side, so the line tells the drift to within the signal's breadth. Two places tell it better, and one transmitter has one
-        // drift: each sighting narrows down where to look for the next.
-        let drift = first.line.steps.to_f64() / span(axis, looks[ons[0]].s)
-        let unsure = (1.0 + breadth(first).to_f64()) / lasted(axis, looks[ons[0]].s)
-        for k in 1..ons.len() {
-            let a = on[k - 1]
-            let dt = looks[ons[k]].start - looks[ons[k - 1]].start
-            let (_, turn) = slack(axis, looks[ons[k - 1]].s, looks[ons[k]].s, dt, breadth(a))
-            // The turning Earth changes the drift. On the way, the mean drift differs from that at either end by half as much.
-            unsure += 0.5 * bend(axis) * dt
-            // From edge to edge the place of a broad signal is known as well as that of a thin one.
-            let near = 1.0 + a.line.wide.to_f64()
-            let far = near + unsure * dt
-            choices *= (2.0 * far + 1.0) * (2.0 * turn + 1.0)
-            let .Some(next) = nearest(seen[ons[k]].signals, a, drift * dt, far, turn) else { break }
-            on.push(next)
-            let least = std.f64.max(drift - unsure, (next.low.to_f64() - a.high.to_f64() - near) / dt)
-            let most = std.f64.min(drift + unsure, (next.high.to_f64() - a.low.to_f64() + near) / dt)
-            drift = 0.5 * (least + most)
-            unsure = 0.5 * (most - least) + 0.5 * bend(axis) * dt
+        // At first S/N counts too, so that a faint line beside the tone is not taken for it. But a real signal can change much, and then what is more like
+        // it may lead nowhere. So if that does not reach the last scan, place and drift alone decide.
+        for snr_counts in [true, false] {
+            let on: Vec<Signal> = [first]
+            let choices = axis.channels * 2.0 * limits.max_steps.to_f64()
+            // Its drift in channels per second, and by how much that may be wrong. The brightest line of a broad signal may cross it from side
+            // to side, so the line tells the drift to within the signal's breadth. Two places tell it better, and one transmitter has one
+            // drift: each sighting narrows down where to look for the next.
+            let drift = first.line.steps.to_f64() / span(axis, looks[ons[0]].s)
+            let unsure = (1.0 + breadth(first).to_f64()) / lasted(axis, looks[ons[0]].s)
+            for k in 1..ons.len() {
+                let a = on[k - 1]
+                let dt = looks[ons[k]].start - looks[ons[k - 1]].start
+                let (_, turn) = slack(axis, looks[ons[k - 1]].s, looks[ons[k]].s, dt, breadth(a))
+                // The turning Earth changes the drift. On the way, the mean drift differs from that at either end by half as much.
+                unsure += 0.5 * bend(axis) * dt
+                // From edge to edge the place of a broad signal is known as well as that of a thin one.
+                let near = 1.0 + a.line.wide.to_f64()
+                let far = near + unsure * dt
+                choices *= (2.0 * far + 1.0) * (2.0 * turn + 1.0)
+                // S/N grows with the root of the number of spectra.
+                let snr = a.line.snr * std.f64.sqrt(looks[ons[k]].s.rows.to_f64() / looks[ons[k - 1]].s.rows.to_f64())
+                let .Some(next) = nearest(seen[ons[k]].signals, a, drift * dt, far, turn, if snr_counts { .Some(snr) } else { .None }) else { break }
+                on.push(next)
+                let least = std.f64.max(drift - unsure, (next.low.to_f64() - a.high.to_f64() - near) / dt)
+                let most = std.f64.min(drift + unsure, (next.high.to_f64() - a.low.to_f64() + near) / dt)
+                drift = 0.5 * (least + most)
+                unsure = 0.5 * (most - least) + 0.5 * bend(axis) * dt
+            }
+            if on.len() < ons.len() { continue }
+            tracks.push(judge(on, looks, seen, ons, offs, axis, choices, limits.min_snr))
+            break
         }
-        if on.len() < ons.len() { continue }
-        tracks.push(judge(on, looks, seen, ons, offs, axis, choices, limits.min_snr))
     }
     tracks
 }
@@ -226,9 +233,13 @@ priv fn scans_where(looks: Vec<Look>, on: bool) -> Vec<u64> {
     which
 }
 
+/// How much another S/N counts beside another place and another drift, where 1 is the most that either of these may differ: 3 times as loud, or a third,
+/// is 0.33. It only chooses between signals and rules out none. In real scans 0.1 and 1 do about as well (docs/adr/0004).
+const STRENGTH: f64 = 0.3
+
 /// The signal closest to where `a` would be when it has moved by so many channels, if one is within `far`
-/// channels and `turn` steps. Broad signals are compared edge to edge.
-priv fn nearest(seen: Vec<Signal>, a: Signal, moved: f64, far: f64, turn: f64) -> Option<Signal> {
+/// channels and `turn` steps. Broad signals are compared edge to edge. `snr` is what it would have there, if that counts too.
+priv fn nearest(seen: Vec<Signal>, a: Signal, moved: f64, far: f64, turn: f64, snr: Option<f64>) -> Option<Signal> {
     let best: Option<Signal> = .None
     let least = std.f64.INFINITY
     let widest: u64 = 0
@@ -247,8 +258,9 @@ priv fn nearest(seen: Vec<Signal>, a: Signal, moved: f64, far: f64, turn: f64) -
         let gap = std.f64.max(g.low.to_f64() - a.high.to_f64() - moved, a.low.to_f64() + moved - g.high.to_f64())
         let off = std.f64.max(gap, 0.0) / far
         let bent = (g.line.steps - a.line.steps).abs().to_f64() / turn
-        if off > 1.0 || bent > 1.0 || off + bent >= least { continue }
-        least = off + bent
+        let unlike = off + bent + if snr is .Some(x) { STRENGTH * std.f64.ln(g.line.snr / x).abs() } else { 0.0 }
+        if off > 1.0 || bent > 1.0 || unlike >= least { continue }
+        least = unlike
         best = .Some(g)
     }
     best
@@ -313,7 +325,7 @@ priv fn listen(on: Vec<Signal>, looks: Vec<Look>, ons: Vec<u64>, off: Look, seen
     let from = looks[ons[k]]
     let dt = off.start - from.start
     let (far, turn) = slack(axis, from.s, off.s, dt.abs(), breadth(g))
-    if nearest(seen.signals, g, g.line.steps.to_f64() * dt / t, far, turn) is .Some(x) { return Heard { snr: x.line.snr, ln_p: .Some(std.f64.NEG_INFINITY) } }
+    if nearest(seen.signals, g, g.line.steps.to_f64() * dt / t, far, turn, .None) is .Some(x) { return Heard { snr: x.line.snr, ln_p: .Some(std.f64.NEG_INFINITY) } }
     let (all, line) = loudest_on(g, from.s, dt, off, [], axis)
     let .Some(p) = all.ln_p else { return all }
     if !is_loud(p) { return all }
