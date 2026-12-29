@@ -14,9 +14,11 @@ its time. If anything is wrong with the candidate, there is no score, `wrong` in
 If the best is wrong, `best_wrong` says why. That is not the candidate's fault: its score is against the release alone, the exit code is 2,
 and a person has to look before anything counts. `verdict` says in words which of the three it is.
 """
-import argparse, ctypes, json, os, re, resource, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
+import argparse, json, os, re, shutil, statistics, sys, tempfile, time
 
 import make_scans
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import box
 
 LIMIT = 900                              # seconds that one run may take
 BIGGEST = 1 << 26                        # bytes that a program may print: ten times what a scan alone gives
@@ -26,16 +28,17 @@ AGAIN = 2                                # more searches of each scan by the can
 # How far the band of each scan is turned (make_scans.py), in an order that follows from the seeds. How much faster a program is depends on it,
 # so every scoring has the same ones, and no single one decides, as the lowest ratio is left out.
 TURNS = 0, 1, 1, 2, 3, 4, 5, 5, 6, 6, 7, 7
-# The day, in UTC, and the version of the program, at the very end of a report. Everything else has to be the same.
-MADE = re.compile(rb',"made":\{"on":"\d{4}-\d\d-\d\d","version":"[^"\\]{1,40}"\}\}\n\Z')
+# The day, in UTC, and the version of the program. Everything before and after it has to be the same. No text in a report can look like
+# this, as a quote in a text has a backslash before it.
+MADE = re.compile(rb',"made":\{"on":"\d{4}-\d\d-\d\d","version":"[^"\\]{1,40}"\}')
 
 
 def answer(report):
-    """A report without its last field, which says when it was made and by which version."""
-    end = MADE.search(report[-200:])
-    if not end:
-        raise ValueError(f"no report: {len(report)} bytes, {report[:300]!r}")
-    return report[:len(report) - len(end[0])]
+    """A report without the day it was made and the version that made it."""
+    rest, n = MADE.subn(b',"made":{}', report)
+    if n != 1:
+        raise ValueError(f"no report: {len(report)} bytes, `made` is in it {n} times, {report[:300]!r}")
+    return rest
 
 
 def difference(got, want):
@@ -52,53 +55,19 @@ def difference(got, want):
 
 
 def boxed(program, scans, threads, sandbox):
-    """The command. In the sandbox a program sees itself, the scans and the system's libraries. It has no network, nothing it may write
-    to outlives it, and when it ends, everything it started is stopped."""
+    """The command. In the sandbox a program sees itself, the scans and the system's libraries."""
     search = ["radio", *(f"/scans/{os.path.basename(s)}" if sandbox else s for s in scans), "--json", "--simulated"]
     if not sandbox:
         return ["env", "-i", f"BLOOD_THREADS={threads}", program, *search]
-    libs = [x for d in ("/usr", "/lib", "/lib64") if os.path.exists(d) for x in ("--ro-bind", d, d)]
-    return ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--setenv", "BLOOD_THREADS", str(threads), *libs,
-            "--proc", "/proc", "--dev", "/dev", "--size", str(1 << 30), "--tmpfs", "/tmp", "--ro-bind", os.path.dirname(scans[0]), "/scans",
-            "--ro-bind", program, "/program", "--chdir", "/tmp", "/program", *search]
-
-
-def busy():
-    """CPU seconds the whole machine has used since it started. None where that cannot be read (macOS)."""
-    if not os.path.exists("/proc/stat"):
-        return None
-    with open("/proc/stat") as f:
-        v = [int(x) for x in f.readline().split()[1:8]]
-    return (sum(v[:3]) + v[5] + v[6]) / os.sysconf("SC_CLK_TCK")
+    return box.boxed(["/program", *search], {"/scans": os.path.dirname(scans[0]), "/program": program}, {"BLOOD_THREADS": str(threads)})
 
 
 def run(program, scans, threads, sandbox):
-    """Runs a program once. Gives its report and what the clock says, from before its start until it and all it started are gone."""
-    if sys.platform == "linux":              # bubblewrap ends without waiting for the sandbox it made. Then that is ours to wait for, and to count
-        ctypes.CDLL(None).prctl(36, 1)       # PR_SET_CHILD_SUBREAPER
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        before, start = busy(), time.monotonic()
-        p = subprocess.Popen(boxed(program, scans, threads, sandbox), stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True,
-                             preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (BIGGEST, BIGGEST)))
-        clock = threading.Timer(LIMIT, os.killpg, (p.pid, signal.SIGKILL))
-        clock.start()
-        cpu, peak = 0.0, 0
-        while True:
-            try:
-                pid, status, used = os.wait3(0)
-            except ChildProcessError:
-                break
-            cpu, peak = cpu + used.ru_utime + used.ru_stime, max(peak, used.ru_maxrss)
-            if pid == p.pid:
-                p.returncode = os.waitstatus_to_exitcode(status)
-        wall = time.monotonic() - start
-        clock.cancel()
-        out.seek(0); err.seek(0)
-        report, said = out.read(), err.read(2000).decode(errors="replace").strip()
-    if p.returncode:
-        raise RuntimeError(f"exit {p.returncode} after {wall:.1f} s: {said[-500:]}")
-    others = None if before is None else round(max(0.0, busy() - before - cpu) / wall, 2)
-    return report, {"ms": round(1000 * wall), "cpu_s": round(cpu, 1), "peak_mib": peak // (1024 if sys.platform == "linux" else 1 << 20), "others_cores": others}
+    """Runs a program once. Gives its report and what the clock says."""
+    code, report, said, clock = box.run(boxed(program, scans, threads, sandbox), LIMIT, BIGGEST)
+    if code:
+        raise RuntimeError(f"exit {code} after {clock['ms'] / 1000:.1f} s: {said[-500:]}")
+    return report, clock
 
 
 def together(ratios):
