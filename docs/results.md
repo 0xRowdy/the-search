@@ -67,8 +67,8 @@ as the telescope does, and three fit satellites. 15 are not fully checked.
 - **How many come up where nothing can be?** The same searches with the scans of the star and those beside it swapped
   leave 78 tones, more than the 24. So such tones are common. More than that the two numbers do not say ([issue
   60](https://github.com/0xRowdy/the-search/issues/60)).
-- For Barnard's star we have no list of where Iridium's satellites were within 20 days of the scans. So its tones
-  there cannot be explained, and the rows of the table in the README cannot be used to compare the stars.
+- For Barnard's star we have no list of where Iridium's satellites were within 20 days of the scans. So its open tones
+  in Iridium's band cannot be explained, and the rows of the table in the README cannot be used to compare the stars.
 
 **The receiver does not hear all of the band.** The one for 1.10 to 1.90 GHz has a filter that blocks 1.20 to 1.34
 GHz, and the one above it has a filter that blocks 2.30 to 2.36 GHz ([Price et al.
