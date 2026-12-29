@@ -18,14 +18,15 @@ import h5py, hdf5plugin, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from slices import TONES, spread
 
-COARSE, MHZ = 1033216, 187.5 / 64      # channels and MHz of a coarse channel; 1033216 x 2.8355034 Hz
+MHZ = 187.5 / 64                       # of a coarse channel
 SIDE = 512                             # channels to each side that a line is measured against
 NEAR = 0.4                             # MHz from a border, beyond which the filter lets nothing through that we can see
 
 
 def leak(mhz):
     """How much of its power a tone so far inside its own channel has in the next one. A filter of 12 taps with a Hamming window: chosen because it
-    fits what `loud` measures. 8 or 16 taps do not, though the paper (section 5) says "8x overlapped"."""
+    fits what `loud` measures. 8 or 16 taps do not, though the paper (section 5) says "8x overlapped". The example header in Lebofsky et al. 2019
+    (arXiv:1906.07391) has PFB_OVER = 12, a hint and no proof. Near the loudest transmitters an echo is 0.27 to 4.5 times this strong (review of #204)."""
     t = (np.arange(12 * 64) + 0.5) / 64 - 6
     h = np.sinc(t) * (0.54 + 0.46 * np.cos(2 * np.pi * t / 12))
     gain = lambda x: abs((h * np.exp(-2j * np.pi * x * t)).sum()) ** 2
@@ -36,8 +37,15 @@ class Scan:
     def __init__(self, path):
         self.d = h5py.File(path, "r", rdcc_nbytes=300 << 20, rdcc_nslots=10007)["data"]    # keeps the pieces last read
         self.top, self.width, self.step = self.d.attrs["fch1"], self.d.attrs["foff"], self.d.attrs["tsamp"]
+        self.coarse = round(MHZ / -self.width)                    # channels in a coarse channel: 1033216 in L band, 1048576 in S band
+        if abs(self.coarse * -self.width - MHZ) > -self.width / 1000 or self.d.shape[2] % self.coarse:
+            sys.exit(f"{path} does not hold whole coarse channels of {MHZ} MHz, so where their borders are is not known")
 
     def channel(self, mhz): return round((mhz - self.top) / self.width)
+
+    def source(self, d):
+        """The channels to where an echo at `d` MHz above a border comes from. Frequencies fall with the channels."""
+        return -self.coarse if d > 0 else self.coarse
 
     def border(self, mhz):
         """How far above the nearest border, in MHz; below it is negative. The channels begin at the top of the file."""
@@ -73,9 +81,6 @@ def listed(report):
         if m: yield float(m[1]), float(m[2]), float(m[3]), all(c["outcome"] != "Explained" for c in d["checks"])
 
 
-def source(d): return -COARSE if d > 0 else COARSE    # channels to where an echo at `d` MHz above a border comes from: frequencies fall with the channels
-
-
 def total(line): return line[0].sum(), np.sqrt((line[1] ** 2).sum())
 
 
@@ -88,10 +93,10 @@ def loud(scans, report):
         own, bad = total(s.line(c, steps, 12)[0])
         if own < 50 * bad: continue
         border = c - round(d / s.width)
-        middle = border + (COARSE // 2 if d < 0 else -(COARSE // 2))
-        at = {"echo": c - source(d), "mirrored at the border": 2 * border - c, "mirrored in the middle": 2 * middle - c}
+        middle = border + s.source(d) // 2
+        at = {"echo": c - s.source(d), "mirrored at the border": 2 * border - c, "mirrored in the middle": 2 * middle - c}
         got = {k: s.line(v, steps if k == "echo" else -steps, 12) for k, v in at.items()}
-        back = s.line(c + source(d), steps, 12)                     # where it would come from if it were an echo itself
+        back = s.line(c + s.source(d), steps, 12)                     # where it would come from if it were an echo itself
         if back is None or any(v is None for v in got.values()): continue
         if leak(abs(d)) * total(back[0])[0] > own / 2: continue     # it is one, and an echo has none of its own
         got = {k: total(v[0]) for k, v in got.items()}
@@ -113,7 +118,7 @@ def listed_echoes(scans, report):
         if abs(d) > NEAR: continue
         near += 1
         c, steps = s.channel(mhz), round(drift * s.step * 15 / s.width / 1e6)
-        there = s.line(c + source(d), steps, 12)
+        there = s.line(c + s.source(d), steps, 12)
         if there is None: continue
         (own, bad), (src, _) = total(s.line(c, steps, 12)[0]), total(there[0])
         part = leak(abs(d)) * src / own
@@ -142,7 +147,8 @@ def open_tones(scans, star):
         if abs(d) > 0.6: print("  too far for an echo"); continue
         for k, (mhz, steps) in enumerate(lines):
             s = scans[2 * k]
-            c, there = s.channel(mhz), source(d)
+            d = s.border(mhz)                                     # the tone drifts, the border does not
+            c, there = s.channel(mhz), s.source(d)
             beside = np.r_[0, rng.integers(7000, 123000, 100), -rng.integers(7000, 123000, 100)]
             own, noise = s.line(c, steps)[0]
             src = np.array([p for p, _ in s.line(c + there, steps, 0, beside)])
@@ -165,7 +171,7 @@ def wrong(scans):
             for d, steps in zip(rng.uniform(-NEAR, NEAR, each), rng.integers(-391, 392, each)):
                 c, q, got = s.channel(m + d), leak(abs(d)), []
                 for scan in scans[::2]:
-                    (own, noise), (src, _) = scan.line(c, steps)[0], scan.line(c + source(d), steps)[0]
+                    (own, noise), (src, _) = scan.line(c, steps)[0], scan.line(c + scan.source(d), steps)[0]
                     e = np.sqrt((noise ** 2).sum())
                     got.append((own.sum() / e, 1.2 * q * src.sum() / e))
                 for snr in said:
