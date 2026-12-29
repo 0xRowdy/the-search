@@ -157,7 +157,8 @@ reasons for each choice:
   two places in a row. There the check is `NotRun`. If it said nothing instead, a tone would gain by the loss of the last scan.
 - *How wide.* The band of the FCC's table that `known-transmitters` uses, or the gap between two of them. That was fixed before any scan was
   searched, and who may transmit decides what comes and goes there. `FollowUp` can only be reached in a protected band, and a false tone
-  could turn up anywhere in one, so all of it counts. Width matters: within 0.1 MHz of the 14 satellite-phone tones below there is
+  could turn up anywhere in one, so all of it counts. The simulated tones of a search may all lie outside such a band, so a report can say that none of them
+  got to `FollowUp` where a tone inside could have ([issue 162](https://github.com/0xRowdy/the-search/issues/162)). Width matters: within 0.1 MHz of the 14 satellite-phone tones below there is
   no false alarm at all, and within 1 MHz there is one near each of them.
 - *How many.* One is enough. Where fewer than one in 100 cadences has a false alarm, as `evidence.NOISE_P` asks of noise, seeing one is
   that rare too. "As many as on the target" would let more interference by in a busy band, as the table shows.

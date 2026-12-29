@@ -1,0 +1,104 @@
+namespace radio
+
+// What holds back a perfect tone today (docs/research/18). When a check is repaired, a test here fails until its list is shorter. That is what
+// it is for: nobody can repair a check without seeing how far a tone gets now, or make one worse without being told.
+
+/// SIMULATED: a tone only in the three scans of the target, drifting, S/N 60 in each, in the middle of a band of 105 MHz that is empty but for it.
+/// Gives what the search makes of it, and how far the tones get that the search itself adds.
+priv fn perfect_at(mhz: f64) -> (Vec<str>, ceiling.Ceiling) needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } {
+    // Channel 26,250 of 0.0016 MHz is 42 MHz above the first.
+    let tone: Vec<(f64, f64, f64)> = [(26_250.0, 9.0, 60.0)]
+    let files = [wider(mhz - 42.0, 0.0016, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i) for i in 0..6]
+    let (r, ceilings) = survey_with_ceiling([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [source() for _ in 0..6], .Real, FEW)?
+    assert r.detections.len() == 1 && ceilings.len() == 1
+    // The ladder is asked too: it also wants sources, and an observation that would refute the tone.
+    let real = ceiling.of("", r.detections)
+    assert (r.status(r.detections[0]) is .FollowUp) == (real.passed == 1)
+    ([h.words() for h in real.held], ceilings[0].clone())
+}
+
+test "a perfect tone where nobody may send gets to the top, and so do simulated ones there" {
+    provide { std.tasks.PoolTasks } {
+        let (held, c) = perfect_at(1420.0)?
+        assert held.is_empty()
+        // Nobody may send from 1400 to 1427 MHz, which is 27 of the 105 MHz: 16 of 63 tones if they are spread evenly.
+        assert c.checked > 50 && c.passed >= 10 && c.passed <= 22
+        assert c.held[0].by == "known-transmitters" && c.held[0].explained == 0 && c.held[0].open + c.passed <= c.checked
+    }
+}
+
+/// `how` is the only thing that holds back the perfect tone, and it holds back every simulated one.
+priv fn held_by_others(mhz: f64, how: str) needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } {
+    let (held, c) = perfect_at(mhz)?
+    assert held == ["known-transmitters ($how)"]
+    assert c.checked > 50 && c.passed == 0 && c.held[0].by == "known-transmitters" && c.held[0].explained + c.held[0].open == c.checked
+}
+
+test "a perfect tone where no table says who sends is held back by known-transmitters alone" { provide { std.tasks.PoolTasks } { held_by_others(1800.0, "could not run for 1")? } }
+
+test "a perfect tone where satellites send is held back by known-transmitters alone" { provide { std.tasks.PoolTasks } { held_by_others(1590.0, "could not run for 1")? } }
+
+test "a perfect tone where spacecraft far from Earth send is explained by known-transmitters alone" { provide { std.tasks.PoolTasks } { held_by_others(8420.0, "explained 1")? } }
+
+/// SIMULATED: six scans of `windows` coarse channels of Green Bank, each of `width` channels, upward from `mhz` and empty but for `tone`, which is only in those of the target.
+priv fn in_windows(mhz: f64, windows: u64, width: u64, tone: Vec<(f64, f64, f64)>) -> (evidence.Report, ceiling.Ceiling) needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } {
+    let foff = 187.5 / 64.0 / width.to_f64()
+    let files = [wider(mhz, foff, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i, windows * width) for i in 0..6]
+    let (r, ceilings) = survey_with_ceiling([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [source() for _ in 0..6], .Real, FEW)?
+    assert ceilings.len() == 1
+    (r, ceilings[0].clone())
+}
+
+/// A tone at 1412 MHz in 128 windows upward from `mhz`. The simulated ones are in 8 of them and up to 8 MHz from their middles, which are 47 MHz apart. `beside` it says
+/// whether some are where nobody may send, from 1400 to 1427 MHz.
+priv fn at_1412(mhz: f64, beside: bool) needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } {
+    let (r, c) = in_windows(mhz, 128, 1024, [(std.f64.round((1412.0 - mhz) * 64.0 / 187.5 * 1024.0), 9.0, 60.0)])?
+    assert r.detections.len() == 1 && r.status(r.detections[0]) == .FollowUp
+    assert c.checked > 8 && (c.passed > 0) == beside && c.passed < c.checked
+    let places = [std.num.parse_f64(p) ?? 0.0 for p in c.signals.split("hidden around ")[1].split(" MHz and nowhere else")[0].split(", ")]
+    assert places.len() == 8 && (places.any { p => p > 1400.0 && p < 1427.0 }) == beside
+}
+
+test "a tone at 1412 MHz gets to the top where no simulated tone was, and the report says where they were" { provide { std.tasks.PoolTasks } { at_1412(1365.2, false)? } }
+
+test "simulated tones get to the top too if some are beside a tone at 1412 MHz" { provide { std.tasks.PoolTasks } { at_1412(1341.7, true)? } }
+
+test "simulated tones are judged at their own frequency, and from all over the band" {
+    provide { std.tasks.PoolTasks } {
+        // Spacecraft far from Earth send from 8400 MHz on, which is where the last two of eight windows begin. More than 100 tones are found, and 100 judged.
+        let (_, c) = in_windows(8400.0 - 6.0 * 187.5 / 64.0, 8, 16_384, [])?
+        let known = c.held.filter { h => h.by == "known-transmitters" }
+        assert c.checked == 100 && known.len() == 1
+        assert known[0].explained >= 20 && known[0].explained <= 32 && known[0].explained + known[0].open == 100
+    }
+}
+
+test "simulated tones are judged in the file they are in, if each scan has several" {
+    provide { std.tasks.PoolTasks } {
+        // One file ends at 8400 MHz and the other begins there, where spacecraft far from Earth send.
+        let files: Vec<std.bytes.Bytes> = []
+        for i in 0..6 { for from in [8400.0f64 - 187.5 / 64.0, 8400.0] { files.push(wider(from, 187.5 / 64.0 / 8192.0, 320.0 * i.to_f64(), [], files.len(), 8192)) } }
+        let (_, ceilings) = survey_with_ceiling([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [source() for _ in 0..12], .Real, FEW)?
+        let known = ceilings[0].held.filter { h => h.by == "known-transmitters" }
+        assert known.len() == 1 && known[0].explained > 2 && known[0].open > 2
+    }
+}
+
+/// How many simulated tones `lookalikes` holds back in 105 MHz around 1420 MHz where `lines` are in every scan, and how many were checked.
+priv fn with_lookalikes(lines: Vec<(f64, f64, f64)>) -> (u64, u64) needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } {
+    let files = [wider(1378.0, 0.0064, 320.0 * i.to_f64(), lines, 1 + i, 16_384) for i in 0..6]
+    let (_, ceilings) = survey_with_ceiling([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [source() for _ in 0..6], .Real, FEW)?
+    let held: u64 = 0
+    for h in ceilings[0].held { if h.by == "lookalikes" { held += h.explained + h.open } }
+    (held, ceilings[0].checked)
+}
+
+test "simulated tones are judged beside the real signals: more of them have lookalikes among many lines" {
+    provide { std.tasks.PoolTasks } {
+        // One for every half step of drift that is searched.
+        let lines: Vec<(f64, f64, f64)> = [(200.0 + 250.0 * k.to_f64(), -15.0 + 0.5 * k.to_f64(), 60.0) for k in 0..61]
+        let (quiet, crowded) = (with_lookalikes([])?, with_lookalikes(lines)?)
+        assert quiet.1 > 8 && 4 * quiet.0 < quiet.1
+        assert crowded.1 > 8 && 4 * crowded.0 > 3 * crowded.1
+    }
+}

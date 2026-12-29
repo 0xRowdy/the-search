@@ -19,8 +19,8 @@ pub const PUBLISHED: str = "https://github.com/0xRowdy/the-search/releases?q=res
 @derive(Eq, Show, std.Json)
 pub struct Made { pub on: str = "", pub version: str = "" }
 
-/// The file that a report was read from. The first ones did not say when they were made.
-pub struct File { pub name: str, pub made: Option<Made> }
+/// The file that a report was read from. The first ones did not say when they were made, or how far their made-up signals got.
+pub struct File { pub name: str, pub made: Option<Made>, pub ceilings: Vec<ceiling.Ceiling> = [] }
 
 /// The rungs of the ladder, highest first, in words a newcomer can follow.
 priv fn rungs() -> Vec<(evidence.Status, str, str)> {
@@ -39,7 +39,7 @@ pub fn html(reports: Vec<evidence.Report>, files: Vec<File> = []) -> str {
     let s = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>The Search</title>\n<style>$STYLE</style>\n</head>\n<body>\n<header>\n<h1>The Search</h1>\n"
     s.push("<p class=\"lead\">Public telescope data, searched for signs of life. Nothing here is a claim that life was found. The most a result can say is that a person should look.</p>\n")
     s.push("<p class=\"small\"><a href=\"$PROJECT\">The project</a> · <a href=\"$PROJECT/blob/main/GLOSSARY.md\">What the words mean</a> · <a href=\"#next\">What you can do next</a></p>\n</header>\n<main>\n")
-    counts(mut s, reports)
+    counts(mut s, reports, files)
     contents(mut s, reports, files)
     for i in 0..reports.len() { section(mut s, reports[i], i + 1, reports.len(), files.get_view(i)) }
     next(mut s)
@@ -59,7 +59,7 @@ priv fn having(r: evidence.Report, status: evidence.Status) -> Vec<evidence.Dete
 }
 
 /// How many detections stand on each rung, over all real data, and what those numbers leave out.
-priv fn counts(mut s: str, reports: Vec<evidence.Report>) {
+priv fn counts(mut s: str, reports: Vec<evidence.Report>, files: Vec<File>) {
     let real = [r.clone() for r in reports if r.origin is .Real]
     if real.is_empty() {
         s.push("<p class=\"simulated\">There is no real data on this page.</p>\n")
@@ -88,6 +88,14 @@ priv fn counts(mut s: str, reports: Vec<evidence.Report>) {
     let blind: u64 = 0
     for r in real { if !measured(r) { blind += 1 } }
     if blind > 0 { s.push(" In $blind of ${real.len()} searches nobody measured what would have been missed, so finding nothing there means nothing.") }
+    let (shut, unknown) = (0u64, 0u64)
+    for i in 0..reports.len() {
+        if !(reports[i].origin is .Real) || reports[i].targets == 0 { continue }
+        let ceilings = if files.get_view(i) is .Some(f) { f.ceilings.clone() } else { [] }
+        if !ceiling.is_known(ceilings) { unknown += 1 } else if ceiling.is_closed(ceilings) { shut += 1 }
+    }
+    if shut > 0 { s.push(" In $shut of ${real.len()} searches no simulated signal got to “A person should look”: if nothing else did, our checks may be the reason.") }
+    if unknown > 0 { s.push(" In $unknown of ${real.len()} searches the report does not say how far simulated signals got.") }
     let idle = real.count { r => r.targets == 0 }
     if idle > 0 { s.push(" $idle of ${real.len()} searches had nothing to search, and say nothing about any target.") }
     s.push("</p>\n")
@@ -177,6 +185,7 @@ priv fn section(mut s: str, r: evidence.Report, number: u64, of: u64, file: Opti
         if folded { s.push("</details>\n") }
     }
     completeness(mut s, r)
+    if r.targets > 0 { how_far(mut s, if file is .Some(f) { f.ceilings.clone() } else { [] }) }
     s.push("<h3>The same search where nothing real can be found</h3>\n")
     if r.controls.is_empty() { s.push("<p>This was not tried, so false alarms were not measured.</p>\n") } else {
         s.push("<ul>\n")
@@ -308,6 +317,18 @@ priv fn completeness(mut s: str, r: evidence.Report) {
         s.push("<td>$hits of $n <span>(${percent(rate.lo, 0)} to ${percent(rate.hi, 0)})</span></td></tr>\n")
     }
     s.push(if long { "</table>\n</details>\n" } else { "</table>\n" })
+}
+
+/// How far up the ladder the simulated signals got that were found.
+priv fn how_far(mut s: str, ceilings: Vec<ceiling.Ceiling>) {
+    s.push("<h3>How far simulated signals got</h3>\n<p>${ceiling.verdict(ceilings)}</p>\n")
+    if !ceiling.is_known(ceilings) { return }
+    s.push("<table class=\"checks\">\n<tr><th scope=\"col\">Simulated signals that were found</th><th scope=\"col\">Got there</th><th scope=\"col\">What held them back</th></tr>\n")
+    for c in ceilings {
+        if c.checked == 0 { s.push("<tr><th scope=\"row\">${said(c.signals)}</th><td>none was found</td><td></td></tr>\n"); continue }
+        s.push("<tr><th scope=\"row\">${said(c.signals)}</th><td>${c.passed} of ${c.checked}</td><td>${said(c.why())}</td></tr>\n")
+    }
+    s.push("</table>\n")
 }
 
 priv fn percent(x: f64, decimals: u64) -> str { "${std.text.fmt_f64_fixed(100.0 * x, decimals)}%" }

@@ -64,7 +64,7 @@ priv fn some(found: Vec<Option<Event>>) -> Vec<Event> {
 
 /// Looks for stars that dim for hours, tries to explain what it finds, repeats the search where nothing can have dimmed,
 /// and measures what it misses. `ranked` holds the stars to search.
-pub fn Field.dimming(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>, with: Context) -> evidence.Report
+pub fn Field.dimming(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>, with: Context) -> (evidence.Report, Vec<ceiling.Ceiling>)
     needs { std.tasks.Tasks }
     requires with.parts.len() == f.frames.len() && levels.len() == f.frames.len()
 {
@@ -72,7 +72,7 @@ pub fn Field.dimming(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>
     let told = "${with.about.searched} ${f.told(s)}"
     // A control and made-up dips would show nothing either.
     if s.trials == 0 {
-        return evidence.Report { channel: .Sky, origin: .Real, searched: told, targets: 0, detections: [], controls: [], recovered: [], terms: with.about.terms.clone(), sources: with.about.sources.clone() }
+        return (evidence.Report { channel: .Sky, origin: .Real, searched: told, targets: 0, detections: [], controls: [], recovered: [], terms: with.about.terms.clone(), sources: with.about.sources.clone() }, [])
     }
     let targets = s.measured.count { m => m.any { n => n >= s.need } }
     let found = f.find_all(s)
@@ -84,12 +84,15 @@ pub fn Field.dimming(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>
     ] {
         controls.push(evidence.Control { what: what.clone(), passed: std.tasks.par_map_dynamic(Vec.from_fn(s.ranked.len()) { i => i }, 1000) { i => f.find(s, i, how).is_some() }.count { b => b } })
     }
-    evidence.Report {
+    let (recovered, checked) = f.completeness(s, found, with)
+    let ceilings: Vec<ceiling.Ceiling> = if recovered.is_empty() { [] } else { [ceiling.of("dips that last hours", checked)] }
+    let report = evidence.Report {
         channel: .Sky, origin: .Real
         searched: "$told A star is reported if it was faint so many times in a row that chance does this less than once in ${say(1.0 / evidence.NOISE_P, 0)} searches like this one. That chance holds if one exposure tells nothing about the next. A star that is faint for most of a run, or so faint that the catalogues leave it out, is missed. So a dip that takes most of a star's light can be found less often than a shallower one. One filter cannot show a companion star, so on these data no dip gets further than not fully checked. Made-up dips were hidden in light curves where nothing was found, ${sky.PER_SIGNAL} of each kind in each run that was searched, at any time in it, and only in stars that were measured often enough there. One counts as found if it passes the search and no check explains it away. They were hidden after the exposures were joined and levelled and the steady stars picked, so what is lost there is not counted."
-        targets, detections, controls, recovered: f.completeness(s, found, with)
+        targets, detections, controls, recovered
         terms: with.about.terms.clone(), sources: with.about.sources.clone()
     }
+    (report, ceilings)
 }
 
 /// Which runs were searched, and which could not be.
@@ -196,9 +199,10 @@ priv fn Field.faintest(f: Field, s: Search) -> f64 {
 }
 
 /// How many made-up dips come back through the search and its checks, for each run that was searched: by width and depth,
-/// and then by the star's brightness for one kind of dip.
-priv fn Field.completeness(f: Field, s: Search, found: Vec<Option<Event>>, with: Context) -> Vec<evidence.Recovery> needs { std.tasks.Tasks } {
+/// and then by the star's brightness for one kind of dip. Also what the checks say of all those that the search finds.
+priv fn Field.completeness(f: Field, s: Search, found: Vec<Option<Event>>, with: Context) -> (Vec<evidence.Recovery>, Vec<evidence.Detection>) needs { std.tasks.Tasks } {
     let faintest = f.faintest(s)
+    let checked: Vec<evidence.Detection> = []
     let out: Vec<evidence.Recovery> = []
     for k in 0..s.runs.len() {
         let quiet = [s.ranked[i] for i in 0..found.len() if found[i] is .None && s.measured[i][k] >= s.need]
@@ -216,23 +220,24 @@ priv fn Field.completeness(f: Field, s: Search, found: Vec<Option<Event>>, with:
             let back = std.tasks.par_map_dynamic(Vec.from_fn(sky.PER_SIGNAL) { n => n }, 1) { n =>
                 f.comes_back(s, stars[n * stars.len() / sky.PER_SIGNAL], s.runs[k], signal, faintest, sky.SEED + n, with)
             }
-            out.push(evidence.Recovery { signal: "dip in ${f.name(s.runs[k])}, $name", rate: sky.recovery_rate(back.count { b => b }, stars.len()) })
+            out.push(evidence.Recovery { signal: "dip in ${f.name(s.runs[k])}, $name", rate: sky.recovery_rate(back.count { d => d is .Some(d) && !(d.checks.any { c => c.outcome is .Explained }) }, stars.len()) })
+            for d in back { if d is .Some(d) { checked.push(d.clone()) } }
         }
     }
-    out
+    (out, checked)
 }
 
-/// Puts one dip into a star's light curve, deepest at any exposure of a run, whether the star was measured in it or not.
-priv fn Field.comes_back(f: Field, s: Search, star: Steadiness, run: Vec<u64>, signal: sky.Signal, faintest: f64, seed: u64, with: Context) -> bool {
+/// Puts one dip into a star's light curve, deepest at any exposure of a run, whether the star was measured in it or not. Gives what the checks say
+/// of it, or `None` if the search misses it.
+priv fn Field.comes_back(f: Field, s: Search, star: Steadiness, run: Vec<u64>, signal: sky.Signal, faintest: f64, seed: u64, with: Context) -> Option<evidence.Detection> {
     let random = std.rand.seeded(seed)
     let at = random.below(run.len())
     let left = [1.0 - signal.depth * sky.shape(signal, f.frames[i].at, f.frames[run[at]].at, 0.0) for i in run]
     let light = with_dip(f.light(star.curve, s.levels, run), left, star.scatter * star.flux, faintest, mut random)
-    let .Some(d) = s.passes(star, light) else { return false }
+    let .Some(d) = s.passes(star, light) else { return .None }
     // Something else in the same light curve does not count.
-    if d.from > at || d.to < at { return false }
-    let e = Event { star, run: run.clone(), light, dip: d }
-    !(checks(f, e, s.levels, s.ranked, listing(f.curves[star.curve], with.variables), with.advised).any { c => c.outcome is .Explained })
+    if d.from > at || d.to < at { return .None }
+    .Some(f.detection(s, Event { star, run: run.clone(), light, dip: d }, with))
 }
 
 /// A light curve of which only a share is left in each exposure. A point that becomes fainter than `faintest` is not listed.
