@@ -175,6 +175,9 @@ reasons for each choice:
 - *A scan that hears less.* A false alarm has to be found by itself in each scan elsewhere. If one as loud as the tone would be too weak for that,
   the check is `NotRun`. Weaker ones can be missed, and the report says from which S/N on they count. We do not ask for scans that hear equally well: in the
   cadence of Voyager 1 the levels differ by a factor of two, and that cannot be told from more noise.
+- *Tones that only three scans added up show* ([0007](0007-three-scans-added-up.md)). They are compared with each other: the ones that are quiet elsewhere, against those that three scans elsewhere show
+  together and the target does not. Nearly all are close to the threshold, where noise hides many false alarms as loud, so the check is `NotRun` unless one as loud would be missed by chance less than once in 300
+  times. A tone found scan by scan has the same gap, but seldom ([issue 170](https://github.com/0xRowdy/the-search/issues/170)).
 - *Only `off-source` is asked.* A false alarm that another check would explain counts too, which errs on the side of caution. A tone counts on
   neither side if the scans that should be silent have no data there, or another signal crosses it.
 - *Tones that belong together.* Lines of one broad signal count one by one, so the numbers can be compared with the tones in
@@ -274,7 +277,7 @@ Consequences:
 - Injected tones leak into neighbouring channels and beat against the noise, as real ones do. In
   Voyager 1's cadence a slow one needs an S/N of about 15 in each of the three scans to be found nine times
   in ten. `tools/check/recovery.py` simulates the same thing wave by wave, as an independent check.
-- A simulated tone counts as found if it is followed through every scan of the target and not heard elsewhere. What the checks
+- A simulated tone counts as found if it is followed through every scan of the target, or found in all three added up, and not heard elsewhere. What the checks
   would say of it is not counted, and the report says so. In the cadence of blc1 and simulated noise an independent reviewer got back 96%
   and more at S/N 30, yet none of those tones can reach `FollowUp`, because `lookalikes` cannot run there.
 - Simulated tones are counted in three kinds, by their drift. The slowest move at most a quarter of a channel per spectrum. In

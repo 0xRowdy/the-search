@@ -21,8 +21,9 @@ Begin with a signal that somebody did send. These are six radio scans of 2020, t
     curl --remote-name-all "https://bldata.berkeley.edu/voyager_2020/single_coarse_channel/single_coarse_guppi_59046_{80036_DIAG_VOYAGER-1_0011,80354_DIAG_VOYAGER-1_0012,80672_DIAG_VOYAGER-1_0013,80989_DIAG_VOYAGER-1_0014,81310_DIAG_VOYAGER-1_0015,81628_DIAG_VOYAGER-1_0016}.rawspec.0000.h5"
     ./the-search radio single_coarse_*.h5
 
-That is 302 MB and less than a minute of work. The program finds three tones, says why each has an ordinary
-explanation, and how many made-up tones it would have missed. Then:
+That is 302 MB and less than a minute of work. The program finds the three tones that each scan of Voyager shows, and
+six weak ones that show only when the three are added up. It says why each has an ordinary explanation, and how many
+made-up tones it would have missed. Then:
 
 | | | Takes |
 |---|---|---|
