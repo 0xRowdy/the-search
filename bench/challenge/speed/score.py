@@ -26,16 +26,17 @@ AGAIN = 2                                # more searches of each scan by the can
 # How far the band of each scan is turned (make_scans.py), in an order that follows from the seeds. How much faster a program is depends on it,
 # so every scoring has the same ones, and no single one decides, as the lowest ratio is left out.
 TURNS = 0, 1, 1, 2, 3, 4, 5, 5, 6, 6, 7, 7
-# The day, in UTC, and the version of the program, at the very end of a report. Everything else has to be the same.
-MADE = re.compile(rb',"made":\{"on":"\d{4}-\d\d-\d\d","version":"[^"\\]{1,40}"\}\}\n\Z')
+# The day, in UTC, and the version of the program. Everything before and after it has to be the same. No text in a report can look like
+# this, as a quote in a text has a backslash before it.
+MADE = re.compile(rb',"made":\{"on":"\d{4}-\d\d-\d\d","version":"[^"\\]{1,40}"\}')
 
 
 def answer(report):
-    """A report without its last field, which says when it was made and by which version."""
-    end = MADE.search(report[-200:])
-    if not end:
-        raise ValueError(f"no report: {len(report)} bytes, {report[:300]!r}")
-    return report[:len(report) - len(end[0])]
+    """A report without the day it was made and the version that made it."""
+    rest, n = MADE.subn(b',"made":{}', report)
+    if n != 1:
+        raise ValueError(f"no report: {len(report)} bytes, `made` is in it {n} times, {report[:300]!r}")
+    return rest
 
 
 def difference(got, want):
