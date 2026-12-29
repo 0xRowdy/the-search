@@ -181,14 +181,39 @@ test "a broad signal that drifts slowly is found, and one that stands still is n
         for (wide, seed) in [(20u64, 1410u64), (60, 1420), (100, 1430), (170, 1440), (200, 1450)] {
             assert found_in(three([Faint { at: 3000.0, drift: 0.0, wide, level: [20.0, 20.0, 20.0] }], seed)).is_empty()
         }
+        // Fourteen that are not quite as wide as the lines that are tried.
+        for (wide, seed) in [(10u64, 1475u64), (12, 1480)] {
+            let some = Vec.from_fn(7) { i => Faint { at: 2000.0 + 4437.3 * i.to_f64(), drift: 0.0, wide, level: [30.0, 30.0, 30.0] } }
+            assert found_in(three(some, seed, 16, 1 << 15), 1 << 15).is_empty()
+        }
         // Nor does it seem to move if a loud line comes close to it in the third scan.
         let looks = looks_at(three([Faint { at: 3000.0, drift: 0.0, wide: 100, level: [20.0, 20.0, 20.0] }, Faint { at: 3110.0, drift: 0.0, wide: 4, level: [0.0, 0.0, 300.0] }], 1460))
         let line = Hit { chan: 2990, steps: 0, wide: 128, snr: 15.0 }
         let still = laid_finely(Through { on: [line; 3], snr: 26.0 }, [[], [], [Hit { chan: 3110, steps: 0, wide: 4, snr: 300.0 }]], looks, [0.0, 35.06, 70.12])
         assert still.on[0].chan == still.on[2].chan && still.on[2].steps == 0
+        // It moves by 43 channels, most of its width.
+        let far = found_in(three([Faint { at: 2000.0, drift: 0.62, wide: 62, level: [20.0, 20.0, 20.0] }], 1470))
+        assert far.len() == 1 && far[0].snr > 0.75 * 29.90 && far[0].snr < 1.03 * 29.90
+        assert (middle_at(far[0].on[0], 0.0) - 2030.5).abs() <= 4.0 && (middle_at(far[0].on[2], 0.0) - middle_at(far[0].on[0], 0.0) - 43.5).abs() <= 6.0
         // As broad as the widest lines are. There the noise is that of 1024 channels averaged from 128 each, or of a quarter of them.
         let broad = found_in(three([Faint { at: 3000.0, drift: 2.0, wide: 250, level: [20.0, 20.0, 20.0] }], 1500, 16, 1 << 15), 1 << 15)
         assert broad.len() == 1 && broad[0].on[0].wide == 256 && broad[0].snr > 0.75 * 24.22 && broad[0].snr < 1.03 * 24.22
+    }
+}
+
+test "a loud broad signal is one line if it drifts, and none if it stands still" {
+    provide { std.tasks.PoolTasks } {
+        // Seven of them, 4400 channels apart. What sticks out beside the line that fits one best is loud enough to be a line of its own.
+        for (level, drift, wide, n) in [(60.0f64, 2.0f64, 200u64, 7u64), (60.0, -1.5, 200, 7), (60.0, 1.0, 100, 7), (30.0, 0.0, 100, 0), (30.0, 0.0, 200, 0), (100.0, 0.0, 200, 0)] {
+            let some = Vec.from_fn(7) { i => Faint { at: 2000.0 + 4400.0 * i.to_f64() + 37.3 * i.to_f64(), drift, wide, level: [level, level, level] } }
+            let found = found_in(three(some, 1800 + wide, 16, 1 << 15), 1 << 15)
+            assert "$level $drift $wide ${found.len()}" == "$level $drift $wide $n"
+        }
+        // A tone nearly as far from one as that is wide is another, and so is one that is beside it in the first two scans and farther away in the third.
+        let broad = Faint { at: 3000.0, drift: 0.5, wide: 64, level: [40.0, 40.0, 40.0] }
+        for tone in [Faint { at: 3118.0, drift: 0.5, level: [20.0, 20.0, 20.0] }, Faint { at: 2988.0, drift: 0.1, level: [20.0, 20.0, 20.0] }] {
+            assert found_in(three([broad, tone], 1900)).len() == 2
+        }
     }
 }
 
