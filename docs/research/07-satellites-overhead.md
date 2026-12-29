@@ -154,7 +154,7 @@ GPS it then looks for the other lines of a satellite's code ([note 11](11-tones-
 6. The same is asked with the satellites at 40 wrong times. If more than 2 of them do as well, the fit says nothing.
 
 **A line with nothing on it has to get S/N 0, and scatter by 1.** Every mistake in this check broke that rule. It is
-a test in `radio/overhead_tests.blood`, and [what empty lines get](#what-a-line-with-nothing-on-it-gets) is
+a test in `radio/overhead_tests.blood`, and [what empty lines get](#where-bursts-fill-the-band) is
 measured below. It takes two things, the scatter of the noise and its level.
 
 - **The scatter is measured, not worked out.** It depends on how many samples were added up: 1 / √(18 s × 2.8 Hz) =
@@ -530,7 +530,7 @@ All five that are open above, if they are what they look like. It misses a tone 
 - one scan has a burst of a satellite that our lists lack, or put in the wrong place because it was moved,
 - two bursts overlap, so that the centre is that of neither,
 - several bursts too faint to be seen as such add up to S/N 8,
-- it lies near the edge of a coarse channel and is steep (see [above](#what-a-line-with-nothing-on-it-gets)),
+- it lies near the edge of a coarse channel and is steep (see [above](#where-bursts-fill-the-band)),
 - something else, however short, crosses the line in one scan.
 
 **A transmitter from elsewhere that sends in bursts like Iridium's, on Iridium's channels, at the moments when a
@@ -550,6 +550,52 @@ it. A tone in them can stay open though a satellite made it. Three of the five t
 open without step 4 too.
 
 **A tone in this band can still not reach `FollowUp`.** The check can only take away.
+
+## Are the open tones steady?
+
+No. The release [results-4](https://github.com/0xRowdy/the-search/releases/tag/results-4) leaves 14 tones open between 1616 and
+1626.5 MHz, in the scans of four stars. `tools/check/slices.py` follows each of them through the 16 spectra of each scan,
+straight from the files. It shares no code with the program, but the lines are those that the program followed.
+
+- **In all 42 scans the two strongest spectra hold at least 80% of the line's power.** Of a steady tone they would hold an eighth
+  and some noise. It can be more than 100%, where the rest lies below what is beside it.
+- **In the other 14 spectra nothing is left**, S/N -1.9 to 1.9. In one scan it is 5.8, because there four spectra are strong.
+- **It would show a steady tone.** A SIMULATED one, as strong in all as the line and equally strong in every spectrum, was added to
+  the same spectra at 8 places beside it. It leaves S/N 7.6 to 267 (medians), and 5.7 where it is worst.
+
+| Tone, MHz | In the scans of | Two strongest spectra, at least | S/N of the other 14, in the star's three scans | SIMULATED steady tone, median | The lowest of 8 |
+|---|---|---:|---:|---:|---:|
+| 1619.361106 | Ross 128 | 99% | 1.7 / 0.4 / -0.3 | 189.1 / 71.0 / 8.5 | 181.4 / 63.7 / 6.3 |
+| 1619.528069 | Ross 128 | 90% | 0.0 / 0.3 / 5.8 | 267.2 / 122.6 / 33.0 | 236.5 / 103.0 / 29.7 |
+| 1624.350863 | Ross 128 | 91% | 1.1 / 0.2 / 1.2 | 15.1 / 16.8 / 135.5 | 12.7 / 14.4 / 126.1 |
+| 1622.591754 | Barnard's star | 95% | 1.4 / 0.2 / 0.6 | 9.0 / 58.4 / 17.8 | 7.2 / 53.6 / 16.2 |
+| 1622.754696 | Barnard's star | 94% | 0.9 / -0.2 / 0.5 | 10.2 / 20.2 / 13.0 | 9.6 / 18.9 / 11.8 |
+| 1624.218100 | Barnard's star | 93% | 1.6 / 0.9 / -0.7 | 33.2 / 9.8 / 15.1 | 31.8 / 8.7 / 12.2 |
+| 1626.126680 | Barnard's star | 96% | 0.2 / -0.4 / -0.3 | 12.1 / 26.9 / 99.6 | 8.8 / 22.9 / 96.1 |
+| 1626.126924 | Barnard's star | 95% | -0.9 / 0.7 / -1.2 | 10.5 / 10.4 / 38.5 | 7.5 / 9.5 / 34.8 |
+| 1619.467540 | Wolf 359 | 96% | -0.8 / -0.6 / -1.3 | 61.7 / 16.9 / 9.2 | 49.9 / 14.5 / 7.6 |
+| 1621.741477 | Wolf 359 | 80% | -0.8 / 0.7 / -0.4 | 7.6 / 52.9 / 13.7 | 5.7 / 48.4 / 12.5 |
+| 1624.351598 | Wolf 359 | 99% | -0.3 / 0.1 / -1.2 | 64.0 / 14.8 / 15.0 | 61.4 / 14.1 / 12.3 |
+| 1626.436963 | Wolf 359 | 93% | 0.5 / 0.1 / 1.4 | 14.4 / 8.4 / 28.8 | 12.4 / 7.7 / 26.3 |
+| 1621.463025 | Lalande 21185 | 99% | 1.9 / -1.9 / -0.4 | 236.2 / 10.8 / 76.5 | 224.8 / 10.2 / 68.9 |
+| 1624.965646 | Lalande 21185 | 101% | -1.0 / 0.4 / -0.1 | 19.9 / 34.9 / 26.9 | 16.6 / 33.6 / 24.7 |
+
+So each of them is a few short bursts that happen to lie on one line, in a band where satellites send such bursts all the time.
+**This does not say who sent them.** A sender that is on for some seconds in each scan would look the same.
+
+## The tone at 1694.587 MHz
+
+**It is also there when the telescope points beside the star**, so it does not come from Ross 128. This was done by
+hand, not by the program, on 27 December 2026. A smooth curve through the tone in the three scans of the star alone runs
+through the same line in all three others, at 35, 5 and 16 times the scatter of the 760 paths beside it. Only spectra
+without bursts were counted.
+
+- **Found a second time.** The [reviewer of
+  results-4](https://github.com/0xRowdy/the-search/pull/171#issuecomment-8183053955) followed it with their own code. In
+  the scans beside the star it has S/N 37, 7.8 and 14.0, and the most at 200 other places near by is 4.3.
+- **The program cannot tell.** Bursts cross the track in the scans beside the star, so its own check did not run, then
+  and in results-4. On a cut of the 3 MHz around the tone it did run, and explained it.
+- **Who sends it is not known.** It lies among the weather satellites, but we do not know on which channels GOES sent.
 
 ## Known answers
 
@@ -573,6 +619,7 @@ open without step 4 too.
 | How much the limits matter | the same with one number changed in `radio/overhead.blood`: a constant at the top, `min_snr` in `nothing_left`, or the `0.0` given to `passes`: -10 puts the satellites where they were 10 s before. In `spot`, for the noise as it was: `clear` is √(`h.tsamp` × `width` × `n`). For the levels as they were: `quiet` is `bins[bins.len() / 10]` with the bins in order, `scatter` that of all channels in the bins up to it, and `around` the median of the same channels as now |
 | Tones wrongly explained, and those that come and go | `tools/check/add_tones.py` |
 | How narrow a line a burst makes | `tools/check/bursts.py` |
+| Whether the open tones are steady | `tools/check/slices.py`, with the scans of the star |
 | How a line fares | `tools/check/narrow_lines.py` |
 | Where bursts fill the band | `tools/check/full_bands.py` with the cut, piece 105 of the same files and the two lists, `SEED=78`, and `FIRST=1` for the scans elsewhere. `gj447_cut.py` makes both cuts for Ross 128, and for the other stars with their files named in it. For the check as it was, give `spot` in `Surrounds.spots` the `own` and `scatter` of each spectrum, and let `response_of` count every spectrum as alike |
 | What an empty line gets | `tools/check/empty_lines.py`: alone for SIMULATED noise, with `gj447_cut.py OUTDIR 171 174` for the band without bursts, with the cut and the five tones for lines beside them. `tests` gives the S/N that the tests in `radio/` expect |

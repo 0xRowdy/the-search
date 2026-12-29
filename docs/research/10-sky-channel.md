@@ -637,7 +637,7 @@ everything else, so the checks and the controls do not see these measurements ei
 
 **Three or more such losses in a row in one band stay in, and the report names the star.** A failed exposure is nearly always alone: of 8,087
 rows of deep losses in one band, each at most 15 minutes after the one before, 7,888 are single ones, 182 are two and 17 are longer.
-Nine of the 17 would have been cut. They are in six stars, and a person should look at each of them:
+Nine of the 17 would have been cut. They are in six stars, each worth a closer look by hand:
 
 | Star | Band and MJD | Lost | What it may be |
 |---|---|---:|---|

@@ -23,7 +23,7 @@ Begin with a signal that somebody did send. These are six radio scans of 2020, t
 
 That is 302 MB and less than a minute of work. The program finds the three tones that each scan of Voyager shows, and
 six weak ones that show only when the three are added up. It says why each has an ordinary explanation, and how many
-made-up tones it would have missed. Then:
+simulated tones it would have missed. Then:
 
 | | | Takes |
 |---|---|---|
@@ -49,38 +49,42 @@ have to be, if it knows the receiver.
 
 Real data, searched in December 2026. **[What these numbers mean, and what they do not](docs/results.md)** has the
 details: what chance alone gives, what would have been missed, and what was wrong in earlier versions. The [full
-reports](https://github.com/0xRowdy/the-search/releases/tag/results-3) list every check.
+reports](https://github.com/0xRowdy/the-search/releases/tag/results-4) list every check.
 
 | What it looks for | Searched | Found | Explained | Not fully checked | A person should look |
 |---|---|---:|---:|---:|---:|
-| Radio: tones a few hertz wide whose frequency drifts | the star Ross 128 (GJ 447), 1.0 to 1.9 GHz\* | 59,977 | 59,971 | 4 | 0 |
-| | Barnard's star (GJ 699), 1.1 to 1.9 GHz\* | 46,722 | 46,715 | 7 | 0 |
-| | Barnard's star, 1.8 to 2.7 GHz\* | 14,644 | 14,643 | 1 | 0 |
-| | Wolf 359 (GJ 406), 1.0 to 1.9 GHz\* | 53,549 | 53,545 | 4 | 0 |
-| | Lalande 21185 (GJ 411), 1.0 to 1.9 GHz\* | 54,537 | 54,532 | 5 | 0 |
+| Radio: tones a few hertz wide whose frequency drifts | the star Ross 128 (GJ 447), 1.0 to 1.9 GHz\* | 59,766 | 59,762 | 4 | 0 |
+| | Barnard's star (GJ 699), 1.1 to 1.9 GHz\* | 46,751 | 46,746 | 5 | 0 |
+| | Barnard's star, 1.8 to 2.7 GHz\* | 14,637 | 14,637 | 0 | 0 |
+| | Wolf 359 (GJ 406), 1.0 to 1.9 GHz\* | 53,261 | 53,257 | 4 | 0 |
+| | Lalande 21185 (GJ 411), 1.0 to 1.9 GHz\* | 54,255 | 54,253 | 2 | 0 |
 | Heat: starlight that comes back as heat | about 4.9 million stars within 300 parsecs (980 light-years), 326,455 of them seen well enough, in the surveys Gaia, 2MASS and WISE | 1,808 | 1,793 | 15 | 0 |
 | Air: gases on other planets | published James Webb spectra of 10 planets | 10 | 9 | 1 | 0 |
-| Sky: stars that dim or vanish | 3,278 stars for which Rubin sent an alert, in 35 days | 18 | 7 | 11 | 0 |
+| Sky: stars that dim or vanish | 3,276 stars for which Rubin sent an alert, in 35 days | 16 | 8 | 8 | 0 |
 | | 203,334 stars in Roman's first catalogues, 200 exposures in two runs, 28 hours in all | 438 | 108 | 330 | 0 |
 
 \* The receiver is not known to hear all of it: 9 to 27% of each of these bands may say nothing about the star.
 
-Two more tones in the scans of Ross 128 are no stronger than noise in a search this size, so they are in no other
-column. The ten detections in air are five gases on three planets and one doubtful bump. Some gases count more than
-once.
+The ten detections in air are five gases on three planets and one doubtful bump. Some gases count more than once.
 
 - **Explained** means that an ordinary cause fits, not that it is proven.
 - **Not fully checked** means that a check could not run. It does not mean that anything passed.
 - **The two tones that looked best**, in the scans of Lalande 21185, turned out to be [lines of a GPS
   satellite](docs/research/11-tones-from-gps.md) when we checked them by hand. The program now finds that by itself.
+- **None of the 15 open radio tones looks like a signal from its star.** 14 are no steady tones: they come and go
+  within each scan, as the bursts of Iridium's satellites do, and lie where those send ([note
+  7](docs/research/07-satellites-overhead.md#are-the-open-tones-steady)). The last one is also there when the
+  telescope points beside the star.
 - **We looked at 14 of the 15 open heat stars by hand.** One is most likely noise, and two have a neighbour that may
   or may not give the heat. Eleven stay open ([note 13](docs/research/13-heat-stars-by-hand.md)). For the last one we
   only read what others found ([note 15](docs/research/15-radio-beside-heat-stars.md)): probably a galaxy behind it.
-  Made-up noise alone leaves 0 to 8 such stars in one search.
-- **We looked at the 11 open Rubin dips by hand.** Five are pairs of stars that eclipse each other, and four are
-  faults of the measurement. One is no larger than such stars usually scatter, and one stays open ([note
-  16](docs/research/16-rubin-dips-by-hand.md)). Roman's open dips were not looked at one by one.
-- **A zero is not "nothing is there".** The program would have missed most weak signals, and many strong ones.
+  Simulated noise alone leaves 0 to 8 such stars in one search.
+- **We looked at the 8 open Rubin dips by hand.** Five are pairs of stars that eclipse each other, and one is most
+  likely a star that is too bright for the camera. One is no larger than such stars usually scatter, and one stays
+  open ([note 16](docs/research/16-rubin-dips-by-hand.md)). Roman's open dips were not looked at one by one.
+- **A zero is not "nothing is there".** The program would have missed most weak signals, and many strong ones. Of the
+  simulated signals that it did find, none got to "a person should look" ([how far a signal could have
+  got](docs/results.md#how-far-could-a-signal-have-got)).
 
 ## Why believe any of it
 
@@ -93,7 +97,7 @@ once.
 - **It tries to explain everything away.** Each kind of search brings the ordinary explanations it tests. A check that
   could not run is shown as not run, never as passed.
 - **It searches where nothing can be**, to count its own false alarms.
-- **It says what it misses**, by adding made-up signals to the data and counting how many come back.
+- **It says what it misses**, by adding simulated signals to the data and counting how many come back.
 - **It never adds the searches up** into one "chance of life" ([why](docs/adr/0003-channels-stay-separate.md)).
 
 ## What you can do
