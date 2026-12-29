@@ -291,7 +291,9 @@ What stops others:
 |---|---|---|
 | Time | 300 s for a scene | The Search needs 22 s, turboSETI 38 s, the plain search 30 s. The longest that any of them took here is 169 s, for the most crowded real channel. With the plain search and an entry that uses all its time, 200 scenes take 4.6 hours, four at a time: 50 × (3 + 30 + 300) s. GitHub's free computers give [6 hours, with 4 cores, 16 GB and 14 GB of disk](https://docs.github.com/en/actions/reference/runners/github-hosted-runners). They may be slower than ours: not tried |
 | Room for files | 1 GiB in `/tmp`, 64 MiB in `/dev/shm`, none elsewhere | all of it is memory. turboSETI writes a copy of every scan, 0.4 GB. 64 MiB is what [Docker](https://docs.docker.com/engine/containers/run/) gives |
-| Memory | 3 GB, **not enforced yet** ([issue 174](https://github.com/0xRowdy/the-search/issues/174)) | four at a time in 16 GB. The three scans of the target are 0.2 GB |
+| Memory | 3 GB, **not enforced yet** ([issue 174](https://github.com/0xRowdy/the-search/issues/174)) | four at a time in 16 GB. The three scans of the target are 0.2 GB. If the computer runs out of it, the entry is stopped first and gets 0 for the scene |
+| Processes and threads | 8,192 in a sandbox | far more than a search needs |
+| Not there | the kernel's key store, System V shared memory, 32-bit programs, sandboxes in the sandbox | no search needs them |
 | Rows | 10,000 | keeps scoring fast. More could not help: scoring stops at the third false alarm |
 | Found if | within 50 Hz at the start **and** the end of the first scan, plus half the signal's width | two ends test the drift too. 50 Hz is 18 channels, far more than programs round by. A row at random fits one of the 36 signals in 1 of 9,300 tries |
 | Two rows for one signal | the first counts, the second is ignored | a program should not lose by reporting both edges of a wide signal |

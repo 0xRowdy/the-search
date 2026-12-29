@@ -20,7 +20,7 @@ goes on. But if that happens to --best, the best entry so far, no score counts u
 
 OUT.csv has a row for each hidden signal and entry: `rank` is the number of false alarms listed above it, empty if there are 10 or more or it is not listed.
 After the scenes that count, --odd makes some with signals from outside the usual ranges. Their score is shown and does not count."""
-import argparse, contextlib, csv, os, shlex, shutil, sys, tempfile
+import argparse, contextlib, csv, os, shlex, sys, tempfile
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from itertools import repeat
@@ -143,7 +143,7 @@ if __name__ == "__main__":
     a.add_argument("--workers", type=int, default=4, help="scenes that an entry searches at once"); a.add_argument("--limit", type=float, default=LIMIT, help="seconds for one scene")
     a.add_argument("--no-sandbox", action="store_true")
     a = a.parse_args()
-    if not a.no_sandbox and not shutil.which("bwrap"): sys.exit("There is no bubblewrap here, so no sandbox. To try something without one: --no-sandbox")
+    if not a.no_sandbox: box.ready()
     new = {(seed, i): partial(scene.write, f"{seed}/{i}".encode(), kinds=kinds) for seed, i, kinds in scenes(a.again, a.scenes, a.odd)}
     rows = compare(new, a.entries, a.workers, a.limit, None if a.no_sandbox else a.see)
     save(a.out, rows)
