@@ -21,6 +21,7 @@ to=$(full "$1") from=${2:+$(full "$2")}
 blood=$("$work/src/tools/install-blood.sh" ${BLOOD_DIR:+"$BLOOD_DIR"})
 (cd "$work/src" && HOME=$work/home "$blood/blood" pkg fetch)         # what the release's package.lock names, by hash
 if [ -n "$from" ]; then
+  if find "$from" -mindepth 1 -iname '.git*' | grep .; then echo "radio/ may not have files that git itself reads" >&2; exit 1; fi
   if grep -rnE '^ *test\b' --include='*.blood' --exclude='*_tests.blood' "$from"; then echo "tests go into *_tests.blood" >&2; exit 1; fi
   if grep -rnwE 'perf|wait_clock_ns|[a-z_]+_timeout|sleep' --include='*.blood' --exclude='*_tests.blood' "$from"; then echo "these words can be clocks, so radio/ may not have them" >&2; exit 1; fi
   find "$work/src/radio" -maxdepth 1 -name '*.blood' ! -name package.blood ! -name '*_tests.blood' -delete
