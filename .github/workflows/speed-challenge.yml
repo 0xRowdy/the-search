@@ -1,0 +1,51 @@
+name: speed-challenge
+
+# Scores the radio/ of a branch against release 0.2.0: the same report, faster? See bench/challenge/speed/README.md.
+# It only runs when somebody starts it.
+on:
+  workflow_dispatch:
+    inputs:
+      scorings:
+        description: "[1] scores once. Five numbers score five times, each on a machine of its own, which shows the noise."
+        type: choice
+        options: ["[1]", "[1, 2, 3, 4, 5]"]
+
+permissions: {}
+
+jobs:
+  score:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        scoring: ${{ fromJSON(inputs.scorings) }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # Ubuntu 24.04 does not let a program without an AppArmor profile, such as bubblewrap, make the namespaces that a sandbox needs.
+      - name: Install the sandbox and NumPy
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install -q numpy==2.5.5
+      - name: Build both programs
+        run: |
+          bench/challenge/speed/build.sh "$RUNNER_TEMP/reference"
+          bench/challenge/speed/build.sh "$RUNNER_TEMP/candidate" radio
+      - name: Test the harness
+        run: THE_SEARCH="$RUNNER_TEMP/reference" "$RUNNER_TEMP/python/bin/python" bench/challenge/speed/test_speed.py
+      - name: Score
+        run: |
+          "$RUNNER_TEMP/python/bin/python" bench/challenge/speed/score.py \
+            --candidate "$RUNNER_TEMP/candidate" --reference "$RUNNER_TEMP/reference" --out score.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: score-${{ matrix.scoring }}
+          path: score.json
