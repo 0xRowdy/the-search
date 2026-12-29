@@ -274,6 +274,62 @@ test "tones close together are followed, whichever is the louder in each scan" {
     }
 }
 
+/// One signal of a scan: its brightest line, the first and the last channel in which one of its lines starts, and steps, width and S/N of the brightest.
+priv fn signal(chan: u64, low: u64, high: u64, steps: i64, wide: u64, snr: f64) -> Signal {
+    Signal { line: Hit { chan, steps, wide, snr }, from: low, to: high, low, high }
+}
+
+/// The S/N that the only track has in each scan of the target, if these signals and no others are found there. The scans have `rows` spectra, or 16 where
+/// it says nothing, and hold noise. There is one of another place after each.
+priv fn goes_through(each: Vec<Vec<Signal>>, rows: Vec<u64> = []) -> Vec<f64> {
+    let looks: Vec<Look> = []
+    let seen: Vec<Found> = []
+    let none: Vec<Fake> = []
+    let power = [scan(0.0, none, 40 + i) for i in 0..2 * each.len()]
+    for i in 0..power.len() {
+        let there = i % 2 == 0
+        let n = if there && i / 2 < rows.len() { rows[i / 2] } else { 16 }
+        let s = Spectra { rows: n, width: WIDE, power: power[i].view_of()[..n * WIDE], over: 15 }
+        looks.push(Look { on: there, start: 361.5 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+        seen.push(Found { lines: [], signals: if there { each[i / 2].clone() } else { [] } })
+    }
+    let tracks = follow(looks, seen, Axis { freq: 1.57e9, width: 2.8355034, ..axis() }, LIMITS)
+    if tracks.len() == 1 { [g.line.snr for g in tracks[0].on] } else { [] }
+}
+
+test "a track goes on with the tone itself and not with a faint line beside it that fits a little better" {
+    provide { std.tasks.PoolTasks } {
+        // 1556.060199 and 1556.088370 MHz in the three scans of Lalande 21185 (https://github.com/0xRowdy/the-search/issues/185), with the tone at channel
+        // 3000. Both stand still, and are measured as a step or two up or down by chance. The faint line in the second scan is not in the third.
+        assert goes_through([
+            [signal(3000, 3000, 3010, 1, 1, 47.4)], [signal(3001, 3001, 3004, -1, 1, 45.0), signal(3014, 3014, 3014, 1, 1, 8.6)], [signal(3000, 3000, 3000, 1, 1, 30.0)],
+        ]) == [47.4, 45.0, 30.0]
+        assert goes_through([
+            [signal(3000, 2990, 3000, 1, 1, 20.0)], [signal(2991, 2991, 2991, 1, 1, 10.0), signal(3000, 3000, 3000, 2, 1, 17.0)], [signal(3000, 3000, 3000, 1, 1, 12.0)],
+        ]) == [20.0, 17.0, 12.0]
+        // But one that is a little weaker in its place is not left for one as loud at the edge of what is possible, from which it could go on too.
+        assert goes_through([
+            [signal(3000, 3000, 3000, 1, 1, 40.0)], [signal(3003, 3003, 3003, 1, 1, 30.0), signal(3008, 3008, 3008, 1, 1, 40.0)],
+            [signal(3006, 3006, 3006, 1, 1, 40.0), signal(3015, 3015, 3015, 1, 1, 40.0)],
+        ]) == [40.0, 30.0, 40.0]
+        // Where both could go on, S/N decides. In a scan of 4 spectra a tone has half the S/N that it has in one of 16.
+        let on = signal(3000, 2990, 3010, 1, 1, 40.0)
+        let two: Vec<Signal> = [signal(2995, 2995, 2995, 1, 1, 20.0), signal(3005, 3005, 3005, 1, 1, 40.0)]
+        assert goes_through([[on], two.clone(), [on]]) == [40.0, 40.0, 40.0] && goes_through([[on], two, [on]], [16, 4, 16]) == [40.0, 20.0, 40.0]
+    }
+}
+
+test "a track that ends too soon is tried again by place and drift alone" {
+    provide { std.tasks.PoolTasks } {
+        // 1576.097324 MHz there: a line of a GPS satellite that becomes nine times as loud. In the second scan two faint lines are more like it, and lead nowhere.
+        let second: Vec<Signal> = [signal(3088, 3088, 3088, 39, 3, 10.0), signal(3109, 3102, 3116, 45, 4, 289.2), signal(3136, 3136, 3136, 45, 4, 12.3)]
+        assert goes_through([[signal(3000, 2991, 3009, 45, 4, 32.4)], second, [signal(3216, 3203, 3227, 37, 3, 312.6)]]) == [32.4, 289.2, 312.6]
+        // From the beginning, not only from where it ended: in the third of these five scans both can still go on.
+        let (loud, faint) = (signal(3000, 3000, 3000, 1, 1, 90.0), signal(3003, 3003, 3003, 10, 1, 10.0))
+        assert goes_through([[signal(3000, 2990, 3010, 1, 1, 10.0)], [faint, loud], [faint, loud], [loud], [loud]]) == [10.0, 90.0, 90.0, 90.0, 90.0]
+    }
+}
+
 test "a tone that misses one scan, or jumps between scans, is not followed" {
     provide { std.tasks.PoolTasks } {
         assert six([[TONE], [], [], [], [TONE], []]).is_empty()
