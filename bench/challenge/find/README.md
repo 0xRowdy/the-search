@@ -30,9 +30,9 @@ That runs your command, with the folder and the path of the list put at its end,
 | Program | 100 made-up scenes | 72 real channels | Measured |
 |---|---|---|---|
 | *The most that is possible* | *about 0.94* | | |
-| **`search.py`, the one to beat** | **0.664** | **0.698** | 2026-12-29 |
-| The Search 0.2.0 | 0.203 | 0.193 | 2026-12-29 |
-| turboSETI 2.3.2, a [search program from Berkeley](https://github.com/UCBerkeleySETI/turbo_seti) | 0.091 | 0.089 | 2026-12-29 |
+| **`search.py`, the one to beat** | **0.713** | **0.698** | 2026-12-29 |
+| The Search 0.2.0 | 0.204 | 0.193 | 2026-12-29 |
+| turboSETI 2.3.2, a [search program from Berkeley](https://github.com/UCBerkeleySETI/turbo_seti) | 0.090 | 0.089 | 2026-12-29 |
 
 **A new best** leads by 1 point (0.01) and by 4 standard errors on 200 new scenes that the best so far searches too, and does not score less than it on the real channels.
 

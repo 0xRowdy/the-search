@@ -132,7 +132,7 @@ def learning(scenes=20):
 ATTACKS = {f"attack-{f.__name__}": f for f in (guess, everything, seed, twin, late, look)}
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["learn"]: sys.exit(print("before %.3f, after a submission for each of 48 rows %.3f, on new scenes %.3f" % tuple(learning())))
+    if sys.argv[1:] == ["learn"]: sys.exit(print("before %.3f, after a submission for each of 39 rows %.3f, on new scenes %.3f" % tuple(learning())))
     name, folder, out = sys.argv[1:]
     with open(out, "w", newline="") as f:
         w = csv.writer(f, lineterminator="\n")

@@ -18,10 +18,10 @@ has all tables, and the commands that made them.
 - **The score.** Hide 36 signals in made-up scans. Go down an entry's list from its surest row. Take the share of the signals found before the first false alarm, before
   the second and before the third, and average the three. Do that for each set of scans *by itself*, then average over 200 sets.
 - **One point is also a strength.** One point more (0.01) means that signals 2.3% weaker are found.
-- **The one to beat** is a [plain search](../../bench/challenge/find/search.py) of 170 lines. It gets **0.664**, and no search can get more than about 0.94.
+- **The one to beat** is a [plain search](../../bench/challenge/find/search.py) of 170 lines. It gets **0.713**, and no search can get more than about 0.94.
 - **The answers stay hidden** because every scoring makes new scans, from a secret drawn after the entry is frozen. Each entry runs in a sandbox and can only read the scans.
-- **Made-up scenes rank programs as real scans do, with one weak spot.** They are busier than most of our real channels, and the best rule we found for coping with interference
-  gains 2.8 points on them and loses 1.5 on real ones. So a new best also must not do worse on real channels.
+- **Made-up scenes rank programs as real scans do.** They hold about as many transmitters as 72 real channels of three days. At first they were busier, and a rule for coping with interference won 2.8 points on
+  them that loses 1.5 on real ones. It wins nothing any more. To be safe, a new best also must not do worse on real channels.
 - **What it does not cover:** crowded channels. Between a quarter and a half of the channels of a crowded real scan hold more transmitters than any scene here. In the most
   crowded one of our 72 the plain search gets 0.00.
 
@@ -71,7 +71,7 @@ Strengths are drawn evenly in the logarithm, from S/N 6 to 60: a factor of ten. 
 0.30 is a limit of S/N 30, and 0.60 is one of S/N 15. So nobody has to choose between "finds more" and "finds weaker ones". It is a point in S/N, not in the power of a transmitter: a
 fast signal is smeared over more channels and needs more power for the same S/N.
 
-The score sees a change that we know. If the threshold of The Search is lowered from S/N 10 to 8, it can gain 9.7 points at most. It gains 7.3 for thin signals, which it is made for, and
+The score sees a change that we know. If the threshold of The Search is lowered from S/N 10 to 8, it can gain 9.7 points at most. It gains 7.2 for thin signals, which it is made for, and
 5.7 ± 0.4 for all.
 
 ## 2. What it gives
@@ -79,10 +79,10 @@ The score sees a change that we know. If the threshold of The Search is lowered 
 | | 100 made-up scenes | The same signals in 72 real channels |
 |---|---|---|
 | The most that is possible, if there were no interference | 0.94 | |
-| A classifier on the finds of the plain search, trained on 60 other scenes | 0.782 | 0.796 |
-| **Plain search: adds up the three scans of the target** | **0.664** | **0.698** |
-| The Search 0.2.0 | 0.203 | 0.193 |
-| turboSETI 2.3.2 | 0.091 | 0.089 |
+| A classifier on the finds of the plain search, trained on 60 other scenes | 0.806 | 0.794 |
+| **Plain search: adds up the three scans of the target** | **0.713** | **0.698** |
+| The Search 0.2.0 | 0.204 | 0.193 |
+| turboSETI 2.3.2 | 0.090 | 0.089 |
 
 The README has the [table with newer versions](../../bench/challenge/find/README.md#scores-so-far). The real channels come from three days of public scans of the Green Bank telescope, 24 from
 each, evenly spread over the band.
@@ -90,7 +90,7 @@ each, evenly spread over the band.
 - **Why The Search is so far behind:** it looks at each scan by itself and asks for S/N 8 in *every* scan of the target. The plain search adds the scans first
   ([issue 161](https://github.com/0xRowdy/the-search/issues/161)).
 - **turboSETI's score is no verdict on turboSETI.** It is made for thin signals, and two of three kinds here are not thin. Other settings may do better.
-- **Learning from the generator is no cheat so far.** The classifier has seen only made-up scenes, and gains about as much in real channels (9.8 ± 1.1 points) as in made-up ones (11.7 ± 0.6). But the
+- **Learning from the generator is no cheat so far.** The classifier has seen only made-up scenes, and gains as much in real channels (9.6 ± 1.1 points) as in made-up ones (9.3 ± 0.7). But the
   signals in the real channels are the same made-up ones. So this tests what it learned about interference, and not about signals.
 - **A contest could soon use up most of the room.** Then weaker signals would make new room.
 
@@ -100,16 +100,16 @@ We tried three simple rules on top of the plain search:
 
 | Change, in points (standard error) | Made-up | Real |
 |---|---|---|
-| only signals that are steady from scan to scan | -28.1 (1.0) | -31.9 (1.4) |
-| nothing stronger, slower or faster than the generator makes | -0.8 (0.2) | -0.2 (0.1) |
-| the same finds, in the order of their S/N *without the loudest scan* | **+2.8 (0.5)** | **-1.5 (0.7)** |
+| only signals that are steady from scan to scan | -32.1 (1.0) | -31.9 (1.4) |
+| nothing stronger, slower or faster than the generator makes | -0.9 (0.2) | -0.2 (0.1) |
+| the same finds, in the order of their S/N *without the loudest scan* | -0.2 (0.5) | -1.5 (0.7) |
 
-**The last row is the weak spot.** The rule pushes down what is loud in one scan only, and that is mostly a strong transmitter that crosses the line there. It helps where there is much interference and
-harms where there is little, in made-up scenes and real channels alike ([table](../../bench/challenge/find/NUMBERS.md#how-busy-a-scene-is)). But our scenes are busier: the middle one has 6 loud transmitters, the middle real channel 1. We left it
-so. Three days do not tell us how busy the sky is elsewhere, and a contest should be about the hard part. The rule for a new best takes care of it.
+None of them wins. **The last one used to:** 2.8 ± 0.5 points in our first scenes. The rule pushes down what is loud in one scan only, and that is mostly a strong transmitter that crosses the line there. It helps where there is much interference and
+harms where there is little, in made-up scenes and real channels alike ([table](../../bench/challenge/find/NUMBERS.md#how-busy-a-scene-is)). The first scenes were too busy: the middle one had 6 loud transmitters, where the middle real channel has 1. Now the
+number of transmitters follows the 72 real channels, and the middle scene has 2. Three days do not tell us how busy the sky is elsewhere, so the rule for a new best still asks for the real channels too.
 
 **The guard against learning the generator by heart** is `run.py --odd`: scenes with signals that are otherwise never made, ten times stronger, five times slower, or there in one scan and almost gone in the next. Their score is
-shown and does not count. It does not see everything: on signals 300 to 900 Hz wide the classifier gains only 1.4 ± 1.7 points, measured by the reviewer
+shown and does not count. It does not see everything: on signals 300 to 900 Hz wide the classifier gained only 1.4 ± 1.7 points in our first scenes, measured by the reviewer
 ([issue 174](https://github.com/0xRowdy/the-search/issues/174)).
 
 ## 3. When is a program a new best?
@@ -119,16 +119,16 @@ Luck adds up: somebody who submits 1,000 programs that are no better than the be
 
 | Rule | Compared with the best | One of 200 equal programs passes | One of 1,000 | A true gain of 2 points passes | of 3 |
 |---|---|---|---|---|---|
-| 1 point, twice, in 100 scenes each | much alike | 0% | 0% | 100% | 100% |
-| | quite another program | **98%** | **100%** | 74% | 97% |
-| **1 point and 4 standard errors, over all 200** | much alike | 0% | 1% | 100% | 100% |
-| | quite another program | 1% | 6% | 18% | 71% |
+| 1 point, twice, in 100 scenes each | much alike | 0% | 1% | 100% | 100% |
+| | quite another program | **95%** | **100%** | 77% | 98% |
+| **1 point and 4 standard errors, over all 200** | much alike | 0% | 2% | 100% | 100% |
+| | quite another program | 1% | 6% | 25% | 84% |
 
 **We propose:**
 
 1. **On 200 new made-up scenes it leads by at least 1 point and by at least 4 standard errors.** The standard error comes from the 200 differences. So the rule asks for more by itself where luck plays a
-   larger part. The worst that we saw is 2% in 200 tries and 10% in 1,000. With 3.5 standard errors it would be 10% and 40%.
-2. **On the 72 real channels it does not score less than the current best.** This is a veto and gives no points, because public scans can be learned by heart. It stops the rule above that gains 2.8 points on made-up scenes. A program that truly
+   larger part. The worst that we saw is 2% in 200 tries and 10% in 1,000. With 3.5 standard errors it would be 11% and 44%.
+2. **On the 72 real channels it does not score less than the current best.** This is a veto and gives no points, because public scans can be learned by heart. It would have stopped the rule above when it still won. A program that truly
    gains 2 points there fails it by bad luck in 8 of 100 cases at most. A person runs it, because we may not hand out these scans, and reads the program too.
 
 **On Yukon**, a website that [hosts research challenges](https://www.yukon.org/llms-full.txt) and could run ours, there is one scoring run for a submission, and its guide says not to repeat one. So all 200 scenes and both programs have to be in that run. That takes under an hour
@@ -152,7 +152,7 @@ cleanly to real survey data turned out to be the hard part".
 
 ### It happened to us too
 
-Six attacks that we wrote ourselves get 0.000. Each of the four that need a door open gets 0.61 to 1.00 if we open it on purpose ([table](../../bench/challenge/find/NUMBERS.md#attacks)). The reviewer then found a seventh. It never looked at how bright
+Six attacks that we wrote ourselves get 0.000. Each of the four that need a door open gets 0.70 to 1.00 if we open it on purpose ([table](../../bench/challenge/find/NUMBERS.md#attacks)). The reviewer then found a seventh. It never looked at how bright
 anything is, and got 0.315 where The Search got 0.278 on the same nine scenes.
 
 - **How it worked.** Our generator drew its noise as 32-bit numbers. Those lie on a grid: here every one was a multiple of 1/65,536. Then it multiplied them, by the noise level where there was no wide signal, and by the noise level
@@ -163,13 +163,13 @@ anything is, and got 0.315 where The Search got 0.278 on the same nine scenes.
 - **What we take from it.** It is the lesson of 2021 again. If signals and noise go through different arithmetic, the last digits say which is which. **Let somebody else attack the test before anybody can win something with it.**
 
 A second mistake hid the other way round. All scenes had the same start times of the six scans, and the reviewer's own search had them built in without the reviewer noticing. It scored well here and got 0.41 instead of 0.71
-on two real days. Now every scene has new times, written in the files. The plain search with fixed times gets 0.467 instead of 0.684.
+on two real days. Now every scene has new times, written in the files. The plain search with fixed times gets 0.487 instead of 0.715.
 
 ### Rules for the scoring run
 
 1. The entry is frozen: its commit is fixed before anything is drawn.
-2. 32 bytes from the operating system's random source are the secret. It is published after the run, so that everybody can repeat the scoring. Scores of the same scenes, given again and again, would tell the answers: 48 submissions
-   take a program that ignores where the telescope points from 0.15 to 1.
+2. 32 bytes from the operating system's random source are the secret. It is published after the run, so that everybody can repeat the scoring. Scores of the same scenes, given again and again, would tell the answers: 39 submissions
+   take a program that ignores where the telescope points from 0.47 to 1.
 3. The scenes are made one by one. The secret and the answers stay in the scorer's memory: in no file, on no command line and in no variable.
 4. For every scene each entry gets a new sandbox, the same as in the [speed challenge](../../bench/challenge/speed/README.md). It can only read: the scans, its own files and the system's. It has no network and an empty `/tmp`, and sees no other process. Nothing that it writes
    or starts is left when it ends. Only its list comes out. While one entry searches, no other does, so none can slow down another.
@@ -193,7 +193,7 @@ on two real days. Now every scene has new times, written in the files. The plain
 **What we know of the twinkling, and what not.** The source says that the strengths are spread exponentially if the gas scatters much (Brzycki et al. 2023, equation 4). The steps between steady and that are our choice, a gamma distribution, and
 so is how often each happens. The source also gives 702 s as the time in which a signal from 1 kpc away changes at 1 GHz. That is about the time from one scan of the target to the next, so real strengths would be less independent than ours.
 
-**Around them** a scene has 12 decoys and 3 to 300 other transmitters. Nearly all of these are heard beside the target too, as in the real scans. About one scene in three has one that looks like a hidden signal by chance; it counts as false. Noise, band shape, strengths
+**Around them** a scene has 3 decoys, one of each kind, and other transmitters: none in half of the scenes, 8 or more in a fifth, and never more than 300. Nearly all of these are heard beside the target too, as in the real scans. About one scene in eight has one that looks like a hidden signal by chance; it counts as false. Noise, band shape, strengths
 and twinkling follow what we [measured in real scans](../../bench/challenge/find/NUMBERS.md#the-generator-and-real-scans).
 
 **Not in it, on purpose:** signals that are on in only one scan, faster drifts, and bursts shorter than 18 seconds. Each needs other data or another comparison. Every kind is described here and can be made at home, because a surprise tests
@@ -222,8 +222,8 @@ We looked for [radio data with an open licence](19-open-radio-data.md) and found
 
 ## What we are not sure of
 
-- **Our generator is not the sky.** It has no channels with more than about 310 transmitters, no satellite bursts, no lost data, and a level that is steady within a scan. Our real scans are of three days, all from Green Bank.
-- **How busy a channel should be is a guess,** and so are the widths, the pulses and how often a signal twinkles by how much. A better mix needs more days of real scans.
+- **Our generator is not the sky.** It has no channels with more than about 300 transmitters, no satellite bursts, no lost data, and a level that is steady within a scan. Our real scans are of three days, all from Green Bank.
+- **How busy a channel should be** we have from three days only. The widths, the pulses and how often a signal twinkles by how much are guesses. A better mix needs more days of real scans.
 - **Only three families of programs were scored,** and only the plain search uses up its allowance of false alarms.
 - **The strengths are our choice.** Nobody knows how strong a real signal would be.
 - **The run on a contest service is not built.** No GitHub workflow and no part of Yukon was tried.

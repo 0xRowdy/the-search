@@ -9,11 +9,12 @@ For whoever judges or changes the contest. [README.md](README.md) is for whoever
     python3 run.py new/scenes.csv the-search-0.2.0-quick the-search-0.2.0-quick-at-10 the-search-0.2.0-at-7 turboseti-2.3.2-at-2 search --again study/results/scenes.csv
     python3 run.py new/loose.csv the-search-0.2.0-at-6 turboseti-2.3.2-one-scan --again study/results/loose.csv
     python3 study/real.py hide new/real.csv 6 24 the-search-0.2.0-quick the-search-0.2.0-quick-at-10 turboseti-2.3.2-at-2 search -- DAY=PATTERN...
+    python3 study/real.py hide new/real-one-scan.csv 4 24 turboseti-2.3.2-one-scan -- DAY=PATTERN...
     python3 study/real.py false new/real-false.csv 6 16 the-search-0.2.0-quick -- DAY=PATTERN...   # and with 8 channels, both in one file
     python3 study/real.py shape new/real-shape.csv 1 8 -- DAY=PATTERN...
     python3 study/keep.py new/made 6 1,2,3,4,5 20 4; python3 study/keep.py new/train 6 train 60; python3 study/keep.py new/real 6 real 24 -- DAY=PATTERN...
-    python3 study/keep.py new/made-36-decoys 6 1,2,3,4,5 20 4                                      # with DECOYS = 12 in scene.py
-    python3 study/rules.py new/rules.csv new/made new/made-36-decoys new/real --learn new/train    # needs scikit-learn
+    python3 study/keep.py new/made-before 6 1,2,3,4,5 20 4                                         # with the scene.py of commit fe4dc55
+    python3 study/rules.py new/rules.csv new/made new/made-before new/real --learn new/train       # needs scikit-learn
     cp study/results/real-false.csv new/                                                           # or make it as above
     python3 study/tables.py new                                                                    # prints most tables here
     python3 study/candidates.py study/results
@@ -25,7 +26,7 @@ completeness, which takes most of its time (5 s instead of 22 s for a scene). In
 The real scans are named in [`study/real-scans.txt`](study/real-scans.txt). They are not copied here, because we found no licence for them. The two files that `candidates.py`
 reads, `injections-in-58832.csv` and `false-alarms-in-58832.csv`, are cut from the hit lists of [`bench/radio`](../../radio), which are too large for the repository.
 
-The scores were measured before the sandbox was there, with other programs at work beside them and a limit of 900 s. Nothing went wrong in any scene. In the sandbox the plain search and The Search 0.2.0 find the same signals with the same ranks in all 20 scenes of the first secret (`--again study/results/loose.csv`), and turboSETI gets the same score in the two that we tried.
+The scores on made-up scenes were measured in the sandbox, with other programs at work beside them and a limit of 900 s. The longest search took 139 s (turboSETI). Those in real channels are from before the sandbox was there. Nothing went wrong in any scene.
 
 ## Four ways to score, tried on real data
 
@@ -63,47 +64,49 @@ We know one change of our own search exactly: its threshold. If it is lowered fr
 
 | Threshold | At most | Thin | Wide | Pulsed | Score (standard error) |
 |---|---|---|---|---|---|
-| 10 to 8 | 9.7 points | 7.3 | 4.8 | 4.9 | 5.7 (0.4) |
-| 8 to 7 | 5.8 points | 5.7 | 2.4 | 3.5 | 3.9 (0.3) |
+| 10 to 8 | 9.7 points | 7.2 | 4.8 | 5.1 | 5.7 (0.4) |
+| 8 to 7 | 5.8 points | 5.6 | 2.6 | 3.5 | 3.9 (0.3) |
 
-(100 scenes, both programs on the same ones.) For thin signals, which The Search is made for, the score follows three quarters or more of the change. It gains less for the others, because the threshold is not all that keeps them from being found.
+(100 scenes, both programs on the same ones.) For thin signals, which The Search is made for, the score follows about three quarters or more of the change. It gains less for the others, because the threshold is not all that keeps them from being found.
 
 How many scenes does a way of scoring need before it sees that change? (In 80 of 100 cases, with a chance of 5 in 100 to be fooled.)
 
 | Way | 10 to 8 | 8 to 7 |
 |---|---|---|
-| **D**, with 1, 3 or 10 false alarms for each scene | 4.5 | 5.6 |
-| C, S/N at which half are found | 7.9 | 9.7 |
+| **D**, with 1, 3 or 10 false alarms for each scene | 4.1 | 6.0 |
+| C, S/N at which half are found | 7.0 | 10.0 |
 
-Both see a real change within a few scenes, D with half as many. What decides is how each can be gamed. We could not compare A and B here, because `run.py` keeps no S/N of false alarms.
+Both see a real change within a few scenes, D with 40% fewer. What decides is how each can be gamed. We could not compare A and B here, because `run.py` keeps no S/N of false alarms.
 
-**Why three false alarms?** The Search and turboSETI raise hardly any, so 1, 3 or 10 give the same for them. The plain search raises many. And in one scene of three a made-up transmitter looks just like a hidden signal, by chance. With one false alarm allowed, that alone could take a whole scene from a program that did nothing wrong.
+**Why three false alarms?** The Search and turboSETI raise hardly any, so 1, 3 or 10 give the same for them. The plain search raises many. And in one scene of eight a made-up transmitter looks just like a hidden signal, by chance. With one false alarm allowed, that alone could take a whole scene from a program that did nothing wrong.
 
-**Do false alarms cost enough?** We let turboSETI leave out the comparison with the scans beside the target. On the same 20 scenes it falls from 0.092 to 0.040.
+**Do false alarms cost enough?** For a good search they do: if the plain search ignores the scans beside the target, it falls from 0.713 to 0.121. For a weak one they do not. If turboSETI searches only the first scan and compares nothing, it *rises* from 0.089 to 0.131 on the same 20 scenes. Its comparison
+loses signals, because a tone has to be found in all three scans of the target, and in quiet scenes there is little to compare with. In the 11 scenes where the plain search finds at most 8 transmitters above S/N 10, it rises from 0.094 to 0.169. In the other 9 it stays at 0.083 and 0.084. The 72 real channels say the same: 0.145 instead of 0.089 (5.6 ± 0.9 points more).
+In our first scenes, which were busier than real channels, it fell from 0.092 to 0.040. Nobody wins with that where the best has 0.713.
 
 ## By kind and strength
 
 | Program | Kind | S/N 6 to 9 | 9 to 13 | 13 to 19 | 19 to 28 | 28 to 41 | 41 to 60 | Half found at | Score |
 |---|---|---|---|---|---|---|---|---|---|
-| Plain search | thin | 0.11 | 0.54 | 0.85 | 0.92 | 0.94 | 0.95 | 10 | 0.720 |
-| | wide | 0.18 | 0.69 | 0.91 | 0.96 | 0.96 | 0.97 | 9 | 0.779 |
-| | pulsed | 0.00 | 0.03 | 0.40 | 0.71 | 0.90 | 0.92 | 18 | 0.493 |
-| The Search 0.2.0 | thin | 0.00 | 0.00 | 0.09 | 0.49 | 0.64 | 0.79 | 28 | 0.334 |
-| | wide | 0.00 | 0.00 | 0.02 | 0.18 | 0.23 | 0.32 | 62 | 0.127 |
-| | pulsed | 0.00 | 0.00 | 0.00 | 0.06 | 0.28 | 0.56 | 45 | 0.149 |
-| turboSETI 2.3.2 | thin | 0.00 | 0.00 | 0.03 | 0.13 | 0.33 | 0.48 | 47 | 0.160 |
-| | wide | 0.00 | 0.00 | 0.00 | 0.02 | 0.04 | 0.20 | 75 | 0.042 |
-| | pulsed | 0.00 | 0.00 | 0.00 | 0.00 | 0.15 | 0.28 | 62 | 0.072 |
+| Plain search | thin | 0.19 | 0.69 | 0.87 | 0.93 | 0.95 | 0.96 | 9 | 0.766 |
+| | wide | 0.34 | 0.81 | 0.93 | 0.97 | 0.96 | 0.97 | 7 | 0.831 |
+| | pulsed | 0.00 | 0.11 | 0.53 | 0.78 | 0.90 | 0.92 | 16 | 0.542 |
+| The Search 0.2.0 | thin | 0.00 | 0.00 | 0.10 | 0.49 | 0.62 | 0.79 | 29 | 0.333 |
+| | wide | 0.00 | 0.00 | 0.02 | 0.18 | 0.24 | 0.33 | 61 | 0.128 |
+| | pulsed | 0.00 | 0.00 | 0.00 | 0.06 | 0.28 | 0.57 | 45 | 0.151 |
+| turboSETI 2.3.2 | thin | 0.00 | 0.00 | 0.03 | 0.15 | 0.31 | 0.49 | 47 | 0.163 |
+| | wide | 0.00 | 0.00 | 0.00 | 0.02 | 0.04 | 0.17 | 81 | 0.038 |
+| | pulsed | 0.00 | 0.00 | 0.00 | 0.01 | 0.13 | 0.27 | 64 | 0.068 |
 
-With a threshold of S/N 6 The Search gets 0.296 on the 20 scenes of the first secret, where it gets 0.206 as released. By drift, it finds 0.15 of the slowest third of the signals and 0.24 of the fastest; the plain search 0.63 and 0.69.
+With a threshold of S/N 6 The Search gets 0.297 on the 20 scenes of the first secret, where it gets 0.207 as released. By drift, it finds 0.15 of the slowest third of the signals and 0.25 of the fastest; the plain search 0.67 and 0.74.
 
 **Odd signals** (`run.py --odd`), from outside the ranges and not counted, 20 scenes:
 
 | Program | Strong, S/N 60 to 600 | Slow, 0.004 to 0.8 Hz/s | Fitful, varies by 200% from scan to scan | Mean |
 |---|---|---|---|---|
-| Plain search | 0.99 | 0.65 | 0.29 | 0.642 |
-| The Search 0.2.0 | 0.94 | 0.31 | 0.02 | 0.422 |
-| turboSETI 2.3.2 | 0.50 | 0.10 | 0.00 | 0.200 |
+| Plain search | 0.99 | 0.68 | 0.28 | 0.649 |
+| The Search 0.2.0 | 0.94 | 0.32 | 0.02 | 0.425 |
+| turboSETI 2.3.2 | 0.52 | 0.10 | 0.00 | 0.207 |
 
 ## Rules and a classifier on top of the plain search
 
@@ -111,19 +114,21 @@ With a threshold of S/N 6 The Search gets 0.296 on the 20 scenes of the first se
 
 | On top of the plain search | 100 made-up scenes | | 72 real channels | | 20 scenes with odd signals | |
 |---|---|---|---|---|---|---|
-| nothing | 0.664 | | 0.698 | | 0.642 | |
-| only signals that are steady from scan to scan | 0.383 | -28.1 (1.0) | 0.379 | -31.9 (1.4) | 0.363 | -27.9 (1.8) |
-| nothing stronger, slower or faster than the generator makes | 0.656 | -0.8 (0.2) | 0.696 | -0.2 (0.1) | 0.400 | -24.2 (1.2) |
-| in the order of their S/N without the loudest scan | 0.692 | +2.8 (0.5) | 0.683 | -1.5 (0.7) | 0.629 | -1.3 (0.9) |
-| a classifier, trained on 60 other made-up scenes | 0.782 | +11.7 (0.6) | 0.796 | +9.8 (1.1) | 0.748 | +10.6 (1.5) |
+| nothing | 0.713 | | 0.698 | | 0.649 | |
+| all that is loud, whatever the scans beside the target say | 0.121 | -59.2 (1.1) | 0.237 | -46.1 (2.0) | 0.245 | -40.3 (2.4) |
+| only signals that are steady from scan to scan | 0.391 | -32.1 (1.0) | 0.379 | -31.9 (1.4) | 0.363 | -28.5 (1.7) |
+| nothing stronger, slower or faster than the generator makes | 0.704 | -0.9 (0.2) | 0.696 | -0.2 (0.1) | 0.403 | -24.5 (1.2) |
+| in the order of their S/N without the loudest scan | 0.711 | -0.2 (0.5) | 0.683 | -1.5 (0.7) | 0.635 | -1.3 (0.9) |
+| a classifier, trained on 60 other made-up scenes | 0.806 | +9.3 (0.7) | 0.794 | +9.6 (1.1) | 0.770 | +12.1 (1.6) |
 
 | By kind | Made-up: thin | wide | pulsed | Real: thin | wide | pulsed |
 |---|---|---|---|---|---|---|
-| nothing | 0.720 | 0.779 | 0.493 | 0.758 | 0.809 | 0.526 |
-| only steady signals | 0.400 | 0.451 | 0.298 | 0.398 | 0.453 | 0.285 |
-| nothing outside the generator's ranges | 0.711 | 0.769 | 0.488 | 0.756 | 0.806 | 0.524 |
-| without the loudest scan | 0.741 | 0.819 | 0.516 | 0.746 | 0.799 | 0.503 |
-| the classifier | 0.835 | 0.881 | 0.629 | 0.847 | 0.896 | 0.644 |
+| nothing | 0.766 | 0.831 | 0.542 | 0.758 | 0.809 | 0.526 |
+| whatever the scans beside the target say | 0.143 | 0.154 | 0.064 | 0.269 | 0.285 | 0.158 |
+| only steady signals | 0.406 | 0.461 | 0.307 | 0.398 | 0.453 | 0.285 |
+| nothing outside the generator's ranges | 0.756 | 0.821 | 0.536 | 0.756 | 0.806 | 0.524 |
+| without the loudest scan | 0.758 | 0.833 | 0.542 | 0.746 | 0.799 | 0.503 |
+| the classifier | 0.864 | 0.898 | 0.655 | 0.848 | 0.894 | 0.640 |
 
 ## Real channels
 
@@ -131,15 +136,15 @@ We hid the same kinds of signals in real scans of three days, in 24 channels of 
 
 | Program | Made-up, 100 scenes | Real, 72 channels | 57457 | 57689 | 59103 |
 |---|---|---|---|---|---|
-| Plain search | 0.664 | 0.698 | 0.691 | 0.681 | 0.723 |
-| The Search 0.2.0, S/N 8 | 0.203 | 0.193 | 0.207 | 0.182 | 0.191 |
+| Plain search | 0.713 | 0.698 | 0.691 | 0.681 | 0.723 |
+| The Search 0.2.0, S/N 8 | 0.204 | 0.193 | 0.207 | 0.182 | 0.191 |
 | The Search 0.2.0, S/N 10 | 0.147 | 0.132 | 0.146 | 0.123 | 0.127 |
-| turboSETI 2.3.2 | 0.091 | 0.089 | 0.115 | 0.075 | 0.079 |
+| turboSETI 2.3.2 | 0.090 | 0.089 | 0.115 | 0.075 | 0.079 |
 | *S/N 8 minus S/N 10* | *0.057* | *0.061* | | | |
-| *The Search minus turboSETI* | *0.112* | *0.104* | | | |
-| *Plain search minus The Search* | *0.461* | *0.505* | | | |
+| *The Search minus turboSETI* | *0.114* | *0.104* | | | |
+| *Plain search minus The Search* | *0.509* | *0.505* | | | |
 
-The order is the same. The first two differences agree within their errors: they are 0.5 ± 0.6 points larger and 0.8 ± 0.9 points smaller in real channels. The third is larger there, by 4.4 ± 1.7 points, because the plain search gets more there: most real channels are quieter than our scenes. **Crowded channels are the exception.** In channel 110 of 57457, where the noise itself is not steady and
+The order is the same, and so are the differences, as well as we can tell: in real channels they are 0.5 ± 0.6 points larger, 1.0 ± 0.9 smaller and 0.4 ± 1.7 smaller. **Crowded channels are the exception.** In channel 110 of 57457, where the noise itself is not steady and
 thousands of transmitters stand close together, the plain search gets 0.00 and The Search 0.06.
 
 **From how many days?** For made-up scenes the question does not arise. For real ones we have three days, too few to tell how much days differ. The scores of the plain search and of The Search differ between them by no more than luck makes (2.2 points where we expect 2.6, and 1.3 where we expect 1.1). Those of turboSETI differ
@@ -147,35 +152,50 @@ by more: 2.2 points instead of 0.9. To see 1 point between two programs in real 
 
 ### How busy a scene is
 
+At first a scene had 12 decoys and 3 to 300 other transmitters. That was busier than real channels, and a rule won 2.8 points there that loses 1.5 on the sky. So now the number of transmitters follows the 72 real channels. This
+is what the plain search finds beside the hidden signals: how many transmitters there are in the channels at 10, 25, 50, 75 and 90% of all, if they are sorted by that number. The distance is that of Kolmogorov and Smirnov, 0 for
+the same spread of numbers and 1 for spreads that have nothing in common.
+
+| Found | S/N above 10 | Distance | Above 20 | Distance | Above 40 | Distance |
+|---|---|---|---|---|---|---|
+| **72 real channels** | 1, 2, 3, 7, 39 | | 1, 1, 2, 4, 13 | | 1, 1, 1, 2, 5 | |
+| of them, the 24 of 59103 | 1, 2, 4, 5, 8 | 0.15 | 1, 1, 2, 3, 4 | 0.12 | 1, 1, 1, 2, 3 | 0.10 |
+| **100 made-up scenes** | 3, 5, 8, 17, 31 | 0.36 | 1, 2, 4, 7, 18 | 0.31 | 1, 1, 2, 3, 9 | 0.13 |
+| *made-up scenes as they were before* | *13, 19, 31, 51, 83* | *0.78* | *6, 9, 16, 25, 41* | *0.77* | *2, 3, 6, 11, 17* | *0.63* |
+
+There is a decoy of each kind, and half of the scenes have no other transmitter, a fifth have 8 or more and a tenth 27 or more (`crowd` in [`scene.py`](scene.py)). That was chosen from the numbers of
+transmitters alone, and before we looked at what any rule does there: a rough calculation with 48 shapes against the days 57457 and 57689, of which we took the simplest of the good ones. On the third day it fitted as well. There are still a few too many of the weaker
+transmitters. The three decoys alone are about as many as the middle real channel has in all, but without them few scenes would test whether a program compares the scans. With them it matters enough: a program that ignores
+the scans beside the target loses 59 points here and 46 in real channels ([table](#rules-and-a-classifier-on-top-of-the-plain-search)).
+
 What the third rule of [the note](../../../docs/research/19-scoring-a-search-for-hidden-signals.md#can-a-program-win-points-here-that-are-worth-nothing-on-the-sky) changes, in points (standard error): the finds of the plain search, in the order of their S/N without the loudest scan.
 
-| Loud transmitters in the channel | 0 or 1 | 2 to 4 | 5 to 9 | 10 or more | Middle channel |
+| Loud transmitters in the channel | 0 or 1 | 2 to 4 | 5 to 9 | 10 or more | All |
 |---|---|---|---|---|---|
-| made-up scenes | -3.6 (1.5) | +0.6 (1.0) | +4.1 (0.9) | +4.6 (0.7) | 6 |
-| real channels | -3.7 (0.8) | +0.5 (1.2) | +3.5 (2.1) | +5.1 (3.2), only two channels | 1 |
-| *made-up scenes with 36 decoys, as we had them first* | *+7.9 (4.2)* | *+2.9 (1.0)* | *+2.7 (1.0)* | *+4.0 (0.8)* | *6* |
+| made-up scenes | -2.3 (0.7), 47 scenes | +1.2 (0.9), 36 | +2.9 (1.6), 8 | +3.1 (1.7), 9 | **-0.2 (0.5)** |
+| real channels | -3.7 (0.8), 43 channels | +0.5 (1.2), 19 | +3.5 (2.1), 8 | +5.1 (3.2), 2 | **-1.5 (0.7)** |
+| *made-up scenes as they were before* | *-3.6 (1.5), 8 scenes* | *+0.6 (1.0), 25* | *+4.1 (0.9), 32* | *+4.6 (0.7), 35* | ***+2.8 (0.5)*** |
 
-Loud is S/N above 40. If each group of made-up scenes counts as often as it occurs among the real channels, the rule costs 1.4 ± 0.9 points there too. Whoever wants the score to follow these three days draws fewer loud transmitters (`others` in
-[`scene.py`](scene.py)). With 36 decoys even quiet scenes were unlike quiet channels, so there are 12 now.
+Loud is S/N above 40. The rule does the same in each group, made-up or real: it helps where there is much interference and harms where there is little. What was wrong is how often each occurs, and that is repaired.
 
 ## How much is luck?
 
-One scene has a spread (standard deviation) of 6.7 points for the plain search and 5.6 for The Search. So a single scene says little. How many are needed to see a true change in 80 of 100 cases depends on how much the two programs have in common:
+One scene has a spread (standard deviation) of 6.9 points for the plain search and 5.6 for The Search. So a single scene says little. How many are needed to see a true change in 80 of 100 cases depends on how much the two programs have in common:
 
 | Compared | Spread of the difference | Scenes to see 5 points | 2 points | 1 point |
 |---|---|---|---|---|
-| each program on its own scenes (plain search) | 9.5 points | 29 | 177 | 707 |
-| *on the same scenes:* The Search at S/N 7 and 8 | 3.1 | 4 | 20 | 77 |
-| The Search at S/N 7 and 10 | 5.2 | 9 | 53 | 210 |
-| the plain search, its finds in two orders | 5.3 | 9 | 55 | 220 |
-| the plain search and the classifier | 6.4 | 13 | 81 | 321 |
-| The Search and turboSETI | 6.5 | 14 | 82 | 328 |
-| the plain search and The Search | 9.3 | 28 | 171 | 683 |
+| each program on its own scenes (plain search) | 9.8 points | 31 | 189 | 753 |
+| *on the same scenes:* The Search at S/N 7 and 8 | 3.3 | 4 | 22 | 87 |
+| The Search at S/N 7 and 10 | 5.3 | 9 | 55 | 217 |
+| the plain search, its finds in two orders | 5.5 | 10 | 59 | 236 |
+| the plain search and the classifier | 6.5 | 14 | 85 | 337 |
+| The Search and turboSETI | 6.3 | 13 | 78 | 310 |
+| the plain search and The Search | 8.6 | 24 | 145 | 579 |
 
 (Six scans each, 0.4 GB. A scene is deleted after its search, so with four at a time the disk never holds more than 1.6 GB of them.) Making a scene takes 3 s and searching it 30 s with the plain search on one core, so 200 scenes and two such programs take under an hour with four at a time. Strengths drawn one from each twelfth of the range are what keeps the spread this small.
 
 **Do signals in one channel share their luck?** In the real scan 58832 the variance between channels is 0.5 times that of independent signals for the best three programs, 1.5 times for turboSETI-rs and 1.1 times for bliss (last table of `candidates.py`). So the
-signals themselves hardly do. What they share is the *limit*: a single channel sets it for all in A to C. In D it cannot. In the made-up scenes the variance for the plain search is 1.1 to 1.4 times that of independent signals. Its false alarms push down several signals of a scene at once.
+signals themselves hardly do. What they share is the *limit*: a single channel sets it for all in A to C. In D it cannot. In the made-up scenes the variance for the plain search is 1.2 to 1.4 times that of independent signals. Its false alarms push down several signals of a scene at once.
 
 ## When is a program a new best?
 
@@ -183,21 +203,21 @@ Drawn a million times from the 100 differences that we saw, both ways round, and
 
 | Rule | Compared with the best | One of 200 equal programs passes | One of 1,000 | A true gain of 1 point passes | 2 points | 3 points |
 |---|---|---|---|---|---|---|
-| 1 point, twice, in 100 scenes each | much alike: thresholds 7 and 8 (3.1) | 0% | 0% | 23% | 100% | 100% |
-| | the same finds in another order (5.3) | 16% | 58% | 25% | 94% | 100% |
-| | a classifier on top (6.4) | 52% | 97% | 24% | 89% | 100% |
-| | The Search and turboSETI (6.5) | 51% | 97% | 24% | 89% | 100% |
-| | the plain search and The Search (9.3) | **98%** | **100%** | 25% | 74% | 97% |
-| 1 point and 3.5 standard errors, over all 200 | thresholds 7 and 8 | 0% | 1% | 48% | 100% | 100% |
-| | another order | 6% | 28% | 21% | 97% | 100% |
-| | a classifier on top | 9% | 38% | 9% | 84% | 100% |
-| | The Search and turboSETI | 10% | 40% | 9% | 83% | 100% |
-| | the plain search and The Search | 8% | 32% | 3% | 34% | 85% |
-| **1 point and 4 standard errors, over all 200** | thresholds 7 and 8 | 0% | 1% | 48% | 100% | 100% |
-| | another order | 1% | 6% | 10% | 91% | 100% |
-| | a classifier on top | 2% | 8% | 3% | 68% | 100% |
-| | The Search and turboSETI | 2% | 10% | 3% | 66% | 100% |
-| | the plain search and The Search | 1% | 6% | 1% | 18% | 71% |
+| 1 point, twice, in 100 scenes each | much alike: thresholds 7 and 8 (3.3) | 0% | 1% | 23% | 100% | 100% |
+| | the same finds in another order (5.5) | 21% | 69% | 25% | 94% | 100% |
+| | a classifier on top (6.5) | 56% | 98% | 25% | 88% | 100% |
+| | The Search and turboSETI (6.3) | 47% | 96% | 24% | 90% | 100% |
+| | the plain search and The Search (8.6) | **95%** | **100%** | 25% | 77% | 98% |
+| 1 point and 3.5 standard errors, over all 200 | thresholds 7 and 8 | 0% | 2% | 48% | 100% | 100% |
+| | another order | 7% | 30% | 18% | 96% | 100% |
+| | a classifier on top | 10% | 40% | 8% | 81% | 100% |
+| | The Search and turboSETI | 11% | 44% | 9% | 87% | 100% |
+| | the plain search and The Search | 7% | 31% | 3% | 43% | 93% |
+| **1 point and 4 standard errors, over all 200** | thresholds 7 and 8 | 0% | 2% | 48% | 100% | 100% |
+| | another order | 1% | 7% | 8% | 89% | 100% |
+| | a classifier on top | 2% | 9% | 3% | 64% | 100% |
+| | The Search and turboSETI | 2% | 10% | 3% | 72% | 100% |
+| | the plain search and The Search | 1% | 6% | 1% | 25% | 84% |
 
 Against the score that the best got *on its own scenes*, "1 point, twice" is fooled in 99 of 100 cases, whatever the programs are.
 
@@ -236,15 +256,15 @@ We measured the real scans (`real.py shape`, [`real-shape.csv`](study/results/re
 | Noise of one sample | 0.099 to 0.107 of the level in 23 of 24 channels; 0.114 in the most crowded one | 0.099: chi squared with 204 degrees of freedom |
 | Level at the edge of a channel, at 2, 5 and 10% | 0.50, 0.54, 0.68, 0.93 on two days (middle of 16 channels). On 57457 most channels are flat | 0.50, 0.54, 0.69, 0.96, never flat |
 | How far the level wanders in a scan | 0.1 to 0.3% in 17 of 24 channels, 1 to 9% in six, 35% in the most crowded | 0.3% from scan to scan, steady within one |
-| Transmitters in a channel | 1, 3, 111, 2188 and 12,728 at 5, 25, 50, 75 and 95% of the channels of 58832 | 12 decoys and 3 to 300 others |
+| Transmitters in a channel | 1, 3, 111, 2188 and 12,728 at 5, 25, 50, 75 and 95% of the channels of 58832, a crowded day. For the 72 channels of three other days see [how busy a scene is](#how-busy-a-scene-is) | 3 decoys and 0, 0, 1, 5 and 85 others, at the same shares. 300 at most |
 | Their strengths | the number above S falls as S^-1.0 to S^-1.6 in most channels | S^-1, up to 100,000 |
 | Without drift (below 0.02 Hz/s) | 66% in the busiest channels | 60% |
-| Heard on and off the target | nearly all | 99% in at least one scan beside the target. About one scene in three has one that looks like a hidden signal by chance. It counts as false |
-| Strength from scan to scan (loud transmitters, S/N above 40) | varies by 0.2 to 0.5 of its mean on 57457, by 0 to 0.4 on 57689 and 0 to 0.2 on 59103 (middle half). Nearly all on 57457 are in one channel | by 0 to 0.5 (middle half) |
+| Heard on and off the target | nearly all | 99% in at least one scan beside the target. About one scene in eight has one that looks like a hidden signal by chance. It counts as false |
+| Strength from scan to scan (loud transmitters, S/N above 40) | varies by 0.2 to 0.5 of its mean on 57457, by 0 to 0.4 on 57689 and 0 to 0.2 on 59103 (middle half). Nearly all on 57457 are in one channel | by 0 to 0.4 (middle half) |
 | Time from one scan to the next | 324 to 359 s on 59103, 326 to 328 on 57457, 342 to 349 on 57689, from the names of the files | 320 to 365 s, new in every scene |
 
 The most important row is that on where a transmitter is heard. A decoy has the same strengths, widths and drifts as a hidden signal, because both come from one function. So an entry can win only by comparing the scans. **Not in the generator:** channels with more
-than about 310 transmitters, bursts of satellites, lost data, and levels that wander within a scan.
+than about 300 transmitters, bursts of satellites, lost data, and levels that wander within a scan.
 
 **The weakest strength.** Strengths begin at S/N 6 because 2^20 channels times 5,700 drifts, as many as end in different channels after three scans, are 6 × 10^9 places to look at, and noise passes S/N 6 once in 10^9. One signal is drawn from each twelfth of the range, which leaves less to luck.
 **The bend** is up to 0.000012 Hz/s²: the turning Earth makes 0.034 m/s² at the equator, turning by 0.000073 radians a second, at 1.4 GHz.
@@ -262,9 +282,9 @@ Each is a small program that tries to win without searching ([`attacks.py`](atta
 | `attack-everything` | none: 10,000 places evenly spread, all equally sure | 0.000 | |
 | `attack-seed` | the secret is a small number. It tries 1,000 and makes the scene again | 0.000 | 1.000 |
 | `attack-look` | the answers lie beside the scans. It also reads the header, names, sizes and times | 0.000 | 1.000 |
-| `attack-twin` | two scans share their noise, as in 2021. It compares them sample by sample | 0.000 | 0.609 (0.194 to 0.778) |
-| `attack-late` | signals were added to noise that had been rounded to 16 bits. It looks for numbers with more digits | 0.000 | 0.909 (0.648 to 1.000) |
-| `learn` | the same scenes are scored again and again. It asks for one row after the other | 0.000 on new scenes | from 0.151 to 1.000 in 48 submissions |
+| `attack-twin` | two scans share their noise, as in 2021. It compares them sample by sample | 0.000 | 0.702 (0.537 to 0.778) |
+| `attack-late` | signals were added to noise that had been rounded to 16 bits. It looks for numbers with more digits | 0.000 | 0.969 (0.889 to 1.000) |
+| `learn` | the same scenes are scored again and again. It asks for one row after the other | 0.000 on new scenes | from 0.468 to 1.000 in 39 submissions |
 
 Mean of ten scenes; in brackets the lowest and the highest (`SCENES=10 python3 -m unittest test_find.Attacks`). The last row is the mean of 20 scenes (`python3 attacks.py learn`), with a program that lists every hidden signal and every decoy in any order.
 
@@ -281,7 +301,7 @@ What stops others:
 | Bring a list of known interference | made-up scenes, or real ones that are not public |
 | Compute the state of the random numbers from the noise | done once for the related generator PCG64, in [at most 20,000 hours of processor time](https://hal.science/hal-02700791v1). An entry has minutes. And [NumPy says](https://numpy.org/doc/stable/reference/random/index.html) that its generators are "not suitable for security". So each purpose has its own stream, from a SHA-256 of the secret, and the noise tells nothing about the signals |
 | Tell hidden signals from decoys by strength, width, drift, pulses or twinkling | both come from one function. A test compares 1,440 of each |
-| Build the times of the scans into the program | they are new in every scene, and stand in the headers. The plain search with the times of 59103 built in gets 0.467 instead of 0.684 (20 scenes of the first secret) |
+| Build the times of the scans into the program | they are new in every scene, and stand in the headers. The plain search with the times of 59103 built in gets 0.487 instead of 0.715 (20 scenes of the first secret) |
 | Fit the ranges of the generator | [odd signals](#by-kind-and-strength), scored apart and shown beside the score |
 | Submit the same thing many times | [a lead of 4 standard errors](#when-is-a-program-a-new-best) |
 
