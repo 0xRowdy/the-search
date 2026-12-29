@@ -505,7 +505,7 @@ priv fn in_their_own_right(lines: Vec<Through>, looks: Vec<Look>, seen: Vec<Vec<
         let louder = Vec.from_fn(SCANS) { k => [x for x in lines_near(shelves[k], l.on[k]) if x.snr > l.on[k].snr * LOUDER && meet(x, l.on[k])] }
         let own = l
         if louder.any({ x => !x.is_empty() }) {
-            own = without(l, louder, looks)
+            own = without(l, louder, looks).0
             if own.snr < min_snr || !is_each_time([h.snr for h in own.on]) { continue }
         }
         if may_stand_still(own) { own = laid_finely(own, louder, looks, far) }
@@ -613,19 +613,39 @@ priv fn Laid.finer(a: Laid, parts: Vec<Running>, far: Vec<f64>, step: i64, moves
     best
 }
 
-/// What is left of a line without the samples of others, in each scan and together: never more than was found.
-priv fn without(l: Through, others: Vec<Vec<Hit>>, looks: Vec<Look>) -> Through {
+/// What is left of a line without the samples of others, in each scan and together: never more than was found. And the share of its samples that is left in each.
+priv fn without(l: Through, others: Vec<Vec<Hit>>, looks: Vec<Look>) -> (Through, [f64; 3]) {
     let on = l.on
+    let share: [f64; 3] = [0.0; 3]
     let sum: f64 = 0.0
     let free: f64 = 0.0
     for k in 0..SCANS {
         let own = along(l.on[k], others[k], looks[k].s, looks[k].noise)
         on[k].snr = std.f64.min(on[k].snr, own.snr)
+        share[k] = own.usable
         // S/N grows with the root of the number of samples.
         sum += own.snr * std.f64.sqrt(own.usable)
         free += own.usable
     }
-    Through { on, snr: if free > 0.0 { std.f64.min(l.snr, sum / std.f64.sqrt(free)) } else { 0.0 } }
+    (Through { on, snr: if free > 0.0 { std.f64.min(l.snr, sum / std.f64.sqrt(free)) } else { 0.0 } }, share)
+}
+
+/// Whether what is `left` of a line, from these shares of its samples, may be from a steady tone that would be found if nothing were in its way.
+///
+/// The limits of the search are for whole scans, so what is left is counted up to one: a share of the samples has the root of that share of a steady tone's S/N, give or take the
+/// root of the share that is gone, by which the noise of the two parts differs. Each scan is taken as high, or as low, as that happens once in 300 times, so such a tone is
+/// overlooked less than once in 100 times. It never has more than the `whole` path, with the samples of louder lines too, and where no sample is left it may have all of that.
+priv fn may_be_a_tone(left: Through, share: [f64; 3], whole: Through, min_snr: f64) -> bool {
+    let (sum, most, least, loudest) = (0.0f64, 0.0f64, std.f64.INFINITY, 0.0f64)
+    for k in 0..SCANS {
+        let (snr, stray, all) = (left.on[k].snr, ONCE_IN_300 * std.f64.sqrt(1.0 - share[k]), whole.on[k].snr)
+        let (low, high) = if share[k] > 0.0 { ((snr - stray) / std.f64.sqrt(share[k]), std.f64.min((snr + stray) / std.f64.sqrt(share[k]), all)) } else { (0.0f64, all) }
+        sum += high
+        most = std.f64.max(most, high)
+        least = std.f64.min(least, high)
+        loudest = std.f64.max(loudest, low)
+    }
+    sum / std.f64.sqrt(SCANS.to_f64()) >= min_snr && least >= SHARE_OF_LOUDEST * loudest && sum - most >= LEFT * std.f64.sqrt((SCANS - 1).to_f64())
 }
 
 /// Whether two lines of one scan come close enough to share samples, give or take how they are laid.

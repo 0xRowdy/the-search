@@ -150,17 +150,21 @@ test "a file that is no scan is named, and a long question is left out of what w
     assert briefly("https://example.org/a?${std.text.repeat("b", 200)}") == "https://example.org/a?..."
 }
 
-/// A SIMULATED filterbank file of 16 spectra of noise around 1420 MHz, from telescope 6, Green Bank.
-priv fn small_scan() -> Vec<u8> {
+/// A SIMULATED filterbank file of 16 spectra of noise around 1420 MHz, from telescope 6, Green Bank. It begins `after` seconds later than the first, and holds
+/// tones that move by 9 channels in a scan from the channels `tones` on, each too faint to be sure of in one scan: S/N 8.5.
+priv fn small_scan(name: str = "SIMULATED", after: f64 = 0.0, tones: Vec<u64> = [], seed: u64 = 1) -> Vec<u8> {
     let b = std.bytes.Bytes.new()
     put_word(mut b, "HEADER_START")
     put_word(mut b, "source_name")
-    put_word(mut b, "SIMULATED")
-    for (key, x) in [("tstart", 59000.0f64), ("tsamp", 18.253611), ("fch1", 1420.0), ("foff", 2.7939677e-6)] { put_float(mut b, key, x) }
+    put_word(mut b, name)
+    for (key, x) in [("tstart", 59000.0f64 + after / 86400.0), ("tsamp", 18.253611), ("fch1", 1420.0), ("foff", 2.7939677e-6)] { put_float(mut b, key, x) }
     for (key, n) in [("telescope_id", 6u32), ("nchans", 8192), ("nbits", 32)] { put_count(mut b, key, n) }
     put_word(mut b, "HEADER_END")
-    let rng = std.rand.seeded(1)
-    for _ in 0..16 * 8192 { b.push_u32_le((1000.0 + 30.0 * rng.normal()).to_f32().to_bits()) }
+    let rng = std.rand.seeded(seed)
+    for t in 0..16 {
+        let moved = std.f64.round(9.0 * (after / (15.0 * 18.253611) + t.to_f64() / 15.0)).to_u64()
+        for c in 0..8192 { b.push_u32_le((1000.0 + 30.0 * rng.normal() + if tones.any({ x => x + moved == c }) { 8.5 * 30.0 / 4.0 } else { 0.0 }).to_f32().to_bits()) }
+    }
     std.bytes.Bytes.into_vec(move b)
 }
 
@@ -174,6 +178,18 @@ test "radio: the distance given with --parsecs reaches the report, wherever it s
             let out = std.sys.Fs.read_text("out")?
             assert out.contains(" the power (EIRP) that a transmitter at 3.37 parsecs, the distance given, needs for it.") && out.contains(", S/N 20 in the longest scan (1.9e10 W at the star): ")
         }
+    }
+}
+
+test "radio: the web page takes the two numbers beside the tones of the sum from the report" {
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.tasks.PoolTasks } {
+        let names = ["$i.fil" for i in 0..6]
+        for i in 0..6 { std.sys.Fs.write(names[i], small_scan(if i % 2 == 0 { "STAR" } else { "ELSEWHERE" }, 320.0 * i.to_f64(), if i % 2 == 0 { [1500, 4000, 6500] } else { [2700, 5200] }, 60 + i))? }
+        let r = radio_files(names, .None, .Simulated)?.0
+        // In words, as a number of the report, and on the page.
+        assert r.searched.contains(" there are 2 such tones instead of 3.") && r.controls[1].passed == 2
+        let shown = page.html([r])
+        assert shown.contains("<h3>Only in three scans added up: 3</h3>\n<p>Such tones that seem to be heard only at the target: <b>3</b>. The report lists all of them. ") && shown.contains(" It found <b>2</b>. So about 2 of the 3 ")
     }
 }
 

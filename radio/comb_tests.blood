@@ -1,0 +1,282 @@
+namespace radio
+
+// All scans here are SIMULATED: combs of lines as there is one near 1600.3 MHz in six scans of GJ 699 (issue 176), in Gaussian noise. The numbers of that comb are measured in the
+// scans with a script of its own, not with this program: teeth 1 kHz or 352.7 channels apart and some 28 wide, which move by 32, 24, 18, 14 and 6 channels from scan to scan.
+
+const COMB: u64 = 8192
+
+/// Channels that the teeth have moved by when each scan starts, and one scan later.
+const MOVED: [f64; 7] = [0.0, 32.0, 56.0, 74.0, 88.0, 94.0, 96.0]
+
+/// Scan `k` of six, 320 s apart. A tooth is two bells 20 channels apart, of S/N `level` in a scan, and three times that in the first one.
+priv fn comb(level: f64, k: u64, seed: u64) -> Vec<f32> {
+    let rng = std.rand.seeded(seed)
+    let power: Vec<f32> = Vec.from_fn(16 * COMB) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+    let more = level * 30.0 / std.f64.sqrt(16.0 * 28.0) * if k == 0 { 3.0f64 } else { 1.0f64 }
+    for t in 0..16 {
+        let at = 100.0 + MOVED[k] + (MOVED[k + 1] - MOVED[k]) * t.to_f64() * 18.253611 / 320.0
+        while at + 200.0 < COMB.to_f64() {
+            for c in at.to_u64() - 60..at.to_u64() + 60 {
+                power[t * COMB + c] = power[t * COMB + c] + (more * (bell(c.to_f64() - at + 10.0) + bell(c.to_f64() - at - 10.0))).to_f32()
+            }
+            at += 352.7
+        }
+    }
+    power
+}
+
+priv fn bell(x: f64) -> f64 { std.f64.exp(-x * x / 72.0) }
+
+/// These six scans, which point at the target and elsewhere in turn, or the other way round.
+priv fn in_turn(power: Vec<Vec<f32>>, swapped: bool) -> Vec<Look> from { power } {
+    let looks: Vec<Look> = []
+    for i in 0..6 {
+        let s = Spectra { rows: 16, width: COMB, power: power[i] }
+        looks.push(Look { on: (i % 2 == 0) != swapped, start: 320.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+    }
+    looks
+}
+
+/// Three scans of the target and three elsewhere, in turn.
+priv fn in_turn_of(here: Vec<Vec<f32>>, there: Vec<Vec<f32>>) -> Vec<Look> from { here, there } {
+    let looks: Vec<Look> = []
+    for i in 0..6 {
+        let s = Spectra { rows: 16, width: COMB, power: if i % 2 == 0 { here[i / 2] } else { there[i / 2] } }
+        looks.push(Look { on: i % 2 == 0, start: 320.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+    }
+    looks
+}
+
+/// What only the sum shows there.
+priv fn sums_of(looks: Vec<Look>) -> Vec<Track> needs { std.tasks.Tasks } {
+    let seen = listen_to_all(looks, FROM_EIGHT)
+    follow_added(looks, seen, follow(looks, seen, HYDROGEN, FROM_EIGHT), HYDROGEN, FROM_EIGHT)
+}
+
+/// Of the paths that only the sum shows in two combs like that, how many nothing is heard of on the path itself elsewhere and are explained all the same. Asserts that none is taken for quiet,
+/// and that one is only left open if it could not be tested.
+priv fn explained_in(combs: Vec<(f64, u64)>, swapped: bool) -> u64 needs { std.tasks.Tasks } {
+    let explained: u64 = 0
+    for (level, seed) in combs {
+        for k in sums_of(in_turn([comb(level, i, seed + 7 * i) for i in 0..6], swapped)) {
+            assert !k.is_quiet()
+            if k.also_elsewhere() { continue }
+            let c = off_source(k, [(i % 2 == 0) != swapped for i in 0..6], [16u64, 16, 16, 16, 16, 16])
+            assert c.detail.contains("leads through signals that are also there when the telescope points elsewhere. Without them S/N ")
+            let left = k.left ?? return assert false
+            assert (c.outcome is .Explained) == left.tested && (c.outcome is .NotRun(_)) != left.tested
+            if left.tested { explained += 1 }
+        }
+    }
+    explained
+}
+
+test "a path that steps along a comb from scan to scan is also there elsewhere, though it runs between two teeth there" {
+    provide { std.tasks.PoolTasks } { assert explained_in([(100.0, 5001), (600.0, 10_001)], false) >= 2 }
+}
+
+test "and so is one with the roles swapped, so that it does not count as a false alarm either" {
+    provide { std.tasks.PoolTasks } { assert explained_in([(100.0, 5001), (300.0, 1)], true) >= 2 }
+}
+
+test "a tone that crosses something that is there in all scans keeps what is its own" {
+    provide { std.tasks.PoolTasks } {
+        // It moves by two channels a spectrum, and by 70 from one scan of the target to the next. Half-way through each a line stands in its way that is on all the time.
+        let tone = Faint { at: 3000.0, drift: 2.0, wide: 2, level: [12.0, 12.0, 12.0] }
+        let still = [Faint { at: 3000.0 + 2.0 * (35.06 * k.to_f64() + 7.5), drift: 0.0, level: [40.0, 40.0, 40.0] } for k in 0..3]
+        let there = three(still, 2700)
+        still.push(tone)
+        let here = three(still, 2600)
+        let looks = in_turn_of(here, there)
+        let found = sums_of(looks)
+        assert found.len() == 1 && found[0].is_quiet()
+        assert found[0].on[0].line.chan >= 2997 && found[0].on[0].line.chan <= 3003
+        // It does meet one in each scan. If S/N 15 were asked for, too little would be left; but not if one of the three were on the target alone.
+        let a = Added { on: [g.line for g in found[0].on], snr: found[0].snr }
+        for (gone, enough) in [(0u64, false), (1, false), (3, true)] {
+            let seen = listen_to_all(looks, FROM_EIGHT)
+            // The second of them is the first after the scan of the target in which the tone meets this line.
+            for i in [3u64, 1, 5] { if (i == 3 && gone > 0) || gone == 3 { seen[i].signals = [g for g in seen[i].signals if (g.line.chan.to_i64() - 3085).abs() > 10] } }
+            assert (left_alone(a, [looks[0].clone(), looks[2].clone(), looks[4].clone()], looks, seen, [0, 2, 4], [1, 3, 5], HYDROGEN, 15.0) is .None) == enough
+        }
+    }
+}
+
+test "what is left of a path has to be there in each scan, however loud it is in one" {
+    provide { std.tasks.PoolTasks } {
+        // The same path and lines, louder ones, and a tone of S/N 60 on it in the first scan alone. In the sum more is left than the S/N 8 that are asked for, but nothing in the two others.
+        let once = [Faint { at: 3000.0 + 2.0 * (35.06 * k.to_f64() + 7.5), drift: 0.0, level: [160.0, 160.0, 160.0] } for k in 0..3]
+        let there = three(once, 2700)
+        once.push(Faint { at: 3000.0, drift: 2.0, wide: 2, level: [60.0, 0.0, 0.0] })
+        let looks = in_turn_of(three(once, 2600), there)
+        let a = Added { on: [Hit { chan: 3000 + from, steps: 30, wide: 2, snr: 60.0 } for from in [0u64, 70, 140]], snr: 104.0 }
+        let left = left_alone(a, [looks[0].clone(), looks[2].clone(), looks[4].clone()], looks, listen_to_all(looks, FROM_EIGHT), [0, 2, 4], [1, 3, 5], HYDROGEN, 8.0) ?? return assert false
+        assert left.snr > 8.0 && left.each[0].0 > 20.0 && left.each[1].0 < 5.0 && left.each[2].0 < 5.0 && left.tested
+    }
+}
+
+test "each scan is asked for its own signals, and a signal for all that it fills" {
+    provide { std.tasks.PoolTasks } {
+        // Noise alone. The path moves by two channels a spectrum, and by 1000 to the next scan of the target. It enters what one signal there fills, channels 20 to 60 beyond where the path begins,
+        // and does not come near the brightest line of it, which stands still at the far edge.
+        let nothing = three([], 2600)
+        let looks = in_turn_of(nothing, nothing)
+        let a = Added { on: [Hit { chan: 3000 + from, steps: 30, wide: 2, snr: 60.0 } for from in [0u64, 1000, 2000]], snr: 104.0 }
+        let there = [Signal { line: Hit { chan: 3060 + from, steps: 0, wide: 1, snr: 10.0 }, from: 3020 + from, to: 3060 + from, low: 3020 + from, high: 3060 + from } for from in [0u64, 1000, 2000]]
+        let seen = [Found { lines: [], signals: if i % 2 == 0 { [there[i / 2]] } else { there.clone() } } for i in 0..6]
+        let left = left_alone(a, [looks[0].clone(), looks[2].clone(), looks[4].clone()], looks, seen, [0, 2, 4], [1, 3, 5], HYDROGEN, 8.0) ?? return assert false
+        // It is outside of that for the first 10 of the 16 spectra, less what the signal spills beyond its edge. That is enough to see that there is no tone.
+        for (snr, share) in left.each { assert snr < 5.0 && share > 0.3 && share < 0.65 }
+        assert left.tested
+    }
+}
+
+priv fn fills(low: u64, high: u64) -> Signal { signal_of(Hit { chan: low, steps: 0, wide: high - low, snr: 40.0 }, Spectra { rows: 16, width: COMB, power: [] }) }
+
+test "a tone that something hides all of in one scan is left open, and one that is not there in that scan is not" {
+    provide { std.tasks.PoolTasks } {
+        let tone = Faint { at: 3000.0, drift: 2.0, wide: 2, level: [30.0, 30.0, 30.0] }
+        let nothing = three([], 2700)
+        let a = Added { on: [Hit { chan: 3000 + from, steps: 30, wide: 2, snr: 30.0 } for from in [0u64, 70, 140]], snr: 52.0 }
+        // Signals that stand still, from channel to channel. In the second scan the tone moves from 3070 to 3100.
+        for (level, middle, open) in [(30.0f64, (3040u64, 3130u64), true), (0.0, (3040, 3130), true), (0.0, (3090, 3130), false)] {
+            let looks = in_turn_of(three([Faint { level: [30.0, level, 30.0], ..tone }], 2600), nothing)
+            let there: Vec<Signal> = [fills(3020, 3035), fills(middle.0, middle.1), fills(3160, 3175)]
+            let seen = [Found { lines: [], signals: if i % 2 == 0 { [there[i / 2]] } else { there.clone() } } for i in 0..6]
+            let left = left_alone(a, [looks[0].clone(), looks[2].clone(), looks[4].clone()], looks, seen, [0, 2, 4], [1, 3, 5], HYDROGEN, 8.0) ?? return assert false
+            assert left.tested != open && (left.each[1] == (0.0, 0.0)) == open && left.each[0].0 > 10.0 && left.each[2].0 > 10.0
+        }
+    }
+}
+
+test "a tone of which the search had only a part, because louder lines were in its way, is not explained by the S/N of that part" {
+    provide { std.tasks.PoolTasks } {
+        // The numbers of a SIMULATED tone in real scans, measured by another program (https://github.com/0xRowdy/the-search/pull/192#issuecomment-8196326523). The whole path has S/N 12.5, 11.8
+        // and 13.4. The signals that are also elsewhere leave 2.4, 5.0 and 4.6, from 33, 62 and 45% of the samples. The search had hardly more, 2.6, 5.0 and 5.2, which is too little for any tone.
+        let nothing = three([], 2700)
+        let a = Added { on: [Hit { snr: had, ..Hit { chan: 3000 + from, steps: 30, wide: 2, snr: 0.0 } } for (from, had) in [(0u64, 2.4f64), (70, 5.0), (140, 4.6)]], snr: 9.5 }
+        // Each spills over six channels more, so it takes the last 11, 6 and 9 of the 16 spectra.
+        let there: Vec<Signal> = [fills(3016, 3040), fills(3096, 3120), fills(3160, 3180)]
+        let seen = [Found { lines: [], signals: if i % 2 == 0 { [there[i / 2]] } else { there.clone() } } for i in 0..6]
+        // Two more that three scans would show, with S/N 10.4 and 15.6 in the sum, and one of 5.2 that they would not.
+        for (level, open) in [([12.5f64, 11.8, 13.4], true), ([6.0, 6.0, 6.0], true), ([3.0, 12.0, 12.0], true), ([3.0, 3.0, 3.0], false)] {
+            let looks = in_turn_of(three([Faint { at: 3000.0, drift: 2.0, wide: 2, level }], 2600), nothing)
+            let left = left_alone(a, [looks[0].clone(), looks[2].clone(), looks[4].clone()], looks, seen, [0, 2, 4], [1, 3, 5], HYDROGEN, 8.0) ?? return assert false
+            assert left.each[0].1 > 0.25 && left.each[0].1 < 0.4 && left.each[1].1 > 0.55 && left.each[1].1 < 0.7 && left.each[2].1 > 0.4 && left.each[2].1 < 0.55
+            assert left.tested != open
+        }
+    }
+}
+
+/// A path of S/N 60.1 that only the sum shows, of which this is left, and is as loud elsewhere on the path itself as noise is, or much louder.
+priv fn borrowing(left: Option<Left>, there: bool = false) -> Track {
+    let g = signal_of(steep(3000), Spectra { rows: 16, width: COMB, power: [] })
+    let p = if there { -90.0f64 } else { -0.1f64 }
+    let heard = Heard { snr: 0.0, ln_p: .Some(p) }
+    Track { on: [g, g, g], off: [heard, heard, heard], together: .Some(p), would: [], snr: 60.1, shape: 48.0, ln_p: -900.0, looks: 1.0e9, added: true, left: left.clone() }
+}
+
+// The path at 1187.565 MHz in the three scans of GJ 699 of 2016 March 10, by a program that shares no code with this one
+// (https://github.com/0xRowdy/the-search/pull/192#issuecomment-8194244328): S/N 15.7, 40.7 and 46.2, and without the signals that are also elsewhere 15.7, 0.0 and 40.8.
+const REAL: [(f64, f64); 3] = [(15.7, 1.0), (0.0, 0.0), (40.8, 0.72)]
+
+priv fn path_of(each: [f64; 3]) -> Through {
+    Through { on: [Hit { snr: each[0], ..steep(3000) }, Hit { snr: each[1], ..steep(3000) }, Hit { snr: each[2], ..steep(3000) }], snr: (each[0] + each[1] + each[2]) / std.f64.sqrt(3.0) }
+}
+
+test "a path is explained by what is left of it only if that is too little for a tone, and not because few samples are left" {
+    // What a path has, what is left of it from which share of the samples, and whether that may be a tone.
+    for (all, left, share, may) in [
+        // In its second scan no sample is left, so nobody knows. If all of them were there and showed nothing, it would be none, nor if it had been faint there from the start.
+        ([15.7f64, 40.7, 46.2], [15.7f64, 0.0, 40.8], [1.0f64, 0.0, 0.72], true), ([15.7, 40.7, 46.2], [15.7, 0.0, 40.8], [1.0, 1.0, 0.72], false), ([15.7, 6.0, 46.2], [15.7, 0.0, 40.8], [1.0, 0.0, 0.72], false),
+        // By hand: S/N 4 in half of the samples is 5.66 in all, or by the noise 2.713 more, 8.37. Three scans of S/N 4.62 have 8.00 together: 4.62 = (1.35 + 1.918) / 0.7071.
+        ([30.0, 30.0, 30.0], [4.0, 4.0, 4.0], [0.5, 0.5, 0.5], true), ([30.0, 30.0, 30.0], [1.36, 1.36, 1.36], [0.5, 0.5, 0.5], true), ([30.0, 30.0, 30.0], [1.34, 1.34, 1.34], [0.5, 0.5, 0.5], false),
+        // From 0.8 of the samples: 4.62 = (2.92 + 2.713 * 0.4472) / 0.8944.
+        ([30.0, 30.0, 30.0], [2.94, 2.94, 2.94], [0.8, 0.8, 0.8], true), ([30.0, 30.0, 30.0], [2.90, 2.90, 2.90], [0.8, 0.8, 0.8], false),
+        // Together enough, but 7.07 is asked of the two others without the loudest. Each of them has 3.53 at most: 3.53 = (0.58 + 1.918) / 0.7071.
+        ([30.0, 30.0, 30.0], [0.57, 0.57, 6.0], [0.5, 0.5, 0.5], false), ([30.0, 30.0, 30.0], [0.59, 0.59, 6.0], [0.5, 0.5, 0.5], true),
+        // Nor a quarter of the loudest: that has 36.9 at least, (28.0 - 1.918) / 0.7071, and a quarter is 9.22 = (4.60 + 1.918) / 0.7071.
+        ([50.0, 50.0, 50.0], [4.61, 20.0, 28.0], [0.5, 0.5, 0.5], true), ([50.0, 50.0, 50.0], [4.59, 20.0, 28.0], [0.5, 0.5, 0.5], false),
+        // It cannot have more than the whole path had.
+        ([4.5, 4.5, 4.5], [4.0, 4.0, 4.0], [0.5, 0.5, 0.5], false),
+    ] { assert may_be_a_tone(path_of(left), share, path_of(all), 8.0) == may }
+}
+
+priv fn lent(tested: bool) -> Track { borrowing(.Some(Left { snr: 39.4, each: [x for x in REAL], tested })) }
+
+priv fn off_source_of(tested: bool) -> evidence.Check { off_source(lent(tested), [i % 2 == 0 for i in 0..6], [16u64, 16, 16, 16, 16, 16]) }
+
+test "what could not be tested is not explained, and the check says what is left of the path in each scan" {
+    let left = "In each scan of the target it leads through signals that are also there when the telescope points elsewhere. Without them S/N 39.4 is left, and in the scans one by one 15.7 from 100% of the samples, 0.0 from 0% of the samples, 40.8 from 72% of the samples."
+    let open = off_source_of(false)
+    assert open.outcome == .NotRun("the signals on its path that are also there elsewhere take so many of its samples that what is left may be from a steady tone") && open.detail == left
+    let gone = off_source_of(true)
+    assert gone.outcome is .Explained && gone.detail == "$left Counted up to all of its samples, that is still too little for a tone, or not there each time."
+}
+
+test "a path that borrows its power is not listed, is no false alarm, and does not count as a simulated tone that came back" {
+    provide { std.tasks.PoolTasks } {
+        let two: Vec<Track> = [lent(true), lent(false), borrowing(.None)]
+        assert in_order(two, [], band(1187.0)).len() == 1
+        let tone = Tone { chan: 3000.0, steps: 30.0 }
+        assert among([two[0].clone(), two[1].clone()], tone, 1.0) is .None && among(two, tone, 1.0) == .Some(2)
+        // A comb in all six scans, in which some paths borrow their power in either role (the first tests here).
+        let files = [written(1420.0, 2.7939677e-6, 320.0 * i.to_f64(), COMB, comb(100.0, i, 5001 + 7 * i)) for i in 0..6]
+        let r = surveyed(files, .Simulated, FROM_EIGHT)?
+        assert r.searched.contains(" cross or touch, in each scan of the target, ")
+        assert !(r.detections.any { d => d.summary.starts_with("Only in three scans added up") }) && r.controls[1].passed == 0
+    }
+}
+
+priv fn text_of(added: Vec<Track>, quiet: u64) -> str {
+    added_text([i % 2 == 0 for i in 0..6], [16u64, 16, 16, 16, 16, 16], HYDROGEN, [320.0 * i.to_f64() for i in 0..6], band(1187.0), added, quiet, 0, false)
+}
+
+/// One that could not be tested, of this S/N and from this channel on.
+priv fn open_at(chan: u64, snr: f64) -> Track {
+    let g = signal_of(steep(chan), Spectra { rows: 16, width: COMB, power: [] })
+    Track { on: [g, g, g], snr, ..lent(false) }
+}
+
+test "the report counts paths that borrow their power apart from those that are heard elsewhere, and says how many could not be tested and where the loudest are" {
+    let quiet = borrowing(.None)
+    // One that is heard on the path itself as well is no more than that.
+    let there = borrowing(.Some(Left { snr: 39.4, each: [x for x in REAL], tested: false }), true)
+    assert quiet.is_quiet() && !there.is_quiet() && !lent(true).is_quiet() && !lent(true).also_elsewhere()
+    // Channels are 2.7939677 Hz wide, so channel 3000 is at 1187 MHz and 8,381.9 Hz.
+    let open = [open_at(3000, 60.1), open_at(4000, 75.2), open_at(5000, 20.0), open_at(6000, 64.3)]
+    let all = text_of([quiet.clone(), there.clone(), lent(true), open[0].clone(), lent(true), open[1].clone(), open[2].clone(), open[3].clone()], 1)
+    assert all.starts_with(" Three scans of the target added up along the path of a tone show 8 more that no scan has to show by itself. 1 of those were also there when the telescope pointed elsewhere. Another 6 cross or touch, in each scan of the target, signals that are also there when the telescope points elsewhere. Without the parts where they do, they are too faint to count as found, so they are not listed. For 4 of them, the loudest at 1187.011176 MHz (S/N 75.2), 1187.016764 MHz (S/N 64.3), 1187.008382 MHz (S/N 60.1), we cannot say whether anything of their own is there, because the other signals cover too much of their path.")
+    let tested = text_of([lent(true)], 0)
+    assert tested.contains(" 1 of those cross or touch, ") && !tested.contains("telescope pointed elsewhere.") && !tested.contains("we cannot say")
+    // If there are no more than three, all are named; one that is also heard on the path itself never is.
+    assert text_of([there.clone(), open[2].clone()], 0).contains(" For 1 of them, at 1187.013970 MHz (S/N 20.0), we cannot say ") && !text_of([there], 0).contains("we cannot say")
+    assert !text_of([quiet], 1).contains(" of those ")
+}
+
+test "a signal fills all channels between its outermost lines, whichever way they drift" {
+    // Two lines four channels wide, seven channels apart, that fill channels 100 to 110 when the scan starts. The channel of a falling line is its upper one.
+    let rising = Signal { line: Hit { chan: 100, steps: 9, wide: 4, snr: 20.0 }, from: 100, to: 119, low: 100, high: 107 }
+    let falling = Signal { line: Hit { chan: 103, steps: -9, wide: 4, snr: 20.0 }, from: 91, to: 110, low: 103, high: 110 }
+    assert whole_of(rising) == Hit { chan: 100, steps: 9, wide: 11, snr: 20.0 }
+    assert whole_of(falling) == Hit { chan: 110, steps: -9, wide: 11, snr: 20.0 }
+}
+
+priv fn steep(chan: u64) -> Hit { Hit { chan, steps: 30, wide: 1, snr: 20.0 } }
+
+test "a signal is also in another scan if one is where its drift takes it, however loud" {
+    // 30 steps in the 15 * 18.25 s of a scan are 35.1 channels in 320 s. The place is known to 1 + 1 channels, once more for each 274 s, and the Earth's bend.
+    let power: Vec<Vec<f32>> = [Vec.filled(16 * COMB, 1000.0f32) for _ in 0..6]
+    let looks = in_turn(power, false)
+    let g = signal_of(steep(3000), looks[2].s)
+    for (scan, line, yes) in [
+        (3u64, steep(3035), true), (3, steep(3000), false), (3, steep(3070), false),
+        // In the scan before it was as far on the other side.
+        (1, steep(2965), true), (1, steep(3035), false),
+        // One in the right place that drifts otherwise is another signal, and one a hundred times as loud, or a tenth, is not.
+        (3, Hit { steps: 0, ..steep(3035) }, false), (3, Hit { snr: 2000.0, ..steep(3035) }, true), (3, Hit { snr: 2.0, ..steep(3035) }, true),
+    ] {
+        let there = Found { lines: [line], signals: [signal_of(line, looks[scan].s)] }
+        assert is_also_in(g, looks[2], looks[scan], there, HYDROGEN) == yes
+    }
+}
