@@ -9,6 +9,9 @@ _Avoid_: signal, discovery.
 **Check**: a named attempt to explain a detection by something other than life. Its outcome is
 `Survived`, `Explained` or `NotRun`.
 
+**Ordinary case**: something that is not life and that a check cannot tell from a detection, such as a galaxy behind a star. The question
+is then how many as strong as the detection are to be expected (docs/research/18).
+
 **Refute**: the observation that would show a detection has an ordinary cause. Every detection names
 one.
 
@@ -76,6 +79,13 @@ _Avoid_: smoke test, demo.
 **Injection**: a synthetic signal added to real data to see whether the channel finds it.
 
 **Completeness**: the fraction of injections recovered, with its interval.
+
+**Ceiling**: how far up the ladder the injections of one search got. Those that were found go through the checks as a real detection
+would. The ceiling is how many of them passed every check, and which checks held back the others. If none passed and nothing else is
+at the top, the checks may be the reason. It says nothing about places without an injection. It stands beside a report, not in it.
+
+**Perfect signal**: the best injection a channel can be given: loud, seen every time, with nothing ordinary about it. A test in each channel
+names the checks that hold it back today.
 
 **Limit**: what a null result rules out, such as the weakest transmitter that would have been seen.
 

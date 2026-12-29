@@ -3,8 +3,8 @@ namespace cli
 /// Bytes shown of an address.
 const ADDRESS: u64 = 160
 
-/// A report for a person to read, the same for every channel.
-priv fn text_of(r: evidence.Report) -> str {
+/// A report for a person to read, the same for every channel. `ceilings` says how far its made-up signals got.
+priv fn text_of(r: evidence.Report, ceilings: Vec<ceiling.Ceiling> = []) -> str {
     let s = "${name_of(r.channel)} channel"
     s.push(if r.origin is .Simulated { ", SIMULATED data" } else { ", real data" })
     s.push("\n\n${flat(r.searched)}\n\nTargets searched: ${r.targets}\n")
@@ -15,6 +15,7 @@ priv fn text_of(r: evidence.Report) -> str {
         let some = r.detections.filter { d => r.status(d) == status }
         if !some.is_empty() { group_text(mut s, some, status) }
     }
+    if r.targets > 0 { ceiling_text(mut s, ceilings) }
     s.push(if r.controls.is_empty() { "\nFalse alarms were not measured.\n" } else { "\nThe same search where nothing real can be found\n" })
     for c in r.controls { s.push("  found ${c.passed}: ${flat(c.what)}\n") }
     completeness_text(mut s, r.recovered)
@@ -29,6 +30,13 @@ priv fn text_of(r: evidence.Report) -> str {
     for t in r.terms { s.push("  $t\n") }
     s.push("\nThe most a result can say is that a person should look. Nothing here says that life was found.\n")
     harmless(s)
+}
+
+/// How far the simulated signals got, right behind how far the real ones did: a line for each kind.
+priv fn ceiling_text(mut s: str, ceilings: Vec<ceiling.Ceiling>) {
+    s.push("\nHow far simulated signals got\n  ${flat(ceiling.verdict(ceilings))}\n")
+    if !ceiling.is_known(ceilings) { return }
+    for c in ceilings { s.push("  ${flat(c.signals)}: ${if c.checked == 0 { "none was found." } else { "${c.passed} of ${c.checked}. ${flat(c.why())}" }}\n") }
 }
 
 /// Everything with one status. Only what is settled is cut short: whatever nobody has explained is shown in full.
@@ -146,13 +154,15 @@ priv fn word(o: evidence.Outcome) -> str {
 }
 
 /// What `--json` prints. Statuses are computed, not stored, so they are listed beside the report: one for each
-/// of its detections, in the same order. `made` came later: a report without it does not say when it was made. A channel may add fields
+/// of its detections, in the same order. `made` and `ceilings` came later: a report without them does not say when it was made, or how far a signal could have got. A channel may add fields
 /// of its own after these.
 @derive(std.Json)
 priv struct Judged {
     report: evidence.Report
     statuses: Vec<evidence.Status>
     made: Option<page.Made> = .None
+    /// How far the made-up signals of the search got, once the checks were run on them. Empty if nobody measured that.
+    ceilings: Vec<ceiling.Ceiling> = []
 }
 
 /// To be asked for when a search is done.
@@ -165,8 +175,8 @@ priv fn statuses_of(r: evidence.Report) -> Vec<evidence.Status> { [r.status(d) f
 /// How a command ends: with 1 if there was nothing to search, so that nobody takes it for a search that found nothing.
 priv fn ended(r: evidence.Report) -> u8 { if r.targets == 0 { 1 } else { 0 } }
 
-priv fn show(r: evidence.Report, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+priv fn show(r: evidence.Report, ceilings: Vec<ceiling.Ceiling>, json: bool) -> u8 needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let made = made_now()
-    std.sys.Stdio.write_out(if json { "${std.json.encode(Judged { report: r.clone(), statuses: statuses_of(r), made: .Some(made) })}\n" } else { "${text_of(r)}${made_text(made)}" })?
+    std.sys.Stdio.write_out(if json { "${std.json.encode(Judged { report: r.clone(), statuses: statuses_of(r), made: .Some(made), ceilings: ceilings.clone() })}\n" } else { "${text_of(r, ceilings)}${made_text(made)}" })?
     ended(r)
 }
