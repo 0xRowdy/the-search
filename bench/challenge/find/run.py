@@ -1,12 +1,13 @@
 """Makes new scenes, lets programs search them and scores their lists.
 
-    python3 run.py OUT.csv ENTRY... [--scenes 20] [--odd 0] [--again FILE] [--see PATH] [--best search] [--workers 4] [--limit 300] [--no-sandbox]
+    python3 run.py OUT.csv ENTRY... [--scenes 20] [--odd 0] [--again FILE] [--see PATH] [--best search] [--workers 4] [--limit 200] [--no-sandbox]
 
 ENTRY is a name in entries.py or attacks.py, or any command of yours. The folder with the scans and the path of the list are put at its end. What stands before
 a "=" is its name in the results:
 
     python3 run.py mine.csv "mine=python3 example.py" search
     python3 run.py new.csv "the-search-new=the-search:/path/to/the-search" search
+    python3 run.py entry.csv "entry=folder:entry" search            a folder with a run.sh, as the contest gets it (contest.py)
 
 Each run draws a new secret, and OUT.csv names it when all is over. --again makes the scenes of an earlier OUT.csv once more; such a score does not count.
 
@@ -30,11 +31,12 @@ import box
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEEP = 10                                           # false alarms to go on for
-LIMIT = 300                                         # seconds for one scene
+LIMIT = 200                                         # seconds for one scene
 COLUMNS = "seed,scene,entry,kind,snr,drift_hz_s,width_hz,rank,seconds,problem".split(",")
 # Every program here works with one thread
 ENV = {"PATH": f"{os.path.dirname(sys.executable)}:/usr/bin:/bin", "HOME": "/tmp", "BENCH": known.BENCH, "PYTHONDONTWRITEBYTECODE": "1",
        **dict.fromkeys(("OMP_NUM_THREADS", "NUMBA_NUM_THREADS", "BLOOD_THREADS"), "1")}
+LINKS = {p: p for p in ("/etc/alternatives",) if os.path.exists(p)}               # Ubuntu's awk and cc lead through there
 # Runs an entry and prints its list: the only thing that leaves the sandbox. What the entry itself prints goes to stderr. No `exec`: on a Mac it would lose the time
 ASK = f'''list=$1; shift; "$@" "$list" >&2 || exit; [ -f "$list" ] || {{ echo no list >&2; exit 1; }}; head -c {score.LARGEST + 1} "$list"; exit $?'''
 
@@ -51,26 +53,30 @@ def python(seen):
     return seen, {} if shown else {path: os.path.realpath(path)}
 
 
-def command(entry):
-    """The words of its command, and what it may read besides the scans, this folder and Python."""
+def command(entry, sandbox=True):
+    """The words of its command, and what it may read besides the scans, this folder and Python: {its path there: its path here}."""
     what = entry.split("=", 1)[-1]
-    if what.startswith("attack-"): return [sys.executable, f"{HERE}/attacks.py", what], []
-    if what.startswith("the-search:"): return [sys.executable, f"{HERE}/entries.py", what], [os.path.abspath(what.split(":", 1)[1])]
-    if what in known.ENTRIES: return [sys.executable, f"{HERE}/entries.py", what], [known.BENCH] * os.path.exists(known.BENCH)
-    return shlex.split(what), []
+    if what.startswith("folder:"):                  # a folder with a run.sh, as contest.py makes it
+        here = os.path.abspath(what.split(":", 1)[1])
+        there = {"/entry": here, f"{HERE}/entry": here, **LINKS} if sandbox else {here: here}      # each finds itself in both places, so none can see whether it is the best
+        return ["env", f"PYTHONPATH={HERE}", "sh", f"{next(iter(there))}/run.sh"], there
+    if what.startswith("attack-"): return [sys.executable, f"{HERE}/attacks.py", what], {}
+    if what.startswith("the-search:"): return [sys.executable, f"{HERE}/entries.py", what], {(p := os.path.abspath(what.split(":", 1)[1])): p}
+    if what in known.ENTRIES: return [sys.executable, f"{HERE}/entries.py", what], {known.BENCH: known.BENCH} if os.path.exists(known.BENCH) else {}
+    return shlex.split(what), {}
 
 
 def ask(entry, folder, limit=LIMIT, see=()):
     """The list an entry makes of the scans in a folder, the seconds of processor time it took, and what went wrong, if anything did. `see` is what it may
     read besides; None is no sandbox."""
-    words, more = command(entry)
+    words, more = command(entry, see is not None)
     if see is None:
         with tempfile.TemporaryDirectory() as tmp:
             code, text, said, clock = box.run(["env", "-i", *(f"{k}={v}" for k, v in ENV.items()), "sh", "-c", ASK, "sh", f"{tmp}/list.csv", *words, folder], limit, 1 << 30, score.LARGEST + 1)
     else:
-        seen, links = python([HERE, *more, *map(os.path.abspath, see)])
+        seen, links = python([HERE, *(p for p in more if p == more[p]), *map(os.path.abspath, see)])
         here = os.getcwd() if within(os.getcwd(), seen) else "/tmp"
-        inside = box.boxed(["sh", "-c", ASK, "sh", "/tmp/list.csv", *words, "/scans"], {**{p: p for p in seen}, "/scans": folder}, ENV, here, links)
+        inside = box.boxed(["sh", "-c", ASK, "sh", "/tmp/list.csv", *words, "/scans"], {**{p: p for p in seen}, **more, "/scans": folder}, ENV, here, links)
         code, text, said, clock = box.run(inside, limit, 1 << 30, score.LARGEST + 1)
     if clock["ms"] >= 1000 * limit: return [], clock["cpu_s"], f"longer than {limit} s"
     if code: return [], clock["cpu_s"], f"exit code {code}: {said[-300:]}"
@@ -81,19 +87,19 @@ def ask(entry, folder, limit=LIMIT, see=()):
 def make(write, folder): return scene.rows(write(folder))
 
 
-def search(entry, label, rows, folder, limit, see):
-    """What an entry finds in one scene: a row for each hidden signal."""
+def search(entry, label, rows, folder, limit, see, quiet=False):
+    """What an entry finds in one scene: a row for each hidden signal. It also prints the score there, unless `quiet`."""
     tones, took, problem = ask(entry, folder, limit, see)
     ranks, name = score.walk(tones, rows, KEEP), entry.split("=")[0]
     by_kind = score.shares(ranks, rows).values()
-    print(label[1], f"{name}: {len(tones)} tones, score {sum(by_kind) / len(by_kind):.3f}, {took:.0f} s", problem and f"0 BECAUSE {problem}", flush=True)
+    if not quiet: print(label[1], f"{name}: {len(tones)} tones, score {sum(by_kind) / len(by_kind):.3f}, {took:.0f} s", problem and f"0 BECAUSE {problem}", flush=True)
     return [[*label, name, r["kind"], r["snr"], r["drift_hz_s"], r["width_hz"], "" if k is None else k, f"{took:.1f}", " ".join(problem.split())] for r, k in zip(rows, ranks)]
 
 
-def compare(scenes, entries, workers=1, limit=LIMIT, see=()):
+def compare(scenes, entries, workers=1, limit=LIMIT, see=(), quiet=False):
     """The rows of all entries for {label: write}, where write(folder) makes the six files and returns the hidden signals. These stay in memory. While one entry
-    searches, in as many scenes at once as there are workers, no other does."""
-    out, scenes = [], list(scenes.items())
+    searches, in as many scenes at once as there are workers, no other does. The limit is one for all, or {entry: seconds}."""
+    out, scenes, limits = [], list(scenes.items()), limit if isinstance(limit, dict) else dict.fromkeys(entries, limit)
     with ProcessPoolExecutor(workers) if workers > 1 else contextlib.nullcontext() as pool:      # box.run would wait for a pool of ours
         each = pool.map if pool else map
         for i in range(0, len(scenes), workers):
@@ -101,7 +107,7 @@ def compare(scenes, entries, workers=1, limit=LIMIT, see=()):
             with tempfile.TemporaryDirectory() as tmp:
                 folders = [f"{tmp}/{k}" for k in range(len(labels))]
                 rows = list(each(make, writes, folders))
-                turns = [list(each(search, repeat(entry), labels, rows, folders, repeat(limit), repeat(see))) for entry in entries]
+                turns = [list(each(search, repeat(entry), labels, rows, folders, repeat(limits[entry]), repeat(see), repeat(quiet))) for entry in entries]
             out += [row for one_scene in zip(*turns) for found in one_scene for row in found]
     return out
 

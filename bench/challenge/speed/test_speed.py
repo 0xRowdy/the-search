@@ -160,7 +160,7 @@ class Runs(Small):
 class Rules(unittest.TestCase):
     """What a scoring makes of what the programs did. They are only pretended to have run, so all figures are exact."""
 
-    def judge(self, scans=1, seeds=None, **programs):
+    def judge(self, scans=1, seeds=None, changed=lambda: False, **programs):
         """Of each program, a function of (threads, scans searched, how many scans before) that gives what differs from: says "same", 1000 ms, 100 MiB."""
         self.made, self.ran = [], []
 
@@ -179,7 +179,7 @@ class Rules(unittest.TestCase):
         programs.setdefault("reference", lambda *a: {})
         seeds = seeds or [bytes([i]) * 32 for i in range(scans + 1)]
         with mock.patch.object(make_scans, "make", make), mock.patch.object(score, "run", run):
-            return score.score("candidate", "reference", seeds, 4, False, "best" if "best" in programs else None, say=lambda *a, **k: None)
+            return score.score("candidate", "reference", seeds, 4, False, "best" if "best" in programs else None, say=lambda *a, **k: None, changed=changed)
 
     def test_the_score_is_the_share_of_the_release_s_time(self):
         r = self.judge(3, candidate=lambda *a: {"ms": 250})
@@ -224,6 +224,14 @@ class Rules(unittest.TestCase):
             self.assertEqual((r["score"], r["time_to_best"], r["valid"]), (score_, ms / 200, score_ is not None))
         self.assertEqual(self.judge(3, candidate=lambda *a: {"ms": 300})["score"], 0.3)
 
+    def test_if_the_best_changes_during_a_scoring_there_is_no_score(self):
+        """However fast the candidate is. That is asked once, after all is measured."""
+        asked = []
+        for now, ms, score_ in ((False, 100, 0.1), (True, 100, None), (True, 200, None)):
+            r = self.judge(3, candidate=lambda *a: {"ms": ms}, best=lambda *a: {"ms": 200}, changed=lambda: asked.append(len(self.ran)) or now)
+            self.assertEqual((r["score"], r["valid"], r["best_wrong"], asked.pop(), asked), (score_, not now, [], len(self.ran), []))
+            self.assertEqual(r["verdict"], "NO SCORE. another program became the best while this scoring was on. Start a new one" if now else "a score")
+
     def test_a_wrong_best_is_not_the_candidate_s_fault_and_calls_a_person(self):
         """The candidate is then scored against the release alone, but no score counts."""
         for says in ("other", None):
@@ -260,6 +268,14 @@ class Rules(unittest.TestCase):
                 self.assertEqual(printed.getvalue().splitlines()[-1], "the verdict")
                 with open(out) as f:
                     self.assertEqual(json.load(f)["wrong"], wrong)
+
+    def test_the_best_is_looked_up_again_on_the_branch_it_is_from(self):
+        said = {"wrong": [], "best_wrong": [], "verdict": "a score", "runs": []}
+        for branch, looked in ((["--branch", "main"], [mock.call("/b", "main")]), ([], [])):
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(score, "score", return_value=said) as scored, mock.patch.object(score, "changed", return_value=True) as look:
+                with mock.patch.object(sys, "argv", ["", "--candidate", "/a", "--reference", "/r", "--best", "/b", *branch, "--out", os.path.join(d, "x")]), contextlib.redirect_stdout(io.StringIO()):
+                    score.main()
+                self.assertEqual((scored.call_args.kwargs["changed"](), look.call_args_list), (bool(looked), looked))
 
 
 class Turns(unittest.TestCase):
@@ -360,6 +376,15 @@ esac
             self.assertIn("clocks", said)
         self.assertIsNotNone(self.build(a__blood="a perfect timeout, asleep", a_tests__blood="std.perf")[0])
 
+    def test_files_that_git_itself_reads_are_refused(self):
+        for name in (".gitattributes", "more/.gitattributes", ".gitignore"):
+            self.write(self.origin, "radio/" + name, "")
+            program, said = self.build(a__blood="new")
+            self.assertIsNone(program, name)
+            self.assertIn(f"radio/{name}\nradio/ may not have files that git itself reads", said)
+            os.remove(os.path.join(self.radio, name))
+        self.assertIsNotNone(self.build(a__blood="new", git__txt="mine")[0])
+
     def test_tests_among_the_work_are_refused(self):
         program, said = self.build(a__blood='test "mine" {}')
         self.assertIsNone(program)
@@ -398,6 +423,23 @@ class Best(Scratch):
         for radio in ("mine", "the best", None):
             self.assertEqual(self.best("submissions/3", radio), "the best")
         self.assertEqual(self.best("some-branch", "the best"), "the best")
+
+    def test_it_can_tell_whether_the_best_is_still_the_same(self):
+        """What is in radio/ on main counts, and not the commit: main may move on for other reasons."""
+        def changed(): return score.changed(self.out, "main", os.path.join(self.work, self.speed, "best.sh"))
+        for name, radio in (("the first best", "a"), ("a new best", "b"), ("the one before is back", "a")):
+            with self.subTest(name):
+                self.best("submissions/1", "mine")
+                self.assertFalse(changed())
+                self.write(self.origin, "other.txt", name)
+                self.commit(self.origin)
+                self.assertFalse(changed())
+                self.write(self.origin, "radio/x", radio)
+                self.commit(self.origin)
+                self.assertTrue(changed())
+        shutil.rmtree(self.origin)
+        with self.assertRaises(subprocess.CalledProcessError):
+            changed()
 
     def test_only_the_baseline_has_none(self):
         self.assertIsNone(self.best("yukon/baseline/1", "mine"))

@@ -172,7 +172,7 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     let report = evidence.Report {
         channel: .Radio,
         origin,
-        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${added_text(on, rows, axis, starts, added.len(), quiet.len(), added_swapped.len(), !alarms.is_empty())}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}${left_out(adds, unlisted)}",
+        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${added_text(on, rows, axis, starts, h, added, quiet.len(), added_swapped.len(), !alarms.is_empty())}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}${left_out(adds, unlisted)}",
         targets: if deaf == nchans { 0 } else { 1 },
         detections: found,
         controls,
@@ -288,7 +288,7 @@ priv fn search_window(files: Vec<[u8]>, plan: Plan, index: u64, seed: Option<u64
         let there = follow(other, seen, axis, limits)
         for k in there { if !k.also_elsewhere() && within(k.on[0], from - lo, to - lo) { swapped.push(shifted(k, by)) } }
         for k in follow_added(other, seen, there, axis, limits) {
-            if !k.also_elsewhere() && within(k.on[0], from - lo, to - lo) { added_swapped.push(shifted(k, by)) }
+            if k.is_quiet() && within(k.on[0], from - lo, to - lo) { added_swapped.push(shifted(k, by)) }
         }
     }
     let m = if seed is .Some(n) { completeness_and_tones(looks, seen, all, sums, axis, limits, n) } else { Measured { recovered: [], tones: [], summed: [] } }
@@ -325,7 +325,7 @@ priv fn is_ahead(a: Standing, b: Standing) -> bool { a.alarms < b.alarms || a.al
 
 /// Those that are quiet elsewhere, in the order of the list. `alarms` are the frequencies of all false alarms, MHz.
 priv fn in_order(tracks: Vec<Track>, alarms: Vec<f64>, h: Header) -> Vec<(Standing, Track)> {
-    let out = [(standing(h.freq(k.on[0].line.chan), k.snr, alarms), k.clone()) for k in tracks if !k.also_elsewhere()]
+    let out = [(standing(h.freq(k.on[0].line.chan), k.snr, alarms), k.clone()) for k in tracks if k.is_quiet()]
     out.sort_by { a, b => if is_ahead(a.0, b.0) { .Less } else if is_ahead(b.0, a.0) { .Greater } else { a.1.on[0].line.chan.cmp(b.1.on[0].line.chan) } }
     out
 }
@@ -339,14 +339,24 @@ priv fn has_room(quiet: Vec<(Standing, Track)>, s: Standing) -> bool { quiet.len
 /// The frequencies of these tones, MHz.
 priv fn places_of(tracks: Vec<Track>, h: Header) -> Vec<f64> { [h.freq(k.on[0].line.chan) for k in tracks] }
 
-/// What the report says about tones that only the scans added up show: `all` of them, those that are `quiet` elsewhere, and how many of those there
+/// What the report says about the tones `added` that only the scans added up show: how many are `quiet` elsewhere, why the others are not, and how many quiet ones there
 /// are with the roles `swapped`. `alarms` says whether there are false alarms of any kind.
-priv fn added_text(on: Vec<bool>, rows: Vec<u64>, axis: Axis, starts: Vec<f64>, all: u64, quiet: u64, swapped: u64, alarms: bool) -> str {
+priv fn added_text(on: Vec<bool>, rows: Vec<u64>, axis: Axis, starts: Vec<f64>, h: Header, added: Vec<Track>, quiet: u64, swapped: u64, alarms: bool) -> str {
     let ons = [i for i in 0..on.len() if on[i]]
     if ons.len() < 2 { return "" }
     if !are_addable(on, rows) { return " The scans of the target were not added up, because that takes three of them, equally long. So a tone too faint for one of them was missed." }
-    let s = " Three scans of the target added up along the path of a tone show $all more that no scan has to show by itself."
-    if all > quiet { s.push(" ${all - quiet} of those were also there when the telescope pointed elsewhere.") }
+    let s = " Three scans of the target added up along the path of a tone show ${added.len()} more that no scan has to show by itself."
+    let there = added.count { k => k.also_elsewhere() }
+    if there > 0 { s.push(" $there of those were also there when the telescope pointed elsewhere.") }
+    let borrowed = added.count { k => k.left is .Some(_) && !k.also_elsewhere() }
+    if borrowed > 0 {
+        s.push(" ${if there > 0 { "Another $borrowed" } else { "$borrowed of those" }} cross or touch, in each scan of the target, signals that are also there when the telescope points elsewhere. Without the parts where they do, they are too faint to count as found, so they are not listed.")
+        let open = [k.clone() for k in added if k.left is .Some(l) && !l.tested && !k.also_elsewhere()]
+        open.sort_by { a, b => if a.snr > b.snr { .Less } else if a.snr < b.snr { .Greater } else { .Equal } }
+        let loudest = [open[i].clone() for i in 0..std.num.min(open.len(), 3)]
+        let where = std.text.join(["${fixed(h.freq(k.on[0].line.chan), 6)} MHz (S/N ${fixed(k.snr, 1)})" for k in loudest], ", ")
+        if !open.is_empty() { s.push(" For ${open.len()} of them, ${if open.len() > 3 { "the loudest " } else { "" }}at $where, we cannot say whether anything of their own is there, because the other signals cover too much of their path.") }
+    }
     if quiet > 1 {
         s.push(if quiet > LISTED { " The list has room for $LISTED of the others: " } else { " The others are listed: " })
         s.push(if alarms { "first those from bands where the fewest tones are heard only when the telescope pointed elsewhere, because there one that is heard only on the target means most. Where there are equally many, the loudest come first." } else { "the loudest first." })
