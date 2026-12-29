@@ -127,8 +127,8 @@ as tones of the target, and 1 without the sum.
 **False alarms.** In that observation the sum shows 43,759 tones, 42,361 of them also elsewhere. **1,398 are quiet elsewhere, and with the roles swapped 1,282 are.** So there the list of 100 means nothing by itself.
 1,363 and 1,256 of them lie in four bands of satellites (`radio/bands.blood`): 1518 to 1559 MHz (694 and 686), 1559 to 1610 (408 and 316), 1610 to 1626.5 (228 and 244) and 1670 to 1710 (33 and 10). In the rest of the band there are 35 and 26.
 
-In 19 single coarse channels of the same kind of data that played no part in choosing the rules there is none, in either role. In the five that did there are 58, 1, 1, 0 and 0, and 171, 0, 0, 0 and 0 with the roles swapped. The 58
-and the 171 are both in 57457/110.
+In 19 single stretches of 2^20 channels of the same kind of data (3 MHz, as wide as a coarse channel) that played no part in choosing the rules there is none, in either role. In the five that did there are 58, 1, 1, 0 and 0, and 171, 0, 0, 0
+and 0 with the roles swapped. The 58 and the 171 are both in the one from 1546.4 to 1549.4 MHz of the observation above.
 
 All 100 listed lie in those four bands: 37, 29, 28 and 6. We looked at 40 in the spectra, the 20 loudest and 20
 drawn from the rest:
@@ -140,4 +140,4 @@ drawn from the rest:
 `fixed-to-the-ground` explains 8 of the 100. The other 92 stay `Unvetted`. We have no list of these satellites for 2016, and for 39 `off-source` could not be tested, because another signal crosses the path.
 
 **What it costs.** The whole observation, six files of 256 coarse channels, took 2,076 s of processor time without the sum and 2,906 s with it (1.40 times), 437 and 610 s on the clock with five threads, and 3.5 and 4.3 GB of memory of its own, on an AMD
-Ryzen 7 9800X3D. One coarse channel by itself, with one thread and its simulated tones, takes 44 s of processor time instead of 24 when it is quiet, and 561 instead of 327 in 57457/110, the most crowded we have.
+Ryzen 7 9800X3D. One stretch of 2^20 channels by itself, with one thread and its simulated tones, takes 44 s of processor time instead of 24 when it is quiet, and 561 instead of 327 in the most crowded we have, from 1546.4 to 1549.4 MHz.
