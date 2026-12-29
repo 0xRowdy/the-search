@@ -122,7 +122,12 @@ it is what the search from scan to scan asks, and it did not find it. So a tone 
 
 **A path that borrows its power.** In a comb of lines a path can step from one tooth to the next in the time between two scans of the target. The scans elsewhere lie half-way in time, so there it runs between two teeth, and is quiet by construction
 ([issue 176](https://github.com/0xRowdy/the-search/issues/176)). So for each scan of the target we take the signals that the path meets and that are also in a scan elsewhere, each where its own drift takes it. We leave out all samples that they fill. If the path meets such a
-signal in all three scans, and what is left would not pass as a line of the sum, `off-source` says `Explained`, and what is left in each scan. It asks no strength of the signals elsewhere, because the teeth of the comb it was found on are three times as loud in the first scan as later.
+signal in all three scans, and what is left would not pass as a line of the sum, it is not listed. It asks no strength of the signals elsewhere, because the teeth of the comb it was found on are three times as loud in the first scan as later.
+
+**Not listed is not explained.** The limits of the sum are for whole scans, and the others can take so many samples that a real tone fails too. So what is left is counted up to whole scans, as high as noise allows once in 300 times for each, and never above what the whole path has. If that
+is still too little for a tone, or not there each time, `off-source` says `Explained`. If not, it says `NotRun`: what is left may be from a steady tone. Where no sample of a scan is left, nothing is known of that scan. The check gives the S/N left in each scan and from what share of the samples, and
+the report counts these paths apart from those that are heard elsewhere, and says how many could not be tested. Of 4.9 million SIMULATED steady tones that would be found with nothing in their way at most 0.7 in 100 are called explained in any of 1,548 settings, and of paths with nothing of their own
+97 in 100 are (`tools/check/own_power.py`, which shares no code with the program).
 
 The six scans of GJ 699 of 2016 March 10, before (`4bdb291`) and after. "Quiet" are tones that only the sum shows and that are quiet elsewhere. "Swapped" are false alarms of both kinds, as `false-alarms-nearby` counts them:
 
@@ -137,14 +142,27 @@ The six scans of GJ 699 of 2016 March 10, before (`4bdb291`) and after. "Quiet" 
 | all | 1,302 | 1,305 | 908 | 845 |
 
 The one that goes in the rest of the band stood first in the list, at 1187.565 MHz with S/N 60. In the spectra its path is pieced together from two bright lines, one that drifts steadily and one that wanders, and both are there in all six scans.
+That is what a person sees. The check could not test it: of S/N 15.7, 40.7 and 46.2 in the three scans 15.7, 0.0 and 40.8 are left, from 100%, 0% and 72% of the samples ([review](https://github.com/0xRowdy/the-search/pull/192#issuecomment-8194244328)). So it is not listed, and not explained.
 
-**It costs next to no SIMULATED tone.** In that observation 7,035 of 11,880 come back, with the rule and without it. In 27 single stretches of real scans it is 23,524 of 39,717 instead of 23,525, and in 24 made-up scenes no number changes. The rule was chosen on the comb and tried on two other
-stretches of this observation. So we searched another one as well, the six scans of GJ 699 of 2016 October 28 from 1818 to 2721 MHz: 574 quiet tones of the sum become 536, and 281 with the roles swapped become 253. All 26 from 2170 to 2200 MHz go, where satellite phones send, and 12 of the 25 from 2360
-to 2483.5. There the rule does little, because most of what is left is something else: 494 of the 536 lie between 1920 and 1930 MHz, up to 142 of them within 0.33 MHz. We did not look at what they are, so that there are twice as many as with the roles swapped says nothing yet.
+**In another observation.** The rule was chosen on the comb and tried on two other stretches of this observation. So we searched another one as well, the six scans of GJ 699 of 2016 October 28 from 1818 to 2721 MHz: 574 quiet tones of the sum become 536, and 281 with the roles swapped become 253.
+All 26 from 2170 to 2200 MHz go, where satellite phones send, and 12 of the 25 from 2360 to 2483.5. There the rule does little, because most of what is left is something else: 494 of the 536 lie between 1920 and 1930 MHz, up to 142 of them within 0.33 MHz. The United States give that band to
+unlicensed devices such as cordless phones (47 CFR 15.301). We read nothing into there being twice as many as with the roles swapped.
 
 It does not catch all. Five paths in the comb are still quiet elsewhere, and three of them are in the list, with drifts of one tooth from scan to scan.
 
-What it can cost is a real tone that crosses something that is there all the time, in each of the three scans, and has less than S/N 8 without what it gets there. A tone that crosses such signals in one or two scans is safe, and so is one that is loud enough without them.
+**What it costs.** In the first observation 7,035 of 11,880 SIMULATED tones come back, with the rule and without it. In 27 single stretches of real scans it is 23,524 of 39,717 instead of 23,525, and in 24 made-up scenes no number changes. But those are all tones that were put in, and most have nothing
+in their way. The review counted only what the sum finds, where it is crowded or beside something strong, with code of its own:
+
+| SIMULATED tones | Found by the sum | Taken away by the rule |
+|---|---:|---:|
+| 5 crowded real stretches, up to 0.16 Hz/s | 1,356 | 0 |
+| 7 crowded real stretches, 0.16 to 1.5 Hz/s | 1,883 | 31 |
+| 4 crowded real stretches, 1.5 to 4.1 Hz/s | 590 | 4 |
+| beside a strong transmitter that is always on: 35 channels from a line of S/N 3000, or 12 and 20 from the edge of a broad one of S/N 300 | 63 | 18 |
+| further from either, up to 100 channels | 132 | 0 |
+
+So a real tone can be lost that crosses something which is there all the time, in each of the three scans, or runs close beside something strong. A tone that meets such signals in one or two scans only is safe. A loud one is not: one of S/N 24.1 was lost with 14.3 left, because in one scan
+no sample was left. In return more SIMULATED tones get into the list than are lost, because less interference is in their way: 6,630 instead of 6,489 in the first observation.
 
 **A known answer.** Voyager 1 puts its telemetry on a square wave of 22.5 kHz, so it has to send at the odd harmonics too ([research note 01](../research/01-technosignature-landscape.md), "Known answer 2"). In the cadence of 2020 only the sum
 shows six tones, and with the roles swapped none. Four of the six are the flanks of the two sidebands, which every scan shows already. **Two are new: the third harmonic above the carrier and the fifth below it.** `the-search verify radio` asks for
