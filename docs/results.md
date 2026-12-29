@@ -105,6 +105,9 @@ cell is the lowest and the highest of the five searches, in brackets the widest 
   found some of them. One that is 3 kHz wide, at 1545.066 MHz, was among the loudest for three stars in results-3 and
   is no longer in the lists. It was there beside the stars too.
 - A weak tone within about 0.6 kHz of a step in the noise is missed too.
+- **Of two equally strong tones close together** the search drops one: at S/N 100 if they are within about 20 Hz, at
+  S/N 3,000 within about 100 Hz. Of 160 simulated pairs with S/N 100 to 3,000 it lost 123 altogether ([issue
+  172](https://github.com/0xRowdy/the-search/issues/172)). The table above is for single tones.
 
 ## Heat: starlight that comes back as heat
 
@@ -234,8 +237,8 @@ same. These were wrong there:
 - **All reports:** a zero did not say whether anything could have got to the top. Now [each report says
   it](#how-far-could-a-signal-have-got).
 
-Heat, air and Roman gave the same as before, in every value. Only the count of simulated signals that got to the top is
-new.
+Heat, air and Roman gave the same as before, in every value. New are only the count of simulated signals that got to the
+top, and in heat the words of one check.
 
 **Still weak:** in sky the program cannot always tell that a star was too bright for the camera ([issue
 126](https://github.com/0xRowdy/the-search/issues/126)), nor that the place of measurement moved
