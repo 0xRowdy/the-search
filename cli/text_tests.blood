@@ -43,6 +43,9 @@ test "a printed report says in words what each check did" {
             Chance that noise alone does this in one place: 2.1e-9, if the noise is as assumed. Places searched: 52.
             Would refute it: No bump next time.
 
+        How far simulated signals got
+          Nobody measured how far a signal could have got in this search.
+
         The same search where nothing real can be found
           found 2: dips
 
@@ -97,7 +100,7 @@ test "a printed report never passes off a missing number or simulated data" {
     let empty = text_of(evidence.Report { targets: 0, detections: [], ..r.clone() })
     assert empty.contains("Nothing was searched") && !empty.contains("Nothing found.")
     // Such a command ends with 1, so that no script takes it for a search that found nothing.
-    provide { std.sys.MemFs, KeepOutput, std.sys.Clock.Fixed } { assert show(r, true)? == 0 && show(evidence.Report { targets: 0, ..r.clone() }, true)? == 1 }
+    provide { std.sys.MemFs, KeepOutput, std.sys.Clock.Fixed } { assert show(r, [], true)? == 0 && show(evidence.Report { targets: 0, ..r.clone() }, [], true)? == 1 }
 
     // One that was tried does not hide one that was not.
     let half = text_of(evidence.Report { recovered: [untried, r.recovered[0].clone()], ..r.clone() })
@@ -214,13 +217,13 @@ test "the JSON holds the report under its own name, with a status for each detec
     r.detections[0].target.ra = .None
     r.detections[0].target.dec = .None
     provide { std.sys.MemFs, KeepOutput, ThatDay } {
-        assert show(r, true)? == 0
+        assert show(r, [], true)? == 0
         let text = std.sys.Fs.read_text("out")?
         assert std.json.decode<Reread>(text)?.report == r
-        assert text.ends_with("\"statuses\":[\"Rejected\"],\"made\":{\"on\":\"2026-12-27\",\"version\":\"$VERSION\"}}\n")
+        assert text.ends_with("\"statuses\":[\"Rejected\"],\"made\":{\"on\":\"2026-12-27\",\"version\":\"$VERSION\"},\"ceilings\":[]}\n")
     }
     provide { std.sys.MemFs, KeepOutput, ThatDay } {
-        assert show(r, false)? == 0 && std.sys.Fs.read_text("out")? == "${text_of(r)}Run on 2026-12-27 (UTC) with version $VERSION of the program.\n"
+        assert show(r, [], false)? == 0 && std.sys.Fs.read_text("out")? == "${text_of(r)}Run on 2026-12-27 (UTC) with version $VERSION of the program.\n"
     }
 }
 
@@ -246,5 +249,65 @@ test "a page says when a report was made only if the report does, and names its 
         std.sys.write_text("half.json", "{\"report\":${std.json.encode(old)},\"made\":{\"on\":\"2026-12-27\"}}")?
         assert show_page(["half.json"])? == 0
         assert std.sys.Fs.read_text("out")?.contains("Run on <bdi>2026-12-27</bdi> (UTC). The report does not say with which version")
+    }
+}
+
+/// Two kinds of made-up signals: none of the first passed every check, and nothing was found of the second.
+priv fn two_kinds(passed: u64) -> Vec<ceiling.Ceiling> {
+    [
+        ceiling.Ceiling { signals: "gas in p", checked: 4, passed, held: [
+            ceiling.Held { by: "Star", explained: 0, open: 4 - passed },
+            ceiling.Held { by: "Moon", explained: 1, open: 2 },
+        ] },
+        ceiling.Ceiling { signals: "gas in q", checked: 0, passed: 0, held: [] },
+    ]
+}
+
+test "a printed report says how far a signal could have got, right behind how far those found got" {
+    let head = "\nHow far simulated signals got\n  "
+    let r = a_report(.Survived, -20.0)
+    // A line for each kind. What held back only some is in the JSON.
+    let shut = text_of(r, two_kinds(0))
+    assert shut.contains("Would refute it: No bump next time.\n${head}None of the 4 simulated signals that were found and checked got to")
+    assert shut.contains(" our checks may be the reason.\n  gas in p: 0 of 4. Held back all: Star. Held back only some: 1 more.\n  gas in q: none was found.\n\nThe same search where")
+    let open = text_of(r, two_kinds(3))
+    assert open.contains("${head}3 of the 4 simulated signals that were found and checked got to") && open.contains("\n  gas in p: 3 of 4. Held back all others: Star. Held back only some: 1 more.\n")
+    // One reason is enough if none was found.
+    assert text_of(r, [two_kinds(0)[1].clone()]).contains("${head}None of the simulated signals meant for the checks was found, so none was checked.\n\nThe same search where")
+    // Where nothing was searched there is nothing that could have got anywhere.
+    assert !text_of(evidence.Report { targets: 0, detections: [], ..r }).contains("How far simulated signals got")
+}
+
+test "a saved report keeps how far a signal could have got, and the page shows it" {
+    let r = a_report(.Survived, -20.0)
+    provide { std.sys.MemFs, KeepOutput, ThatDay } {
+        assert show(r, two_kinds(0), true)? == 0
+        let saved = std.sys.Fs.read_text("out")?
+        assert std.json.decode<Saved>(saved)?.ceilings == two_kinds(0)
+        std.sys.Fs.remove("out")?
+        std.sys.write_text("a.json", saved)?
+        assert show_page(["a.json"])? == 0
+        let html = std.sys.Fs.read_text("out")?
+        assert html.contains("<h3>How far simulated signals got</h3>") && html.contains("None of the 4 simulated signals") && html.contains("Held back all: Star.")
+    }
+}
+
+test "a report of results-3, saved before reports gave their ceiling, is still readable" {
+    // Written by version 0.2.0 on 2026-12-28 as sky-02.json of https://github.com/0xRowdy/the-search/releases/tag/results-3. The digest
+    // is the one in its SHA256SUMS; the numbers of targets, detections and rates were read from the file with Python.
+    let path = "cli/testdata/results-3-sky-02.json"
+    let (digest, old) = provide { std.sys.Host } { (archive.digest_file(path)?.0, std.sys.Fs.read(path)?) }
+    assert digest == "a61ed7eeb0b4d582665702fca403acf6eba1d7934e4637e7b8776165687fae57"
+    provide { std.sys.MemFs, KeepOutput } {
+        std.sys.Fs.write("sky-02.json", old)?
+        let saved = std.json.decode<Saved>(std.sys.Fs.read_text("sky-02.json")?)?
+        assert saved.report.targets == 187 && saved.report.detections.is_empty() && saved.report.recovered.len() == 36
+        assert saved.made == .Some(page.Made { on: "2026-12-28", version: "0.2.0" }) && saved.ceilings.is_empty()
+        // Nobody measured it, which is not the same as that nothing got through.
+        assert text_of(saved.report, saved.ceilings).contains("\n  Nobody measured how far a signal could have got in this search.")
+        assert show_page(["sky-02.json"])? == 0
+        let html = std.sys.Fs.read_text("out")?
+        assert html.contains("Nobody measured how far a signal could have got in this search.") && !html.contains("no simulated signal got to")
+        assert html.contains("Run on <bdi>2026-12-28</bdi> (UTC) with version <bdi>0.2.0</bdi> of the program.")
     }
 }

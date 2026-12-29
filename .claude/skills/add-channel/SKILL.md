@@ -19,5 +19,7 @@ description: Add a new search channel to The Search, such as a new telescope, wa
 8. Set `ln_p_local` only from a real false-alarm probability, and `trials` over the whole search. If
    you cannot compute one, use `None`. Read statuses with `Report.status`, never `Detection.status`.
 9. Add a `Control`: the same search where nothing real can be found.
-10. Add injection and recovery. Fill `Report.recovered` with one `Rate` per signal strength.
+10. Add injection and recovery. Fill `Report.recovered` with one `Rate` per signal strength. Run the checks on
+   the signals that came back, and return `ceiling.of(...)` beside the report. Add `perfect_tests.blood`: the best
+   signal you can make up, and exactly which checks hold it back.
 11. Wire it into `cli/main.blood`, the parts of `cli/verify.blood`, the page about one star (`cli/about_text.blood`) and the README table. Print and save its report with `show` in `cli/text.blood`. Run `tools/gate.sh`.
