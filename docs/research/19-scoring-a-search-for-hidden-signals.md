@@ -131,8 +131,8 @@ Luck adds up: somebody who submits 1,000 programs that are no better than the be
 2. **On the 72 real channels it does not score less than the current best.** This is a veto and gives no points, because public scans can be learned by heart. It would have stopped the rule above when it still won. A program that truly
    gains 2 points there fails it by bad luck in 8 of 100 cases at most. A person runs it, because we may not hand out these scans, and reads the program too.
 
-**On Yukon**, a website that [hosts research challenges](https://www.yukon.org/llms-full.txt) and could run ours, there is one scoring run for a submission, and its guide says not to repeat one. So all 200 scenes and both programs have to be in that run. That takes under an hour
-with four cores. One contest there has a setting for the least improvement, `minScoreImprovementBips`. The guide does not explain it, and it is probably a share of the score and not points. We would not rely on it.
+**On Yukon**, a website that [hosts research challenges](https://www.yukon.org/llms-full.txt) and could run ours, there is one scoring run for a submission, and its guide says not to repeat one. So all 200 scenes and both programs have to be in that run. That takes about 20 minutes,
+and an hour at most, in ten jobs at once ([measured](../../bench/challenge/find/NUMBERS.md#the-run-on-github)). One contest there has a setting for the least improvement, `minScoreImprovementBips`. The guide does not explain it, and it is probably a share of the score and not points. We would not rely on it.
 
 ## 4. How do the answers stay hidden?
 
@@ -173,11 +173,11 @@ on two real days. Now every scene has new times, written in the files. The plain
 3. The scenes are made one by one. The secret and the answers stay in the scorer's memory: in no file, on no command line and in no variable.
 4. For every scene each entry gets a new sandbox, the same as in the [speed challenge](../../bench/challenge/speed/README.md). It can only read: the scans, its own files and the system's. It has no network and an empty `/tmp`, and sees no other process. Nothing that it writes
    or starts is left when it ends. Only its list comes out. While one entry searches, no other does, so none can slow down another.
-5. If it crashes, takes too long or writes a list that cannot be read, it gets 0 for that scene, with the reason. Its other scenes count, and the run goes on for everybody. But if that happens to the best so far, nothing counts until a
-   person has looked, or a new best could win by the other's bad luck.
+5. If it crashes, takes too long or writes a list that cannot be read, it gets 0 for that scene, with the reason. Its other scenes count, and the run goes on for everybody. A new best may not fail at all. If the best so far fails
+   in a scene, that is a lead of 0, or a new best could win by the other's bad luck. If it fails in more than 10 of 200, a person has to look.
 6. The scorer prints the total and the three kinds, and the score for odd signals beside it. Nothing for single scenes.
 
-`run.py` does all of this but rule 1 and the hiding of single scenes, which it prints. The run on a contest service is not built.
+The workflow [find-challenge](../../.github/workflows/find-challenge.yml) does all of this on GitHub's free computers, in ten jobs that each draw a secret of their own and search 20 of the 200 scenes. `run.py` is for trying things at home, and prints single scenes.
 
 ## 5. What is hidden?
 
@@ -226,7 +226,7 @@ We looked for [radio data with an open licence](19-open-radio-data.md) and found
 - **How busy a channel should be** we have from three days only. The widths, the pulses and how often a signal twinkles by how much are guesses. A better mix needs more days of real scans.
 - **Only three families of programs were scored,** and only the plain search uses up its allowance of false alarms.
 - **The strengths are our choice.** Nobody knows how strong a real signal would be.
-- **The run on a contest service is not built.** No GitHub workflow and no part of Yukon was tried.
+- **No part of Yukon was tried.** The workflow for it has run on GitHub, started by us.
 - **We found no licence for Breakthrough Listen's data,** which is not the same as there being none.
 
 ## Sources

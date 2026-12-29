@@ -17,8 +17,10 @@ For whoever judges or changes the contest. [README.md](README.md) is for whoever
     python3 study/rules.py new/rules.csv new/made new/made-before new/real --learn new/train       # needs scikit-learn
     cp study/results/real-false.csv new/                                                           # or make it as above
     python3 study/tables.py new                                                                    # prints most tables here
+    python3 study/sizes.py new/train new/made new/real                                             # needs scikit-learn
     python3 study/candidates.py study/results
     python3 study/limit.py
+    python3 study/fails.py
     SCENES=10 python3 -m unittest test_find.Attacks
 
 The programs are where [`bench/radio/install`](../../radio/install) puts them (`$BENCH`). For turboSETI, run everything with the Python of its environment. The quick build is the release without its own test of
@@ -305,11 +307,82 @@ What stops others:
 | Fit the ranges of the generator | [odd signals](#by-kind-and-strength), scored apart and shown beside the score |
 | Submit the same thing many times | [a lead of 4 standard errors](#when-is-a-program-a-new-best) |
 
+## The run on GitHub
+
+[find-challenge](../../../.github/workflows/find-challenge.yml), tried on 2026-12-29 on GitHub's free computers (`ubuntu-24.04`, four cores, 15 GB). Which processor a job gets is luck. Both programs run in the same job, so it is the same for both.
+The plain search takes this long for a scene, in seconds of processor time ([`runners.csv`](study/results/runners.csv), 120 scenes on ten computers, made before the scenes became quieter):
+
+| Processor | Four scenes at once | Two at once |
+|---|---|---|
+| AMD EPYC 9V45 | 37 to 42 | 25 to 28 |
+| AMD EPYC 9V74 | 49 to 54 | 33 to 36 |
+| Intel Xeon 6975P-C | 51 to 60 | 35 to 44 |
+| AMD EPYC 7763 | 61 to 80 | 43 to 55 |
+| Intel Xeon Platinum 8573C | 70 to 76 | 48 to 51 |
+| *ours, AMD Ryzen 7 9800X3D* | *30* | |
+
+Four at once is still the fastest for all scenes together. In the runs below, the slowest of more than a thousand scenes took 92 s.
+
+| Run, 200 scenes and 40 with odd signals | All in all | What it said |
+|---|---|---|
+| the plain search, with nothing to beat | 10.8 min | 0.701 |
+| the same again | 9.3 min | 0.708 |
+| an unchanged copy of the best | 18.9 min | no score. Both got 0.708, and the lead was exactly 0 |
+| the plain search made to take 285 s, against a best that went wrong after its search, because the sandbox had no `awk`. Now it has | 40.2 min | no score, a person has to look at the best |
+| the plain search, against a best that throws away every second row of its list | 16.4 min | 0.707, with a lead of 34.4 points where 1.6 were needed |
+| the plain search again, with nothing to beat | 12.0 min | 0.706 |
+| two programs that find nothing. While they ran, a new best came | 3.2 min | no score, start a new run |
+| the plain search, against a best that throws away every second row and fails in about one of 40 scenes. It failed in 6 of the 200 and in 2 of the odd ones | 16.0 min | 0.701, with a lead of 32.1 points where 2.1 were needed |
+
+**The time limit.** It is 200 s by the clock, 2.2 times the longest that the plain search took. The best so far may take 300 s, and half as long again to
+build. Otherwise a program that won on fast computers could fail on slow ones later, and then nobody's score would count. For turboSETI it is too short: it takes up to 139 s on our computer, and more than 74 s in 10 of 120 scenes, which is more than 200 s on a computer that is 2.7 times slower.
+
+**The longest run.** The reviewer had both programs use nearly all that they may: 117 and 176 s for `build.sh`, 196 and 294 s for a scene. [Four jobs](https://github.com/0xRowdy/the-search/actions/runs/52561859680) on four kinds of processor took 55.8 to 57.4 minutes. A job may take 75.
+
+**The size limit** keeps out what no person can read. The largest search program that we know as source code fits. Code gets two to five times smaller when it is compressed, and numbers written as text keep at least the size of what they hold. So the second limit is the one for a trained model:
+
+| | Bytes | Compressed with `xz` |
+|---|---|---|
+| the plain search | 8,977 | 3,572 |
+| the search itself in The Search (commit fe4dc55): `dedoppler`, `search`, `tile`, `together`, `repeats`, `signals`, `filterbank` and `cadence` | 94,316 | 25,512 |
+| turboSETI 2.3.2, all of it but its tests | 182,865 | 39,280 |
+| **an entry, at most** | **200,000** | **50,000** |
+
+It cannot keep a model out. [`sizes.py`](study/sizes.py) trains some to sort the finds of the plain search, writes their numbers as text and compresses them. In points against the plain search (standard error):
+
+| Model, trained on 60 made-up scenes | Bytes compressed | 100 made-up scenes | 72 real channels |
+|---|---|---|---|
+| one weight for each of 33 features | 364 | -3.0 (0.8) | -2.6 (1.0) |
+| 10 trees of 8 leaves | 608 | +6.0 (1.2) | +6.8 (1.3) |
+| 30 trees of 8 leaves | 1,524 | +8.1 (0.7) | +8.4 (1.2) |
+| 100 trees of 8 leaves | 3,836 | +8.8 (0.7) | +9.2 (1.1) |
+| 300 trees of 15 leaves | 11,780 | +9.1 (0.6) | +9.2 (1.1) |
+| 3 times 300 trees of 15 leaves | 34,444 | +9.3 (0.7) | +9.6 (1.1) |
+
+So 1.5 kB are enough for most of the gain, and wherever a program fits, such a model does too. We do not forbid it, because it gains as much in real channels.
+
+**The score on record scatters, the lead much less.** Every run has scenes of its own, and one scene has a spread of 6.9 points, so a score over 200 of them has a standard error of 6.9 / √200 = 0.5 points. The plain search got 0.701 to 0.708 in six runs. If a service only keeps the
+score, a program that is truly 1 point better has a lower number than the best before it in about 7 of 100 cases. What makes a new best is the lead on the same scenes, so `score.json` has both.
+
+**If a program fails.** A new best did not fail in any of its 240 scenes. Once it is the best, it may fail in 10 of the 200 that count. Those are a lead of 0, so they help the entry in nothing. They
+cost it a twentieth of its lead on average, and more if they are the scenes in which it leads most. This is how many of 40,000 made-up runs give a score ([`fails.py`](study/fails.py), with a spread of 6.9 points):
+
+| The entry truly leads by | The best never fails | It fails in 10 scenes by chance | It fails in the 10 that are worst for the entry |
+|---|---|---|---|
+| 0 points | 0.01% | 0.01% | 0% |
+| 2 points | 54% | 50% | 14% |
+| 3 points | 98% | 97% | 82% |
+
+So the verdict says in how many of the 240 scenes the best failed, and calls five or more a warning.
+
+**What the workflow cannot do.** It scores the commit that it is started on, and with the scorer of that commit. So whoever runs the contest has to allow changes in `entry` only; Yukon freezes the other paths when it imports a contest. And nothing here stops a program that is honest until some
+date and then plays worse, so that its author can win once more. That is what rule 3 of the README is for, and a person has to read the program.
+
 ## Why the limits are as they are
 
 | Rule | Value | Why |
 |---|---|---|
-| Time | 300 s for a scene | The Search needs 22 s, turboSETI 38 s, the plain search 30 s. The longest that any of them took here is 169 s, for the most crowded real channel. With the plain search and an entry that uses all its time, 200 scenes take 4.6 hours, four at a time: 50 × (3 + 30 + 300) s. GitHub's free computers give [6 hours, with 4 cores, 16 GB and 14 GB of disk](https://docs.github.com/en/actions/reference/runners/github-hosted-runners). They may be slower than ours: not tried |
+| Time | 200 s for a scene, 300 s for the best so far | see [the run on GitHub](#the-run-on-github) |
 | Room for files | 1 GiB in `/tmp`, 64 MiB in `/dev/shm`, none elsewhere | all of it is memory. turboSETI writes a copy of every scan, 0.4 GB. 64 MiB is what [Docker](https://docs.docker.com/engine/containers/run/) gives |
 | Memory | 3 GB, **not enforced yet** ([issue 174](https://github.com/0xRowdy/the-search/issues/174)) | four at a time in 16 GB. The three scans of the target are 0.2 GB. If the computer runs out of it, the entry is stopped first and gets 0 for the scene |
 | Processes and threads | 8,192 in a sandbox | far more than a search needs |
