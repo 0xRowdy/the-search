@@ -83,6 +83,11 @@ the same. And in one of the three the track has to be more than five channels, f
 until then a copy looks like something that stands still. If there are no such scans, the check is `NotRun` and says how strong a copy
 would have to be, if any strength would do.
 
+**A tone too weak cannot rule copies out.** Each of those three scans has to find a copy that is as loud as the tone, 99 times in
+100 for all three. With equally long scans that takes S/N 11.1 in each. Below that the check is `NotRun` and gives the numbers. The first version asked only
+for the 0.9, which is a ratio. So a tone of S/N 9 in each scan could survive beside a copy just as loud, and in 4.6 of 100 SIMULATED cases it did
+([issue 163](https://github.com/0xRowdy/the-search/issues/163), `tools/check/copy_missed.py`). None of the tones we published up to results-3 had survived this check.
+
 **Bands clear almost nothing.** Only where all transmission is prohibited, as around the hydrogen line, does a
 frequency count in a tone's favour. In a band used by satellites, aircraft or the ground the check is
 `NotRun`, because we do not know who was there, with the two exceptions that follow. In the bands for deep space a tone is explained by a
