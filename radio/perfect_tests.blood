@@ -11,7 +11,10 @@ priv fn perfect_at(mhz: f64) -> (Vec<str>, ceiling.Ceiling) needs { std.tasks.Ta
     let files = [wider(mhz - 42.0, 0.0016, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i) for i in 0..6]
     let (r, ceilings) = survey_with_ceiling([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [source() for _ in 0..6], .Real, FEW)?
     assert r.detections.len() == 1 && ceilings.len() == 1
-    ([h.words() for h in ceiling.of("", r.detections).held], ceilings[0].clone())
+    // The ladder is asked too: it also wants sources, and an observation that would refute the tone.
+    let real = ceiling.of("", r.detections)
+    assert (r.status(r.detections[0]) is .FollowUp) == (real.passed == 1)
+    ([h.words() for h in real.held], ceilings[0].clone())
 }
 
 test "a perfect tone where nobody may send gets to the top, and so do simulated ones there" {
@@ -36,3 +39,36 @@ test "a perfect tone where no table says who sends is held back by known-transmi
 test "a perfect tone where satellites send is held back by known-transmitters alone" { provide { std.tasks.PoolTasks } { held_by_others(1590.0, "could not run for 1")? } }
 
 test "a perfect tone where spacecraft far from Earth send is explained by known-transmitters alone" { provide { std.tasks.PoolTasks } { held_by_others(8420.0, "explained 1")? } }
+
+/// SIMULATED: six scans of `windows` coarse channels of Green Bank, each of `width` channels, upward from `mhz` and empty but for `tone`, which is only in those of the target.
+priv fn in_windows(mhz: f64, windows: u64, width: u64, tone: Vec<(f64, f64, f64)>) -> (evidence.Report, ceiling.Ceiling) needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } {
+    let foff = 187.5 / 64.0 / width.to_f64()
+    let files = [wider(mhz, foff, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i, windows * width) for i in 0..6]
+    let (r, ceilings) = survey_with_ceiling([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [source() for _ in 0..6], .Real, FEW)?
+    assert ceilings.len() == 1
+    (r, ceilings[0].clone())
+}
+
+/// A tone at 1412 MHz in 128 windows upward from `mhz`. The simulated ones are in 8 of them and up to 8 MHz from their middles, which are 47 MHz apart. `beside` it says
+/// whether some are where nobody may send, from 1400 to 1427 MHz.
+priv fn at_1412(mhz: f64, beside: bool) needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } {
+    let (r, c) = in_windows(mhz, 128, 1024, [(std.f64.round((1412.0 - mhz) * 64.0 / 187.5 * 1024.0), 9.0, 60.0)])?
+    assert r.detections.len() == 1 && r.status(r.detections[0]) == .FollowUp
+    assert c.checked > 8 && (c.passed > 0) == beside && c.passed < c.checked
+    let places = [std.num.parse_f64(p) ?? 0.0 for p in c.signals.split("hidden around ")[1].split(" MHz and nowhere else")[0].split(", ")]
+    assert places.len() == 8 && (places.any { p => p > 1400.0 && p < 1427.0 }) == beside
+}
+
+test "a tone at 1412 MHz gets to the top where no simulated tone was, and the report says where they were" { provide { std.tasks.PoolTasks } { at_1412(1365.2, false)? } }
+
+test "simulated tones get to the top too if some are beside a tone at 1412 MHz" { provide { std.tasks.PoolTasks } { at_1412(1341.7, true)? } }
+
+test "simulated tones are judged at their own frequency, and from all over the band" {
+    provide { std.tasks.PoolTasks } {
+        // Spacecraft far from Earth send from 8400 MHz on, which is where the last two of eight windows begin. More than 100 tones are found, and 100 judged.
+        let (_, c) = in_windows(8400.0 - 6.0 * 187.5 / 64.0, 8, 16_384, [])?
+        let known = c.held.filter { h => h.by == "known-transmitters" }
+        assert c.checked == 100 && known.len() == 1
+        assert known[0].explained >= 20 && known[0].explained <= 32 && known[0].explained + known[0].open == 100
+    }
+}

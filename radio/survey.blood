@@ -80,20 +80,21 @@ pub fn survey_with_ceiling(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidenc
     let places: Vec<Vec<evidence.Recovery>> = []
     let tones: Vec<Track> = []
     // Completeness is measured in every `apart`-th of the windows that the receiver hears, spread over the bands.
-    let audible: Vec<u64> = []
+    // Each window has the frequency of its middle beside it, MHz.
+    let audible: Vec<(u64, f64)> = []
     for i in 0..windows.len() {
         let (b, index) = windows[i]
         let from = index * plans[b].window
         let (lo, hi) = edges(heads[b][0], from, std.num.min(from + plans[b].window, plans[b].nchans))
         if receiver is .Some(r) && !hears(r, lo, hi) { continue }
-        audible.push(i)
+        audible.push((i, (lo + hi) / 2.0))
     }
     let apart = std.num.max(audible.len() / SAMPLED, 1)
     let sampled = [audible[j] for j in 0..audible.len() if j % apart == apart / 2]
     let order = Vec.from_fn(windows.len()) { i => i }
     let parts = std.tasks.par_map_dynamic(order, 1) { i =>
         let (b, index) = windows[i]
-        let seed: Option<u64> = if sampled.contains(i) { .Some(1 + i) } else { .None }
+        let seed: Option<u64> = if sampled.any({ x => x.0 == i }) { .Some(1 + i) } else { .None }
         try search_window(files, plans[b], index, seed)
     }
     for part in parts {
@@ -148,8 +149,9 @@ pub fn survey_with_ceiling(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidenc
     let judged = std.num.min(tones.len(), JUDGED)
     let some = [tones[i * tones.len() / judged].clone() for i in 0..judged]
     let checked = detections(some, swapped, heard, on, starts, rows, sources, .Simulated, h, whole, limits, receiver)
-    let unasked = if orbits.is_empty() { "" } else { ". Which satellites were overhead was not asked about them: that can explain a tone, and never clears one" }
-    let ceilings: Vec<ceiling.Ceiling> = if places.is_empty() { [] } else { [ceiling.of("${steady(LEVELS[LEVELS.len() - 1])}, at most $JUDGED of them from all over the band$unasked", checked)] }
+    // Nobody asks which satellites were overhead: that can explain a tone and never clears one, so just as many pass.
+    let around = std.text.join([fixed(x.1, 1) for x in sampled], ", ")
+    let ceilings: Vec<ceiling.Ceiling> = if !(report.recovered.any { x => x.rate.n > 0 }) { [] } else { [ceiling.of("steady tones, S/N ${fixed(LEVELS[LEVELS.len() - 1], 0)} in the longest scan, hidden around $around MHz and nowhere else", checked)] }
     (with_satellites(move report, worth_listing(tracks), recorded, counted_over(rows), limits.min_snr, orbits)?, ceilings)
 }
 
