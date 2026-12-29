@@ -1,0 +1,104 @@
+namespace ceiling
+
+/// How far up the ladder made-up signals of one kind got, once the search had found them and the checks were run on them. It stands
+/// beside a report and not in it, so that reports of any age can be read. All of it is about **simulated** signals.
+@derive(Eq, Show, std.Json)
+pub struct Ceiling {
+    /// Which signals these are, and which checks were not run on them, if any.
+    pub signals: str
+    /// On how many the checks were run. What the search did not find is not among them: completeness counts that.
+    pub checked: u64
+    /// How many of those would be `FollowUp` if they were real.
+    pub passed: u64
+    /// What kept the others from it, the most frequent first. One signal may be held back by several.
+    pub held: Vec<Held>
+}
+
+/// Something that kept made-up signals from the highest rung.
+@derive(Eq, Show, std.Json)
+pub struct Held {
+    /// The name of a check, or one of `NO_CHECK`, `NO_CHANCE` and `NOISE`.
+    pub by: str
+    /// How many it explained away, and for how many it could not run.
+    pub explained: u64
+    pub open: u64
+}
+
+/// The ladder also asks that there are checks at all, for the chance that noise alone does it, and that this is small.
+pub const NO_CHECK: str = "no check was made"
+pub const NO_CHANCE: str = "no chance of noise is given"
+pub const NOISE: str = "no stronger than noise"
+
+/// A made-up signal as a real one would be judged. That it is made up, with no sources and nothing that would refute it, does not count.
+priv fn as_if_real(made_up: evidence.Detection) -> evidence.Detection {
+    evidence.Detection { origin: .Real, sources: [evidence.Source { url: "made up", sha256: "0".repeat(64), bytes: 0 }], refute: "made up", ..made_up.clone() }
+}
+
+/// Of all that a search made of one made-up signal, what got furthest up the ladder. `None` if it found nothing.
+pub fn furthest(all: Vec<evidence.Detection>) -> Option<evidence.Detection> {
+    let order: Vec<evidence.Status> = [.FollowUp, .Unvetted, .Noise, .Rejected]
+    for status in order { for d in all { if as_if_real(d).status() == status { return .Some(d.clone()) } } }
+    .None
+}
+
+/// Counts what the checks said of made-up signals.
+pub fn of(signals: str, found: Vec<evidence.Detection>) -> Ceiling {
+    let out = Ceiling { signals: signals.clone(), checked: found.len(), passed: 0, held: [] }
+    for made_up in found {
+        let d = as_if_real(made_up)
+        if d.status() is .FollowUp { out.passed += 1; continue }
+        if d.checks.is_empty() { hold(mut out.held, NO_CHECK, 0, 1) }
+        for c in d.checks {
+            match c.outcome {
+                .Survived => {}
+                .Explained => hold(mut out.held, c.name, 1, 0)
+                .NotRun(_) => hold(mut out.held, c.name, 0, 1)
+            }
+        }
+        // What is left if every check passes is up to the chance of noise.
+        let rest = evidence.Detection { checks: [evidence.Check { name: "any", outcome: .Survived, detail: "" }], ..d }
+        match rest.status() {
+            .Unvetted => hold(mut out.held, NO_CHANCE, 0, 1)
+            .Noise => hold(mut out.held, NOISE, 1, 0)
+            _ => {}
+        }
+    }
+    out.held.sort_by { a, b => (b.explained + b.open).cmp(a.explained + a.open) }
+    out
+}
+
+priv fn hold(mut held: Vec<Held>, by: str, explained: u64, open: u64) {
+    for i in 0..held.len() {
+        if held[i].by != by { continue }
+        held[i].explained += explained
+        held[i].open += open
+        return
+    }
+    held.push(Held { by: by.clone(), explained, open })
+}
+
+/// Whether the checks were run on any made-up signal.
+pub fn is_known(all: Vec<Ceiling>) -> bool { all.any { c => c.checked > 0 } }
+
+/// Whether made-up signals were checked and none of them reached the highest rung.
+pub fn is_closed(all: Vec<Ceiling>) -> bool { is_known(all) && all.all { c => c.passed == 0 } }
+
+/// What all of it comes to, in a sentence or two.
+pub fn verdict(all: Vec<Ceiling>) -> str {
+    if !is_known(all) { return "Nobody measured how far a signal could have got in this search. So having nothing at the top may say only how far the checks go." }
+    let (passed, checked) = (0u64, 0u64)
+    for c in all { passed += c.passed; checked += c.checked }
+    if passed > 0 { return "Of the $checked made-up signals that were checked, $passed passed every check." }
+    "Of the $checked made-up signals that were checked, none passed every check. So no signal like them could have reached the top in this search: having nothing there says how far the checks go, and nothing about what is in the sky."
+}
+
+/// What held a kind of signal back, in words.
+pub fn Held.words(h: Held) -> str {
+    if h.by == NO_CHECK { return "$NO_CHECK (${h.open})" }
+    if h.by == NO_CHANCE { return "nobody can say how often noise alone does this (${h.open})" }
+    if h.by == NOISE { return "no stronger than noise in a search this size (${h.explained})" }
+    let how: Vec<str> = []
+    if h.explained > 0 { how.push("explained ${h.explained}") }
+    if h.open > 0 { how.push("could not run for ${h.open}") }
+    "${h.by} (${std.text.join(how, ", ")})"
+}

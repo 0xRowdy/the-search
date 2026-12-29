@@ -14,14 +14,15 @@ pub const SEED: u64 = 1987
 
 /// Searches real light curves, tries to explain what it finds, repeats the search on the same light
 /// curves turned upside down, and measures what it would have missed.
-pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> evidence.Report needs { std.tasks.Tasks } {
+pub fn report(stars: Vec<Star>, limits: Limits, about: About) -> (evidence.Report, Vec<ceiling.Ceiling>) needs { std.tasks.Tasks } {
     let seen = with_seeing(stars)
     let known = [s.without_failed() for s in seen]
     let (r, quiet) = found(known, limits, about)
     r.searched.push(left_out(seen, known))
     if r.targets > 0 { r.controls.push(by_chance(known, r.detections, limits)) }
-    r.recovered = completeness(quiet, known, limits, .AnyDay)
-    r
+    let tried = hidden(quiet, known, limits, .AnyDay)
+    r.recovered = came_back(tried, quiet)
+    (r, ceilings(tried))
 }
 
 /// How many measurements were left out because they most likely failed, and the stars that may really go dark for minutes. Empty
@@ -352,14 +353,44 @@ pub enum Deepest { AnyDay, MeasuredNight }
 pub fn completeness(quiet: Vec<Star>, field: Vec<Star>, limits: Limits, deepest: Deepest) -> Vec<evidence.Recovery>
     needs { std.tasks.Tasks }
 {
+    came_back(hidden(quiet, field, limits, deepest), quiet)
+}
+
+/// Hides `PER_SIGNAL` signals of each kind in the `quiet` light curves. Gives what the search and the checks make of each, or `None` for one
+/// that the search misses.
+priv fn hidden(quiet: Vec<Star>, field: Vec<Star>, limits: Limits, deepest: Deepest) -> Vec<(Signal, Vec<Option<evidence.Detection>>)>
+    needs { std.tasks.Tasks }
+{
     if quiet.is_empty() { return [] }
-    let out: Vec<evidence.Recovery> = []
+    let out: Vec<(Signal, Vec<Option<evidence.Detection>>)> = []
     for signal in signals(field) {
-        let back = std.tasks.par_map_dynamic(Vec.from_fn(PER_SIGNAL) { k => k }, 1) { k =>
-            let s = quiet[k * quiet.len() / PER_SIGNAL]
-            comes_back(s, signal, field, limits, deepest, SEED + k)
+        out.push((signal, std.tasks.par_map_dynamic(Vec.from_fn(PER_SIGNAL) { k => k }, 1) { k =>
+            comes_back(quiet[k * quiet.len() / PER_SIGNAL], signal, field, limits, deepest, SEED + k)
+        }))
+    }
+    out
+}
+
+/// Whether a made-up signal counts as found: the search found it, and no check explains it away.
+priv fn is_left(back: Option<evidence.Detection>) -> bool { back is .Some(d) && !(d.status() is .Rejected) }
+
+/// How often each kind and strength came back, checks included.
+priv fn came_back(tried: Vec<(Signal, Vec<Option<evidence.Detection>>)>, quiet: Vec<Star>) -> Vec<evidence.Recovery> {
+    [evidence.Recovery { signal: signal.name(), rate: recovery_rate(back.count { d => is_left(d) }, quiet.len()) } for (signal, back) in tried]
+}
+
+/// How far the made-up signals get that the search finds, for each kind. Empty if none was hidden.
+priv fn ceilings(tried: Vec<(Signal, Vec<Option<evidence.Detection>>)>) -> Vec<ceiling.Ceiling> {
+    let out: Vec<ceiling.Ceiling> = []
+    for kind in [Kind.Dip, .Fade, .Vanished] {
+        let found: Vec<evidence.Detection> = []
+        let any = false
+        for (signal, back) in tried {
+            if signal.kind != kind { continue }
+            any = true
+            for d in back { if d is .Some(d) { found.push(d.clone()) } }
         }
-        out.push(evidence.Recovery { signal: signal.name(), rate: recovery_rate(back.count { b => b }, quiet.len()) })
+        if any { out.push(ceiling.of(kind.plural(), found)) }
     }
     out
 }
@@ -398,7 +429,9 @@ pub fn Signal.name(s: Signal) -> str {
     }
 }
 
-priv fn comes_back(s: Star, signal: Signal, field: [Star], limits: Limits, deepest: Deepest, seed: u64) -> bool {
+/// What the checks say of a made-up signal, or `None` if the search misses it. If it is found as more than one thing, the one that gets furthest
+/// counts.
+priv fn comes_back(s: Star, signal: Signal, field: [Star], limits: Limits, deepest: Deepest, seed: u64) -> Option<evidence.Detection> {
     let r = std.rand.seeded(seed)
     let nights = s.nights(limits.pick(s).0).mjd
     let mid = match deepest {
@@ -407,12 +440,13 @@ priv fn comes_back(s: Star, signal: Signal, field: [Star], limits: Limits, deepe
     }
     let star = inject(s, signal, mid, mut r).without_failed()
     // A star that is gone may be left with too few nights to be searched.
-    if !limits.can_search(star) { return false }
+    if !limits.can_search(star) { return .None }
+    let all: Vec<evidence.Detection> = []
     for e in look(star, limits) {
         // Something else in the same light curve does not count.
         let (from, to) = if signal.kind is .Dip { (mid - signal.days, mid + signal.days) } else { (s.last() - signal.days, s.last()) }
         if e.from > to || e.to < from { continue }
-        if !(detection(star, e, field, 1.0, []).status() is .Rejected) { return true }
+        all.push(detection(star, e, field, 1.0, []))
     }
-    false
+    ceiling.furthest(all)
 }

@@ -111,7 +111,7 @@ priv fn air_command(files: Vec<str>, json: bool) -> u8
     let subjects: Vec<air.Subject> = []
     if files.len() == 1 { subjects.push(load_file(files[0])?) }
     else { for l in air.catalog() { subjects.push(load(l)?) } }
-    let (report, measured) = air.screen(subjects)
+    let (report, measured, ceilings) = air.screen(subjects)
     // The numbers of a file that cannot be searched would look like a result.
     if report.targets == 0 && !json {
         let (bands, from, to) = (air.bands(), std.f64.INFINITY, 0.0f64)
@@ -120,22 +120,23 @@ priv fn air_command(files: Vec<str>, json: bool) -> u8
     }
     let fitted: Vec<air.Fitted> = []
     if files.is_empty() { report.terms = air_terms() }
-    if !json { std.sys.Stdio.write_out("${show_measured(measured)}${text_of(report)}\n")? }
+    if !json { std.sys.Stdio.write_out("${show_measured(measured)}${text_of(report, ceilings)}\n")? }
     if files.is_empty() {
         std.sys.Stdio.eprintln("Now fitting models of the air. This takes about half an hour on six cores.")
         let (lib, sources) = load_library()?
-        let (gases, looks) = provide { SayProgress } { air.name_gases(subjects, lib) }
+        let (gases, looks, most) = provide { SayProgress } { air.name_gases(subjects, lib) }
         gases.terms = air_terms()
         for s in sources { gases.sources.push(s.clone()) }
-        if !json { std.sys.Stdio.write_out("${show_fitted(looks)}${text_of(gases)}")? }
+        if !json { std.sys.Stdio.write_out("${show_fitted(looks)}${text_of(gases, most)}")? }
         report = both(report, gases)
+        for c in most { ceilings.push(c.clone()) }
         fitted = looks
     } else if !json {
         std.sys.Stdio.write_out("No gas was looked for by fitting: a file does not say how large, heavy and warm its planet is.\n")?
     }
     let code = ended(report)
     let made = made_now()
-    std.sys.Stdio.write_out(if json { "${std.json.encode(AirOutput { statuses: statuses_of(report), report, made: .Some(made), measured, fitted })}\n" } else { made_text(made) })?
+    std.sys.Stdio.write_out(if json { "${std.json.encode(AirOutput { statuses: statuses_of(report), report, made: .Some(made), ceilings, measured, fitted })}\n" } else { made_text(made) })?
     code
 }
 
@@ -145,6 +146,7 @@ struct AirOutput {
     report: evidence.Report
     statuses: Vec<evidence.Status>
     made: Option<page.Made> = .None
+    ceilings: Vec<ceiling.Ceiling> = []
     measured: Vec<air.Measured>
     /// Empty for a file from the user.
     fitted: Vec<air.Fitted>

@@ -77,6 +77,13 @@ _Avoid_: smoke test, demo.
 
 **Completeness**: the fraction of injections recovered, with its interval.
 
+**Ceiling**: how far up the ladder a signal could have got in one search. Injections that were found go through the checks as a
+real detection would. The ceiling is how many of them passed every check, and which checks held back the others. If none passed,
+nothing at the top says how far the checks go, and nothing about the sky. It stands beside a report, not in it.
+
+**Perfect signal**: the best injection a channel can be given: loud, seen every time, with nothing ordinary about it. A test in each channel
+names the checks that hold it back today.
+
 **Limit**: what a null result rules out, such as the weakest transmitter that would have been seen.
 
 **EIRP**: the power of a transmitter that sends equally in all directions and is as loud here as the one in question. One that aims

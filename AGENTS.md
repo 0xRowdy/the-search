@@ -33,6 +33,7 @@ any, and trust the compiler over your memory. `docs/blood-notes.md` lists what t
 - `docs/research/`: what exists already, with sources.
 - `evidence/`: the types every channel returns. Changing them affects everyone, so do that in its
   own PR.
+- `ceiling/`: how far a signal could have got in a search. A channel returns it beside its report.
 - Science packages declare `caps: []`: the compiler stops them touching network, disk or clock.
   They take bytes and return values. Only `archive` fetches and only `cli` prints.
 

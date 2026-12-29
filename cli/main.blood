@@ -180,12 +180,18 @@ priv fn run(all: Vec<str>) -> u8
     if args[0] == "sky" && sweep_of(args.slice(1, args.len()), strip) is .Some(sweep) { return sky_now(sweep, json)? }
     if args.len() >= 1 && args[0] == "targets" { return show_targets(args.slice(1, args.len()), json)? }
     if args.len() >= 2 && args[0] == "about" { return about_command(args.slice(1, args.len()), json)? }
-    if args.len() >= 2 && args[0] == "radio" { return show(radio_files(args.slice(1, args.len()), folder, origin, parsecs)?, json)? }
+    if args.len() >= 2 && args[0] == "radio" {
+        let (r, ceilings) = radio_files(args.slice(1, args.len()), folder, origin, parsecs)?
+        return show(r, ceilings, json)?
+    }
     if args.len() >= 2 && args[0] == "page" { return show_page(args.slice(1, args.len()))? }
     if args[0] == "air" { return air_command(args.slice(1, args.len()), json)? }
     if (args.len() == 1 || args.len() == 2) && args[0] == "heat" {
         let pc = if args.len() == 2 { std.num.parse_f64(args[1]) ?? 0.0 } else { heat.MAX_PC }
-        if pc > 0.0 && pc <= heat.MAX_PC { return show(heat_search(pc)?, json)? }
+        if pc > 0.0 && pc <= heat.MAX_PC {
+            let (r, ceilings) = heat_search(pc)?
+            return show(r, ceilings, json)?
+        }
     }
     if args.len() == 2 && args[0] == "fetch" && args[1].starts_with("https://") {
         let got = archive.fetch_live(CACHE, args[1], MAX_BYTES, false)?
@@ -209,7 +215,7 @@ priv fn word_after(mut args: Vec<str>, name: str) -> Option<str> {
 /// A saved report, from any channel, and when it was made if it says so. Whatever else was saved beside it is left alone: the page
 /// works out the statuses again.
 @derive(std.Json)
-priv struct Saved { report: evidence.Report, made: Option<page.Made> }
+priv struct Saved { report: evidence.Report, made: Option<page.Made>, ceilings: Vec<ceiling.Ceiling> = [] }
 
 priv fn show_page(paths: Vec<str>) -> u8
     needs { std.sys.Stdio, std.sys.Fs }
@@ -226,13 +232,13 @@ priv fn show_page(paths: Vec<str>) -> u8
         if reports.contains(saved.report) { continue }
         reports.push(saved.report.clone())
         // The full path would tell readers about this computer.
-        files.push(page.File { name: file_name(p), made: saved.made.clone() })
+        files.push(page.File { name: file_name(p), made: saved.made.clone(), ceilings: saved.ceilings.clone() })
     }
     std.sys.Stdio.write_out(page.html(reports, files))?
     0
 }
 
-priv fn radio_files(paths: Vec<str>, folder: Option<str>, origin: evidence.Origin, parsecs: Option<f64> = .None) -> evidence.Report
+priv fn radio_files(paths: Vec<str>, folder: Option<str>, origin: evidence.Origin, parsecs: Option<f64> = .None) -> (evidence.Report, Vec<ceiling.Ceiling>)
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { std.sys.IoError, radio.Bad }
 {
@@ -267,7 +273,7 @@ priv fn address(path: str, folder: Option<str>) -> str {
 
 /// Maps the files into memory one inside the other, so that scans larger than memory can be searched
 /// and each is closed again whatever happens.
-priv fn mapped(paths: Vec<str>, open: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidence.Origin, parsecs: Option<f64>) -> evidence.Report
+priv fn mapped(paths: Vec<str>, open: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidence.Origin, parsecs: Option<f64>) -> (evidence.Report, Vec<ceiling.Ceiling>)
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { std.sys.IoError, radio.Bad }
 {
@@ -280,7 +286,7 @@ priv fn mapped(paths: Vec<str>, open: Vec<[u8]>, sources: Vec<evidence.Source>, 
                 .Err(radio.Bad.Truncated) => fail radio.Bad.Header { detail: "${paths[i]} ends too early" }
             }
         }
-        return cadence(open, sources, origin, orbits_near(radio.File.open(open[0])?.header().tstart), parsecs)?
+        return cadence_with_ceiling(open, sources, origin, orbits_near(radio.File.open(open[0])?.header().tstart), parsecs)?
     }
     let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(paths[open.len()]))?
     defer { let _ = try std.ReadMap.close(move map) }
@@ -293,12 +299,20 @@ priv fn cadence(scans: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidenc
     needs { std.tasks.Tasks }
     fails { radio.Bad }
 {
+    cadence_with_ceiling(scans, sources, origin, orbits, parsecs)?.0
+}
+
+/// The same, and how far the simulated tones got.
+priv fn cadence_with_ceiling(scans: Vec<[u8]>, sources: Vec<evidence.Source>, origin: evidence.Origin, orbits: Vec<radio.Orbits>, parsecs: Option<f64>) -> (evidence.Report, Vec<ceiling.Ceiling>)
+    needs { std.tasks.Tasks }
+    fails { radio.Bad }
+{
     let files: Vec<(f64, str)> = []
     for s in scans {
         let h = radio.File.open(s)?.header()
         files.push((h.tstart, h.source_name.clone()))
     }
-    radio.survey(scans, aimed(files), sources, origin, SEARCH, orbits, parsecs)?
+    radio.survey_with_ceiling(scans, aimed(files), sources, origin, SEARCH, orbits, parsecs)?
 }
 
 /// Which scans point at the target, from the start and the source each file names. Files that start together are the

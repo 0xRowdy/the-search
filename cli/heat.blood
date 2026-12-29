@@ -275,26 +275,35 @@ priv fn in_silence(s: Silence, found: u64) -> str {
 
 /// Completeness through the cuts and then the checks, for one kind of swarm. A true swarm behind bright dust
 /// or beside a neighbour is explained away like any other excess. Stars about which an archive did not answer
-/// are not counted at all, and if they are too many nothing is measured.
-priv fn through_checks(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, tiles: Vec<heat.Tile>) -> evidence.Recovery
+/// are not counted at all, and if they are too many nothing is measured. Also how far the swarms got that the cuts let through.
+priv fn through_checks(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, tiles: Vec<heat.Tile>) -> (evidence.Recovery, Vec<ceiling.Ceiling>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
 {
     let n = std.num.min(CHECKED, random.len())
-    let back: Vec<Option<bool>> = std.tasks.for_n_bounded(n, 5) { i =>
+    let looked: Vec<(Option<bool>, Option<evidence.Detection>)> = std.tasks.for_n_bounded(n, 5) { i =>
         let s = random[i * random.len() / n].clone()
-        let .Some(c) = heat.found(s, tools.templates, tools.coarse, usual, 0.5, 200.0, 2024) else { return .Some(false) }
+        let .Some(c) = heat.found(s, tools.templates, tools.coarse, usual, 0.5, 200.0, 2024) else { return (.Some(false), .None) }
         let (around, _) = look_around(s, tiles, false)
-        if !all_answered(around) { return .None }
+        if !all_answered(around) { return (.None, .None) }
         around.made_up = .Some(heat.measured_at_star(c.star, 2024))
-        .Some(!(std.slice.any(heat.checks(c, tools.templates, around, usual, searched)) { k => k.outcome is .Explained }))
+        let d = heat.report_on(c, .None, tools.templates, around, usual, searched, [])
+        // A made-up swarm is in no picture.
+        d.checks = [k.clone() for k in d.checks if k.name != "heat beside the star"]
+        (.Some(!(d.checks.any { k => k.outcome is .Explained })), .Some(d))
     }
+    let back = [through for (through, _) in looked]
     let silent = back.count { b => b is .None }
     let fair = silent == 0 || enough(back, random, tools, usual)
     let unsure = if silent == 0 { "" } else { "${if fair { ". The true share is probably higher" } else { "" }}. Not counted: $silent that the cuts found but an archive gave no answer about" }
     let hits: u64 = 0
     let asked: u64 = 0
     for b in back { if b is .Some(through) { asked += 1; if through { hits += 1 } } }
-    evidence.Recovery { signal: "swarm at 200 K taking 50% of the light, through the checks too (except the pictures)$unsure", rate: if fair { evidence.Rate.of(hits, asked) } else { evidence.Rate.of(0, 0) } }
+    let found: Vec<evidence.Detection> = []
+    for (_, d) in looked { if d is .Some(d) { found.push(d.clone()) } }
+    (
+        evidence.Recovery { signal: "swarm at 200 K taking 50% of the light, through the checks too (except the pictures)$unsure", rate: if fair { evidence.Rate.of(hits, asked) } else { evidence.Rate.of(0, 0) } },
+        if fair { [ceiling.of("swarms at 200 K taking 50% of the light. WISE's pictures were not looked at, because a simulated swarm is in none", found)] } else { [] },
+    )
 }
 
 /// Whether half of the stars in `through_checks` that need an archive's answer to come `back` with a result had it. The others need none:
@@ -484,7 +493,7 @@ priv fn like_the_others(all: Vec<Vec<heat.Spike>>, known: Vec<Vec<heat.Spike>>, 
 }
 
 /// Searches every star closer than `max_pc`, with the recorded answers about ordinary stars.
-priv fn heat_search(max_pc: f64) -> evidence.Report
+priv fn heat_search(max_pc: f64) -> (evidence.Report, Vec<ceiling.Ceiling>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, heat.Bad }
     requires max_pc > 0.0 && max_pc <= 300.0
@@ -503,7 +512,7 @@ priv fn how_many(random: u64, detected: u64) -> (f64, str) {
 }
 
 /// Download, cuts, control, completeness, checks. `picked` holds the answers about `RANDOM_ROWS` random sources.
-priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.Tile>, max_pc: f64) -> evidence.Report
+priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.Tile>, max_pc: f64) -> (evidence.Report, Vec<ceiling.Ceiling>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { archive.Error, heat.Bad }
     requires max_pc > 0.0 && max_pc <= 300.0
@@ -546,7 +555,7 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
         }
     }
 
-    let through = through_checks(random, tools, usual, searched, tiles)
+    let (through, ceilings) = through_checks(random, tools, usual, searched, tiles)
     recovered.push(through.clone())
     let n = last.kept.len()
     let looked = std.tasks.for_n_bounded(n, 5) { i =>
@@ -581,7 +590,7 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
     terms.push("2MASS and AllWISE: NASA/IPAC, cite the surveys")
     terms.push("DESI Legacy Surveys: use the acknowledgment at https://www.legacysurvey.org/acknowledgment/ and cite Dey et al. 2019")
     terms.push(LOTSS_TERMS.clone())
-    evidence.Report {
+    let report = evidence.Report {
         channel: .Heat,
         origin: .Real,
         searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. $stars_searched. Of these $steps. $gaps rows of Gaia's answers lack a value we need and were left out.${in_silence(silence, n)}${as_a_group(looks)}${if by_chance is .None { " There was nothing to measure chance alignments with." } else { "" }}${how_rare(left, searched, through.rate)}",
@@ -592,6 +601,7 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
         terms: move terms,
         sources: move sources,
     }
+    (report, ceilings)
 }
 
 /// What the search says about how rare swarms are, if it can say anything: the `left` stars that no check explains all count as real.

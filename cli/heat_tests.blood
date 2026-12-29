@@ -149,7 +149,7 @@ test "a swarm counts as found only if the checks do not explain it away, and not
         ]
         for (haze, near, survey, lotss, hits, n) in cases {
             provide { std.sys.MemFs, FakeCurl([("nph-dust", haze.clone()), ("vizier", near.clone()), ("legacysurvey", survey.clone()), ("vo.astron.nl", lotss.clone())]) } {
-                let (signal, rate) = { let r = through_checks(stars, tools, usual, 5.0e6, []); (r.signal.clone(), r.rate) }
+                let (signal, rate) = { let r = through_checks(stars, tools, usual, 5.0e6, []).0; (r.signal.clone(), r.rate) }
                 assert rate.hits == hits && rate.n == n
                 // Nobody knows whether the checks would explain them, so this says neither too low nor too high.
                 assert signal.ends_with(". Not counted: 20 that the cuts found but an archive gave no answer about") == (n == 0)
@@ -159,7 +159,7 @@ test "a swarm counts as found only if the checks do not explain it away, and not
             }
         }
         provide { std.sys.MemFs, FakeCurl([("nph-dust", dust.clone()), ("vizier", whole.clone()), ("legacysurvey", NOT_COVERED.clone()), ("vo.astron.nl", farther.replace("20.0013611", "20.0002778"))]) } {
-            let close = through_checks(stars, tools, usual, 5.0e6, []).rate
+            let close = through_checks(stars, tools, usual, 5.0e6, []).0.rate
             assert close.n == 20 && close.hits < 10
         }
     }
@@ -203,7 +203,7 @@ test "an archive that stays out of reach is waited for once and not once per sta
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("", 10) } {
                 // One star after the other, first for completeness and then for the control, which asks for dust again.
                 provide { std.tasks.Tasks.Deterministic } {
-                    let made_up = through_checks(stars, tools, usual, 5.0e6, [])
+                    let made_up = through_checks(stars, tools, usual, 5.0e6, []).0
                     assert made_up.rate.n == 0 && made_up.signal.ends_with("(except the pictures). Not counted: 20 that the cuts found but an archive gave no answer about")
                     if host == "irsa.ipac.caltech.edu" { assert chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7, clear: 14 }, mut [])? is .None }
                     // The first star's question, again and again with 15 seconds between: the sixth ends after 675 seconds.
@@ -219,12 +219,12 @@ test "an archive that stays out of reach is waited for once and not once per sta
             // Five stars at a time, in whatever order: both things are said once, and not every star's question is put. Before the first is noted,
             // five questions have taken 500 seconds at most, so nobody has given up by then.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("", 10) } {
-                assert through_checks(stars, tools, usual, 5.0e6, []).rate.n == 0 && Tried.times() < 20
+                assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.times() < 20
                 assert std.sys.Fs.read_text("out")? == "  $host cannot be reached: $NO_CONNECTION. Waiting for it, for up to 10 minutes\n  $host is still out of reach. What needs it goes without an answer, and it is asked now and then whether it is back\n"
             }
             // One that answers, if only with an error, is there: each star's question is put, and once more, as ever.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), "curl: (22) The requested URL returned error: 503"), SayUnreachable, archive.SkipUnreachable("", 10) } {
-                assert through_checks(stars, tools, usual, 5.0e6, []).rate.n == 0 && Tried.times() == 40
+                assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.times() == 40
             }
         }
         // Without patience, both copies of VizieR are named, and no star is.
@@ -264,7 +264,7 @@ test "a share of made-up swarms is given only if the archives answered about eno
             let web: Vec<(str, str)> = [("locstr=200.0", NEBULA.clone()), ("nph-dust", DUST.clone()), ("vizier", whole.clone()), ("vo.astron.nl", LOTSS_SILENT.clone())]
             for i in 1..answered + 1 { web.push(("ralo=${20 * i - 1}.9", NOT_COVERED.clone())) }
             provide { std.sys.MemFs, FakeCurl(move web) } {
-                let r = through_checks(stars, tools, usual, 5.0e6, [])
+                let r = through_checks(stars, tools, usual, 5.0e6, []).0
                 assert r.rate.hits == hits && r.rate.n == n
                 assert r.signal.contains("probably higher. Not counted: 4 that the cuts found") == (answered == 5)
             }
@@ -628,7 +628,7 @@ test "the whole search, from the archives' answers to what it reports" {
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(web.clone()) } {
             std.sys.write_text("picked", "$picked\n")?
             let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
-            let r = search(tools_of(stars[0]), [answer], tiles, 40.0)?
+            let (r, ceilings) = search(tools_of(stars[0]), [answer], tiles, 40.0)?
 
             // 8 of 2 million random sources, among 1,811,709,771.
             assert r.targets == 7_247 && r.searched.contains("within 40 pc") && r.searched.contains("About 7247 stars")
@@ -672,15 +672,24 @@ test "the whole search, from the archives' answers to what it reports" {
             for owner in ["Gaia", "AllWISE", "Legacy Surveys", "CC BY-SA 3.0", "Shimwell"] { assert std.slice.any(r.terms) { t => t.contains(owner) } }
             assert (std.slice.any(r.detections[0].sources) { s => s.url.contains("center=10.0") })
 
-            assert show(r, false)? == 0
+            // The checks were run on the same 8, of which bright dust explains 4. Nobody can give the chance of noise for any.
+            assert ceilings.len() == 1 && ceilings[0].checked == 8 && ceilings[0].passed == 0
+            assert ceilings[0].held.contains(ceiling.Held { by: "nebula", explained: 4, open: 0 }) && ceilings[0].held.contains(ceiling.Held { by: ceiling.NO_CHANCE, explained: 0, open: 8 })
+            // They are in no picture, so nothing is said of that check.
+            assert !(ceilings[0].held.any { h => h.by == "heat beside the star" }) && ceilings[0].signals.contains("pictures were not looked at")
+
+            assert show(r, ceilings, false)? == 0
             let out = std.sys.Fs.read_text("out")?
+            assert out.contains("Of the 8 made-up signals that were checked, none passed every check.") && out.contains("    nebula (explained 4)\n")
             assert out.contains("\n2 Unvetted: not explained, but not fully checked\n") && out.contains("\n2 Rejected: explained by something ordinary\n")
         }
         // Without the dust map there is no saying which stars the control is for.
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl([w.clone() for w in web if w.1 != DUST && w.1 != NEBULA]) } {
             std.sys.write_text("picked", "$picked\n")?
             let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
-            let r = search(tools_of(stars[0]), [answer], tiles, 40.0)?
+            let (r, ceilings) = search(tools_of(stars[0]), [answer], tiles, 40.0)?
+            // An archive was silent, so nothing was measured with the checks.
+            assert ceilings.is_empty()
             assert r.controls.len() == 3 && r.searched.contains(" There was nothing to measure chance alignments with. This search does not say how rare swarms are, because")
             assert r.recovered[16].rate.n == 0 && !r.searched.contains("Fewer than 1 star")
             // Only the picture explains one of the four.
@@ -691,7 +700,7 @@ test "the whole search, from the archives' answers to what it reports" {
         provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(web.clone()), Failing("legacysurvey", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("", 10) } {
             std.sys.write_text("picked", "$picked\n")?
             let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
-            let r = search(tools_of(stars[0]), [answer], tiles, 40.0)?
+            let (r, _) = search(tools_of(stars[0]), [answer], tiles, 40.0)?
             for i in [0u64, 3] {
                 assert [k.name.clone() for k in r.detections[i].checks if k.outcome == .NotRun("the DESI Legacy Surveys did not answer")] == ["galaxy in sharper pictures"]
                 assert [k.name.clone() for k in r.detections[i].checks if k.name == "heat beside the star" && k.outcome is .Survived].len() == 1

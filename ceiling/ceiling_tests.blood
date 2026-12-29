@@ -1,0 +1,56 @@
+namespace ceiling
+
+/// A detection that is `FollowUp` by the rules of `Detection.status`, but for what a test changes.
+priv fn made_up(outcomes: Vec<(str, evidence.Outcome)>, ln_p: Option<f64>) -> evidence.Detection {
+    evidence.Detection {
+        id: "x", channel: .Sky, origin: .Simulated, target: evidence.Target { name: "x", ra: .None, dec: .None }, summary: "x", ln_p_local: ln_p, trials: 100.0,
+        checks: [evidence.Check { name: o.0.clone(), outcome: o.1.clone(), detail: "" } for o in outcomes], refute: "x", sources: [],
+    }
+}
+
+test "a made-up signal passes if a real one like it would be a FollowUp, and else everything that held it back is counted" {
+    let c = of("tones", [
+        made_up([("a", .Survived), ("b", .Survived)], .Some(-50.0)),
+        made_up([("a", .Explained), ("b", .NotRun("no list"))], .Some(-50.0)),
+        made_up([("a", .Survived), ("b", .NotRun("no list"))], .None),
+        // ln 100 - 5 is about -0.4: noise does this well somewhere in 100 places in most searches.
+        made_up([("a", .Survived), ("b", .Survived)], .Some(-5.0)),
+    ])
+    assert c == Ceiling { signals: "tones", checked: 4, passed: 1, held: [
+        Held { by: "b", explained: 0, open: 2 }, Held { by: "a", explained: 1, open: 0 },
+        Held { by: NO_CHANCE, explained: 0, open: 1 }, Held { by: NOISE, explained: 1, open: 0 },
+    ] }
+    assert [h.words() for h in c.held] == [
+        "b (could not run for 2)", "a (explained 1)", "nobody can say how often noise alone does this (1)", "no stronger than noise in a search this size (1)",
+    ]
+}
+
+test "a signal without any check is held back too" {
+    let c = of("tones", [made_up([], .Some(-50.0))])
+    assert c.passed == 0
+    assert c.held == [Held { by: NO_CHECK, explained: 0, open: 1 }]
+}
+
+test "the verdict says plainly that nothing could reach the top, and only if signals were checked and none did" {
+    let shut: Vec<Ceiling> = [of("tones", [made_up([("a", .NotRun("no list"))], .Some(-50.0))]), of("fades", [])]
+    let open: Vec<Ceiling> = [shut[0].clone(), of("dips", [made_up([("a", .Survived)], .Some(-50.0)), made_up([("a", .Explained)], .Some(-50.0))])]
+    assert is_closed(shut) && !is_closed(open)
+    assert verdict(shut).starts_with("Of the 1 made-up signals that were checked, none passed every check. So no signal like them could have reached the top in this search")
+    assert verdict(open) == "Of the 3 made-up signals that were checked, 1 passed every check."
+    let never: Vec<Ceiling> = []
+    for nothing in [never, [of("fades", [])]] {
+        assert !is_closed(nothing) && verdict(nothing).starts_with("Nobody measured how far a signal could have got")
+    }
+}
+
+test "of several things found in one signal, the one furthest up the ladder counts" {
+    let explained = made_up([("a", .Explained)], .Some(-50.0))
+    let noise = made_up([("a", .Survived)], .Some(-5.0))
+    let unvetted = made_up([("a", .NotRun("no list"))], .Some(-50.0))
+    let top = made_up([("a", .Survived)], .Some(-50.0))
+    assert furthest([explained.clone(), noise.clone(), unvetted.clone(), top.clone()]) == .Some(top)
+    assert furthest([explained.clone(), noise.clone(), unvetted.clone()]) == .Some(unvetted)
+    assert furthest([explained.clone(), noise.clone()]) == .Some(noise)
+    assert furthest([explained.clone()]) == .Some(explained)
+    assert furthest([]) is .None
+}
