@@ -790,8 +790,10 @@ from the difference image, that check asks about the right image.
 Until [issue 151](https://github.com/0xRowdy/the-search/issues/151) one night with 3 errors of light was enough to say that a star is
 still there. Gaussian noise does that once in 741 nights, so a star was reported less often the longer it was gone. Now the limit follows from
 how many nights there are, from 3.0 errors for two nights in each band to 4.3 for 300. Every night has to stay below it, alone and
-together with all later nights of its band. So a star that only became faint does not count as gone, nor one that comes back faintly after
-a long time without light. SIMULATED, reported as gone in percent of 1000 steady stars, **with Gaussian noise**:
+together with all later nights of its band. So a star that only became faint does not count as gone after enough nights, nor one that comes
+back faintly for long enough. After 60 dark nights and two with 2 errors of light about 67 of 100 still count as gone, because noise shows
+that much light too, and after five such nights 6. One that was back so faintly for 17 nights in the middle of 300, and is dark again,
+counts as gone in about 6 of 10 cases. SIMULATED, reported as gone in percent of 1000 steady stars, **with Gaussian noise**:
 
 | Nights after, in each of two bands | 2 | 10 | 60 | 150 | 300 |
 |---|---:|---:|---:|---:|---:|
@@ -806,8 +808,11 @@ a long time without light. SIMULATED, reported as gone in percent of 1000 steady
 
 **Rubin's nights stray further than that, and nobody knows yet what it costs in long light curves**
 ([issue 160](https://github.com/0xRowdy/the-search/issues/160)). In 257 bands in which the star is fainter than 3 errors in one exposure,
-1.4% of 4,280 nights are 3 errors above the middle night of their band and 0.9% as far below. For a Gaussian it is 0.13%. With nights
-drawn from these bands a star that is gone is reported this often:
+1.4% of 4,280 nights are 3 errors above the middle night of their band and 0.9% as far below. For a Gaussian it is 0.13%.
+
+**That was measured in u, which this search hardly uses.** 256 of the 257 bands are u and one is g. Stars that vanish are looked for in
+the two bands with most nights, and u is one of them for 22 of the 3,276 stars searched. So these numbers say little about the other bands,
+in either direction. With nights drawn from these bands a star that is gone is reported this often:
 
 | Nights gone, in each of two bands | 5 | 10 |
 |---|---:|---:|
@@ -816,8 +821,8 @@ drawn from these bands a star that is gone is reported this often:
 | Nights of any band, before | 88% | 77% |
 | Nights of any band, now | 90% | 83% |
 
-No band has more than 20 nights, so this cannot say more. Given Gaussian nights in the same bands it returns 98% for the old rule at 60
-nights, where 85% is right.
+No band has more than 20 nights, so this cannot say more. Given Gaussian nights in the same bands it returns 89 to 98% for the old rule at
+60 nights, in 12 draws, where 85% is right.
 
 **In the 16 strips it changes almost nothing yet,** because the light curves are short. On the same answers of the brokers no star is
 reported as gone, before or now, and every detection, control and other completeness is the same. Of 1,600 stars gone for 60 days 384
@@ -828,7 +833,8 @@ nothing of the real night, so what Rubin's own noise costs is not in our complet
 
 **We have no control for stars that vanish.** None of the 3,276 real stars has two nights without light in both bands, and one has a
 single such night. So whatever the rule about light is, it finds none among them, also with the nights in another order or with time
-running backwards. That none was found speaks for the data and not for the rule. The rule has only been tried on simulated stars.
+running backwards. That none was found speaks for the data and not for the rule. The rule has only been tried on simulated stars. A
+control that can fail is a task in issue 160.
 
 **A star that keeps a trace of its light can be found by nothing.** Of made-up fades that take 99% for the last 150 days the search now
 reports 15 of 1,202 as gone, and 44 before. In 312 of them it finds no change at all, and in 297 before. A fade needs nights on which
