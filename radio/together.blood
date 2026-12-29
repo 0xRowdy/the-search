@@ -1,0 +1,619 @@
+namespace radio
+
+/// A tone that stands out when the scans of the target are added up along its path, whether or not one of them shows it by itself.
+@derive(Eq, Show)
+pub struct Added {
+    /// What it is in each scan of the target, in time order. In one scan it may be far too faint to be found.
+    pub on: Vec<Hit>
+    /// S/N of the three scans together.
+    pub snr: f64
+}
+
+/// How many scans of the target are added. With two, only one would be left without the loudest, and interference that passes by is
+/// there in one.
+const SCANS: u64 = 3
+
+/// How many bends are tried: none, and equally many to either side (docs/adr/0007 says what more of them would find and cost).
+const BENDS: u64 = 3
+/// How far apart they are, in channels: as far as two lines are from each other at most when one bends by a step more and they are laid
+/// on top of each other as well as can be. In six scans of five minutes at 1.4 GHz one step is what the turning Earth bends a line at most.
+const BEND_APART: f64 = 0.67
+
+/// Lines are looked for in the channels as they are, then in pairs of them averaged, then in fours, and so on: so many times in all. The
+/// last ones are 128 channels.
+const LAYERS: u64 = 8
+/// Each time only lines are tried that move less than this many channels in a spectrum. Steeper ones do in wider channels.
+const BLOCKS: u64 = 4
+
+/// The least S/N in each scan, as a share of that in the loudest. A tone that lasts is there each time.
+const SHARE_OF_LOUDEST: f64 = 0.25
+/// The least S/N of the two other scans together, if the loudest does not count.
+const LEFT: f64 = 5.0
+
+/// Whether `add_up` can add these scans: three of the target, equally long.
+pub fn can_add(looks: Vec<Look>) -> bool {
+    let ons = scans_where(looks, true)
+    ons.len() == SCANS && ons.all { i => looks[i].s.rows == looks[ons[0]].s.rows }
+}
+
+/// Finds lines that go on through the three scans of the target and have S/N `limits.min_snr` in all of them together. Nothing is found
+/// if they cannot be added.
+///
+/// Such a line is there in each scan, stands out without the loudest of them, and without the samples that belong to louder lines, among
+/// them those of `seen`, which holds what was found in each scan. Lines that do not drift are left out, as in `search`. What the scans
+/// that point elsewhere hold plays no part.
+///
+/// The loudest line comes first.
+pub fn add_up(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limits) -> Vec<Added>
+    needs { std.tasks.Tasks }
+    requires seen.len() == looks.len()
+{
+    if !can_add(looks) { return [] }
+    let ons = scans_where(looks, true)
+    let layer = [looks[i].clone() for i in ons]
+    let far = [(l.start - layer[0].start) / axis.tsamp for l in layer]
+    let found = search_layer(layer, 1, far, limits)
+    let grids = [halved(l) for l in layer]
+    for k in 1..LAYERS {
+        let wider = Vec.from_fn(SCANS) { i => layer_of(layer[i], grids[i]) }
+        found.append_copy(search_layer(wider, 1 << k, far, limits))
+        if k + 1 < LAYERS {
+            let next = [halved(l) for l in wider]
+            grids = move next
+        }
+    }
+    let lines = in_their_own_right(without_repeats(found), layer, [seen[i].lines.clone() for i in ons], far, limits.min_snr)
+    lines.sort_by(louder_first)
+    [Added { on: Vec.from_fn(SCANS) { i => l.on[i] }, snr: l.snr } for l in lines if drifts(l, far[SCANS - 1], looks[ons[0]].s.last())]
+}
+
+/// A line through the three scans.
+@derive(Copy)
+priv struct Through {
+    on: [Hit; 3]
+    snr: f64
+}
+
+/// Whether a line drifts by at least half a step in a scan, of which `last` counts the spectra after the first. A wide one may show that only from
+/// one scan to the last, which begins `far` spectra later.
+priv fn drifts(l: Through, far: f64, last: u64) -> bool {
+    let moved = middle_at(l.on[SCANS - 1], 0.0) - middle_at(l.on[0], 0.0)
+    l.on.any { h => h.steps != 0 } || (moved / far * last.to_f64()).abs() >= 0.5
+}
+
+/// A scan with every two channels averaged. Each sample is in units of its own noise, so that a loud channel does not drown a quiet one, and
+/// the level is one of these units everywhere: `local_noise` takes 0 for no data.
+priv fn halved(l: Look) -> Grid {
+    let s = l.s
+    let width = s.width / 2
+    let mid: Vec<f32> = Vec.filled(2 * width, 0.0)
+    let scale: Vec<f32> = Vec.filled(2 * width, 0.0)
+    for c in 0..2 * width {
+        let i = value_at(l.noise, c)
+        if l.noise.sigma[i].is_infinite() { continue }
+        mid[c] = (l.noise.mid[i] / s.rows.to_f64()).to_f32()
+        scale[c] = (1.0 / (l.noise.sigma[i] * shrunk_at(l.noise, c) * std.f64.sqrt(2.0))).to_f32()
+    }
+    let power: Vec<f32> = Vec.filled(s.rows * width, 0.0)
+    for t in 0..s.rows { halve(mut power.items.slice_mut(t * width, (t + 1) * width), s.power[t * s.width..t * s.width + 2 * width], mid, scale) }
+    Grid { rows: s.rows, width, power: move power }
+}
+
+priv fn halve(mut out: [f32], row: [f32], mid: [f32], scale: [f32]) {
+    for c in 0..out.len() {
+        let (a, b) = (2 * c, 2 * c + 1)
+        // Where nothing is usable the power can be anything, even no number.
+        let x = if scale[a] > 0.0 { (row[a] - mid[a]) * scale[a] } else { 0.0f32 }
+        let y = if scale[b] > 0.0 { (row[b] - mid[b]) * scale[b] } else { 0.0f32 }
+        out[c] = 1.0 + x + y
+    }
+}
+
+/// The scan `l` as `halved` made it, with its noise measured again: what lies between the channels, such as the skirt of a loud signal, adds
+/// up in wider ones, and noise does not. A spread smaller than that of noise is a chance.
+priv fn layer_of(l: Look, g: Grid) -> Look from { l, g } {
+    let s = Spectra { rows: g.rows, width: g.width, power: g.power, over: l.s.over }
+    let noise = local_noise(total_power(s), l.noise.span)
+    for i in 0..noise.sigma.len() { noise.sigma[i] = std.f64.max(noise.sigma[i], 1.0) }
+    Look { on: l.on, start: l.start, s, noise }
+}
+
+/// One way through the three scans: which sum of the tree to take in each, and how many channels further than the first.
+@derive(Copy)
+priv struct Path {
+    row: [u64; 3]
+    shift: [u64; 3]
+}
+
+/// The paths of the lines that move `block` channels in a spectrum and up to one more, so close to each other that the ends of two are one channel apart.
+/// `most` is the largest drift to try, in channels per spectrum. Shifts are counted from `lead` channels before the start.
+priv fn paths(block: u64, by: u64, far: Vec<f64>, rows: u64, most: f64, lead: u64) -> Vec<Path> {
+    let last = padded_rows(rows) - 1
+    let half = (rows - 1).to_f64() / 2.0
+    let whole = far[SCANS - 1] + 2.0 * half
+    let fine = std.f64.ceil(whole).to_u64()
+    // In wider channels the same bend is less, so fewer are needed.
+    let bends = (BENDS / 2 / by).to_i64()
+    let out: Vec<Path> = []
+    for j in 0..fine {
+        let drift = block.to_f64() + j.to_f64() / fine.to_f64()
+        if drift > most { break }
+        for e in 0 - bends..bends + 1 {
+            let bend = e.to_f64() * bend_step(whole)
+            let row = [0u64; 3]
+            let shift = [0u64; 3]
+            for k in 0..SCANS {
+                let x = far[k]
+                let steps = std.f64.round((drift + bend * (x + half) - block.to_f64()) * last.to_f64())
+                row[k] = std.f64.clamp(steps, 0.0, last.to_f64()).to_u64()
+                shift[k] = (lead.to_i64() + std.f64.round(drift * x + 0.5 * bend * x * x).to_i64()).to_u64()
+            }
+            out.push(Path { row, shift })
+        }
+    }
+    out
+}
+
+/// How much more one bend changes the drift than the next, in channels per spectrum each spectrum, for scans that take `whole` spectra
+/// from beginning to end. A parabola and the straight line nearest to it are at most bend * whole^2 / 16 apart.
+priv fn bend_step(whole: f64) -> f64 { 16.0 * BEND_APART / (whole * whole) }
+
+/// The lines in one layer, in which `by` channels are averaged to one. `far` says how many spectra after the first scan each begins.
+priv fn search_layer(layer: Vec<Look>, by: u64, far: Vec<f64>, limits: Limits) -> Vec<Through> needs { std.tasks.Tasks } {
+    let s = layer[0].s
+    let most = limits.max_steps.to_f64() / s.last().to_f64() / by.to_f64()
+    let last = far[SCANS - 1]
+    let lead = std.f64.ceil(0.5 * (BENDS / 2 / by).to_f64() * bend_step(last + (s.rows - 1).to_f64()) * last * last).to_u64() + 1
+    let blocks = std.num.min(BLOCKS, std.f64.floor(most).to_u64() + 1)
+    let ways = Vec.from_fn(blocks) { b => paths(b, by, far, s.rows, most, lead) }
+    let starts = Vec.from_fn((s.width + TILE - 1) / TILE) { i => i * TILE }
+    let found: Vec<Through> = []
+    let tiles = std.tasks.par_map_dynamic(starts, 1) { from =>
+        let strip = Strip { by, from, own: std.num.min(TILE, s.width - from), lead, mirrored: false }
+        let out = search_strip(layer, strip, ways, limits.min_snr)
+        out.append_copy(search_strip(layer, Strip { mirrored: true, ..strip }, ways, limits.min_snr))
+        out
+    }
+    for tile in tiles { found.append_copy(tile) }
+    found
+}
+
+/// The loudest path among those that start in a few channels.
+@derive(Copy)
+priv struct Top {
+    /// The three scans added up, and each of them.
+    sum: f32
+    each: [f32; 3]
+    chan: u64
+    path: u64
+}
+
+const NO_TOP: Top = Top { sum: 0.0, each: [0.0, 0.0, 0.0], chan: 0, path: 0 }
+
+/// Some channels of a layer, for lines that rise from there, or that fall if `mirrored`: then they are loaded in reverse, as in `search`.
+@derive(Copy)
+priv struct Strip {
+    /// Channels of the file that are averaged to one of the layer.
+    by: u64
+    /// The first channel that a line may start in, and how many there are.
+    from: u64
+    own: u64
+    /// Channels loaded before them, for lines that bend back.
+    lead: u64
+    mirrored: bool
+}
+
+/// The lines that start in one strip. `ways[b]` holds the paths of lines that move `b` channels in a spectrum and up to one more.
+priv fn search_strip(layer: Vec<Look>, strip: Strip, ways: Vec<Vec<Path>>, min_snr: f64) -> Vec<Through> {
+    let s = layer[0].s
+    let rows = padded_rows(s.rows)
+    let blocks = ways.len()
+    let steepest = ways[blocks - 1][ways[blocks - 1].len() - 1]
+    let grids = Vec.from_fn(SCANS) { k =>
+        // As far as the steepest line reaches in this scan, with its width.
+        let width = steepest.shift[k] + strip.own + blocks * rows + blocks + 1 + strip.lead
+        let from = if strip.mirrored { (strip.from + strip.own + strip.lead).to_i64() - width.to_i64() } else { strip.from.to_i64() - strip.lead.to_i64() }
+        load_tile(layer[k].s, layer[k].noise, from, width, strip.mirrored)
+    }
+    // As wide as lines get by their drift in one spectrum, and wider by one.
+    let thin = [Sums.new(g.width, rows) for g in grids]
+    let broad = [Sums.new(g.width, rows) for g in grids]
+    let most: u64 = 0
+    for g in grids { most = std.num.max(most, g.power.len()) }
+    let single: Vec<f32> = Vec.filled(most, 0.0)
+    let spare: Vec<f32> = Vec.filled(most, 0.0)
+    let out: Vec<Through> = []
+    for block in 0..blocks {
+        for k in 0..SCANS {
+            tree(grids[k], block, mut single, mut spare)
+            widen(single, block, mut spare, mut thin[k], mut broad[k])
+        }
+        for t in loudest_paths(thin, ways[block], strip, block + 1, min_snr) { if as_hits(t, ways[block][t.path], block, block + 1, strip, s) is .Some(x) { out.push(x) } }
+        for t in loudest_paths(broad, ways[block], strip, block + 2, min_snr) { if as_hits(t, ways[block][t.path], block, block + 2, strip, s) is .Some(x) { out.push(x) } }
+    }
+    out
+}
+
+/// The sums of one scan over some channels side by side, along all drifts of a block.
+priv struct Sums {
+    width: u64
+    sums: Vec<f32>
+    /// The loudest in each cell and the one after it, for each drift.
+    tops: Vec<f32>
+}
+
+/// Channels that a path is tried from only if it can be loud enough in any of them.
+const CELL: u64 = 64
+
+priv fn cells_in(width: u64) -> u64 { (width + CELL - 1) / CELL }
+
+priv fn Sums.new(width: u64, rows: u64) -> Sums { Sums { width, sums: Vec.filled(rows * width, 0.0), tops: Vec.filled(rows * cells_in(width), 0.0) } }
+
+/// The sums along drift `row` from channel `from` on, and the same for the cells from the one it is in.
+priv fn Sums.from(s: Sums, row: u64, from: u64, n: u64) -> [f32] from { s } { s.sums.view_of()[row * s.width + from..row * s.width + from + n] }
+priv fn Sums.tops_from(s: Sums, row: u64, from: u64, cells: u64) -> [f32] from { s } {
+    let at = row * cells_in(s.width) + from / CELL
+    s.tops.view_of()[at..at + cells]
+}
+
+/// Adds up `block` + 1 channels side by side for `thin` and one more for `broad`, from the sums of `single` channels. There are at most four in
+/// `thin` (`BLOCKS`).
+priv fn widen(single: Vec<f32>, block: u64, mut pairs: Vec<f32>, mut thin: Sums, mut broad: Sums) {
+    let (w, n) = (thin.width, cells_in(thin.width))
+    for d in 0..thin.sums.len() / w {
+        let one = single.view_of()[d * w..(d + 1) * w]
+        let row = thin.sums.items.slice_mut(d * w, (d + 1) * w)
+        if block == 0 { let _ = std.slice.copy_from(mut row, one) } else if block == 1 { add_shifted(mut row, one, one, 1) } else {
+            let two = pairs.items.slice_mut(d * w, (d + 1) * w)
+            add_shifted(mut two, one, one, 1)
+            add_shifted(mut row, two, if block == 3 { two } else { one }, 2)
+        }
+        keep_tops(row, mut thin.tops.items.slice_mut(d * n, (d + 1) * n))
+        let more = broad.sums.items.slice_mut(d * w, (d + 1) * w)
+        add_shifted(mut more, row, one, block + 1)
+        keep_tops(more, mut broad.tops.items.slice_mut(d * n, (d + 1) * n))
+    }
+}
+
+/// The loudest in each cell of a row and in the one after it, because whatever starts in a cell leads to one of these two.
+priv fn keep_tops(row: [f32], mut tops: [f32]) {
+    for j in 0..tops.len() { tops[j] = loudest_of(row[j * CELL..std.num.min((j + 1) * CELL, row.len())]) }
+    for j in 1..tops.len() { tops[j - 1] = std.f32.max(tops[j - 1], tops[j]) }
+}
+
+priv fn loudest_of(row: [f32]) -> f32 {
+    let top = std.simd.f32x8.splat(0.0 - std.f32.INFINITY)
+    let i: u64 = 0
+    while i + 8 <= row.len() { top = std.simd.f32x8.max(top, std.simd.f32x8.load_slice(row, i)); i += 8 }
+    let out = std.simd.f32x8.reduce_max(top)
+    while i < row.len() { out = std.f32.max(out, row[i]); i += 1 }
+    out
+}
+/// The loudest path that passes among those that start in a few channels side by side. `sums` holds, for each scan, the sums over `wide` channels.
+priv fn loudest_paths(sums: Vec<Sums>, ways: Vec<Path>, strip: Strip, wide: u64, min_snr: f64) -> Vec<Top> {
+    let bin = std.num.max(32 / strip.by, 8)
+    let best: Vec<Top> = Vec.filled((strip.own + bin - 1) / bin, NO_TOP)
+    // Noise in a sum over several channels, and over the three scans, has the spread of the root of their number.
+    let noise = std.f64.sqrt(wide.to_f64())
+    let all = std.f64.sqrt(SCANS.to_f64())
+    let least = Least {
+        sum: (min_snr * noise * all).to_f32(),
+        left: (LEFT * noise * std.f64.sqrt((SCANS - 1).to_f64())).to_f32(),
+    }
+    let cells = cells_in(strip.own)
+    // What has to be beaten in every `CHUNK` channels, and in each cell.
+    let low: Vec<f32> = Vec.filled(cells * (CELL / CHUNK), 0.0)
+    let lowest: Vec<f32> = Vec.filled(std.num.max(cells, 8), 0.0)
+    let exact = Rules { left: std.simd.f32x8.splat(least.left), share: std.simd.f32x8.splat(SHARE_OF_LOUDEST.to_f32()) }
+    // A share cannot be asked of what two cells have at most, and the last digit may differ.
+    let rough = Rules { left: std.simd.f32x8.splat(0.99999 * least.left), share: std.simd.f32x8.splat(0.0) }
+    for p in 0..ways.len() {
+        let w = ways[p]
+        // The path leads from the channels of one cell to those of two neighbours in each scan, so it has at most what these have. In noise that is
+        // too little nearly everywhere.
+        let (a, b, c) = (sums[0].tops_from(w.row[0], w.shift[0], cells), sums[1].tops_from(w.row[1], w.shift[1], cells), sums[2].tops_from(w.row[2], w.shift[2], cells))
+        let j: u64 = 0
+        while j < cells {
+            let most = [least.sum; 8]
+            if j + 8 <= cells {
+                let x = rough.passing(a, b, c, j)
+                x = std.simd.f32x8.select(x > std.simd.f32x8.load_slice(lowest, j), x, std.simd.f32x8.splat(0.0))
+                if std.simd.f32x8.reduce_max(x) < least.sum { j += 8; continue }
+                std.simd.f32x8.store_slice(x, mut most, 0)
+            }
+            for i in j..std.num.min(j + 8, cells) {
+                if most[i - j] < least.sum { continue }
+                let (from, n) = (i * CELL, std.num.min(CELL, strip.own - i * CELL))
+                add_three(sums[0].from(w.row[0], w.shift[0] + from, n), sums[1].from(w.row[1], w.shift[1] + from, n), sums[2].from(w.row[2], w.shift[2] + from, n), exact, from, p, bin, least, mut low, mut best)
+                lowest[i] = std.f32.min(low[2 * i], low[2 * i + 1])
+            }
+            j += 8
+        }
+    }
+    let by = (1.0 / noise).to_f32()
+    [Top { sum: t.sum * by / all.to_f32(), each: [t.each[0] * by, t.each[1] * by, t.each[2] * by], ..t } for t in best if t.sum > 0.0]
+}
+
+/// What a sum must have, before it is scaled to the noise.
+@derive(Copy)
+priv struct Least {
+    sum: f32
+    left: f32
+}
+
+/// Channels that are looked at together, two of these in a cell.
+const CHUNK: u64 = 32
+
+/// What `Least` asks of the two scans without the loudest, and the least share of it in each, for eight sums at once.
+@derive(Copy)
+priv struct Rules {
+    left: simd<f32, 8>
+    share: simd<f32, 8>
+}
+
+/// The three scans added up from index `i` on, or 0 where they break a rule.
+@inline
+priv fn Rules.passing(r: Rules, a: [f32], b: [f32], c: [f32], i: u64) -> simd<f32, 8> {
+    let (x, y, z) = (std.simd.f32x8.load_slice(a, i), std.simd.f32x8.load_slice(b, i), std.simd.f32x8.load_slice(c, i))
+    let none = std.simd.f32x8.splat(0.0)
+    let sum = std.simd.f32x8.add(std.simd.f32x8.add(x, y), z)
+    let most = std.simd.f32x8.max(x, std.simd.f32x8.max(y, z))
+    let faintest = std.simd.f32x8.min(x, std.simd.f32x8.min(y, z))
+    let out = std.simd.f32x8.select(std.simd.f32x8.sub(sum, most) >= r.left, sum, none)
+    std.simd.f32x8.select(faintest >= std.simd.f32x8.mul(r.share, most), out, none)
+}
+
+/// Adds the three scans along one path, from channel `from` of a strip on. `best` keeps a sum if it passes and is the loudest so far, and `low` is what has
+/// to be beaten in each chunk.
+priv fn add_three(a: [f32], b: [f32], c: [f32], rules: Rules, from: u64, path: u64, bin: u64, least: Least, mut low: Vec<f32>, mut best: Vec<Top>) {
+    let n = a.len()
+    let i: u64 = 0
+    while i < n {
+        let (k, to) = ((from + i) / CHUNK, std.num.min(i + CHUNK, n))
+        if i + CHUNK == to {
+            let m = std.simd.f32x8.max(rules.passing(a, b, c, i), rules.passing(a, b, c, i + 8))
+            m = std.simd.f32x8.max(m, std.simd.f32x8.max(rules.passing(a, b, c, i + 16), rules.passing(a, b, c, i + 24)))
+            let top = std.simd.f32x8.reduce_max(m)
+            if top < least.sum || top <= low[k] { i = to; continue }
+        }
+        look_closer(a, b, c, i, to, from, path, bin, least, mut best)
+        let still = std.f32.INFINITY
+        for t in best.view_of()[k * CHUNK / bin..std.num.min((k + 1) * CHUNK / bin, best.len())] { still = std.f32.min(still, t.sum) }
+        low[k] = still
+        i = to
+    }
+}
+
+priv fn look_closer(a: [f32], b: [f32], c: [f32], start: u64, to: u64, from: u64, path: u64, bin: u64, least: Least, mut best: Vec<Top>) {
+    for i in start..to {
+        let sum = a[i] + b[i] + c[i]
+        if sum < least.sum || sum <= best[(from + i) / bin].sum { continue }
+        let most = std.f32.max(a[i], std.f32.max(b[i], c[i]))
+        let faintest = std.f32.min(a[i], std.f32.min(b[i], c[i]))
+        if faintest < SHARE_OF_LOUDEST.to_f32() * most || sum - most < least.left { continue }
+        best[(from + i) / bin] = Top { sum, each: [a[i], b[i], c[i]], chan: from + i, path }
+    }
+}
+
+/// A path as a line in each scan, in the channels of the file. `.None` if it starts outside them.
+priv fn as_hits(t: Top, way: Path, block: u64, wide: u64, strip: Strip, s: Spectra) -> Option<Through> {
+    let last = padded_rows(s.rows) - 1
+    let on = [Hit { chan: 0, steps: 0, wide: wide * strip.by, snr: 0.0 }; 3]
+    for k in 0..SCANS {
+        // The tree counts steps over its own rows, and hits are counted over `s.last()`.
+        let steps = ((2 * (block * last + way.row[k]) * strip.by * s.last() + last) / (2 * last)).to_i64()
+        let moved = way.shift[k].to_i64() - strip.lead.to_i64()
+        // The lowest channel of the layer that it fills.
+        let low = if strip.mirrored { (strip.from + strip.own - t.chan).to_i64() - moved - wide.to_i64() } else { (strip.from + t.chan).to_i64() + moved }
+        if low < 0 { return .None }
+        // Falling lines are counted from their upper side (`span_at`).
+        let upper = if strip.mirrored && steps > 0 { on[k].wide - 1 } else { 0 }
+        on[k] = Hit { chan: low.to_u64() * strip.by + upper, steps: if strip.mirrored { -steps } else { steps }, snr: t.each[k].to_f64(), ..on[k] }
+    }
+    .Some(Through { on, snr: t.sum.to_f64() })
+}
+
+/// Of lines that run beside each other only the loudest: a tone is found with every drift, width and start near its own.
+///
+/// Two are the same if they are close to each other half-way through the scans, and close enough at their beginning that they cannot be told
+/// from lines that cross at a wide angle.
+priv fn without_repeats(found: Vec<Through>) -> Vec<Through> {
+    let order = Vec.from_fn(found.len()) { i => i }
+    order.sort_by { a, b => louder_first(found[a], found[b]) }
+    let middle = [middle_at(h.on[1], 0.5) for h in found]
+    let start = [middle_at(h.on[0], 0.0) for h in found]
+    let by_place = order.clone()
+    by_place.sort_by { a, b => if middle[a] < middle[b] { .Less } else if middle[a] > middle[b] { .Greater } else { a.cmp(b) } }
+    let widest: u64 = 0
+    for h in found { widest = std.num.max(widest, h.on[0].wide) }
+    let gone: Vec<bool> = Vec.filled(found.len(), false)
+    let out: Vec<Through> = []
+    for i in order {
+        if gone[i] { continue }
+        out.push(found[i])
+        let reach = both_halves(found[i], widest) + BESIDE
+        let j = std.slice.partition_point(by_place) { k => middle[k] < middle[i] - reach }
+        while j < by_place.len() && middle[by_place[j]] <= middle[i] + reach {
+            let k = by_place[j]
+            j += 1
+            let near = both_halves(found[i], found[k].on[0].wide)
+            if (middle[k] - middle[i]).abs() < near + BESIDE && (start[k] - start[i]).abs() < near + ASKEW { gone[k] = true }
+        }
+    }
+    out
+}
+
+/// Channels between the edges of two lines that are taken for one, half-way through the scans and at their beginning.
+const BESIDE: f64 = 10.0
+const ASKEW: f64 = 80.0
+
+priv fn both_halves(a: Through, wide: u64) -> f64 { (a.on[0].wide + wide).to_f64() / 2.0 }
+
+priv fn louder_first(a: Through, b: Through) -> Ordering {
+    if a.snr > b.snr { return .Less }
+    if a.snr < b.snr { return .Greater }
+    a.on[0].chan.cmp(b.on[0].chan)
+}
+
+/// Where the middle of a line is after so much of the scan.
+priv fn middle_at(h: Hit, part: f64) -> f64 {
+    let half = (h.wide - 1).to_f64() / 2.0
+    h.chan.to_f64() + h.steps.to_f64() * part + if h.steps < 0 { -half } else { half }
+}
+
+/// How much louder a line must be than another in the same scan for the samples of both to be its own.
+const LOUDER: f64 = 1.0 / 0.6
+
+/// The lines that no louder one accounts for. `lines` has the loudest first, and `seen` holds what was found in each scan, in channel order.
+///
+/// A path that crosses something loud collects its power. So, as in `unexplained`, each line is measured again without the samples that belong to
+/// lines which are clearly louder in that scan: found in one scan by itself, or kept before. What is left must still pass.
+///
+/// `far` says how many spectra after the first scan each begins.
+priv fn in_their_own_right(lines: Vec<Through>, looks: Vec<Look>, seen: Vec<Vec<Hit>>, far: Vec<f64>, min_snr: f64) -> Vec<Through> {
+    let shelves = Vec.from_fn(SCANS) { k =>
+        let shelf = shelf_for(seen[k], [l.on[k] for l in lines])
+        for h in seen[k] { put_on(mut shelf, h) }
+        shelf
+    }
+    let out: Vec<Through> = []
+    for l in lines {
+        let louder = Vec.from_fn(SCANS) { k => [x for x in lines_near(shelves[k], l.on[k]) if x.snr > l.on[k].snr * LOUDER && meet(x, l.on[k])] }
+        let own = l
+        if louder.any({ x => !x.is_empty() }) {
+            own = without(l, louder, looks)
+            if own.snr < min_snr || !is_each_time([h.snr for h in own.on]) { continue }
+        }
+        if may_stand_still(own) { own = laid_finely(own, louder, looks, far) }
+        out.push(own)
+        for k in 0..SCANS { put_on(mut shelves[k], own.on[k]) }
+    }
+    out
+}
+
+/// What `Rules` ask, of the S/N of a line in each scan: that it is there each time, and stands out without the loudest.
+priv fn is_each_time(each: Vec<f64>) -> bool {
+    let (most, least, sum) = (each[0], each[0], 0.0f64)
+    for x in each {
+        most = std.f64.max(most, x)
+        least = std.f64.min(least, x)
+        sum += x
+    }
+    least >= SHARE_OF_LOUDEST * most && sum - most >= LEFT * std.f64.sqrt((SCANS - 1).to_f64())
+}
+
+/// Whether a line was found in channels so wide that a slow one can seem to stand still there, and one that stands still to drift.
+priv fn may_stand_still(l: Through) -> bool {
+    let wide = l.on[0].wide.to_f64()
+    wide >= 4.0 && (middle_at(l.on[SCANS - 1], 0.0) - middle_at(l.on[0], 0.0)).abs() <= wide
+}
+
+/// How much more the square of the S/N has to be along a drift than without one.
+const CLEARLY: f64 = 16.0
+
+/// The line laid again where it is loudest, now to a few channels, without the samples that belong to `others`. It stands still unless it is clearly
+/// louder when it drifts. Its S/N and width stay as they were.
+priv fn laid_finely(l: Through, others: Vec<Vec<Hit>>, looks: Vec<Look>, far: Vec<f64>) -> Through {
+    let wide = l.on[0].wide.to_i64()
+    let middle = l.on[1].chan.to_i64() - if l.on[1].steps < 0 { wide - 1 } else { 0 }
+    let from = std.num.max(middle - 4 * wide, 0).to_u64()
+    let to = std.num.min((middle + 5 * wide).to_u64(), looks[0].s.width)
+    let parts = Vec.from_fn(SCANS) { k => running(looks[k].s, looks[k].noise, others[k], from, to) }
+    // The width counts too: a line that is narrower than the signal can lie anywhere in it. All this first in steps of a sixteenth of the width.
+    let step = std.num.max(wide / 16, 1)
+    let still = Laid { snr: 0.0, low: middle, moves: 0, wide }.nearby(parts, far, step, (8, 0, 8))
+    let best = still.nearby(parts, far, step, (4, 16, 1))
+    still = still.finer(parts, far, step, 0)
+    best = best.finer(parts, far, step, 2)
+    let same = Laid { snr: 0.0, moves: 0, ..best }.nearby(parts, far, 1, (3, 0, 3))
+    if same.snr > still.snr { still = same }
+    if best.snr * best.snr < still.snr * still.snr + CLEARLY { best = still }
+    let at = Laid { low: best.low + (best.wide - wide) / 2, wide, ..best }.hits(far, looks[0].s.last())
+    let on = l.on
+    for k in 0..SCANS { on[k] = Hit { chan: at[k].chan, steps: at[k].steps, ..on[k] } }
+    Through { on, snr: l.snr }
+}
+
+/// One way to lay a line: its lowest channel when the second scan begins, how many channels it moves from the beginning of the first to that of the last, and
+/// its width.
+@derive(Copy)
+priv struct Laid {
+    snr: f64
+    low: i64
+    moves: i64
+    wide: i64
+}
+
+/// Where it is in each scan.
+priv fn Laid.hits(a: Laid, far: Vec<f64>, last: u64) -> [Hit; 3] {
+    let drift = a.moves.to_f64() / far[SCANS - 1]
+    let steps = std.f64.round(drift * last.to_f64()).to_i64()
+    let on = [Hit { chan: 0, steps, wide: a.wide.to_u64(), snr: 0.0 }; 3]
+    for k in 0..SCANS {
+        let low = a.low + std.f64.round(drift * (far[k] - far[1])).to_i64()
+        on[k].chan = std.num.max(low + if steps < 0 { a.wide - 1 } else { 0 }, 0).to_u64()
+    }
+    on
+}
+
+/// The loudest of `a` and those that differ from it by so many times `step` in place, movement and width.
+priv fn Laid.nearby(a: Laid, parts: Vec<Running>, far: Vec<f64>, step: i64, times: (i64, i64, i64)) -> Laid {
+    let best = a
+    for i in 0 - times.0..times.0 + 1 {
+        for j in 0 - times.1..times.1 + 1 {
+            for k in 0 - times.2..times.2 + 1 {
+                let b = Laid { snr: 0.0, low: a.low + i * step, moves: a.moves + j * step, wide: a.wide + k * step }
+                if b.wide < 1 { continue }
+                let on = b.hits(far, parts[0].last)
+                let (sum, free) = (0.0f64, 0.0f64)
+                for q in 0..SCANS {
+                    let own = along_in(parts[q], on[q])
+                    sum += own.snr * std.f64.sqrt(own.usable)
+                    free += own.usable
+                }
+                if free > 0.0 && sum / std.f64.sqrt(free) > best.snr { best = Laid { snr: sum / std.f64.sqrt(free), ..b } }
+            }
+        }
+    }
+    best
+}
+
+/// The same in smaller and smaller steps, down to a channel.
+priv fn Laid.finer(a: Laid, parts: Vec<Running>, far: Vec<f64>, step: i64, moves: i64) -> Laid {
+    let best = a
+    let s = step
+    while s > 1 {
+        s = std.num.max(s / 2, 1)
+        best = best.nearby(parts, far, s, (2, moves, 2))
+    }
+    best
+}
+
+/// What is left of a line without the samples of others, in each scan and together: never more than was found.
+priv fn without(l: Through, others: Vec<Vec<Hit>>, looks: Vec<Look>) -> Through {
+    let on = l.on
+    let sum: f64 = 0.0
+    let free: f64 = 0.0
+    for k in 0..SCANS {
+        let own = along(l.on[k], others[k], looks[k].s, looks[k].noise)
+        on[k].snr = std.f64.min(on[k].snr, own.snr)
+        // S/N grows with the root of the number of samples.
+        sum += own.snr * std.f64.sqrt(own.usable)
+        free += own.usable
+    }
+    Through { on, snr: if free > 0.0 { std.f64.min(l.snr, sum / std.f64.sqrt(free)) } else { 0.0 } }
+}
+
+/// Whether two lines of one scan come close enough to share samples, give or take how they are laid.
+priv fn meet(a: Hit, b: Hit) -> bool {
+    let (from, to) = reach_of(a)
+    let (low, high) = reach_of(b)
+    from <= high && low <= to
+}
+
+/// The lowest and the highest channel that a line spills into.
+priv fn reach_of(h: Hit) -> (i64, i64) {
+    let more = halo(h).to_i64() + h.wide.to_i64()
+    let a = h.chan.to_i64()
+    (std.num.min(a, a + h.steps) - more, std.num.max(a, a + h.steps) + more)
+}
