@@ -221,6 +221,10 @@ real tone loses nothing by it outside the protected bands, because it cannot rea
 - *SIMULATED signals, broad and thin, in the same scans* (`tools/check/broad_signals.py`), 960 in each band, 0 to 1500 Hz wide, S/N 12 to 40: in the protected band
   610 come back, before 611. Among the satellite phones it is 215 both times, and tones where nobody put one are 16, not 32. Of those
   1500 Hz wide 33 of 240 come back, before 34: too little of such a band is seen in each scan.
+- *The same signals, since the noise is measured around each channel* ([0004](0004-radio-noise-is-local.md)). The counts above are from version 0.2.0. A new run of it gives
+  them again: 610 in the protected band, and 216 among the satellite phones, from a slightly narrower cut. Now it is 601 and 232, and of those 1500 Hz wide 32 of 240 and not 33.
+  What the protected band lost are mostly the signals shaped like a bell and 1000 or 1500 Hz wide: 9 of 64 come back, not 20. Tones where nobody put one are 0 in the protected band, before 1,
+  and 15 among the satellite phones, before 12.
 - *How firm the counts are.* For Voyager 1 in 2020 they are 3 and 0, as with turboSETI. Among the satellite phones it hangs on details which tones a search
   finds. If ours does not look again behind what it has found, it has 6 and 9. A plain sum along every line, written without our code
   (`tools/check/on_off_counts.py`), has 35 and 22, and hardly the same ones: 1 of our 14 and none of our 21. Both
