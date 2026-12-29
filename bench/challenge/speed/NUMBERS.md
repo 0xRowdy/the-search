@@ -70,10 +70,10 @@ The workflow scored release 0.2.0 against itself six times on 2026-12-29, withou
 | [AMD EPYC 7763](https://github.com/0xRowdy/the-search/actions/runs/52488929872) | 1.0016 | 0.978 to 1.014 | 22.3 s (20.8 to 23.8) | 88 s | 21 minutes |
 | [Intel Xeon Platinum 8573C](https://github.com/0xRowdy/the-search/actions/runs/52488944794) | 1.0012 | 0.980 to 1.031 | 26.4 s (24.2 to 30.5) | 110 s | 26 minutes |
 
-- **The luck is small there too.** The six scores are 0.9996 to 1.007, and a new best needs less than 0.95. On one scan the same program took 0.978 to 1.041 of its own time. Here that is 0.996 to 1.006.
+- **The luck is small there too.** The six scores are 0.9996 to 1.007, and a new best needs less than 0.95. On one scan the same program took 0.978 to 1.041 of its own time. Here that is 0.996 to 1.006, with 0.3.0.
 - **The six runs had five kinds of processor**, and the slowest took 1.9 times as long as the fastest. So a time says nothing without its processor. A ratio does.
 - **A scoring takes 13 to 26 minutes without a best**, and longer with one, which searches every scan as well. The job may take 60, with everything it builds.
-- Memory was the same as here: 205 to 221 MiB for a scan. 3.7 of 4 cores were busy on average.
+- Memory was the same as with 0.2.0 here: 205 to 221 MiB for a scan. 3.7 of 4 cores were busy on average.
 - **Still open:** two different programs that are equally fast, and how far the score of one program moves from processor to processor.
 
 ## Does it stand for the real scan?
