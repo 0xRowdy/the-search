@@ -117,8 +117,33 @@ in that observation, before [#178](https://github.com/0xRowdy/the-search/pull/17
 **None of them can reach `FollowUp`.** `seen-every-time` is always `NotRun` for a tone of the sum. S/N 8 along its path in each scan does not say that it is one tone: that can be three bursts. Whether each scan shows
 it is what the search from scan to scan asks, and it did not find it. So a tone that only the sum shows stays `Unvetted` at best, and has to be observed again first.
 
-**What the checks say of them.** `false-alarms-nearby` counts false alarms of both kinds in the band ([0005](0005-explaining-a-radio-tone.md)). `Survived` of `off-source` says little inside a comb or a crowd as long as
-[#176](https://github.com/0xRowdy/the-search/issues/176) and [#177](https://github.com/0xRowdy/the-search/issues/177) are open: a path can step from one tooth to the next and run between them elsewhere, and in a crowd the noise comes out too high.
+**What the checks say of them.** `false-alarms-nearby` counts false alarms of both kinds in the band ([0005](0005-explaining-a-radio-tone.md)). In a crowd the noise comes out too high, so there `Survived` of `off-source` says little as long as
+[issue 177](https://github.com/0xRowdy/the-search/issues/177) is open.
+
+**A path that borrows its power.** In a comb of lines a path can step from one tooth to the next in the time between two scans of the target. The scans elsewhere lie half-way in time, so there it runs between two teeth, and is quiet by construction
+([issue 176](https://github.com/0xRowdy/the-search/issues/176)). So for each scan of the target we take the signals that the path meets and that are also in a scan elsewhere, each where its own drift takes it. We leave out all samples that they fill. If the path meets such a
+signal in all three scans, and what is left would not pass as a line of the sum, `off-source` says `Explained`, and what is left in each scan. It asks no strength of the signals elsewhere, because the teeth of the comb it was found on are three times as loud in the first scan as later.
+
+The six scans of GJ 699 of 2016 March 10, before (`4bdb291`) and after. "Quiet" are tones that only the sum shows and that are quiet elsewhere. "Swapped" are false alarms of both kinds, as `false-alarms-nearby` counts them:
+
+| MHz | Quiet, before | Swapped, before | Quiet, after | Swapped, after |
+|---|---:|---:|---:|---:|
+| 1518 to 1559 | 682 | 706 | 424 | 440 |
+| 1559 to 1610 | 318 | 316 | 186 | 125 |
+| of these in the comb, 1600.1 to 1600.5 | 107 | | 5 | |
+| 1610 to 1626.5 | 235 | 247 | 232 | 246 |
+| 1670 to 1710 | 31 | 11 | 31 | 10 |
+| the rest of the band | 36 | 25 | 35 | 24 |
+| all | 1,302 | 1,305 | 908 | 845 |
+
+The one that goes in the rest of the band stood first in the list, at 1187.565 MHz with S/N 60. In the spectra its path is pieced together from two bright lines, one that drifts steadily and one that wanders, and both are there in all six scans.
+
+**It costs next to no SIMULATED tone.** In that observation 7,035 of 11,880 come back, with the rule and without it. In 27 single stretches of real scans it is 23,524 of 39,717 instead of 23,525, and in 24 made-up scenes no number changes. The rule was chosen on the comb and tried on two other
+stretches of this observation, so another whole observation has to show how much it takes away there.
+
+It does not catch all. Five paths in the comb are still quiet elsewhere, and three of them are in the list, with drifts of one tooth from scan to scan.
+
+What it can cost is a real tone that crosses something that is there all the time, in each of the three scans, and has less than S/N 8 without what it gets there. A tone that crosses such signals in one or two scans is safe, and so is one that is loud enough without them.
 
 **A known answer.** Voyager 1 puts its telemetry on a square wave of 22.5 kHz, so it has to send at the odd harmonics too ([research note 01](../research/01-technosignature-landscape.md), "Known answer 2"). In the cadence of 2020 only the sum
 shows six tones, and with the roles swapped none. Four of the six are the flanks of the two sidebands, which every scan shows already. **Two are new: the third harmonic above the carrier and the fifth below it.** `the-search verify radio` asks for
@@ -134,33 +159,30 @@ none was called "also there". The fifth above the carrier is not found at all. S
 | S/N in each scan | up to 0.04 Hz/s: before | sum | listed | 0.04 to 0.16: before | sum | listed | 0.16 to 4.1: before | sum | listed |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 5 |  | 2% | 2% |  | 3% | 3% |  | 0 | 0 |
-| 6.5 |  | 35% | 27% |  | 31% | 24% |  | 0.3% | 0.3% |
-| 8 | 0 | 85% | 67% | 0 | 77% | 59% | 0 | 4% | 3% |
-| 11 | 8% | 91% | 73% | 6% | 96% | 75% | 0 | 11% | 9% |
-| 15 | 85% | 94% | 91% | 84% | 96% | 95% | 2% | 27% | 21% |
-| 20 | 94% | 95% | 95% | 95% | 95% | 95% | 12% | 49% | 39% |
-| 30 | 93% | 93% | 93% | 95% | 96% | 95% | 38% | 92% | 79% |
-| 45 | 95% | 96% | 96% | 95% | 95% | 95% | 90% | 98% | 96% |
+| 6.5 |  | 35% | 28% |  | 31% | 24% |  | 0.3% | 0.3% |
+| 8 | 0 | 85% | 68% | 0 | 77% | 60% | 0 | 4% | 3% |
+| 11 | 8% | 91% | 83% | 6% | 96% | 87% | 0 | 11% | 9% |
+| 15 | 85% | 94% | 92% | 84% | 96% | 95% | 2% | 27% | 22% |
+| 20 | 94% | 95% | 95% | 95% | 95% | 95% | 12% | 49% | 41% |
+| 30 | 93% | 93% | 93% | 95% | 96% | 95% | 38% | 92% | 83% |
+| 45 | 95% | 96% | 96% | 95% | 95% | 95% | 90% | 98% | 97% |
 
-336, 328 and 656 tones for each strength. "Before" is measured at `3586f51` and "listed" at `4bdb291`. "Sum" is from `92c2f35`, before #178, which moved the other two columns by two tones at most. S/N 5 and 6.5 were not measured before, and nothing was found at 8. A fast tone spreads over more channels, so it has less S/N in the search than this. What the sum loses at any strength fell on
-interference. What the list loses lies in three bands of satellites with more than 200 false alarms each: 546 SIMULATED tones of all strengths came back there and were not listed.
+336, 328 and 656 tones for each strength. "Before" is measured at `3586f51`, and "listed" with the rule for borrowed power, which adds up to 12 points to it. "Sum" is from `92c2f35`, before #178, which moved the other two columns by two tones at most. S/N 5 and 6.5 were not measured before, and nothing was found at 8. A fast tone spreads over more channels, so it has less S/N in the search than this. What the sum loses at any strength fell on
+interference. What the list loses lies in three bands of satellites with more than 100 false alarms each: 405 SIMULATED tones of all strengths came back there and were not listed.
 
 In 24 made-up scenes that played no part in choosing the rules (the generator of [#155](https://github.com/0xRowdy/the-search/pull/155), seeds 170 and 171) the program finds 607 of 864 SIMULATED tones, and 262 without the sum. It lists 5 as quiet elsewhere that nobody put in
 as tones of the target, and 1 without the sum.
 
-**False alarms.** In that observation the sum shows 43,291 tones, 41,989 of them also elsewhere (`4bdb291`). **1,302 are quiet elsewhere, and with the roles swapped 1,278 are.** So being quiet elsewhere means nothing there by itself.
-All but 36 of the 1,302 lie in four bands of satellites (`radio/bands.blood`). How they are spread was counted at `92c2f35`, before #178, when there were 1,398 and 1,282: 1518 to 1559 MHz (694 and 686), 1559 to 1610 (408 and 316), 1610 to 1626.5 (228 and 244),
-1670 to 1710 (33 and 10), and the rest of the band (35 and 26).
+**False alarms.** In that observation the sum shows 43,291 tones, 42,383 of them also elsewhere. **908 are quiet elsewhere, and with the roles swapped 818 are.** So being quiet elsewhere means nothing there by itself.
+All but 35 of the 908 lie in four bands of satellites (`radio/bands.blood`). The table under "A path that borrows its power" has them band by band.
 
-In 19 single stretches of 2^20 channels of the same kind of data (3 MHz, as wide as a coarse channel) that played no part in choosing the rules there is none, in either role. In the five that did there are 59, 1, 1, 0 and 0, and 172, 0, 0, 0
-and 0 with the roles swapped. The 59 and the 172 are both in the one from 1546.4 to 1549.4 MHz of the observation above.
+In 19 single stretches of 2^20 channels of the same kind of data (3 MHz, as wide as a coarse channel) that played no part in choosing the rules there is none, in either role. In the five that did there are 45, 1, 1, 0 and 0, and 144, 0, 0, 0
+and 0 with the roles swapped. The 45 and the 144 are both in the one from 1546.4 to 1549.4 MHz of the observation above.
 
-**What is listed.** All 36 from outside the four bands, then the 31 from 1670 to 1710 MHz, and the 33 loudest from 1610 to 1626.5. `fixed-to-the-ground` explains 8 of the 100, and the other 92 stay `Unvetted`. For 42 `off-source` could not be tested, because another signal crosses the path.
+**What is listed.** All 35 from outside the four bands, then the 31 from 1670 to 1710 MHz, and the 34 loudest from 1559 to 1610. `fixed-to-the-ground` explains 15 of the 100, and the other 85 stay `Unvetted`. For 51 `off-source` could not be tested, because another signal crosses the path.
 
-- The 36 come from some eleven places. 15 lie within 0.12 MHz near 1452.7 MHz and drift alike, 5 near 1373.88 MHz, 4 near 1442.7, 3 near 1464.9 and 3 near 1627. Six are alone.
-- The first of the list, at 1187.565 MHz with S/N 60, is no tone of its own. In the spectra its path is pieced together from two bright lines, one that drifts steadily and one that wanders, and both are there in all six scans. `off-source` could not be
-  tested, because another signal crosses the path. No check explains it yet ([#176](https://github.com/0xRowdy/the-search/issues/176)).
-- We looked at one from each of the ten other places in the spectra. One lies on something broad that wanders through all six scans (1183.29 MHz), one on
+- The 35 come from some ten places. 15 lie within 0.12 MHz near 1452.7 MHz and drift alike, 5 near 1373.88 MHz, 4 near 1442.7, 3 near 1464.9 and 3 near 1627. Five are alone.
+- We looked at one from each of these ten places in the spectra. One lies on something broad that wanders through all six scans (1183.29 MHz), one on
   bursts that are in all six (1626.72), and one on two bursts of a single spectrum, in the second and the third scan of the target (1373.88). Seven are narrow, move by 0.021 Hz/s at most, and are too faint to be seen by eye.
 - Between 1435 and 1518 MHz there are 24, and 6 with the roles swapped. All 24 are nearly still, and 15 of them look like one case, so the difference is smaller than it seems. We read nothing into it.
 
@@ -174,3 +196,4 @@ We have no list of these satellites for 2016.
 
 **What it costs.** The whole observation, six files of 256 coarse channels, took 2,147 s of processor time without the sum (`3586f51`) and 3,071 s with it (`4bdb291`, 1.43 times), 469 and 655 s on the clock with five threads, and 3.4 and 4.3 GB of memory of its own, on an AMD
 Ryzen 7 9800X3D that was busy with other work too. One stretch of 2^20 channels by itself, with one thread and its simulated tones, takes 49 s of processor time instead of 25 when it is quiet, and 183 instead of 104 in the most crowded we have, from 1546.4 to 1549.4 MHz.
+The rule for borrowed power adds nothing that can be measured: a stretch with 2,169 tones of the sum takes 23.8 s with it and without it (one thread, no simulated tones).

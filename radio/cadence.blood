@@ -45,6 +45,16 @@ pub struct Track {
     pub looks: f64
     /// Whether it took the scans of the target added up to find it (`follow_added`). Then nothing says that each of them has it.
     pub added: bool = false
+    /// What that sum has without the signals on its path that are also there elsewhere, if it would not be found without them. `.None` if it would.
+    pub left: Option<Left> = .None
+}
+
+/// S/N of what is left of a line of the sum.
+@derive(Eq, Show)
+pub struct Left {
+    pub snr: f64
+    /// The same in each scan of the target.
+    pub each: Vec<f64>
 }
 
 /// What was heard along a track in one scan that points elsewhere.
@@ -66,7 +76,11 @@ priv fn is_loud(ln_p: f64) -> bool { ln_p <= std.f64.ln(evidence.NOISE_P) }
 /// all of them are a little loud (Fisher's method: -2 times the sum of ln p follows chi-squared with twice as
 /// many degrees of freedom as there are scans). With three tests, noise alone passes for a copy up to three
 /// times as often as `evidence.NOISE_P`. That errs on the side of an ordinary explanation.
+///
+/// So is a path that is only loud because it leads through signals that are there elsewhere too, though the path itself is quiet there: in a comb it can step from one tooth to the next
+/// from scan to scan, and runs between two of them when the telescope points elsewhere.
 pub fn Track.also_elsewhere(k: Track) -> bool {
+    if k.left is .Some(_) { return true }
     if k.together is .Some(p) { if is_loud(p) { return true } }
     let n: u64 = 0
     let sum: f64 = 0.0
@@ -196,12 +210,38 @@ pub fn follow_added(looks: Vec<Look>, seen: Vec<Found>, tracks: Vec<Track>, axis
     // It may begin in every channel and end in each that the largest drift reaches by the end of the last scan, on every bend.
     let whole = (looks[ons[ons.len() - 1]].start - looks[ons[0]].start) / axis.tsamp + (s.rows - 1).to_f64()
     let choices = axis.channels * 2.0 * limits.max_steps.to_f64() * whole / s.last().to_f64() * BENDS.to_f64()
+    let offs = scans_where(looks, false)
+    let target = [looks[i].clone() for i in ons]
     let added = [a.clone() for a in add_up(looks, seen, axis, limits) if !(tracks.any { k => belongs(a, k) })]
     std.tasks.par_map_dynamic(added, 16) { a =>
-        let k = judge([signal_of(h, s) for h in a.on], looks, seen, ons, scans_where(looks, false), axis, choices, limits.min_snr)
+        let k = judge([signal_of(h, s) for h in a.on], looks, seen, ons, offs, axis, choices, limits.min_snr)
         // Where samples were left out, or belong to louder lines, the sum knows better.
-        Track { snr: a.snr, ln_p: evidence.ln_power_sf(a.snr, k.shape), added: true, ..k }
+        Track { snr: a.snr, ln_p: evidence.ln_power_sf(a.snr, k.shape), added: true, left: left_alone(a, target, looks, seen, ons, offs, axis, limits.min_snr), ..k }
     }
+}
+
+/// What a line of the sum has without the signals on its path that are also there elsewhere. `.None` if that is still enough to be found, or if there is
+/// a scan in which it meets none: then its power there is its own. `target` are the scans `ons` of `looks`.
+priv fn left_alone(a: Added, target: Vec<Look>, looks: Vec<Look>, seen: Vec<Found>, ons: Vec<u64>, offs: Vec<u64>, axis: Axis, min_snr: f64) -> Option<Left> {
+    let others: Vec<Vec<Hit>> = []
+    for k in 0..ons.len() {
+        let some = [whole_of(g) for g in seen[ons[k]].signals if meet(a.on[k], whole_of(g)) && offs.any({ j => is_also_in(g, looks[ons[k]], looks[j], seen[j], axis) })]
+        if some.is_empty() { return .None }
+        others.push(some)
+    }
+    let rest = without(Through { on: [a.on[0], a.on[1], a.on[2]], snr: a.snr }, others, target)
+    let each = [h.snr for h in rest.on]
+    if rest.snr >= min_snr && is_each_time(each) { .None } else { .Some(Left { snr: rest.snr, each }) }
+}
+
+/// Everything a signal fills, as one line. Falling lines are counted from their upper side.
+priv fn whole_of(g: Signal) -> Hit { Hit { chan: if g.line.steps < 0 { g.high } else { g.low }, steps: g.line.steps, wide: breadth(g), snr: g.line.snr } }
+
+/// Whether a signal of the scan `from` is also in the scan `to`, where its own drift takes it.
+priv fn is_also_in(g: Signal, from: Look, to: Look, seen: Found, axis: Axis) -> bool {
+    let dt = to.start - from.start
+    let (far, turn) = slack(axis, from.s, to.s, dt.abs(), breadth(g))
+    nearest(seen.signals, g, g.line.steps.to_f64() * dt / span(axis, to.s), far, turn).is_some()
 }
 
 /// Whether a line is part of a track: in two of the three scans it begins where the signal does, or right beside it.

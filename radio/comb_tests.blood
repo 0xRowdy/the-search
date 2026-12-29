@@ -1,0 +1,143 @@
+namespace radio
+
+// All scans here are SIMULATED: combs of lines as there is one near 1600.3 MHz in six scans of GJ 699 (issue 176), in Gaussian noise. The numbers of that comb are measured in the
+// scans with a script of its own, not with this program: teeth 1 kHz or 352.7 channels apart and some 28 wide, which move by 32, 24, 18, 14 and 6 channels from scan to scan.
+
+const COMB: u64 = 8192
+
+/// Channels that the teeth have moved by when each scan starts, and one scan later.
+const MOVED: [f64; 7] = [0.0, 32.0, 56.0, 74.0, 88.0, 94.0, 96.0]
+
+/// Scan `k` of six, 320 s apart. A tooth is two bells 20 channels apart, of S/N `level` in a scan, and three times that in the first one.
+priv fn comb(level: f64, k: u64, seed: u64) -> Vec<f32> {
+    let rng = std.rand.seeded(seed)
+    let power: Vec<f32> = Vec.from_fn(16 * COMB) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+    let more = level * 30.0 / std.f64.sqrt(16.0 * 28.0) * if k == 0 { 3.0f64 } else { 1.0f64 }
+    for t in 0..16 {
+        let at = 100.0 + MOVED[k] + (MOVED[k + 1] - MOVED[k]) * t.to_f64() * 18.253611 / 320.0
+        while at + 200.0 < COMB.to_f64() {
+            for c in at.to_u64() - 60..at.to_u64() + 60 {
+                power[t * COMB + c] = power[t * COMB + c] + (more * (bell(c.to_f64() - at + 10.0) + bell(c.to_f64() - at - 10.0))).to_f32()
+            }
+            at += 352.7
+        }
+    }
+    power
+}
+
+priv fn bell(x: f64) -> f64 { std.f64.exp(-x * x / 72.0) }
+
+/// These six scans, which point at the target and elsewhere in turn, or the other way round.
+priv fn in_turn(power: Vec<Vec<f32>>, swapped: bool) -> Vec<Look> from { power } {
+    let looks: Vec<Look> = []
+    for i in 0..6 {
+        let s = Spectra { rows: 16, width: COMB, power: power[i] }
+        looks.push(Look { on: (i % 2 == 0) != swapped, start: 320.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+    }
+    looks
+}
+
+/// Three scans of the target and three elsewhere, in turn.
+priv fn in_turn_of(here: Vec<Vec<f32>>, there: Vec<Vec<f32>>) -> Vec<Look> from { here, there } {
+    let looks: Vec<Look> = []
+    for i in 0..6 {
+        let s = Spectra { rows: 16, width: COMB, power: if i % 2 == 0 { here[i / 2] } else { there[i / 2] } }
+        looks.push(Look { on: i % 2 == 0, start: 320.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+    }
+    looks
+}
+
+/// What only the sum shows there.
+priv fn sums_of(looks: Vec<Look>) -> Vec<Track> needs { std.tasks.Tasks } {
+    let seen = listen_to_all(looks, FROM_EIGHT)
+    follow_added(looks, seen, follow(looks, seen, HYDROGEN, FROM_EIGHT), HYDROGEN, FROM_EIGHT)
+}
+
+/// Of the paths that only the sum shows in two combs like that, how many are quiet elsewhere by what is heard on the path itself. Asserts that each is explained all the same.
+priv fn explained_in(combs: Vec<(f64, u64)>, swapped: bool) -> u64 needs { std.tasks.Tasks } {
+    let quiet: u64 = 0
+    for (level, seed) in combs {
+        for k in sums_of(in_turn([comb(level, i, seed + 7 * i) for i in 0..6], swapped)) {
+            assert k.also_elsewhere()
+            if (Track { left: .None, ..k.clone() }).also_elsewhere() { continue }
+            quiet += 1
+            let c = off_source(k, [(i % 2 == 0) != swapped for i in 0..6], [16u64, 16, 16, 16, 16, 16])
+            assert c.outcome is .Explained && c.detail.contains("leads through signals that are also there when the telescope points elsewhere. Without them S/N ")
+        }
+    }
+    quiet
+}
+
+test "a path that steps along a comb from scan to scan is also there elsewhere, though it runs between two teeth there" {
+    provide { std.tasks.PoolTasks } { assert explained_in([(100.0, 5001), (600.0, 10_001)], false) >= 2 }
+}
+
+test "and so is one with the roles swapped, so that it does not count as a false alarm either" {
+    provide { std.tasks.PoolTasks } { assert explained_in([(100.0, 5001), (300.0, 1)], true) >= 2 }
+}
+
+test "a tone that crosses something that is there in all scans keeps what is its own" {
+    provide { std.tasks.PoolTasks } {
+        // It moves by two channels a spectrum, and by 70 from one scan of the target to the next. Half-way through each a line stands in its way that is on all the time.
+        let tone = Faint { at: 3000.0, drift: 2.0, wide: 2, level: [12.0, 12.0, 12.0] }
+        let still = [Faint { at: 3000.0 + 2.0 * (35.06 * k.to_f64() + 7.5), drift: 0.0, level: [40.0, 40.0, 40.0] } for k in 0..3]
+        let there = three(still, 2700)
+        still.push(tone)
+        let here = three(still, 2600)
+        let looks = in_turn_of(here, there)
+        let found = sums_of(looks)
+        assert found.len() == 1 && found[0].left is .None && !found[0].also_elsewhere()
+        assert found[0].on[0].line.chan >= 2997 && found[0].on[0].line.chan <= 3003
+        // It does meet one in each scan. If S/N 15 were asked for, too little would be left; but not if one of the three were on the target alone.
+        let a = Added { on: [g.line for g in found[0].on], snr: found[0].snr }
+        for (gone, enough) in [(0u64, false), (1, false), (3, true)] {
+            let seen = listen_to_all(looks, FROM_EIGHT)
+            // The second of them is the first after the scan of the target in which the tone meets this line.
+            for i in [3u64, 1, 5] { if (i == 3 && gone > 0) || gone == 3 { seen[i].signals = [g for g in seen[i].signals if (g.line.chan.to_i64() - 3085).abs() > 10] } }
+            assert (left_alone(a, [looks[0].clone(), looks[2].clone(), looks[4].clone()], looks, seen, [0, 2, 4], [1, 3, 5], HYDROGEN, 15.0) is .None) == enough
+        }
+    }
+}
+
+test "what is left of a path has to be there in each scan, however loud it is in one" {
+    provide { std.tasks.PoolTasks } {
+        // The same path and lines, louder ones, and a tone of S/N 60 on it in the first scan alone. In the sum more is left than the S/N 8 that are asked for, but nothing in the two others.
+        let once = [Faint { at: 3000.0 + 2.0 * (35.06 * k.to_f64() + 7.5), drift: 0.0, level: [160.0, 160.0, 160.0] } for k in 0..3]
+        let there = three(once, 2700)
+        once.push(Faint { at: 3000.0, drift: 2.0, wide: 2, level: [60.0, 0.0, 0.0] })
+        let looks = in_turn_of(three(once, 2600), there)
+        let a = Added { on: [Hit { chan: 3000 + from, steps: 30, wide: 2, snr: 60.0 } for from in [0u64, 70, 140]], snr: 104.0 }
+        let left = left_alone(a, [looks[0].clone(), looks[2].clone(), looks[4].clone()], looks, listen_to_all(looks, FROM_EIGHT), [0, 2, 4], [1, 3, 5], HYDROGEN, 8.0) ?? return assert false
+        assert left.snr > 8.0 && left.each[0] > 20.0 && left.each[1] < 5.0 && left.each[2] < 5.0
+    }
+}
+
+test "the report says what is left of a path in each scan, because much of it in one scan alone is no tone either" {
+    let g = signal_of(steep(3000), Spectra { rows: 16, width: COMB, power: [] })
+    let quiet = Heard { snr: 0.0, ln_p: .Some(-0.1) }
+    let k = Track { on: [g, g, g], off: [quiet, quiet, quiet], together: .Some(-0.1), would: [], snr: 60.1, shape: 48.0, ln_p: -900.0, looks: 1.0e9, added: true, left: .Some(Left { snr: 39.4, each: [38.0, 1.5, 0.2] }) }
+    let c = off_source(k, [i % 2 == 0 for i in 0..6], [16u64, 16, 16, 16, 16, 16])
+    assert c.outcome is .Explained
+    assert c.detail == "In each scan of the target it leads through signals that are also there when the telescope points elsewhere. Without them S/N 39.4 is left, and in the scans one by one 38.0, 1.5, 0.2. That is too little, or not there each time."
+}
+
+test "a signal fills all channels between its outermost lines, whichever way they drift" {
+    // Two lines four channels wide, seven channels apart, that fill channels 100 to 110 when the scan starts. The channel of a falling line is its upper one.
+    let rising = Signal { line: Hit { chan: 100, steps: 9, wide: 4, snr: 20.0 }, from: 100, to: 119, low: 100, high: 107 }
+    let falling = Signal { line: Hit { chan: 103, steps: -9, wide: 4, snr: 20.0 }, from: 91, to: 110, low: 103, high: 110 }
+    assert whole_of(rising) == Hit { chan: 100, steps: 9, wide: 11, snr: 20.0 }
+    assert whole_of(falling) == Hit { chan: 110, steps: -9, wide: 11, snr: 20.0 }
+}
+
+priv fn steep(chan: u64) -> Hit { Hit { chan, steps: 30, wide: 1, snr: 20.0 } }
+
+test "a signal is also in another scan if one is where its drift takes it" {
+    // 30 steps in the 15 * 18.25 s of a scan are 35.1 channels in 320 s. The place is known to 1 + 1 channels, once more for each 274 s, and the Earth's bend.
+    let power: Vec<Vec<f32>> = [Vec.filled(16 * COMB, 1000.0f32) for _ in 0..6]
+    let looks = in_turn(power, false)
+    let g = signal_of(steep(3000), looks[0].s)
+    for (chan, yes) in [(3035u64, true), (3000, false), (3070, false)] {
+        let there = Found { lines: [steep(chan)], signals: [signal_of(steep(chan), looks[1].s)] }
+        assert is_also_in(g, looks[0], looks[1], there, HYDROGEN) == yes
+    }
+}
