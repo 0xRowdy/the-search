@@ -44,20 +44,21 @@ priv fn source() -> evidence.Source { evidence.Source { url: "https://example.or
 
 const EASY: Limits = Limits { max_steps: 40, min_snr: 10.0, method: .Full }
 
-/// Surveys scans that alternate between the target and elsewhere.
-priv fn surveyed(files: Vec<std.bytes.Bytes>, origin: evidence.Origin) -> evidence.Report
+/// Surveys scans that alternate between the target and elsewhere. Without simulated tones, which take most of the time here and
+/// change nothing that is read below; `measured` has them.
+priv fn surveyed(files: Vec<std.bytes.Bytes>, origin: evidence.Origin, limits: Limits = EASY) -> evidence.Report
     needs { std.tasks.Tasks }
     fails { Bad }
 {
-    surveyed_to(files, origin, EASY)?
+    survey_measuring([f.view_of() for f in files], [i % 2 == 0 for i in 0..files.len()], [source() for _ in files], origin, limits, [], .None, 0)?.0
 }
 
-priv fn surveyed_to(files: Vec<std.bytes.Bytes>, origin: evidence.Origin, limits: Limits) -> evidence.Report
+/// The same with completeness, as everybody else gets it.
+priv fn measured(files: Vec<std.bytes.Bytes>, limits: Limits = EASY) -> evidence.Report
     needs { std.tasks.Tasks }
     fails { Bad }
 {
-    let views: Vec<[u8]> = [f.view_of() for f in files]
-    survey(views, [i % 2 == 0 for i in 0..files.len()], [source() for _ in 0..files.len()], origin, limits)?
+    survey([f.view_of() for f in files], [i % 2 == 0 for i in 0..files.len()], [source() for _ in files], .Real, limits)?
 }
 
 priv fn outcome(d: evidence.Detection, name: str) -> evidence.Outcome {
@@ -68,7 +69,8 @@ priv fn outcome(d: evidence.Detection, name: str) -> evidence.Outcome {
 test "a tone only in the scans of the target is reported, but not as survived: the band is too narrow to look for copies" {
     provide { std.tasks.PoolTasks } {
         let tone: Vec<(f64, f64, f64)> = [(30_000.0, 9.0, 60.0)]
-        let r = surveyed([recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i) for i in 0..5], .Real)?
+        let files = [recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i) for i in 0..5]
+        let r = measured(files)?
         assert r.targets == 1 && r.sources.len() == 5 && r.detections.len() == 1
         let d = r.detections[0]
         // 4 hours are 60 degrees.
@@ -92,6 +94,9 @@ test "a tone only in the scans of the target is reported, but not as survived: t
         for x in r.recovered { assert x.signal.starts_with("steady tone followed and not heard elsewhere, S/N ") }
         // The rates say nothing about the check that keeps this tone from `FollowUp`, and the report says so.
         assert r.searched.ends_with(" Where lookalikes or another check cannot run, no tone reaches FollowUp.")
+        // Simulated tones change nothing of what is found, so most tests here do without them.
+        let without = surveyed(files, .Real)?
+        assert without.detections == r.detections && without.controls == r.controls && without.targets == r.targets && without.recovered.is_empty()
     }
 }
 
@@ -121,7 +126,7 @@ test "interference that is there in every scan is explained, and copies of it ex
 priv fn with_faint(here: Vec<(f64, f64, f64)>, there: Vec<(f64, f64, f64)>) -> evidence.Report needs { std.tasks.Tasks } fails { Bad } {
     let on: Vec<(f64, f64, f64)> = [(10_000.0, 9.0, 60.0)]
     for x in here { on.push(x) }
-    surveyed_to([recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { on } else { there }, 40 + i) for i in 0..6], .Real, Limits { min_snr: 8.0, ..EASY })?
+    surveyed([recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { on } else { there }, 40 + i) for i in 0..6], .Real, Limits { min_snr: 8.0, ..EASY })?
 }
 
 /// Of S/N 8.5 in each scan, or 8.5 * sqrt(3) = 14.7 in three. At each moment it lies in one channel, and a line that steps to the next at another moment gets
@@ -166,10 +171,10 @@ test "what three scans added up show only elsewhere is a false alarm" {
 
 test "the report says if scans cannot be added up, and nothing of it if there is only one" {
     provide { std.tasks.PoolTasks } {
-        let four = surveyed([recording(1420.0, 320.0 * i.to_f64(), [], 60 + i) for i in 0..4], .Real)?
+        let four = measured([recording(1420.0, 320.0 * i.to_f64(), [], 60 + i) for i in 0..4])?
         assert four.searched.contains(" The scans of the target were not added up, because that takes three of them, equally long. So a tone too faint for one of them was missed.")
         assert four.controls.len() == 1 && four.recovered.len() == 21
-        let one = surveyed([recording(1420.0, 0.0, [], 70)], .Real)?
+        let one = measured([recording(1420.0, 0.0, [], 70)])?
         assert !one.searched.contains("added up") && one.controls.is_empty() && one.recovered.len() == 21
     }
 }
@@ -189,7 +194,7 @@ test "a band of several coarse channels is searched whole, and tones that cross 
         let foff = 187.5 / 64.0 / 16384.0
         let tones: Vec<(f64, f64, f64)> = [(16_380.0, 9.0, 60.0), (32_768.0, 9.0, 60.0), (60_000.0, -9.0, 60.0)]
         let files = [wider(1410.0, foff, 320.0 * i.to_f64(), if i % 2 == 0 { tones.view_of() } else { tones.view_of()[0..0] }, 20 + i) for i in 0..4]
-        let r = surveyed(files, .Real)?
+        let r = measured(files)?
         assert r.detections.len() == 3
         for i in 0..3 {
             let mhz = 1410.0 + foff * tones[i].0
@@ -210,7 +215,7 @@ test "a fast tone is followed far beyond the coarse channel it starts in" {
         let foff = 187.5 / 64.0 / 16384.0
         let tone: Vec<(f64, f64, f64)> = [(16_380.0, 90.0, 150.0)]
         let files = [wider(1410.0, foff, 4000.0 * (i / 2).to_f64() + 320.0 * (i % 2).to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 30 + i) for i in 0..4]
-        let r = surveyed_to(files, .Real, Limits { max_steps: 100, ..EASY })?
+        let r = surveyed(files, .Real, Limits { max_steps: 100, ..EASY })?
         assert r.detections.len() == 1
         assert r.searched.contains("2 signals above S/N 10.0 in the scans of the target; 1 followed")
     }
@@ -567,9 +572,9 @@ test "a tone among strong lines has the same S/N however fast a drift is looked 
         let foff = 187.5 / 64.0 / 16384.0
         let files = crowded(1410.0, foff)
         let mhz = 1410.0 + 29_900.0 * foff
-        let slow = summary_at(surveyed_to(files, .Real, Limits { max_steps: 40, ..EASY })?, mhz)
+        let slow = summary_at(surveyed(files, .Real, Limits { max_steps: 40, ..EASY })?, mhz)
         assert slow.contains(", S/N ")
-        assert summary_at(surveyed_to(files, .Real, Limits { max_steps: 90, ..EASY })?, mhz) == slow
+        assert summary_at(surveyed(files, .Real, Limits { max_steps: 90, ..EASY })?, mhz) == slow
     }
 }
 
@@ -581,9 +586,9 @@ test "which channels lose a spectrum with others does not hang on how fast a dri
         let quiet: Vec<(f64, f64, f64)> = []
         let files: Vec<std.bytes.Bytes> = [holed(wider(1410.0, foff, 0.0, [(29_900.0, 9.0, 60.0)], 1), 1, 30_560, 31_000)?, wider(1410.0, foff, 320.0, quiet, 2)]
         let mhz = 1410.0 + 29_900.0 * foff
-        let slow = summary_at(surveyed_to(files, .Real, Limits { max_steps: 40, ..EASY })?, mhz)
+        let slow = summary_at(surveyed(files, .Real, Limits { max_steps: 40, ..EASY })?, mhz)
         assert slow.contains(", S/N ")
-        for steps in [60u64, 90] { assert summary_at(surveyed_to(files, .Real, Limits { max_steps: steps, ..EASY })?, mhz) == slow }
+        for steps in [60u64, 90] { assert summary_at(surveyed(files, .Real, Limits { max_steps: steps, ..EASY })?, mhz) == slow }
     }
 }
 
@@ -648,7 +653,7 @@ test "values that are no power at all cost their own stretch of band and nothing
             // One bad channel in 16 of the 64 blocks: tones injected to measure completeness start there too.
             let bad = Vec.from_fn(16) { i => 2 * i * 1024 + 100 }
             let files = [if i % 2 == 0 { spoiled(recording(1420.0, 320.0 * i.to_f64(), tone, 1 + i), bad, value)? } else { recording(1420.0, 320.0 * i.to_f64(), [], 1 + i) } for i in 0..5]
-            let r = surveyed(files, .Real)?
+            let r = measured(files)?
             assert r.detections.len() == 1 && outcome(r.detections[0], "off-source") is .Survived
             assert r.searched.contains("25.0% of the band had no usable data")
             // The strongest slow tones come back, except those on that quarter of the band.
@@ -716,7 +721,7 @@ test "a tone is followed through scans of different lengths, with its true place
             files.push(if i % 2 == 0 { lasting(50, after, tones, 50 + i) } else { lasting(9, after, [(40_000.0 - off * after, 0.05 + off, 300.0)], 50 + i) })
         }
         files[1] = cut_short(files[1].clone(), 1)?
-        let r = surveyed_to(files, .Real, Limits { max_steps: 100, ..EASY })?
+        let r = measured(files, Limits { max_steps: 100, ..EASY })?
         // 100 steps of 3.814697 Hz in the 63 * 16.8 s that 50 spectra are padded to. One spectrum of 3 * 50 + 3 * 9 is lost.
         assert r.searched.starts_with("Narrow tones drifting up to 0.4 Hz/s")
         assert r.searched.contains(" 0.6% of the samples in the rest were left out,")
@@ -742,10 +747,9 @@ test "a tone is followed through scans of different lengths, with its true place
 /// Channels of `recording` from the start of a first band to the start of a second: 27.9 MHz.
 const BAND_2: f64 = 10_000_000.0
 
-/// Surveys scans that alternate between the target and elsewhere, each recorded in `bands` files.
+/// Surveys scans that alternate between the target and elsewhere, each recorded in `bands` files. Without simulated tones.
 priv fn surveyed_in(bands: u64, files: Vec<std.bytes.Bytes>) -> evidence.Report needs { std.tasks.Tasks } fails { Bad } {
-    let views: Vec<[u8]> = [f.view_of() for f in files]
-    survey(views, [i % 2 == 0 for i in 0..files.len() / bands], [source() for _ in 0..files.len()], .Real, EASY)?
+    survey_measuring([f.view_of() for f in files], [i % 2 == 0 for i in 0..files.len() / bands], [source() for _ in files], .Real, EASY, [], .None, 0)?.0
 }
 
 test "a copy in another band explains a tone, and each is reported at its own frequency" {
@@ -851,7 +855,7 @@ test "interference in every scan is not called silent where scans elsewhere are 
         // always: most of these are heard in one scan or the other.
         let tones: Vec<(f64, f64, f64)> = [(4_000.0 + 6_000.0 * i.to_f64(), 0.01, 52.0) for i in 0..10]
         let files = [lasting(if i % 2 == 0 { 64 } else { 2 }, 2000.0 * i.to_f64(), tones, 80 + i) for i in 0..5]
-        let r = surveyed_to(files, .Real, Limits { min_snr: 8.0, ..EASY })?
+        let r = surveyed(files, .Real, Limits { min_snr: 8.0, ..EASY })?
         assert r.detections.len() >= 8
         let untested: u64 = 0
         for d in r.detections {
@@ -909,7 +913,7 @@ test "interference nobody could hear on the target, or elsewhere, is not counted
             let from: u64 = if i % 2 == 0 { 47_104 } else { 18_432 }
             files.push(holed(wider(1410.0, 187.5 / 64.0 / 16384.0, 320.0 * i.to_f64(), all, 1 + i), 16, from, from + 3072)?)
         }
-        let r = surveyed_to(files, .Real, FEW)?
+        let r = surveyed(files, .Real, FEW)?
         assert r.detections.len() == 2 && r.controls[0].passed == 2
         assert outcome(r.detections[0], "off-source") is .NotRun(_) && outcome(r.detections[1], "off-source") is .Survived
         for d in r.detections { assert details(d, "false-alarms-nearby").ends_with(" pointed at the target: 1. Only when it pointed elsewhere: 1.") }
@@ -922,7 +926,7 @@ test "in a protected band one tone that is only elsewhere keeps a tone from the 
         // check. One that is only elsewhere, and drifts the other way, is at 1399.9 MHz, and then at 1426.9.
         for (chan, status) in [(18_687.0f64, evidence.Status.FollowUp), (35_562.0, evidence.Status.Unvetted)] {
             let files = [wider(1370.0, 0.0016, 320.0 * i.to_f64(), if i % 2 == 0 { [(26_250.0, 9.0, 60.0)] } else { [(chan, -12.0, 60.0)] }, 1 + i) for i in 0..6]
-            let r = surveyed_to(files, .Real, FEW)?
+            let r = surveyed(files, .Real, FEW)?
             assert r.detections.len() == 1 && r.controls[0].passed == 1
             assert r.status(r.detections[0]) == status
         }
