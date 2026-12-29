@@ -54,7 +54,7 @@ To add a build of The Search, on the same scenes and channels:
   signals count the same. A signal listed twice counts once and is no false alarm the second time.
 - **If something goes wrong** your program gets 0 for that scene, and `run.py` says why: it crashed, took more than 200 s, wrote no list, or one that is not UTF-8, larger than 2 MB,
   or has a row that is not three finite numbers. Its other scenes count as usual, and so do all other entries.
-- **If something goes wrong with the best so far,** nobody's score counts until a person has looked. `run.py` says so and ends with exit code 2. The best is `search`, or what `--best` names.
+- **If something goes wrong with the best so far,** no score of `run.py` counts. It says so and ends with exit code 2. The best is `search`, or what `--best` names. The contest forgives a little more, see below.
 
 `--odd 4` adds four scenes with signals from outside the usual ranges: ten times stronger, five times slower, or there in one scan and almost gone in the next. Their score is
 shown and does not count. If it falls while the other one rises, a program has learned the generator and not the sky.
@@ -67,17 +67,31 @@ folder. Put yours in its place:
     python3 contest.py check entry                                        # is it allowed, and does it build?
     python3 contest.py part /tmp/part.json entry --scenes 4 --odd 0       # searches four new scenes, as the contest does
 
-1. **Source code that a person can read:** text files, at most 200,000 bytes together, and at most 50,000 once they are compressed with `xz`. A trained model that fits is allowed.
+1. **Source code that a person can read:** text files, at most 200,000 bytes together with their names, and at most 50,000 once all that is compressed with `xz`. A trained model that fits is allowed.
+   No links, no characters that nobody can see, and no names that begin with `.git`. Only names and contents get into the sandbox: no file there is executable, so write `sh other.sh`, and all times are 0.
 2. **`build.sh` is for what has to be compiled.** It runs once, in its folder, for at most 120 s and without a network. There are gcc 13, clang 18, Rust 1.100 and
    [Blood](../../../tools/install-blood.sh). `run.sh` has Python 3.12 with [NumPy and SciPy](requirements.txt), the modules of this folder, and what `build.sh` left in its own.
 3. **What a program lists may depend on the scans alone,** not on the date, the computer or chance. Give random numbers a fixed seed. No program can see whether it is the entry or the best so far.
-4. **200 s for a scene are by the clock, and GitHub's computers differ:** the plain search takes 37 to 90 s there. If yours takes no more than twice as long as `search` on your computer, it is safe.
+4. **200 s for a scene are by the clock, and GitHub's computers differ:** the plain search takes 37 to 92 s there. If yours takes no more than twice as long as `search` on your computer, it is safe.
    Four scenes are searched at once on four cores, so more threads do not help.
+5. **A new best never fails.** If something goes wrong with your program in one of the 240 scenes, those with odd signals included, there is no score.
 
 The workflow [find-challenge](../../../.github/workflows/find-challenge.yml) scores the folder `entry`, and only runs when somebody starts it. Ten jobs build your program and the best so far. Only then
-does each draw a secret and make 20 new scenes, and 4 with odd signals, and both programs search them. The last job adds up, after 10 to 45 minutes in all. No score of a single scene is printed.
+does each draw a secret and make 20 new scenes, and 4 with odd signals, and both programs search them. The last job adds up. That is after about 20 minutes, and after an hour if both programs use nearly
+all the time they have. No score of a single scene is printed.
 
 **There is a score only for a new best,** with the full lead of 1 point and 4 standard errors. Otherwise the run says by how much it was missed, and ends as failed. A copy of the best gets nothing.
+If another program becomes the best while a run is on, that run gives no score either, and a new one has to be started.
+
+**To repeat a run,** take the commits and the secrets from its `score.json`. This makes one of its jobs again, and all sums have to be the same:
+
+    git fetch origin ENTRY BEST && git checkout ENTRY
+    python3 contest.py part /tmp/part.json commit:ENTRY --best commit:BEST --secret SECRET
+
+**If the best so far fails** in up to 10 of the 200 scenes that count, each of those is a lead of 0, and the run goes on. In the scenes with odd signals it does not matter at all. If it fails in more, or does not build,
+the run ends with exit code 2, and a person has to look. If the program is to blame, they put the one before it back on `main`. The `score.json` with which it won names that one, as the `commit` of `best`:
+
+    git rm -rq entry && git checkout COMMIT -- entry && git commit -m "bench: the best before is the best again"
 
 ## Files
 

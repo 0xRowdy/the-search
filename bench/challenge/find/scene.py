@@ -127,7 +127,7 @@ def decoys(rng, starts):
 def crowd(rng):
     """How many others there are: half of the scenes have none, a fifth have 8 or more, a tenth 27 or more, and none has more than 300. So the plain search finds about
     as many transmitters here as in 72 real channels (NUMBERS.md, "How busy a scene is")."""
-    return min(300, int((1 / rng.uniform() - 1) ** 1.5))                    # n or more in 1 of 1 + n^(2/3) scenes
+    return min(300, int((1 / max(rng.uniform(), 1e-9) - 1) ** 1.5))          # n or more in 1 of 1 + n^(2/3) scenes
 
 
 def others(rng, starts):

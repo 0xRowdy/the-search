@@ -283,6 +283,7 @@ class Scene(unittest.TestCase):
         for least, share in ((1, 1 / 2), (8, 1 / 5), (27, 1 / 10), (125, 1 / 26)):
             with self.subTest(least): self.assertAlmostEqual((n >= least).mean(), share, delta=0.015)
         self.assertEqual((n.min(), n.max()), (0, 300))
+        for lowest_or_highest, others in ((0.0, 300), (1 - 2 ** -53, 0)): self.assertEqual(scene.crowd(mock.Mock(uniform=lambda: lowest_or_highest)), others)
 
     def test_strong_scattering_spreads_strengths_exponentially(self):
         # Brzycki et al. 2023, equation 4: the density is exp(-g). So 1 - 1/e = 0.632 are below the mean, and 0.0952 below a tenth of it.

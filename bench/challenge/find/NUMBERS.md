@@ -320,7 +320,7 @@ The plain search takes this long for a scene, in seconds of processor time ([`ru
 | Intel Xeon Platinum 8573C | 70 to 76 | 48 to 51 |
 | *ours, AMD Ryzen 7 9800X3D* | *30* | |
 
-Four at once is still the fastest for all scenes together. In the runs below, the slowest of more than a thousand scenes took 90 s.
+Four at once is still the fastest for all scenes together. In the runs below, the slowest of more than a thousand scenes took 92 s.
 
 | Run, 200 scenes and 40 with odd signals | All in all | What it said |
 |---|---|---|
@@ -329,9 +329,14 @@ Four at once is still the fastest for all scenes together. In the runs below, th
 | an unchanged copy of the best | 18.9 min | no score. Both got 0.708, and the lead was exactly 0 |
 | the plain search made to take 285 s, against a best that went wrong after its search, because the sandbox had no `awk`. Now it has | 40.2 min | no score, a person has to look at the best |
 | the plain search, against a best that throws away every second row of its list | 16.4 min | 0.707, with a lead of 34.4 points where 1.6 were needed |
+| the plain search again, with nothing to beat | 12.0 min | 0.706 |
+| two programs that find nothing. While they ran, a new best came | 3.2 min | no score, start a new run |
+| the plain search, against a best that throws away every second row and fails in about one of 40 scenes. It failed in 6 of the 200 and in 2 of the odd ones | 16.0 min | 0.701, with a lead of 32.1 points where 2.1 were needed |
 
-**The time limit.** It is 200 s by the clock, 2.2 times the longest that the plain search took. If both programs use all of it, a job takes 43 minutes: six times (5 + 200 + 200) s, and three for the rest. The best so far may take 300 s, and half as long again to
+**The time limit.** It is 200 s by the clock, 2.2 times the longest that the plain search took. The best so far may take 300 s, and half as long again to
 build. Otherwise a program that won on fast computers could fail on slow ones later, and then nobody's score would count. For turboSETI it is too short: it takes up to 139 s on our computer, and more than 74 s in 10 of 120 scenes, which is more than 200 s on a computer that is 2.7 times slower.
+
+**The longest run.** The reviewer had both programs use nearly all that they may: 117 and 176 s for `build.sh`, 196 and 294 s for a scene. [Four jobs](https://github.com/0xRowdy/the-search/actions/runs/52561859680) on four kinds of processor took 55.8 to 57.4 minutes. A job may take 75.
 
 **The size limit** keeps out what no person can read. The largest search program that we know as source code fits. Code gets two to five times smaller when it is compressed, and numbers written as text keep at least the size of what they hold. So the second limit is the one for a trained model:
 
@@ -354,6 +359,11 @@ It cannot keep a model out. [`sizes.py`](study/sizes.py) trains some to sort the
 | 3 times 300 trees of 15 leaves | 34,444 | +9.3 (0.7) | +9.6 (1.1) |
 
 So 1.5 kB are enough for most of the gain, and wherever a program fits, such a model does too. We do not forbid it, because it gains as much in real channels.
+
+**The score on record scatters, the lead much less.** Every run has scenes of its own, and one scene has a spread of 6.9 points, so a score over 200 of them has a standard error of 6.9 / √200 = 0.5 points. The plain search got 0.701 to 0.708 in six runs. If a service only keeps the
+score, a program that is truly 1 point better has a lower number than the best before it in about 7 of 100 cases. What makes a new best is the lead on the same scenes, so `score.json` has both.
+
+**If a program fails.** A new best did not fail in any of its 240 scenes. Once it is the best, it may fail in 10 of the 200 that count. Those are a lead of 0, so they help the entry in nothing, and cost it a twentieth of its lead at most.
 
 **What the workflow cannot do.** It scores the commit that it is started on, and with the scorer of that commit. So whoever runs the contest has to allow changes in `entry` only; Yukon freezes the other paths when it imports a contest. And nothing here stops a program that is honest until some
 date and then plays worse, so that its author can win once more. That is what rule 3 of the README is for, and a person has to read the program.
