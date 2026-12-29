@@ -1,4 +1,4 @@
-"""Are the tones at 1920 to 1930 MHz cordless phones? Looks at the spectra themselves, for docs/adr/0007. Shares no code with the program.
+"""Are the tones at 1920 to 1930 MHz cordless phones? Looks at the spectra themselves, for docs/adr/0005. Shares no code with the program.
 
     pip install numpy h5py hdf5plugin
     python3 -I cordless_phones.py REPORT SCAN.h5...        the six S-band scans of GJ 699 of 2016-10-28
