@@ -1,0 +1,74 @@
+namespace sky
+
+// What holds back a perfect dip, fade or vanished star today (docs/research/18). When a check is repaired, a test here fails until its list is
+// shorter.
+
+/// SIMULATED: a star of magnitude 20 that Rubin measures well once a night in g, r and i, with every flag it has, and in none of the catalogues.
+/// `left` says which share of its light is left on a day.
+priv fn seeded(id: str, dec: f64, nights: u64, seed: u64, left: f64 -> f64) -> Star {
+    let r = std.rand.seeded(seed)
+    let s = Star { id: id.clone(), ra: 10.0, dec, points: [], forced: true }
+    let no: Listing = .NotListed { found: "not in SIMBAD" }
+    s.catalogue = Catalogue { variable: no.clone(), young: no.clone(), galaxy: no.clone(), transient: no.clone() }
+    let usual: f64 = 36307.8
+    for band in [Band.G, .R, .I] { s.references.push(Reference { band, flux: usual }) }
+    for i in 0..nights {
+        for (band, later) in [(Band.R, 0.0f64), (.G, 0.01), (.I, 0.02)] {
+            let share = left(i.to_f64())
+            let flux = usual * share + 0.005 * usual * r.normal()
+            s.points.push(Point {
+                mjd: 61000.0 + i.to_f64() + later, band, flux, err: 0.005 * usual, streak: .Some(false), dipole: .Some(false), saturated: .Some(false),
+                place: .Some((10.0, dec)), visit: .Some(flux), reference: .Some(usual), seeing: .Some(0.9 + 0.02 * r.normal()),
+            })
+        }
+    }
+    s
+}
+
+/// What holds back the first draw of the noise that is reported at all. Ten steady stars are its neighbours.
+priv fn held_back(nights: u64, left: f64 -> f64) -> Vec<str> needs { std.test.Asserts } {
+    let field = Vec.from_fn(10) { i => seeded("other $i", 20.0 + 0.003 * (i + 1).to_f64(), nights, 3) { _ => 1.0 } }
+    for seed in 3..40 {
+        let s = seeded("star", 20.0, nights, seed, left)
+        let events = look(s, Limits.rubin())
+        if events.is_empty() { continue }
+        assert events.len() == 1
+        return [h.words() for h in ceiling.of("", [detection(s, events[0], field, 1.0, [])]).held]
+    }
+    std.test.fail_msg("never reported")
+    []
+}
+
+const ECLIPSES: str = "eclipsing binary (could not run for 1)"
+const DUST: str = "dust (could not run for 1)"
+const FLARES: str = "supernova, nova or flare (could not run for 1)"
+const CHANCE: str = "nobody can say how often noise alone does this (1)"
+
+// Whether the star was seen for a whole year before decides about supernovae.
+
+test "a single perfect dip is held back by the eclipses it may be, and by the chance that nobody can give" {
+    assert held_back(315) { t => if t >= 150.0 && t < 160.0 { 0.6 } else { 1.0 } } == [ECLIPSES, FLARES, CHANCE]
+    assert held_back(500) { t => if t >= 400.0 && t < 410.0 { 0.6 } else { 1.0 } } == [ECLIPSES, CHANCE]
+}
+
+/// The reviewer of docs/research/18 found this one. Twelve more dips of one night each, at no regular time, are too short to lower the score of the long
+/// one, but they show that the star does not dim like clockwork.
+priv fn also_for_a_night(t: f64) -> bool {
+    let nights: [f64; 12] = [12.0, 27.0, 51.0, 64.0, 90.0, 109.0, 121.0, 203.0, 222.0, 239.0, 270.0, 291.0]
+    std.slice.any(nights) { n => n == t }
+}
+
+test "a long dip among many short ones passes every check, and only the chance that nobody can give holds it back" {
+    assert held_back(315) { t => if t >= 150.0 && t < 160.0 { 0.6 } else if also_for_a_night(t) { 0.7 } else { 1.0 } } == [FLARES, CHANCE]
+    assert held_back(500) { t => if t >= 400.0 && t < 410.0 { 0.6 } else if also_for_a_night(t) { 0.7 } else { 1.0 } } == [CHANCE]
+}
+
+test "a perfect fade is held back as a dip is" {
+    assert held_back(315) { t => if t >= 165.0 { 0.8 } else { 1.0 } } == [ECLIPSES, FLARES, CHANCE]
+    assert held_back(600) { t => if t >= 450.0 { 0.8 } else { 1.0 } } == [ECLIPSES, CHANCE]
+}
+
+test "a perfect vanished star is held back by dust too" {
+    assert held_back(315) { t => if t >= 255.0 { 0.0 } else { 1.0 } } == [ECLIPSES, DUST, FLARES, CHANCE]
+    assert held_back(500) { t => if t >= 440.0 { 0.0 } else { 1.0 } } == [ECLIPSES, DUST, CHANCE]
+}

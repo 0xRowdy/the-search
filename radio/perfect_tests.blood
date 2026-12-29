@@ -1,0 +1,38 @@
+namespace radio
+
+// What holds back a perfect tone today (docs/research/18). When a check is repaired, a test here fails until its list is shorter. That is what
+// it is for: nobody can repair a check without seeing how far a tone gets now, or make one worse without being told.
+
+/// SIMULATED: a tone only in the three scans of the target, drifting, S/N 60 in each, in the middle of a band of 105 MHz that is empty but for it.
+/// Gives what the search makes of it, and how far the tones get that the search itself adds.
+priv fn perfect_at(mhz: f64) -> (Vec<str>, ceiling.Ceiling) needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } {
+    // Channel 26,250 of 0.0016 MHz is 42 MHz above the first.
+    let tone: Vec<(f64, f64, f64)> = [(26_250.0, 9.0, 60.0)]
+    let files = [wider(mhz - 42.0, 0.0016, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i) for i in 0..6]
+    let (r, ceilings) = survey_with_ceiling([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [source() for _ in 0..6], .Real, FEW)?
+    assert r.detections.len() == 1 && ceilings.len() == 1
+    ([h.words() for h in ceiling.of("", r.detections).held], ceilings[0].clone())
+}
+
+test "a perfect tone where nobody may send gets to the top, and so do simulated ones there" {
+    provide { std.tasks.PoolTasks } {
+        let (held, c) = perfect_at(1420.0)?
+        assert held.is_empty()
+        // Nobody may send from 1400 to 1427 MHz, which is 27 of the 105 MHz: 16 of 63 tones if they are spread evenly.
+        assert c.checked > 50 && c.passed >= 10 && c.passed <= 22
+        assert c.held[0].by == "known-transmitters" && c.held[0].explained == 0 && c.held[0].open + c.passed <= c.checked
+    }
+}
+
+/// `how` is the only thing that holds back the perfect tone, and it holds back every simulated one.
+priv fn held_by_others(mhz: f64, how: str) needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } {
+    let (held, c) = perfect_at(mhz)?
+    assert held == ["known-transmitters ($how)"]
+    assert c.checked > 50 && c.passed == 0 && c.held[0].by == "known-transmitters" && c.held[0].explained + c.held[0].open == c.checked
+}
+
+test "a perfect tone where no table says who sends is held back by known-transmitters alone" { provide { std.tasks.PoolTasks } { held_by_others(1800.0, "could not run for 1")? } }
+
+test "a perfect tone where satellites send is held back by known-transmitters alone" { provide { std.tasks.PoolTasks } { held_by_others(1590.0, "could not run for 1")? } }
+
+test "a perfect tone where spacecraft far from Earth send is explained by known-transmitters alone" { provide { std.tasks.PoolTasks } { held_by_others(8420.0, "explained 1")? } }
