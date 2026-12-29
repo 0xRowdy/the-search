@@ -32,7 +32,7 @@ in order to cheat, and what is still open is in [NUMBERS.md](NUMBERS.md).
 
 ## Try it
 
-On Linux x64 with git, clang 16 or later, bubblewrap, and Python 3.12 or later. Ubuntu 24.04 needs one more step, or bubblewrap may not work:
+On Linux x64 with git, clang 16 or later, bubblewrap 0.8 or later, and Python 3.12 or later. Ubuntu 24.04 needs one more step, or bubblewrap may not work:
 `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`. All commands belong in this folder, `bench/challenge/speed`:
 
     python3 -m venv /tmp/python && /tmp/python/bin/pip install numpy==2.5.5

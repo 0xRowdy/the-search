@@ -7,13 +7,15 @@ licence for them. Needs h5py and hdf5plugin.
 
 PATTERN names six scans in the order of their names (.h5 or .fil). CHANNELS coarse channels are taken evenly over their band."""
 import glob, os, sys, tempfile
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import run, scene
 from scene import CHANS, DOF, SPECTRA
 
 VIEWS = ("as observed", "played backwards", "each scan reversed", "spectra shuffled")
-LIMIT = float(os.environ.get("LIMIT", 900))         # seconds for one channel
+LIMIT = float(os.environ.get("LIMIT", run.LIMIT))   # seconds for one channel
 
 
 def read(path, channel=None):
@@ -50,10 +52,6 @@ def write(paths, channel, folder, secret=None, view="as observed"):
             yield y.astype("<f4")
     scene.save(folder, starts, scans())
     return answers
-
-
-def hide(day, paths, channel, entries):
-    return run.search((day, channel), lambda folder: write(paths, channel, folder, f"real {day}/{channel}".encode()), entries, LIMIT)
 
 
 def false(day, paths, channel, entries):
@@ -95,5 +93,11 @@ if __name__ == "__main__":
     entries, days = rest[:rest.index("--")], rest[rest.index("--") + 1:]
     if what == "false": run.COLUMNS = "day,coarse_channel,entry,view,listed".split(",")
     if what == "shape": run.COLUMNS = "day,coarse_channel,noise,at_0,at_2,at_5,at_10_percent,gain".split(",")
-    rows = run.save(out, int(workers), [(globals()[what], *c, entries) for c in channels(days, int(count))])
-    if what == "hide": run.summary(rows)
+    if what == "hide":
+        secret = {(day, k): partial(write, paths, k, secret=f"real {day}/{k}".encode()) for day, paths, k in channels(days, int(count))}
+        rows = run.compare(secret, entries, int(workers), LIMIT)
+    else:
+        with ProcessPoolExecutor(int(workers)) as pool:
+            rows = [row for job in [pool.submit(globals()[what], *c, entries) for c in channels(days, int(count))] for row in job.result()]
+    run.save(out, rows)
+    if what == "hide": sys.exit(run.summary(rows))
