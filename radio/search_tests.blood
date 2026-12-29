@@ -277,6 +277,56 @@ test "a line that crosses a brighter one gets no strength from it" {
     }
 }
 
+/// Every line in 8192 channels of SIMULATED noise, where channels 3000, 3001 and so on have the S/N that is given for each, and move 12 channels
+/// during the scan.
+priv fn lines_from(each: Vec<f64>) -> Vec<Hit> needs { std.tasks.Tasks } {
+    let rng = std.rand.seeded(5)
+    let v: Vec<f32> = Vec.from_fn(16 * 8192) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+    for t in 0..16u64 {
+        let first = t * 8192 + 3000 + (24 * t + 15) / 30
+        for i in 0..each.len() { v[first + i] += (each[i] * 120.0 / 16.0).to_f32() }
+    }
+    let s = Spectra { rows: 16, width: 8192, power: v }
+    search(s, local_noise(total_power(s), 1024), Limits { max_steps: 60, min_snr: 10.0, method: .Full })
+}
+
+/// The power beside a bright line, 1, 2, ... 44 channels below it and above it, in 1/10000 of its own: the middle values of the 18 lines above S/N 10,000
+/// between 1532.414 and 1533.900 MHz in the first six scans of Ross 128, by `tools/check/close_tones.py skirts`. The receiver, and not only the Fourier
+/// transform, puts 1.5% ten channels away on both sides.
+const BELOW: [f64; 44] = [
+    720.17, 211.05, 85.62, 44.93, 28.13, 19.98, 15.98, 13.48, 16.15, 154.02, 22.71, 10.10, 6.18, 4.50, 3.64, 3.07, 2.58, 2.32, 2.00, 2.19, 2.04, 1.49,
+    1.24, 1.18, 1.11, 0.99, 0.95, 0.89, 0.88, 0.78, 0.70, 0.74, 0.57, 0.62, 0.59, 0.56, 0.52, 0.49, 0.44, 0.51, 0.35, 0.38, 0.38, 0.39,
+]
+const ABOVE: [f64; 44] = [
+    826.82, 159.95, 74.14, 42.10, 27.69, 19.34, 15.26, 13.78, 22.83, 153.28, 28.87, 8.83, 6.04, 4.53, 3.61, 2.84, 2.46, 2.19, 2.11, 2.25, 1.76, 1.45,
+    1.25, 1.27, 1.10, 1.09, 1.02, 0.85, 0.81, 0.87, 0.73, 0.65, 0.70, 0.58, 0.60, 0.53, 0.45, 0.43, 0.43, 0.43, 0.37, 0.34, 0.35, 0.40,
+]
+
+test "the skirts of a bright line, as the receiver at Green Bank gives them, are no lines of their own" {
+    provide { std.tasks.PoolTasks } {
+        for snr in [300.0f64, 3000.0, 30_000.0, 300_000.0] {
+            let hits = lines_from(Vec.from_fn(89) { i => snr * if i < 44 { BELOW[43 - i] / 1.0e4 } else if i == 44 { 1.0 } else { ABOVE[i - 45] / 1.0e4 } })
+            assert hits.len() == 1 && hits[0].chan == 3044 && hits[0].steps == 12
+        }
+    }
+}
+
+test "a line close to a brighter one is found if it is too strong to be its spill" {
+    provide { std.tasks.PoolTasks } {
+        // SIMULATED: two waves in noise, 20 channels apart, by Fourier transforms (`tools/check/close_tones.py numbers`). The bright one spills over 35
+        // channels to each side. A line from the start of the other that ends in it would have a sixteenth of its S/N, 140, so the other shows only when
+        // the bright one is taken out.
+        let hits = lines_from([
+            2.0, 5.0, 2.0, 2.0, 2.0, 5.0, 4.0, 7.0, 10.0, 19.0, 38.0, 117.0, 2235.0, 405.0, 70.0, 26.0, 12.0, 9.0, 5.0, 5.0, 3.0, 3.0, 2.0,
+            2.0, -2.0, 2.0, 1.0, 3.0, 2.0, 1.0, 1.0, 1.0, 101.0, 1.0, 1.0, 1.0, 0.0, 1.0, 2.0, -2.0, 0.0, 2.0, 1.0, -0.0, 0.0,
+        ])
+        assert hits.len() == 2
+        assert hits[0].chan == 3012 && hits[0].steps == 12 && hits[1].chan == 3032 && hits[1].steps == 12
+        // The spread of 1024 values, as the search measures it, is known to 1.17 / sqrt(1024) = 4%, and the noise itself adds 1.
+        assert (hits[0].snr / 2235.0 - 1.0).abs() < 0.1 && (hits[1].snr / 101.0 - 1.0).abs() < 0.1
+    }
+}
+
 test "a scan that lost spectra is searched as deeply as the spectra it kept allow" {
     provide { std.tasks.PoolTasks } {
         // Power 1000 with a spread of 30, so 16,000 and 120 for the sum. Three of 16 spectra are lost, and `clean` gave
