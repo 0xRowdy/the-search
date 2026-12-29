@@ -215,35 +215,82 @@ priv fn search_strip(layer: Vec<Look>, strip: Strip, ways: Vec<Vec<Path>>, min_s
         let from = if strip.mirrored { (strip.from + strip.own + strip.lead).to_i64() - width.to_i64() } else { strip.from.to_i64() - strip.lead.to_i64() }
         load_tile(layer[k].s, layer[k].noise, from, width, strip.mirrored)
     }
-    let single = [Vec.filled(g.power.len(), 0.0f32) for g in grids]
-    let sums = [Vec.filled(g.power.len(), 0.0f32) for g in grids]
+    // As wide as lines get by their drift in one spectrum, and wider by one.
+    let thin = [Sums.new(g.width, rows) for g in grids]
+    let broad = [Sums.new(g.width, rows) for g in grids]
+    let most: u64 = 0
+    for g in grids { most = std.num.max(most, g.power.len()) }
+    let single: Vec<f32> = Vec.filled(most, 0.0)
+    let spare: Vec<f32> = Vec.filled(most, 0.0)
     let out: Vec<Through> = []
     for block in 0..blocks {
         for k in 0..SCANS {
-            tree(grids[k], block, mut single[k], mut sums[k])
-            let _ = std.slice.copy_from(mut sums[k].items.slice_mut(0, sums[k].len()), single[k])
+            tree(grids[k], block, mut single, mut spare)
+            widen(single, block, mut spare, mut thin[k], mut broad[k])
         }
-        // As wide as they get by their drift in one spectrum, and wider by one.
-        for wide in 1..block + 3 {
-            if wide > 1 { for k in 0..SCANS { widen(mut sums[k], single[k], grids[k].width, wide - 1) } }
-            if wide <= block { continue }
-            for t in loudest_paths(sums, grids, ways[block], strip, wide, min_snr) {
-                if as_hits(t, ways[block][t.path], block, wide, strip, s) is .Some(x) { out.push(x) }
-            }
-        }
+        for t in loudest_paths(thin, ways[block], strip, block + 1, min_snr) { if as_hits(t, ways[block][t.path], block, block + 1, strip, s) is .Some(x) { out.push(x) } }
+        for t in loudest_paths(broad, ways[block], strip, block + 2, min_snr) { if as_hits(t, ways[block][t.path], block, block + 2, strip, s) is .Some(x) { out.push(x) } }
     }
     out
 }
 
-/// Adds to each sum the one that starts `by` channels further, among those of single channels.
-priv fn widen(mut sums: Vec<f32>, single: Vec<f32>, width: u64, by: u64) {
-    let rows = sums.len() / width
-    for d in 0..rows { add_in_place(mut sums.items.slice_mut(d * width, (d + 1) * width - by), single.view_of()[d * width + by..(d + 1) * width]) }
+/// The sums of one scan over some channels side by side, along all drifts of a block.
+priv struct Sums {
+    width: u64
+    sums: Vec<f32>
+    /// The loudest in each cell and the one after it, for each drift.
+    tops: Vec<f32>
 }
 
-/// The loudest path that passes among those that start in a few channels side by side. `sums` holds, for each scan, the sums over `wide` channels along
-/// all drifts.
-priv fn loudest_paths(sums: Vec<Vec<f32>>, grids: Vec<Grid>, ways: Vec<Path>, strip: Strip, wide: u64, min_snr: f64) -> Vec<Top> {
+/// Channels that a path is tried from only if it can be loud enough in any of them.
+const CELL: u64 = 64
+
+priv fn cells_in(width: u64) -> u64 { (width + CELL - 1) / CELL }
+
+priv fn Sums.new(width: u64, rows: u64) -> Sums { Sums { width, sums: Vec.filled(rows * width, 0.0), tops: Vec.filled(rows * cells_in(width), 0.0) } }
+
+/// The sums along drift `row` from channel `from` on, and the same for the cells from the one it is in.
+priv fn Sums.from(s: Sums, row: u64, from: u64, n: u64) -> [f32] from { s } { s.sums.view_of()[row * s.width + from..row * s.width + from + n] }
+priv fn Sums.tops_from(s: Sums, row: u64, from: u64, cells: u64) -> [f32] from { s } {
+    let at = row * cells_in(s.width) + from / CELL
+    s.tops.view_of()[at..at + cells]
+}
+
+/// Adds up `block` + 1 channels side by side for `thin` and one more for `broad`, from the sums of `single` channels. There are at most four in
+/// `thin` (`BLOCKS`).
+priv fn widen(single: Vec<f32>, block: u64, mut pairs: Vec<f32>, mut thin: Sums, mut broad: Sums) {
+    let (w, n) = (thin.width, cells_in(thin.width))
+    for d in 0..thin.sums.len() / w {
+        let one = single.view_of()[d * w..(d + 1) * w]
+        let row = thin.sums.items.slice_mut(d * w, (d + 1) * w)
+        if block == 0 { let _ = std.slice.copy_from(mut row, one) } else if block == 1 { add_shifted(mut row, one, one, 1) } else {
+            let two = pairs.items.slice_mut(d * w, (d + 1) * w)
+            add_shifted(mut two, one, one, 1)
+            add_shifted(mut row, two, if block == 3 { two } else { one }, 2)
+        }
+        keep_tops(row, mut thin.tops.items.slice_mut(d * n, (d + 1) * n))
+        let more = broad.sums.items.slice_mut(d * w, (d + 1) * w)
+        add_shifted(mut more, row, one, block + 1)
+        keep_tops(more, mut broad.tops.items.slice_mut(d * n, (d + 1) * n))
+    }
+}
+
+/// The loudest in each cell of a row and in the one after it, because whatever starts in a cell leads to one of these two.
+priv fn keep_tops(row: [f32], mut tops: [f32]) {
+    for j in 0..tops.len() { tops[j] = loudest_of(row[j * CELL..std.num.min((j + 1) * CELL, row.len())]) }
+    for j in 1..tops.len() { tops[j - 1] = std.f32.max(tops[j - 1], tops[j]) }
+}
+
+priv fn loudest_of(row: [f32]) -> f32 {
+    let top = std.simd.f32x8.splat(0.0 - std.f32.INFINITY)
+    let i: u64 = 0
+    while i + 8 <= row.len() { top = std.simd.f32x8.max(top, std.simd.f32x8.load_slice(row, i)); i += 8 }
+    let out = std.simd.f32x8.reduce_max(top)
+    while i < row.len() { out = std.f32.max(out, row[i]); i += 1 }
+    out
+}
+/// The loudest path that passes among those that start in a few channels side by side. `sums` holds, for each scan, the sums over `wide` channels.
+priv fn loudest_paths(sums: Vec<Sums>, ways: Vec<Path>, strip: Strip, wide: u64, min_snr: f64) -> Vec<Top> {
     let bin = std.num.max(32 / strip.by, 8)
     let best: Vec<Top> = Vec.filled((strip.own + bin - 1) / bin, NO_TOP)
     // Noise in a sum over several channels, and over the three scans, has the spread of the root of their number.
@@ -254,10 +301,35 @@ priv fn loudest_paths(sums: Vec<Vec<f32>>, grids: Vec<Grid>, ways: Vec<Path>, st
         each: (FAINTEST * noise).to_f32(),
         left: (LEFT * noise * std.f64.sqrt((SCANS - 1).to_f64())).to_f32(),
     }
+    let cells = cells_in(strip.own)
+    // What has to be beaten in every `CHUNK` channels, and in each cell.
+    let low: Vec<f32> = Vec.filled(cells * (CELL / CHUNK), 0.0)
+    let lowest: Vec<f32> = Vec.filled(std.num.max(cells, 8), 0.0)
+    let exact = Rules { each: std.simd.f32x8.splat(least.each), left: std.simd.f32x8.splat(least.left), share: std.simd.f32x8.splat(SHARE_OF_LOUDEST.to_f32()) }
+    // A share cannot be asked of what two cells have at most, and the last digit may differ.
+    let rough = Rules { left: std.simd.f32x8.splat(0.99999 * least.left), share: std.simd.f32x8.splat(0.0), ..exact }
     for p in 0..ways.len() {
         let w = ways[p]
-        let at = Vec.from_fn(SCANS) { k => w.row[k] * grids[k].width + w.shift[k] }
-        add_three(sums[0].view_of()[at[0]..at[0] + strip.own], sums[1].view_of()[at[1]..at[1] + strip.own], sums[2].view_of()[at[2]..at[2] + strip.own], p, bin, least, mut best)
+        // The path leads from the channels of one cell to those of two neighbours in each scan, so it has at most what these have. In noise that is
+        // too little nearly everywhere.
+        let (a, b, c) = (sums[0].tops_from(w.row[0], w.shift[0], cells), sums[1].tops_from(w.row[1], w.shift[1], cells), sums[2].tops_from(w.row[2], w.shift[2], cells))
+        let j: u64 = 0
+        while j < cells {
+            let most = [least.sum; 8]
+            if j + 8 <= cells {
+                let x = rough.passing(a, b, c, j)
+                x = std.simd.f32x8.select(x > std.simd.f32x8.load_slice(lowest, j), x, std.simd.f32x8.splat(0.0))
+                if std.simd.f32x8.reduce_max(x) < least.sum { j += 8; continue }
+                std.simd.f32x8.store_slice(x, mut most, 0)
+            }
+            for i in j..std.num.min(j + 8, cells) {
+                if most[i - j] < least.sum { continue }
+                let (from, n) = (i * CELL, std.num.min(CELL, strip.own - i * CELL))
+                add_three(sums[0].from(w.row[0], w.shift[0] + from, n), sums[1].from(w.row[1], w.shift[1] + from, n), sums[2].from(w.row[2], w.shift[2] + from, n), exact, from, p, bin, least, mut low, mut best)
+                lowest[i] = std.f32.min(low[2 * i], low[2 * i + 1])
+            }
+            j += 8
+        }
     }
     let by = (1.0 / noise).to_f32()
     [Top { sum: t.sum * by / all.to_f32(), each: [t.each[0] * by, t.each[1] * by, t.each[2] * by], ..t } for t in best if t.sum > 0.0]
@@ -271,35 +343,58 @@ priv struct Least {
     left: f32
 }
 
-/// Adds the three scans along one path from every channel. Where the sum is large enough, `best` keeps it if it is the loudest so far and passes.
-priv fn add_three(a: [f32], b: [f32], c: [f32], path: u64, bin: u64, least: Least, mut best: Vec<Top>) {
+/// Channels that are looked at together, two of these in a cell.
+const CHUNK: u64 = 32
+
+/// What `Least` asks of each scan and of the two without the loudest, for eight sums at once.
+@derive(Copy)
+priv struct Rules {
+    each: simd<f32, 8>
+    left: simd<f32, 8>
+    share: simd<f32, 8>
+}
+
+/// The three scans added up from index `i` on, or 0 where they break a rule.
+@inline
+priv fn Rules.passing(r: Rules, a: [f32], b: [f32], c: [f32], i: u64) -> simd<f32, 8> {
+    let (x, y, z) = (std.simd.f32x8.load_slice(a, i), std.simd.f32x8.load_slice(b, i), std.simd.f32x8.load_slice(c, i))
+    let none = std.simd.f32x8.splat(0.0)
+    let sum = std.simd.f32x8.add(std.simd.f32x8.add(x, y), z)
+    let most = std.simd.f32x8.max(x, std.simd.f32x8.max(y, z))
+    let faintest = std.simd.f32x8.min(x, std.simd.f32x8.min(y, z))
+    let out = std.simd.f32x8.select(std.simd.f32x8.sub(sum, most) >= r.left, sum, none)
+    std.simd.f32x8.select(faintest >= std.simd.f32x8.max(r.each, std.simd.f32x8.mul(r.share, most)), out, none)
+}
+
+/// Adds the three scans along one path, from channel `from` of a strip on. `best` keeps a sum if it passes and is the loudest so far, and `low` is what has
+/// to be beaten in each chunk.
+priv fn add_three(a: [f32], b: [f32], c: [f32], rules: Rules, from: u64, path: u64, bin: u64, least: Least, mut low: Vec<f32>, mut best: Vec<Top>) {
     let n = a.len()
     let i: u64 = 0
-    // Nearly all is noise, so look at 32 channels at once and closer only where something is.
-    while i + 32 <= n {
-        let m = sum_at(a, b, c, i)
-        m = std.simd.f32x8.max(m, sum_at(a, b, c, i + 8))
-        m = std.simd.f32x8.max(m, sum_at(a, b, c, i + 16))
-        m = std.simd.f32x8.max(m, sum_at(a, b, c, i + 24))
-        if std.simd.f32x8.reduce_max(m) >= least.sum { look_closer(a, b, c, i, i + 32, path, bin, least, mut best) }
-        i += 32
+    while i < n {
+        let (k, to) = ((from + i) / CHUNK, std.num.min(i + CHUNK, n))
+        if i + CHUNK == to {
+            let m = std.simd.f32x8.max(rules.passing(a, b, c, i), rules.passing(a, b, c, i + 8))
+            m = std.simd.f32x8.max(m, std.simd.f32x8.max(rules.passing(a, b, c, i + 16), rules.passing(a, b, c, i + 24)))
+            let top = std.simd.f32x8.reduce_max(m)
+            if top < least.sum || top <= low[k] { i = to; continue }
+        }
+        look_closer(a, b, c, i, to, from, path, bin, least, mut best)
+        let still = std.f32.INFINITY
+        for t in best.view_of()[k * CHUNK / bin..std.num.min((k + 1) * CHUNK / bin, best.len())] { still = std.f32.min(still, t.sum) }
+        low[k] = still
+        i = to
     }
-    look_closer(a, b, c, i, n, path, bin, least, mut best)
 }
 
-@inline
-priv fn sum_at(a: [f32], b: [f32], c: [f32], i: u64) -> simd<f32, 8> {
-    std.simd.f32x8.add(std.simd.f32x8.add(std.simd.f32x8.load_slice(a, i), std.simd.f32x8.load_slice(b, i)), std.simd.f32x8.load_slice(c, i))
-}
-
-priv fn look_closer(a: [f32], b: [f32], c: [f32], from: u64, to: u64, path: u64, bin: u64, least: Least, mut best: Vec<Top>) {
-    for i in from..to {
+priv fn look_closer(a: [f32], b: [f32], c: [f32], start: u64, to: u64, from: u64, path: u64, bin: u64, least: Least, mut best: Vec<Top>) {
+    for i in start..to {
         let sum = a[i] + b[i] + c[i]
-        if sum < least.sum || sum <= best[i / bin].sum { continue }
+        if sum < least.sum || sum <= best[(from + i) / bin].sum { continue }
         let most = std.f32.max(a[i], std.f32.max(b[i], c[i]))
         let faintest = std.f32.min(a[i], std.f32.min(b[i], c[i]))
         if faintest < least.each || faintest < SHARE_OF_LOUDEST.to_f32() * most || sum - most < least.left { continue }
-        best[i / bin] = Top { sum, each: [a[i], b[i], c[i]], chan: i, path }
+        best[(from + i) / bin] = Top { sum, each: [a[i], b[i], c[i]], chan: from + i, path }
     }
 }
 

@@ -180,3 +180,42 @@ test "only three scans of the target that are equally long can be added" {
         assert !can_add(short)
     }
 }
+
+test "what is skipped could not have passed" {
+    // Weak random sums, and along some paths three that are loud together, now and then with one of them too faint or most of it in one scan. The loudest that
+    // passes in every few channels is looked for one by one, too.
+    let rng = std.rand.seeded(7)
+    for by in [1u64, 2, 8] {
+        let (own, width) = (1000u64, 1300u64)
+        let ways = Vec.from_fn(60) { _ => Path { row: [rng.below(4), rng.below(4), rng.below(4)], shift: [rng.below(300), rng.below(300), rng.below(300)] } }
+        let rows = Vec.from_fn(3) { _ => Vec.from_fn(4 * width) { _ => rng.normal().to_f32() } }
+        for _ in 0..80 {
+            let (w, i) = (ways[rng.below(60)], rng.below(own))
+            for k in 0..3 { rows[k][w.row[k] * width + w.shift[k] + i] = if rng.below(12) == 0 { 0.5 } else if rng.below(12) == 0 { 40.0 } else { (4.0 + 6.0 * rng.unit()).to_f32() } }
+        }
+        let n = cells_in(width)
+        let sums = Vec.from_fn(3) { k =>
+            let s = Sums { width, sums: rows[k].clone(), tops: Vec.filled(4 * n, 0.0) }
+            for d in 0..4 { keep_tops(rows[k].view_of()[d * width..(d + 1) * width], mut s.tops.items.slice_mut(d * n, (d + 1) * n)) }
+            s
+        }
+        let found = loudest_paths(sums, ways, Strip { by, from: 0, own, lead: 0, mirrored: false }, 1, 8.0)
+        let bin = std.num.max(32 / by, 8)
+        let passed: u64 = 0
+        for from in 0..(own + bin - 1) / bin {
+            let best = 0.0f32
+            for w in ways {
+                for i in from * bin..std.num.min((from + 1) * bin, own) {
+                    let x = Vec.from_fn(3) { k => rows[k][w.row[k] * width + w.shift[k] + i] }
+                    let (most, least, sum) = (std.f32.max(x[0], std.f32.max(x[1], x[2])), std.f32.min(x[0], std.f32.min(x[1], x[2])), x[0] + x[1] + x[2])
+                    // S/N 8 in all, 1.2 in each and a quarter of the loudest, and 5 without the loudest.
+                    if sum >= 13.8564 && least >= 1.2 && least >= 0.25 * most && sum - most >= 7.07107 { best = std.f32.max(best, sum) }
+                }
+            }
+            if best == 0.0 { continue }
+            passed += 1
+            assert found.any { t => t.chan / bin == from && (t.sum * 1.7320508 - best).abs() < 1.0e-4 }
+        }
+        assert found.len() == passed && passed > 10
+    }
+}
