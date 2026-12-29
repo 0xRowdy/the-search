@@ -76,9 +76,11 @@ class Reports(Small):
         end = rest.partition(b"}")[2]
         self.assertIn(b'"ceilings"', end)
         self.assertEqual(self.printing(start + made + end), [])
-        for bad in (start + made + end[:-2] + b',"more":1}\n', start + made + b"}\n", start + made + end.replace(b"[", b"[1", 1)):
+        whole = start + made + end
+        for bad in (start + end[:-2] + made + b"}\n", whole[:-1], whole + b"\n",          # `made` in another place, a report cut short, one that goes on
+                    start + made + end[:-2] + b',"more":1}\n', start + made + b"}\n", start + made + end.replace(b"[", b"[1", 1)):
             self.assertIn("byte ", self.printing(bad)[0])
-        for bad in (start + end, start + made + made + end, start + made.replace(b"9.9.9", b"9" * 41) + end):
+        for bad in (start + end, start + made + made + end, start + made.replace(b"9.9.9", b"9" * 41) + end, start + made.replace(b"2030-01-31", b"today") + end):
             self.assertIn("no report", self.printing(bad)[0])
 
     def test_rejects_one_changed_byte(self):
