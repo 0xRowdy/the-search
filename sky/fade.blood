@@ -123,8 +123,11 @@ pub fn vanished(star: Star, first: Band, second: Band) -> Vanished {
     let .Some(a) = there(s, first) else { return .No }
     let .Some(b) = there(s, second) else { return .No }
     let last_seen = std.f64.max(a.seen[a.seen.len() - 1].to, b.seen[b.seen.len() - 1].to)
-    let .Some((dates_a, left_a)) = a.missing_after(last_seen) else { return .No }
-    let .Some((dates_b, left_b)) = b.missing_after(last_seen) else { return .No }
+    let (after_a, after_b) = (a.after(last_seen), b.after(last_seen))
+    // Each of these nights could show light by chance, and so could the nights of each band together.
+    let tests = (after_a.len() + after_b.len() + 2).to_f64()
+    let .Some((dates_a, left_a)) = a.missing(after_a, tests) else { return .No }
+    let .Some((dates_b, left_b)) = b.missing(after_b, tests) else { return .No }
     let nights_seen = count_nights([n.from for n in a.seen], [n.from for n in b.seen])
     .Yes(Gone {
         last_seen,
@@ -153,17 +156,29 @@ priv fn there(s: Star, band: Band) -> Option<There> {
     .Some(There { nights: move nights, seen: move seen, usual })
 }
 
-/// The nights that missed it after it was last seen in both bands, and the most light it could still
-/// have had. `.None` if fewer than two could have shown it, or if any did.
-priv fn There.missing_after(t: There, last_seen: f64) -> Option<(Vec<f64>, f64)> {
-    let after = [n for n in t.nights if n.from >= last_seen + DAYLIGHT]
-    if after.any({ n => n.flux >= 3.0 * n.err }) { return .None }
+/// The nights after it was last seen in both bands.
+priv fn There.after(t: There, last_seen: f64) -> Vec<Night> { [n for n in t.nights if n.from >= last_seen + DAYLIGHT] }
+
+/// Those of the nights `after` that missed it, and the most light it could still have had. `.None` if fewer than two could have shown it, or
+/// if there still is light: in any one night, or in all of them together, which shows a star that only became faint. `tests` is how many
+/// such questions are asked of this star. A fixed limit would find light by chance in the end, the sooner the more nights there are.
+priv fn There.missing(t: There, after: Vec<Night>, tests: f64) -> Option<(Vec<f64>, f64)> {
     let dates: Vec<f64> = []
     let left: f64 = 0.0
+    let (weight, sum): (f64, f64) = (0.0, 0.0)
     for n in after {
+        if shines(n.flux, n.err, tests) { return .None }
+        weight += 1.0 / (n.err * n.err)
+        sum += n.flux / (n.err * n.err)
         if !n.deep(t.usual) { continue }
         dates.push(n.from)
         left = std.f64.max(left, (std.f64.max(n.flux, 0.0) + 3.0 * n.err) / t.usual)
     }
-    if dates.len() < 2 { .None } else { .Some((dates, left)) }
+    if dates.len() < 2 || shines(sum / weight, 1.0 / std.f64.sqrt(weight), tests) { .None } else { .Some((dates, left)) }
+}
+
+/// Whether Gaussian noise shows this much light less than once in 100 stars (`evidence.NOISE_P`), where each gets so many tests. Rubin's nights
+/// stray further than that, so in long light curves noise still hides some stars that are gone (docs/research/10).
+priv fn shines(flux: f64, err: f64, tests: f64) -> bool {
+    evidence.ln_p_global(evidence.ln_normal_sf(flux / err), tests) <= std.f64.ln(evidence.NOISE_P)
 }
