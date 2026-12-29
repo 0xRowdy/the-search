@@ -31,9 +31,12 @@ const SHARE_OF_LOUDEST: f64 = 0.25
 const LEFT: f64 = 5.0
 
 /// Whether `add_up` can add these scans: three of the target, equally long.
-pub fn can_add(looks: Vec<Look>) -> bool {
-    let ons = scans_where(looks, true)
-    ons.len() == SCANS && ons.all { i => looks[i].s.rows == looks[ons[0]].s.rows }
+pub fn can_add(looks: Vec<Look>) -> bool { are_addable([l.on for l in looks], [l.s.rows for l in looks]) }
+
+/// The same for scans of so many spectra each.
+priv fn are_addable(on: Vec<bool>, rows: Vec<u64>) -> bool {
+    let long = [rows[i] for i in 0..on.len() if on[i]]
+    long.len() == SCANS && long.all { n => n == long[0] }
 }
 
 /// Finds lines that go on through the three scans of the target and have S/N `limits.min_snr` in all of them together. Nothing is found
@@ -63,7 +66,7 @@ pub fn add_up(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limits) ->
         }
     }
     let lines = in_their_own_right(without_repeats(found), layer, [seen[i].lines.clone() for i in ons], far, limits.min_snr)
-    lines.sort_by(louder_first)
+    lines = parts_joined(lines)
     [Added { on: Vec.from_fn(SCANS) { i => l.on[i] }, snr: l.snr } for l in lines if drifts(l, far[SCANS - 1], looks[ons[0]].s.last())]
 }
 
@@ -418,10 +421,32 @@ priv fn as_hits(t: Top, way: Path, block: u64, wide: u64, strip: Strip, s: Spect
 /// Two are the same if they are close to each other half-way through the scans, and close enough at their beginning that they cannot be told
 /// from lines that cross at a wide angle.
 priv fn without_repeats(found: Vec<Through>) -> Vec<Through> {
+    loudest_of_each(found) { a, b =>
+        let near = both_halves(a, b.on[0].wide)
+        (middle_at(b.on[1], 0.5) - middle_at(a.on[1], 0.5)).abs() < near + BESIDE && (middle_at(b.on[0], 0.0) - middle_at(a.on[0], 0.0)).abs() < near + ASKEW
+    }
+}
+
+/// Of lines that belong to one broad signal only the loudest. Few widths are tried, so a signal can stick out on both sides of the line that fits it best, and what
+/// sticks out can be loud enough to be a line of its own, which even drifts if the signal does not. So a line is part of a louder one if it stays within half
+/// the width of that from it, in the middle of each scan.
+priv fn parts_joined(lines: Vec<Through>) -> Vec<Through> {
+    loudest_of_each(lines) { a, b =>
+        let near = both_halves(a, b.on[0].wide) + 0.5 * a.on[0].wide.to_f64()
+        let apart = std.f64.max(std.f64.max(apart_in(a, b, 0), apart_in(a, b, 1)), apart_in(a, b, 2))
+        apart <= near
+    }
+}
+
+/// Channels between the middles of two lines, in the middle of a scan.
+priv fn apart_in(a: Through, b: Through, k: u64) -> f64 { (middle_at(a.on[k], 0.5) - middle_at(b.on[k], 0.5)).abs() }
+
+/// The loudest line, then the loudest of those that are not the `same` as that, and so on. `same` takes the louder one first. It is asked only of lines that are
+/// at most half the width of the louder one, or `BESIDE`, apart from edge to edge, in the middle of the second scan.
+priv fn loudest_of_each(found: Vec<Through>, same: fn(Through, Through) -> bool) -> Vec<Through> {
     let order = Vec.from_fn(found.len()) { i => i }
     order.sort_by { a, b => louder_first(found[a], found[b]) }
     let middle = [middle_at(h.on[1], 0.5) for h in found]
-    let start = [middle_at(h.on[0], 0.0) for h in found]
     let by_place = order.clone()
     by_place.sort_by { a, b => if middle[a] < middle[b] { .Less } else if middle[a] > middle[b] { .Greater } else { a.cmp(b) } }
     let widest: u64 = 0
@@ -431,13 +456,12 @@ priv fn without_repeats(found: Vec<Through>) -> Vec<Through> {
     for i in order {
         if gone[i] { continue }
         out.push(found[i])
-        let reach = both_halves(found[i], widest) + BESIDE
+        let reach = both_halves(found[i], widest) + std.f64.max(0.5 * found[i].on[0].wide.to_f64(), BESIDE)
         let j = std.slice.partition_point(by_place) { k => middle[k] < middle[i] - reach }
         while j < by_place.len() && middle[by_place[j]] <= middle[i] + reach {
             let k = by_place[j]
             j += 1
-            let near = both_halves(found[i], found[k].on[0].wide)
-            if (middle[k] - middle[i]).abs() < near + BESIDE && (start[k] - start[i]).abs() < near + ASKEW { gone[k] = true }
+            if same(found[i], found[k]) { gone[k] = true }
         }
     }
     out
@@ -505,7 +529,7 @@ priv fn is_each_time(each: Vec<f64>) -> bool {
 /// Whether a line was found in channels so wide that a slow one can seem to stand still there, and one that stands still to drift.
 priv fn may_stand_still(l: Through) -> bool {
     let wide = l.on[0].wide.to_f64()
-    wide >= 4.0 && (middle_at(l.on[SCANS - 1], 0.0) - middle_at(l.on[0], 0.0)).abs() <= wide
+    wide >= 8.0 && (middle_at(l.on[SCANS - 1], 0.0) - middle_at(l.on[0], 0.0)).abs() <= wide
 }
 
 /// How much more the square of the S/N has to be along a drift than without one.

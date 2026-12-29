@@ -4,6 +4,7 @@ other, and adding its samples one by one. For the tests of `add_up` (radio/toget
     pip install numpy==2.4.0
     python3 -I tools/check/added_scans.py tests     the numbers in the tests, a minute
     python3 -I tools/check/added_scans.py bends     how many bent tones are lost if three bends are tried, and if seven are, a minute
+    python3 -I tools/check/added_scans.py share     how many faint tones come back, a minute; for the test in radio/inject_tests.blood
 
 `tests` makes the same SIMULATED scans as the tests, from the same numbers (SplitMix64 and Marsaglia's polar method, as in std.rand of Blood): noise of
 1000 +- 30 in 8192 channels (or as many as it says) and 16 spectra, three times, with one tone or more. The noise of a channel is the median of the 1024 around it, and
@@ -12,7 +13,9 @@ scan: any start, any drift in steps of 1/344 of a channel per spectrum, which ar
 
 `bends` puts one SIMULATED tone at a time into noise and asks whether a line passes as in `add_up`: S/N 8 in all three scans together, in each a quarter of
 that in the loudest, and 5 without the loudest. Its drift is random, up to two channels per spectrum, and it bends some times as much as the turning Earth makes
-it at most. Then it prints how much the motion of some planets bends a tone at most."""
+it at most. Then it prints how much the motion of some planets bends a tone at most.
+
+`share` records tones as a telescope does, a tone between two channels in both, and adds each scan up by the fast tree that searches use, which loses a little."""
 import sys
 import numpy as np
 
@@ -113,6 +116,7 @@ SCENES = {
     "crossed by a loud line": (100, [dict(at=1000, drift=0.35, wide=1, level=(7, 7, 7))]),
     "both ways across the edge of a strip": (1300, [dict(at=4080, drift=1.4, wide=1, level=(20, 20, 20)), dict(at=4068, drift=-2.6, wide=3, level=(20, 20, 20))]),
     "broad and slow": (1400, [dict(at=2000, drift=0.2, wide=100, level=(20, 20, 20)), dict(at=5000, drift=-0.4, wide=60, level=(12, 12, 12))]),
+    "broad, and moves by most of its width": (1470, [dict(at=2000, drift=0.62, wide=62, level=(20, 20, 20))]),
     "very broad, in 32768 channels": (1500, [dict(at=3000, drift=2, wide=250, level=(20, 20, 20))]),
     "two in one scene": (910, [dict(at=3000, drift=0.35, wide=1, level=(7, 7, 7)), dict(at=6000, drift=0.35, wide=1, level=(7, 7, 7))]),
 }
@@ -193,5 +197,55 @@ def bends(n=100):
         print(f"   {name}: a bend of up to {(2 * np.pi / days / 86400)**3 * au * 1.495978707e11 / (7.292115e-5**3 * 6378136.6):.1f} times the Earth's")
 
 
+def tree(rows):
+    """Sums over 1, 2, 4 ... spectra (Taylor 1974): of a drift of D over 2h spectra D // 2 is in each half, and the second starts (D + 1) // 2 further."""
+    a = [r[None, :] for r in rows]
+    while len(a) > 1:
+        a = [np.array([x[D // 2] + np.roll(y[D // 2], -((D + 1) // 2)) for D in range(2 * len(x))]) for x, y in zip(a[::2], a[1::2])]
+    return a[0]
+
+
+def recorded(rng, level, drift, mean=1000 / 30):
+    """A tone as a telescope records it, whose power is S/N `level` in each scan if it all falls in one channel: noise of `mean` spreads in each spectrum, and in each channel
+    the share sin(pi x)^2 / (pi x)^2 of the tone, which also adds to the scatter."""
+    n, start = int(drift * SPECTRUM[2][-1]) + 120, 40 + rng.random()
+    out = np.empty((3, ROWS, n))
+    for k in range(3):
+        for t in range(ROWS):
+            where = start + drift * (SPECTRUM[k][t] + (np.arange(20) + 0.5) / 20)
+            p = level / ROWS**0.5 * (np.sinc(np.arange(n)[None, :] - where[:, None])**2).mean(0)
+            out[k, t] = p + rng.normal(size=n) * np.sqrt(1 + 2 * p / mean)
+    return out
+
+
+def found_in(z, drift):
+    """Whether the tone passes, with today's tree in each scan, three bends, one or two channels wide, and in pairs of channels again."""
+    last, step = SPECTRUM[2][-1], 16 * 0.67 / SPECTRUM[2][-1]**2
+    for by in (1, 2):
+        if by == 2: z, drift = (z[:, :, : z.shape[2] // 2 * 2].reshape(3, ROWS, -1, 2)).sum(3) / 2**0.5, drift / 2
+        one = [tree(s) for s in z]
+        for sums in (one, [(s + np.roll(s, -1, 1)) / 2**0.5 for s in one]):
+            for j in range(86):
+                if abs(j / 86 - drift) > 6 / 86: continue
+                for e in (-1, 0, 1) if by == 1 else (0,):
+                    each = []
+                    for k in range(3):
+                        x = SPECTRUM[k][0]
+                        row = int(np.clip(np.floor((j / 86 + e * step * (x + 7.5)) * 15 + 0.5), 0, 15))
+                        each.append(np.roll(sums[k][row], -int(np.floor(j / 86 * x + 0.5 * e * step * x * x + 0.5))) / ROWS**0.5)
+                    each = np.array(each)[:, 40 // by - 4 : 40 // by + 5]
+                    most, least, total = each.max(0), each.min(0), each.sum(0)
+                    if ((total >= 8 * 3**0.5) & (least >= most / 4) & (total - most >= 5 * 2**0.5)).any(): return True
+    return False
+
+
+def share(n=1500):
+    rng = np.random.default_rng(162)
+    for level in (5, 6.5, 8):
+        for lo, hi in ((0.5 / 15, 0.25), (0.25, 0.95)):
+            drifts = rng.uniform(lo, hi, n)
+            print(f"S/N {level} in each scan, {lo:.2f} to {hi:.2f} channels a spectrum: {np.mean([found_in(recorded(rng, level, d), d) for d in drifts]):.3f} of {n} found", flush=True)
+
+
 if __name__ == "__main__":
-    {"tests": tests, "bends": bends}[sys.argv[1]]()
+    {"tests": tests, "bends": bends, "share": share}[sys.argv[1]](*map(int, sys.argv[2:]))
