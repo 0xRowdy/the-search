@@ -76,9 +76,8 @@ def sky(seed, turn):
     snr = lambda n, lo, hi: np.exp(r.uniform(np.log(lo), np.log(hi), n))
     each = lambda s, who: s[:, None] * who
     # Which windows are crowded changes with the seed. How crowded does not, or a program would be faster with some seeds than with others.
-    # Without a turn, window 22 takes longest by far, as it is crowded and searched 8 times. All else that takes long comes before it, so at the
-    # end the other threads wait for it, about as they do for the real scan. Each turn moves the first 32 windows on by 4, in a ring: then
-    # it comes earlier or later, another one may be last, and how long threads wait depends on the turn and not on the seed.
+    # Each turn moves the first 32 windows on by 4, in a ring. So the place of a window says nothing about how long it takes, and how the work
+    # falls out over the threads depends on the turn and not on the seed.
     ring = lambda ws: [(w + 4 * turn) % 32 if w < 32 else w for w in ws]
     crowded = [int(w) for w in r.permutation(22) if w not in SAMPLED][:8] + [22, 2, 6]
     quiet = [int(w) for w in r.permutation(windows) if w not in SAMPLED and w not in crowded]

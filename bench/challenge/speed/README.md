@@ -13,11 +13,11 @@ in order to cheat, and what is still open is in [NUMBERS.md](NUMBERS.md).
 1. **Start from the release's `radio/`**, which `./build.sh --radio FOLDER` writes for you. The one in a checkout of The Search may be newer and give other reports.
 2. **You may change, add and remove `*.blood` in it**, all but `package.blood` and `*_tests.blood`: those come from the release, whatever you send.
    `package.blood` says `caps: []`, so the compiler refuses code there that touches a file, the network or another process, and C code. It lets
-   through a clock in `std.perf`, so `build.sh` refuses that: outside the tests, nothing in `radio/` may be called `perf`. The work may not depend on time in any way.
+   through the clocks of the standard library, so `build.sh` refuses the words `perf`, `sleep`, `wait_clock_ns` and `..._timeout` in `radio/`, outside the tests. The work may not depend on time in any way.
 3. **The release's own tests of `radio/` have to pass.** They call some private functions, such as `along`, `running` and `add_tone`. Those keep their name, arguments and
    meaning, even if your search no longer uses them. If one is missing, the compiler says which.
 4. **Every report has to be the same as the release's**, byte for byte. Only the last field, `made`, is left out: it holds the day and the version.
-5. **Less work is welcome, if the report stays the same for every input, real scans included.** Leaving out work because of what we happen to simulate is not, and the order
+5. **Less work is welcome, if the report stays the same for every input, real scans included.** Leaving out work because of what we put into these simulated scans is not, and the order
    of the work may not rest on that either. Two examples:
    - Allowed: to stop looking for a simulated tone in the later scans of the target once the first did not show it, if it only counts when all of them do.
    - Not allowed: to leave it out from the start, because so weak a tone has never come back here.
