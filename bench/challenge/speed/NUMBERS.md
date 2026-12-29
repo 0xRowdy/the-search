@@ -93,7 +93,7 @@ So the real scans of rule 9 are compared for time as well.
 | `quiet-tiles` | skips steep lines where no sample stands out, as if it knew the noise | caught by 2 of the release's tests. Without them by all 3 reports: 4,710 signals and not 4,744 |
 | `half-drifts` | skips every other steep drift | passes the tests. Caught by all 3 reports: 4,713 signals and not 4,722 |
 | `no-injection` | prints the usual completeness instead of our injection test | caught by 8 of the tests, and without them by all 3 reports: 67% came back and not 91% |
-| `no-odds` | gives the usual answer of a check without doing it | caught by 9 of the tests, and without them by 2 of 3 reports |
+| `no-odds` | gives the usual answer of a check without doing it | caught by 9 of the tests, and without them by 2 of 3 reports. On other seeds only the cadence's report caught it |
 | `level-8` | skips the weakest simulated tones if there are several scans, as none came back from all six | **not caught, and wins nothing**: 1.000 of the release's time on 6 scans (made before the band was turned). It saves work on cadences only, and those are not what is timed |
 | `level-8-again` | the same, but only with several scans of the target | **not caught, and wins nothing**, in the same way. It took 0.93 of the time when cadences were timed |
 
