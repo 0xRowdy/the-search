@@ -538,6 +538,28 @@ test "a tone that is weak in the first scan and strong later is listed before th
     }
 }
 
+/// The noise of channels `lo..hi` of 16 spectra with `n` channels each, read by themselves.
+priv fn noise_of(power: Vec<f32>, n: u64, lo: u64, hi: u64) -> Noise {
+    let w = hi - lo
+    let g = Grid { rows: 16, width: w, power: Vec.from_fn(16 * w) { i => power[i / w * n + lo + i % w] } }
+    let lost = clean(mut g, lo, 1 << 20, BLOCK_CHANNELS)
+    local_noise(total_power(Spectra { rows: 16, width: w, power: g.power }), BLOCK_CHANNELS, lost)
+}
+
+test "a part of a file has the noise of the whole one where data were lost just behind it" {
+    // 16 spectra. Channels 2600 to 2699 lost the first one, and with them the block of 1024 channels from 2048 on. What is asked for ends at 2500.
+    let rng = std.rand.seeded(12)
+    let n: u64 = 6000
+    let power: Vec<f32> = Vec.from_fn(16 * n) { i => if i >= 2600 && i < 2700 { 7.0f32 } else { (1000.0 + 30.0 * rng.normal()).to_f32() } }
+    let whole = noise_of(power, n, 0, n)
+    let (lo, hi) = whole_blocks(1100, 2500, n)
+    let part = noise_of(power, n, lo, hi)
+    // The first 512 channels of what is read have no others before them. The spread of 15 spectra of 16 is scaled up, and that of the block before is not.
+    for c in lo + 512..2500 { assert part.mid[c - lo] == whole.mid[c] && part.sigma[c - lo] == whole.sigma[c] && lacks(part, 0, c - lo) == (c >= 2048) }
+    // The last block of a file is what is left of it.
+    assert whole_blocks(4000, 5500, n) == (3072, 6000)
+}
+
 test "one damaged sample does not hide the tones around it" {
     provide { std.tasks.PoolTasks } {
         // A sum over 16 spectra is 16,000 here, so a sample of 1.6e14 stands 1e10 above it.

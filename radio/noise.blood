@@ -20,13 +20,20 @@ priv fn percentile(sorted: [f32], q: f64) -> f64 requires sorted.len() > 0 {
 /// 2^20 * 127^2 / 2 = 8e9 above a noise of one unit. More than that is damage, and its spill would hide all around it.
 const LOUDEST: f64 = 1.0e10
 
+/// Noise measured in fewer than one in so many of the channels that were asked for is not used. The spread of n values is known to about 1.17 / sqrt(n)
+/// of itself, so to 4% in 1024 channels and to 7% in 256. In a handful it often comes out far too small, and then noise looks like a signal: in SIMULATED
+/// stretches of 4 channels every tenth has one above S/N 8, of 16 one in 200, and of 256 none in 1500.
+const LEAST_PART: u64 = 4
+
 /// Noise measured where it is used: for each channel the median and the median absolute deviation of the `span` channels
-/// around it. So it does not matter where the reading begins. It follows the receiver's bandpass and ignores interference in
+/// around it that have power. So it does not matter where the reading begins. It follows the receiver's bandpass and ignores interference in
 /// up to half of those channels.
 ///
-/// `lost` is what `clean` gives for the same `span`: which spectra each block of channels lost. Only channels side by side that
-/// lost as many are measured together. Near the end of such a stretch the noise is that of its last `span` channels, or of all if
-/// there are fewer. A channel without any power (dropped data), one amid others that do not differ at all, and one near a value
+/// `lost` is what `clean` gives for the same `span`: which spectra each block of channels lost. Only channels that
+/// lost as many are measured together, and none with those behind a gap of `span` channels or more without power. Near the end of such a stretch the
+/// noise is that of its last `span` channels with power, or of all if there are fewer, down to a quarter of them.
+///
+/// A channel without any power (dropped data), one in a stretch with fewer than that, one amid others that do not differ at all, and one near a value
 /// that no receiver can give get infinite noise, so nothing can be found there.
 pub fn local_noise(z: Vec<f32>, span: u64, lost: Vec<bool> = []) -> Noise requires span > 0 {
     let w = z.len()
@@ -34,12 +41,22 @@ pub fn local_noise(z: Vec<f32>, span: u64, lost: Vec<bool> = []) -> Noise requir
     let blocks = blocks_of(noise)
     let from: u64 = 0
     while from < w {
+        if !has_power(z[from]) { from += 1; continue }
+        let kept = shrunk(lost, blocks, from / span)
+        // The stretch reaches from its first channel with power to its last, and has `n` of them.
         let to = from + 1
-        if has_power(z[from]) {
-            let kept = shrunk(lost, blocks, from / span)
-            while to < w && has_power(z[to]) && (to % span != 0 || shrunk(lost, blocks, to / span) == kept) { to += 1 }
-            measure(z, from, to, kept, mut noise)
+        let n: u64 = 1
+        let c = to
+        while c < w && c - to < span {
+            if has_power(z[c]) {
+                // The share can only change from one block to another.
+                if !lost.is_empty() && c / span != (to - 1) / span && shrunk(lost, blocks, c / span) != kept { break }
+                to = c + 1
+                n += 1
+            }
+            c += 1
         }
+        if LEAST_PART * n >= span { measure(z, from, to, n, kept, mut noise) }
         from = to
     }
     noise
@@ -48,26 +65,46 @@ pub fn local_noise(z: Vec<f32>, span: u64, lost: Vec<bool> = []) -> Noise requir
 /// False for a NaN too.
 priv fn has_power(x: f32) -> bool { x != 0.0 && x.abs() < std.f32.INFINITY }
 
-/// Measures the noise around each of the channels `from..to`, which have all kept the same share of their spectra: the spread
+/// The first channel from `c` on that has power. There has to be one.
+priv fn with_power(z: Vec<f32>, c: u64) -> u64 {
+    let at = c
+    while !has_power(z[at]) { at += 1 }
+    at
+}
+
+/// Measures the noise around each of the `many` channels with power in `from..to`, which have all kept the same share of their spectra: the spread
 /// is scaled up from `kept` to that of a whole scan.
-priv fn measure(z: Vec<f32>, from: u64, to: u64, kept: f64, mut noise: Noise) {
-    let n = std.num.min(noise.span, to - from)
+priv fn measure(z: Vec<f32>, from: u64, to: u64, many: u64, kept: f64, mut noise: Noise) {
+    let n = std.num.min(noise.span, many)
     // The channels around the one in question, in the order of their power. From one to the next only one leaves and one comes.
-    let v = z.slice(from, from + n)
+    let v: Vec<f32> = []
+    let next = from
+    while v.len() < n {
+        if has_power(z[next]) { v.push(z[next]) }
+        next += 1
+    }
     std.slice.sort_f32(mut v.items.slice_mut(0, n))
     let first = from
     let near: u64 = 0
     let (mid, sigma) = mid_and_spread(v, mut near)
+    // How many channels with power have left, and how many lie before the one in question.
+    let gone: u64 = 0
+    let before: u64 = 0
     for c in from..to {
-        if c > first + n / 2 && first + n < to {
-            swap_in(mut v.items.slice_mut(0, n), z[first], z[first + n])
-            first += 1
+        if !has_power(z[c]) { continue }
+        if before > gone + n / 2 && gone + n < many {
+            next = with_power(z, next)
+            swap_in(mut v.items.slice_mut(0, n), z[first], z[next])
+            first = with_power(z, first + 1)
+            next += 1
+            gone += 1
             let (m, s) = mid_and_spread(v, mut near)
             mid = m
             sigma = s
         }
         noise.mid[c] = mid
         noise.sigma[c] = sigma / kept
+        before += 1
     }
 }
 

@@ -52,13 +52,25 @@ changes one of them from one channel to the next. Between them:
 | The same with the fall at the edge of a coarse channel | 413 | 231 |
 | Signals above S/N 8, where we search, in that | 0 | 0 |
 | SIMULATED tones put into that and found again, of 595 | 313 | 316 |
-| Processor time for a quiet piece of Ross 128, 2^20 channels, with its simulated tones | 53 s | 60 s |
-| The same for a crowded one, 1532.4 to 1533.9 MHz, without them | 127 s | 94 s |
 
 ¹ Over blocks from 32 places. The noise in the lines themselves keeps the factor above 1.
 
 ² The cut has 5 more. How far a drift may bend is worked out for the middle of a file, 1475 MHz for the whole and 1533 MHz for the cut. With one
 number for both, the lists are the same.
+
+**What it costs.** Two cuts of the scans of Ross 128, measured by the [review of #145](https://github.com/0xRowdy/the-search/pull/145#issuecomment-8175943751) on three
+cores of a shared machine. The quiet one was run three times and the crowded one twice, and these are the middle values:
+
+| | 0.2.0, blocks | Around each channel |
+|---|---:|---:|
+| Quiet cut, 2^20 channels, with its simulated tones, processor time | 53.2 s | 60.2 s |
+| The same, on the clock with three threads | 21.7 s | 28.1 s |
+| The same, peak memory | 1041 MiB | 1281 MiB |
+| Crowded cut, 1532.4 to 1533.9 MHz, without them, processor time | 128 s | 94 s |
+
+These are for one window on three threads. The noise of the scans of a window is measured one after the other, on one thread, so there the quiet cut takes 30% longer on
+the clock and not 13%. A whole file has many windows, which run side by side, so it should be nearer to 13% there. That was not timed. Measuring the scans of a
+window side by side would win most of it back.
 
 **Why the blocks lost.** They make cuts agree only by custom: the place is still arbitrary, and between strong lines the S/N follows it. On a slope the
 level of a block is too low at one end and too high at the other, which gives false signals. And where the level takes a step inside a block, the
@@ -74,6 +86,26 @@ Tones reported within 4,096 channels of the step, by the least S/N asked for:
 | 1609.863 MHz, around each channel | 0 | 0 | 0 | 0 |
 | 1674.316 MHz, 0.2.0 | 0 | 1 | 3 | 4 |
 | 1674.316 MHz, around each channel | 0 | 0 | 0 | 0 |
+
+**Channels without power are left out, and do not end what is measured together.** Files can have single channels set to zero, where interference was masked. The noise of the
+others comes from the nearest 1,024 channels that have power. A gap of 1,024 channels or more is not looked across, because what lies behind it says little about the level
+here. A stretch between such gaps with fewer than 256 channels gets no noise at all, so nothing is found there and the report counts it as not searched. The spread of 256
+values is known to 7%, that of a handful is often far too small. In SIMULATED noise, in stretches with a gap to each side, 186 of 2000 with 4 channels had a signal above S/N 8,
+51 of 2000 with 8, 10 of 2000 with 16, and none of 1500 with 64 or with 256. We first ended a stretch at every zero. Six SIMULATED scans of flat noise, 131,072
+channels, with the same single channels at zero in each:
+
+| Channels at zero | | 0.2.0 | A zero ends a stretch | Now |
+|---|---|---:|---:|---:|
+| 658 (0.5%) | signals above S/N 8 in the three scans of the target | 0 | 8 | 0 |
+| | simulated tones that come back, of 147 | 73 | 75 | 76 |
+| 6519 (5%) | signals | 0 | 620 | 0 |
+| | tones that come back | 51 | 35 | 66 |
+| 6544 (5%), another draw | signals | 0 | 515, and one tone, heard elsewhere too | 0 |
+| | tones that come back | 48 | 37 | 65 |
+
+Eight channels or more at zero side by side count as lost data. They still cost the whole blocks of 1,024 channels that they touch. In a file without such channels nothing
+changes. The reports of four real cuts of Ross 128 and Lalande 21185, and of one of them with made-up losses, each with every tone that was followed, are the same to the
+byte, in the same time to within 0.3%.
 
 **How much hung on the place of the blocks.** The whole scans of Ross 128, searched with the blocks of version 0.2.0, with those begun 512 channels
 earlier, and with the noise around each channel:
@@ -132,12 +164,47 @@ that it explains more. More cadences would tell, each searched whole with severa
 both, 20 lie from 1616 to 1626.5 MHz. We looked at each. In one scan the line is hardly above S/N 8, or several lines through one burst do as
 well, or what is on the track elsewhere is just loud enough to count or just not. A small change of the noise then decides.
 
-**What is missed now.** A signal that fills more than half of the 1,024 channels, about 1.4 kHz, is taken for noise in its middle, and so are the lines
-in it. With blocks that hung on luck. 1533.561353 MHz in Ross 128 lies in a signal that fills 90% of the channels around it. In the first scan it had S/N 172
+**What is missed now.** What fills more than half of the 1,024 channels, about 1.4 kHz, is taken for noise. The first, third and fourth point were measured by the
+[review of #145](https://github.com/0xRowdy/the-search/pull/145#issuecomment-8175943751), all with SIMULATED signals.
+
+- *A broad signal with sharp edges is lost as a whole from about 1.4 kHz on*, and not only in its middle. Noise-like humps with flat tops, as strong as the noise, that drift by 60
+  channels, in one scan. Reported at all:
+
+  | Width, channels (kHz) | 0.2.0 | Now |
+  |---|---:|---:|
+  | 300 (0.8) | 125 of 125 | 125 of 125 |
+  | 450 (1.3) | not run | 37 of 37 |
+  | 500 (1.4) | 67 of 125 | 0 of 125 |
+  | 800 (2.2) | 102 of 125 | 0 of 125 |
+  | 1000 (2.8) | 37 of 37 | 0 of 125 |
+  | 1500 (4.2) | 22 of 33 | 0 of 114 |
+  | 2500 (7.0) | 9 of 19 | 0 of 67 |
+
+  A thin tone inside such a hump is followed in 462 of 463 cases if the hump has 800 channels or more. From 300 to 600 it stays hidden, as before.
+- *One without sharp edges suffers from 1 kHz on.* `tools/check/broad_signals.py` puts 960 signals into the scans of Ross 128, in the protected band from 1415 to 1423 MHz. Of those
+  shaped like a bell and 1000 Hz wide at half height 15 of 32 came back and now 9, of those 1500 Hz wide 5 of 32 and now none. Of all others it is 590 and now 592 of 896. The review
+  has 19 and 8, and 11 and 0, for the two kinds of bell in other draws. Among the satellite phones hardly any of them came back before either
+  ([0005](0005-explaining-a-radio-tone.md)).
+- *A weak tone within about 0.6 kHz of a step in the noise is missed.* Tones of S/N 14 beside a step of 26%, as at 1609.863 MHz, 80 at each distance:
+
+  | Channels from the step | −400 | −200 | −100 | −20 | +20 | +100 | +200 | +400 |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|
+  | 0.2.0 | 50 | 19 | 14 | 9 | 33 | 27 | 28 | 40 |
+  | Now | 80 | 0 | 0 | 0 | 0 | 0 | 7 | 80 |
+
+  Version 0.2.0 had 108 to 231 false signals in each of these scenes, some of its finds among them. Now there are none.
+- *A signal that is broader elsewhere than on the target can pass for one that is not heard elsewhere.* With 440 channels on the target and 600 elsewhere 13 of 13 do, and 5 of 14 with
+  0.2.0. With 300 and 700 it is 13 of 13 and 3 of 13, with 400 in both 0 and 0. In the three stars above there are fewer tones not heard elsewhere than before, so it is not common.
+
+**Before, that hung on luck.** 1533.561353 MHz in Ross 128 lies in a signal that fills 90% of the channels around it. In the first scan it had S/N 172
 in the best of 32 places of the blocks and 3 in the middle one, and now it has 4. Version 0.2.0 followed 70 tones above S/N 100 in those scans with nothing
 within 300 Hz of them now, all heard elsewhere too. 47 of them have S/N below 8 in the first scan now, and 45 of these had that in the middle place of the
 blocks. The loudest of all, S/N 14,549, was a line at the edge of a broad signal: 7949 in the first scan in the best place, 45 in the middle one, 24 now
 (`tools/check/local_noise.py tones`, for a list from a build that also prints every tone followed).
+
+**The S/N of a few broad lines still hangs on the largest drift.** The noise does not. But which of several lines through a broad signal is taken out first can change with it. Of 919
+signals among the lines of GPS satellites, searched up to 300 and up to 392 steps, 913 have the same S/N in both. The other 6 differ by a factor of 0.58 to 1.40, and all are 30 to 100
+channels broad (the same review).
 
 Around lost data the channels are still taken in blocks, counted from channel 0 of the file, and the last 512 channels of a cut have the noise of its last 1,024.
 
