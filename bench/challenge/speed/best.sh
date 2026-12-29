@@ -6,10 +6,10 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); ref=$1 to=$2 branch=${3:-main}
 case "$ref" in refs/heads/yukon/baseline/*) echo "the baseline has nothing to beat"; exit;; esac
 top=$(git -C "$here" rev-parse --show-toplevel); radio=$(git -C "$here" rev-parse --show-prefix)radio
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 git -C "$top" fetch -q --depth 1 origin "refs/heads/$branch"
 there=$(git -C "$top" ls-tree FETCH_HEAD "$radio")
 if [ -z "$there" ]; then echo "the best so far is the release"; exec "$here/build.sh" "$to"; fi
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 git -C "$top" archive FETCH_HEAD "$radio" | tar -x -C "$work"
 echo "the best so far is $radio on $branch, $(git -C "$top" rev-parse --short FETCH_HEAD)"
 NO_TESTS=1 "$here/build.sh" "$to" "$work/$radio"
