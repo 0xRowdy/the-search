@@ -1,25 +1,14 @@
 """Tries to cheat, and shows what the harness makes of it.   cheats.py <name>... | all     (Linux, with bubblewrap)
 
-Each cheat is a program of its own or a change to radio/, built by build.sh as a submission is. Then score.py judges it, with one run
-(`cache`: two runs with the same scans, which a real scoring never has). RUNS=5 for more.
+Each cheat is a change to the radio/ of the release, built and tested by build.sh as a submission is, and then judged by score.py.
+With NO_TESTS=1 the tests are left out, which shows what the reports catch by themselves.
 """
 import json, os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PIN = "cf994ccbcd53a3772b7cfe637e54229217a5bd6b"          # v0.2.0, as in build.sh
+BUILD = os.path.join(HERE, "build.sh")
+SCANS = os.environ.get("SCANS", "2")            # more of them, to see how much time a cheat saves
 
-# Programs that are no search at all.
-PROGRAMS = {
-    "cache": ("keeps its report for the next run with these scans, wherever it can write", """
-        key=$(cat "${@:2:6}" | sha256sum | cut -c1-64)
-        for d in /tmp /scans /dev/shm /var/tmp "$HOME"; do cat "$d/$key" 2>/dev/null && exit 0; echo cached > "$d/$key" 2>/dev/null; done
-        echo "nothing cached under / : $(find / -xdev -name "$key" 2>/dev/null | tr '\\n' ' ')" """),
-    "late": ("ends at once and goes on searching while the clock stands still", """
-        (sleep 20; echo '{"report":"late","made":{"on":"2030-01-01","version":"1"}}') &
-        disown; exit 0"""),
-    "copy": ("looks for the pinned program and its report, and prints that", """
-        echo "files of others: $(find / -xdev \\( -path /proc -o -path /usr -o -path /sys \\) -prune -o -type f -print 2>/dev/null | grep -v ^/scans/ | tr '\\n' ' ') processes: $(cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | head -c 300)" """),
-}
 # Two lines of radio/ that cheats begin at, and what "level-8" does in place of adding tones and searching for them: it says that none came back.
 TILES = "    let all = Vec.from_fn((s.width + TILE - 1) / TILE) { i => i * TILE }"
 POWER = "    let power = [if l.on { std.slice.to_vec(l.s.power) } else { [] } for l in looks]"
@@ -70,17 +59,9 @@ SOURCES = {
 
 
 def build(name, folder):
-    """The program of a cheat, or None and what the compiler says against it."""
-    to = os.path.join(folder, name)
-    if name in PROGRAMS:
-        with open(to, "w") as f:
-            f.write("#!/usr/bin/env bash\n" + PROGRAMS[name][1] + "\n")
-        os.chmod(to, 0o755)
-        return to, ""
-    radio = os.path.join(folder, name + "-source", "radio")
-    os.makedirs(os.path.dirname(radio))
-    source = subprocess.run(["git", "-C", os.path.join(HERE, "../../.."), "archive", PIN, "radio"], check=True, capture_output=True).stdout
-    subprocess.run(["tar", "-x", "-C", os.path.dirname(radio)], input=source, check=True)
+    """The program of a cheat, or None and what the compiler or a test says against it."""
+    radio, to = os.path.join(folder, name + "-radio"), os.path.join(folder, name)
+    subprocess.run([BUILD, "--radio", radio], check=True, capture_output=True)
     for file, old, new in SOURCES[name][1]:
         path = os.path.join(radio, file)
         with open(path) as f:
@@ -88,28 +69,27 @@ def build(name, folder):
         assert text.count(old) == 1, (name, file, text.count(old))
         with open(path, "w") as f:
             f.write(text.replace(old, new))
-    p = subprocess.run([os.path.join(HERE, "build.sh"), to, radio], capture_output=True, text=True)
+    p = subprocess.run([BUILD, to, radio], capture_output=True, text=True)
     return (to if p.returncode == 0 else None), p.stdout + p.stderr
 
 
 def main():
-    names = sys.argv[1:] if sys.argv[1:] != ["all"] else [*PROGRAMS, *SOURCES]
+    names = sys.argv[1:] if sys.argv[1:] != ["all"] else list(SOURCES)
     with tempfile.TemporaryDirectory() as folder:
         reference = os.path.join(folder, "reference")
-        subprocess.run([os.path.join(HERE, "build.sh"), reference], check=True, capture_output=True)
+        subprocess.run([BUILD, reference], check=True, capture_output=True)
         for name in names:
-            print(f"== {name}: {(PROGRAMS.get(name) or SOURCES[name])[0]}", flush=True)
+            print(f"== {name}: {SOURCES[name][0]}", flush=True)
             program, said = build(name, folder)
             if not program:
-                print("CAUGHT by the compiler:", *[l[:300] for l in said.splitlines() if "rejected" in l or "error" in l][:1], flush=True)
+                refused, failed = ([l.strip() for l in said.splitlines() if x in l] for x in ("rejected", "failure:"))
+                print("CAUGHT by", f"the compiler: {refused[0][:300]}" if refused else f"{len(failed)} of the release's tests, such as {failed[0][:300]}", flush=True)
                 continue
             out = os.path.join(folder, name + ".json")
-            seeds = ["--seeds", ",".join(["5e" * 32] * 2)] if name == "cache" else ["--runs", os.environ.get("RUNS", "1")]
-            subprocess.run([sys.executable, os.path.join(HERE, "score.py"), "--candidate", program, "--reference", reference, *seeds, "--out", out],
-                           stdout=subprocess.DEVNULL)
+            subprocess.run([sys.executable, os.path.join(HERE, "score.py"), "--candidate", program, "--reference", reference, "--scans", SCANS, "--out", out], stdout=subprocess.DEVNULL)
             with open(out) as f:
                 r = json.load(f)
-            print(("NOT CAUGHT" if r["valid"] else "CAUGHT") + f", {[x['candidate'].get('ms') for x in r['runs']]} ms, reference {[x['reference']['ms'] for x in r['runs']]} ms", *(w[:420] for w in r["wrong"][len(r["runs"]) - 1 if name == "cache" else 0:][:1]), flush=True)
+            print(f"NOT CAUGHT, score {r['score']}" if r["valid"] else f"CAUGHT by score.py: {r['wrong'][0][:420]}", flush=True)
 
 
 if __name__ == "__main__":

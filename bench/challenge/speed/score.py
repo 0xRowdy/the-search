@@ -1,15 +1,15 @@
-"""Times a program on fresh made-up scans, checks every report against the pinned program, and writes score.json.
+"""Scores a program: its time divided by the release's on fresh made-up scans, if every report is the same. Writes score.json.
 
-    score.py --candidate PROGRAM --reference PROGRAM [--out score.json] [--runs 5] [--threads 4] [--seeds HEX,HEX,...]
+    score.py --candidate PROGRAM --reference PROGRAM [--best PROGRAM] [--out score.json] [--scans 12] [--threads 4] [--seeds HEX,HEX,...]
 
-For each run: draw a seed, make its scans (make_scans.py), time the candidate, then time the reference on the same scans, and compare
-the two reports. The reference runs last, so until the candidate has ended its answer does not exist anywhere. At the end both also
-search one scan alone, and the same with one of another place, which is not timed. The first report lists every signal. In both, some of
-the weakest simulated tones nearly always come back, which never happened with six scans.
+For each scan: draw a seed, make a scan from it (make_scans.py), time the candidate and then the reference, and compare the reports.
+The reference runs last, so until the candidate has ended its answer does not exist anywhere. At the end both search a whole cadence. Its
+report has to be the same too, but only that of a scan alone lists every signal and shows what the weakest simulated tones do.
 
-The score is the median, over the runs, of the candidate's wall time / the reference's on the same scans: 1 is as fast as the release, 0.5
-is twice as fast. The time in ms is there too, but it depends on the seeds and on the machine much more than this ratio does (README.md).
-If any run is wrong or fails, there is no score, and the exit code is 1.
+The score is the candidate's wall time / the reference's, the geometric mean over the scans without the highest and the lowest:
+1 is as fast as the release, 0.5 is twice as fast.
+With --best, the best program so far searches the same scans. Then there is a score only if the candidate takes less than BETTER of
+its time. If anything is wrong, there is no score, `wrong` in score.json says why, and the exit code is 1.
 """
 import argparse, ctypes, json, os, re, resource, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
 
@@ -17,6 +17,8 @@ import make_scans
 
 LIMIT = 900                              # seconds that one run may take
 BIGGEST = 1 << 26                        # bytes that a program may print: ten times what a scan alone gives
+MEMORY, SLOWER = 1.5, 1.1                # how much more memory a program may take than the release, and how much longer for a cadence
+BETTER = 0.95                            # of the best's time, for a new best. NUMBERS.md says how that was measured
 # The day, in UTC, and the version of the program, at the very end of a report. Everything else has to be the same.
 MADE = re.compile(rb',"made":\{"on":"\d{4}-\d\d-\d\d","version":"[^"\\]{1,40}"\}\}\n\Z')
 
@@ -92,41 +94,58 @@ def run(program, scans, threads, sandbox):
     return report, {"ms": round(1000 * wall), "cpu_s": round(cpu, 1), "peak_mib": peak // (1024 if sys.platform == "linux" else 1 << 20), "others_cores": others}
 
 
-def score(candidate, reference, seeds, threads, sandbox, folder=None, say=print):
-    """Scores a program. Gives what score.json holds."""
+def together(ratios):
+    """The geometric mean of some ratios, without the highest and the lowest if there are more than four: one disturbed run is no luck."""
+    return round(statistics.geometric_mean(sorted(ratios)[1:-1] if len(ratios) > 4 else ratios), 4)
+
+
+def score(candidate, reference, seeds, threads, sandbox, best=None, folder=None, say=print):
+    """Scores a program on one scan from each seed but the last, and on the cadence of the last. Gives what score.json holds."""
     runs, wrong = [], []
 
-    def compare(what, scans, clocks):
-        try:
-            got, clocks["candidate"] = run(candidate, scans, threads, sandbox)
-        except RuntimeError as e:
-            got, clocks["candidate"] = b"", {"failed": str(e)}
-        want, clocks["reference"] = run(reference, scans, threads, sandbox)
-        why = clocks["candidate"].get("failed") or difference(got, want)
-        if why:
-            wrong.append(f"{what}: {why}")
-        say(f"{what}: " + (f"WRONG, {why}" if why else f"the same report, {len(got)} bytes") + f"; {clocks['candidate'].get('ms')} ms, reference {clocks['reference']['ms']} ms", flush=True)
+    def compare(what, seed, which, programs):
+        scans = make_scans.make(seed, os.path.join(work, str(len(runs))), threads, which)
+        clocks, reports, faults = {"seed": seed.hex()}, {}, []
+        for name, program in programs.items():
+            try:
+                reports[name], clocks[name] = run(program, scans, threads, sandbox)
+            except RuntimeError as e:
+                if name != "candidate":
+                    raise
+                faults.append(str(e))
+        shutil.rmtree(os.path.dirname(scans[0]))
+        c, r = clocks.get("candidate"), clocks["reference"]
+        for name, report in reports.items():
+            why = difference(report, reports["reference"])
+            if why:
+                faults.append(f"{name}: {why}")
+        if c and c["peak_mib"] > MEMORY * r["peak_mib"] + 20:
+            faults.append(f"it takes {c['peak_mib']} MiB of memory, more than {MEMORY} times the release's {r['peak_mib']}")
+        if c and len(scans) > 1 and c["ms"] > SLOWER * r["ms"] + 500:
+            faults.append(f"a cadence takes {c['ms']} ms, more than {SLOWER} times the release's {r['ms']}")
+        wrong.extend(f"{what}: {f}" for f in faults)
+        say(f"{what}:", *faults or ["the same report"], *(f"{n} {clocks[n]['ms']} ms" for n in programs if n in clocks), sep="  ", flush=True)
+        return clocks
 
+    three = {"candidate": candidate, **({"best": best} if best else {}), "reference": reference}
     with tempfile.TemporaryDirectory(dir=folder) as work:
-        for i, seed in enumerate(seeds):
-            start = time.monotonic()
-            scans = make_scans.make(seed, os.path.join(work, f"run{i + 1}"), threads)
-            runs.append({"seed": seed.hex(), "made_in_s": round(time.monotonic() - start, 1)})
-            compare(f"run {i + 1} of {len(seeds)}", scans, runs[-1])
-            if i + 1 < len(seeds):
-                shutil.rmtree(os.path.dirname(scans[0]))
-        untimed = {"one scan": {}, "two scans": {}}
-        first = 2 * (seeds[-1][0] % 3)                # one of the target
-        for n, (what, clocks) in enumerate(untimed.items(), 1):
-            compare(what, scans[first:first + n], clocks)
-    good = not wrong
-    middle = lambda of: statistics.median(of(r) for r in runs)
+        for seed in seeds[:-1]:
+            runs.append(compare(f"scan {len(runs) + 1} of {len(seeds) - 1}", seed, [seed[0] % make_scans.SCANS], three))
+        cadence = compare("a cadence", seeds[-1], range(make_scans.SCANS), {"candidate": candidate, "reference": reference})
+    share = lambda a, b: together([r[a]["ms"] / r[b]["ms"] for r in runs])
+    to_best = share("candidate", "best") if best and not wrong else None
+    if to_best and to_best >= BETTER:
+        wrong.append(f"no new best: it takes {to_best} of the time of the best so far on the same scans, and less than {BETTER} is needed")
     return {
-        "score": round(middle(lambda r: r["candidate"]["ms"] / r["reference"]["ms"]), 4) if good else None,
-        "unit": "median of wall time / the pinned program's on the same scans, lower is better", "valid": good, "wrong": wrong,
-        "candidate_ms": middle(lambda r: r["candidate"]["ms"]) if good else None, "reference_ms": middle(lambda r: r["reference"]["ms"]),
-        "threads": threads, "sandbox": sandbox, "machine": machine(), "runs": runs, "untimed": untimed,
+        "score": None if wrong else share("candidate", "reference"), "unit": "wall time / the release's on the same scans, lower is better",
+        "valid": not wrong, "wrong": wrong, "time_to_best": to_best, "release": release(), "threads": threads, "sandbox": sandbox,
+        "machine": machine(), "runs": runs, "cadence": cadence,
     }
+
+
+def release():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "release")) as f:
+        return f.read().split()[0]
 
 
 def machine():
@@ -143,17 +162,18 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--candidate", required=True, type=os.path.abspath)
     p.add_argument("--reference", required=True, type=os.path.abspath)
+    p.add_argument("--best", type=os.path.abspath, help="the best program so far, which the candidate has to beat on the same scans")
     p.add_argument("--out", default="score.json")
-    p.add_argument("--runs", type=int, default=5)
+    p.add_argument("--scans", type=int, default=12)
     p.add_argument("--threads", type=int, default=4)
     p.add_argument("--seeds", help="repeat a scoring with the seeds in its score.json. A score that counts draws its own")
-    p.add_argument("--folder", help="where to put the scans, 0.9 GB. In memory (/dev/shm) if there is such a place, so that no disk is timed")
+    p.add_argument("--folder", help="where to put the scans, 0.9 GB at most. In memory (/dev/shm) if there is such a place, so that no disk is timed")
     p.add_argument("--no-sandbox", action="store_true", help="for a Mac, or to try something. Such a score does not count")
     a = p.parse_args()
-    seeds = [bytes.fromhex(s) for s in a.seeds.split(",")] if a.seeds else [os.urandom(32) for _ in range(a.runs)]
+    seeds = [bytes.fromhex(s) for s in a.seeds.split(",")] if a.seeds else [os.urandom(32) for _ in range(a.scans + 1)]
     folder = a.folder or ("/dev/shm" if os.path.isdir("/dev/shm") else None)
     start = time.monotonic()
-    result = score(a.candidate, a.reference, seeds, a.threads, not a.no_sandbox, folder)
+    result = score(a.candidate, a.reference, seeds, a.threads, not a.no_sandbox, a.best, folder)
     result["took_s"] = round(time.monotonic() - start)
     with open(a.out, "w") as f:
         json.dump(result, f, indent=1)

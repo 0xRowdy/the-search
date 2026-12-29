@@ -1,14 +1,9 @@
 name: speed-challenge
 
-# Scores the radio/ of a branch against release 0.2.0: the same report, faster? See bench/challenge/speed/README.md.
-# It only runs when somebody starts it.
-on:
-  workflow_dispatch:
-    inputs:
-      scorings:
-        description: "[1] scores once. Five numbers score five times, each on a machine of its own, which shows the noise."
-        type: choice
-        options: ["[1]", "[1, 2, 3, 4, 5]"]
+# Scores a faster radio search: bench/challenge/speed/README.md. It only runs when somebody starts it.
+# The candidate is bench/challenge/speed/radio of this commit. The best so far is the same folder on the default branch. Without that folder,
+# as in The Search itself, the release is scored against itself, which shows how much is luck on GitHub's machines.
+on: workflow_dispatch
 
 permissions: {}
 
@@ -16,12 +11,11 @@ jobs:
   score:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        scoring: ${{ fromJSON(inputs.scorings) }}
     permissions:
       contents: read
+    env:
+      SPEED: bench/challenge/speed
+      BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,18 +28,28 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install -q numpy==2.5.5
-      - name: Build both programs
+      - name: Build the release, and test the harness with it
         run: |
-          bench/challenge/speed/build.sh "$RUNNER_TEMP/reference"
-          bench/challenge/speed/build.sh "$RUNNER_TEMP/candidate" radio
-      - name: Test the harness
-        run: THE_SEARCH="$RUNNER_TEMP/reference" "$RUNNER_TEMP/python/bin/python" bench/challenge/speed/test_speed.py
+          "$SPEED"/build.sh "$RUNNER_TEMP/reference"
+          THE_SEARCH="$RUNNER_TEMP/reference" "$RUNNER_TEMP/python/bin/python" "$SPEED"/test_speed.py
+      - name: Build the best so far, if this is not it
+        run: |
+          git fetch -q --depth 1 origin "$BRANCH"
+          if git cat-file -e "FETCH_HEAD:$SPEED/radio" && ! git diff --quiet FETCH_HEAD HEAD -- "$SPEED/radio"; then
+            mkdir "$RUNNER_TEMP/branch"
+            git archive FETCH_HEAD "$SPEED/radio" | tar -x -C "$RUNNER_TEMP/branch"
+            NO_TESTS=1 "$SPEED"/build.sh "$RUNNER_TEMP/best" "$RUNNER_TEMP/branch/$SPEED/radio"
+          fi
+      - name: Build the candidate, and test it
+        run: |
+          [ -d "$SPEED/radio" ] || "$SPEED"/build.sh --radio "$SPEED/radio"
+          "$SPEED"/build.sh "$RUNNER_TEMP/candidate" "$SPEED/radio"
       - name: Score
         run: |
-          "$RUNNER_TEMP/python/bin/python" bench/challenge/speed/score.py \
-            --candidate "$RUNNER_TEMP/candidate" --reference "$RUNNER_TEMP/reference" --out score.json
+          best=(); if [ -e "$RUNNER_TEMP/best" ]; then best=(--best "$RUNNER_TEMP/best"); fi
+          "$RUNNER_TEMP/python/bin/python" "$SPEED"/score.py --candidate "$RUNNER_TEMP/candidate" "${best[@]}" --reference "$RUNNER_TEMP/reference" --out score.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: score-${{ matrix.scoring }}
+          name: score
           path: score.json
