@@ -124,10 +124,13 @@ it is what the search from scan to scan asks, and it did not find it. So a tone 
 ([issue 176](https://github.com/0xRowdy/the-search/issues/176)). So for each scan of the target we take the signals that the path meets and that are also in a scan elsewhere, each where its own drift takes it. We leave out all samples that they fill. If the path meets such a
 signal in all three scans, and what is left would not pass as a line of the sum, it is not listed. It asks no strength of the signals elsewhere, because the teeth of the comb it was found on are three times as loud in the first scan as later.
 
-**Not listed is not explained.** The limits of the sum are for whole scans, and the others can take so many samples that a real tone fails too. So what is left is counted up to whole scans, as high as noise allows once in 300 times for each, and never above what the whole path has. If that
+**Not listed is not explained.** The limits of the sum are for whole scans, and the others can take so many samples that a real tone fails too. So what is left is counted up to whole scans, as high as noise allows once in 300 times for each, and never above what the whole path has, with the samples that belong to louder lines. If that
 is still too little for a tone, or not there each time, `off-source` says `Explained`. If not, it says `NotRun`: what is left may be from a steady tone. Where no sample of a scan is left, nothing is known of that scan. The check gives the S/N left in each scan and from what share of the samples, and
-the report counts these paths apart from those that are heard elsewhere, and says how many could not be tested. Of 4.9 million SIMULATED steady tones that would be found with nothing in their way at most 0.7 in 100 are called explained in any of 1,548 settings, and of paths with nothing of their own
-97 in 100 are (`tools/check/own_power.py`, which shares no code with the program).
+the report counts these paths apart from those that are heard elsewhere, says of how many we cannot tell whether anything of their own is there, and names the three loudest of those.
+
+By numbers alone, of 4.9 million SIMULATED steady tones that would be found with nothing in their way, this calls at most 0.7 in 100 explained in any of 1,548 settings. Of paths with nothing of their own it calls 97 in 100 explained if 20 to 90% of the samples are left in each scan
+(`tools/check/own_power.py`, which shares no code with the program). The search itself must not get in the way: it gives a path only the samples that louder lines leave. The first version took the S/N of that part for the most that a tone can have, and called 6 of
+the 20 SIMULATED tones explained that it left out in some real scans. With the S/N of the whole path it calls none of them that ([second look](https://github.com/0xRowdy/the-search/pull/192#issuecomment-8196326523)).
 
 The six scans of GJ 699 of 2016 March 10, before (`4bdb291`) and after (`7d797b4`). "Quiet" are tones that only the sum shows and that are quiet elsewhere. "Swapped" are false alarms of both kinds, as `false-alarms-nearby` counts them:
 
@@ -144,7 +147,7 @@ The six scans of GJ 699 of 2016 March 10, before (`4bdb291`) and after (`7d797b4
 The one that goes in the rest of the band stood first in the list, at 1187.565 MHz with S/N 60. In the spectra its path is pieced together from two bright lines, one that drifts steadily and one that wanders, and both are there in all six scans.
 That is what a person sees. The check could not test it: of S/N 15.7, 40.7 and 46.2 in the three scans 15.7, 0.0 and 40.8 are left, from 100%, 0% and 72% of the samples ([review](https://github.com/0xRowdy/the-search/pull/192#issuecomment-8194244328)). So it is not listed, and not explained.
 
-**In another observation.** The rule was chosen on the comb and tried on two other stretches of this observation. So we searched another one as well, the six scans of GJ 699 of 2016 October 28 from 1818 to 2721 MHz: 574 quiet tones of the sum become 536, and 281 with the roles swapped become 253. 30 borrow their power there, and 25 of them could not be tested.
+**In another observation.** The rule was chosen on the comb and tried on two other stretches of this observation. So we searched another one as well, the six scans of GJ 699 of 2016 October 28 from 1818 to 2721 MHz: 574 quiet tones of the sum become 536, and 281 with the roles swapped become 253. 30 borrow their power there, and 29 of them stay open.
 All 26 from 2170 to 2200 MHz go, where satellite phones send, and 12 of the 25 from 2360 to 2483.5. There the rule does little, because most of what is left is something else: 494 of the 536 lie between 1920 and 1930 MHz, up to 142 of them within 0.33 MHz. The United States give that band to
 unlicensed devices such as cordless phones (47 CFR 15.301). We read nothing into there being twice as many as with the roles swapped.
 
@@ -192,7 +195,7 @@ interference. What the list loses lies in three bands of satellites with more th
 In 24 made-up scenes that played no part in choosing the rules (the generator of [#155](https://github.com/0xRowdy/the-search/pull/155), seeds 170 and 171) the program finds 607 of 864 SIMULATED tones, and 262 without the sum. It lists 5 as quiet elsewhere that nobody put in
 as tones of the target, and 1 without the sum.
 
-**False alarms.** In that observation the sum shows 43,164 tones (`7d797b4`). 41,864 are also elsewhere, and 392 more borrow their power; 230 of these could not be tested. **908 are quiet elsewhere, and with the roles swapped 818 are.** So being quiet elsewhere means nothing there by itself.
+**False alarms.** In that observation the sum shows 43,164 tones (`7d797b4`). 41,864 are also elsewhere, and 392 more borrow their power. Of 290 of these we cannot say whether anything of their own is there (`31ac913`). **908 are quiet elsewhere, and with the roles swapped 818 are.** So being quiet elsewhere means nothing there by itself.
 All but 35 of the 908 lie in four bands of satellites (`radio/bands.blood`). The table under "A path that borrows its power" has them band by band.
 
 In 19 single stretches of 2^20 channels of the same kind of data (3 MHz, as wide as a coarse channel) that played no part in choosing the rules there is none, in either role. In the five that did there are 45, 1, 1, 0 and 0, and 144, 0, 0, 0
