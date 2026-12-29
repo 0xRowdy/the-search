@@ -4,7 +4,7 @@
 
 A program that searches public telescope data for signs of life, and tries hard to prove itself wrong. It looks for
 narrow radio tones, for stars whose light comes back as heat, for gases in the air of other planets, and for stars
-that dim or vanish. It is open, and written in [Blood](https://blood-lang.org).
+that dim or vanish. It is open, written in [Blood](https://blood-lang.org), and developed with the help of AI agents.
 
 **Nothing here is a claim that life has been found.** The most a result can say is that a person should look. So far
 none does. On the data searched so far hardly any could have, because some of the checks cannot run on them.
@@ -96,6 +96,8 @@ once.
 - **It never adds the searches up** into one "chance of life" ([why](docs/adr/0003-channels-stay-separate.md)).
 
 ## What you can do
+
+This is for anyone who is curious about space and at home with a command line. You need no degree and no university.
 
 - **Check something that is not fully checked.** Every detection in a report says what would show that it has an
   ordinary cause. [How we check one by hand](.claude/skills/verify-detection/SKILL.md) works for people too. Tell us
