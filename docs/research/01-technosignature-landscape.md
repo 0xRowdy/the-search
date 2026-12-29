@@ -207,7 +207,7 @@ two sidebands in the table. The others are too faint for turboSETI's S/N 10. Add
 | S/N, below / above it | 313 / 309 | 0.9 / −0.6 | 31.5 / 28.8 | 0.9 / −0.5 | 11.8 / 11.2 | −1.0 / −0.3 | 3.9 / 8.1 | −2.1 / 0.6 |
 | The same in the OFF scans | −1.0 / −0.5 | 3.8 / 1.7 | −1.0 / −0.6 | −1.4 / −0.4 | −0.4 / 0.6 | 0.5 / −0.1 | −0.5 / −0.5 | 1.7 / 0.3 |
 
-So this is a known answer for a search that adds up scans ([ADR 0007](../adr/0007-three-scans-added-up.md)).
+So this is a known answer for a search that adds up scans. Ours lists the third harmonic above the carrier and the fifth below it, and loses the third below ([ADR 0007](../adr/0007-three-scans-added-up.md)).
 
 turboSETI's event levels (from source, `find_event/find_event.py`):
 

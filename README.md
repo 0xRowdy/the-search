@@ -22,8 +22,8 @@ Begin with a signal that somebody did send. These are six radio scans of 2020, t
     ./the-search radio single_coarse_*.h5
 
 That is 302 MB and less than a minute of work. The program finds the three tones that each scan of Voyager shows, and
-six weak ones that show only when the three are added up. It says why each has an ordinary explanation, and how many
-simulated tones it would have missed. Then:
+weaker parts of its signal that show only when the three scans are added up. It says why each has an ordinary
+explanation, and how many simulated tones it would have missed. Then:
 
 | | | Takes |
 |---|---|---|
