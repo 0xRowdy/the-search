@@ -139,7 +139,8 @@ The six scans of GJ 699 of 2016 March 10, before (`4bdb291`) and after. "Quiet" 
 The one that goes in the rest of the band stood first in the list, at 1187.565 MHz with S/N 60. In the spectra its path is pieced together from two bright lines, one that drifts steadily and one that wanders, and both are there in all six scans.
 
 **It costs next to no SIMULATED tone.** In that observation 7,035 of 11,880 come back, with the rule and without it. In 27 single stretches of real scans it is 23,524 of 39,717 instead of 23,525, and in 24 made-up scenes no number changes. The rule was chosen on the comb and tried on two other
-stretches of this observation, so another whole observation has to show how much it takes away there.
+stretches of this observation. So we searched another one as well, the six scans of GJ 699 of 2016 October 28 from 1818 to 2721 MHz: 574 quiet tones of the sum become 536, and 281 with the roles swapped become 253. All 26 from 2170 to 2200 MHz go, where satellite phones send, and 12 of the 25 from 2360
+to 2483.5. There the rule does little, because most of what is left is something else: 494 of the 536 lie between 1920 and 1930 MHz, up to 142 of them within 0.33 MHz. We did not look at what they are, so that there are twice as many as with the roles swapped says nothing yet.
 
 It does not catch all. Five paths in the comb are still quiet elsewhere, and three of them are in the list, with drifts of one tooth from scan to scan.
 
