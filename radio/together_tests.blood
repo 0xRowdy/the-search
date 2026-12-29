@@ -1,0 +1,182 @@
+namespace radio
+
+// All scans here are SIMULATED: Gaussian noise with tones added. The S/N, places and drifts expected are those of `tools/check/added_scans.py`,
+// which makes the same scans and tries every line near a tone, sample by sample.
+
+/// A block of `wide` channels that begins at channel `at` in the first scan and moves by `drift` channels a spectrum, and by `bend` more each spectrum.
+/// Between two channels it is in both, as much as it is near to each. `level` is the S/N of all of it in each scan.
+@derive(Copy)
+priv struct Faint { at: f64, drift: f64, bend: f64 = 0.0, wide: u64 = 1, level: [f64; 3] }
+
+const ACROSS: u64 = 8192
+
+/// Three scans of the target, 640 s from one to the next, with these tones in noise of 1000 ± 30.
+priv fn three(tones: Vec<Faint>, seed: u64, rows: u64 = 16) -> Vec<Vec<f32>> {
+    Vec.from_fn(3) { k =>
+        let rng = std.rand.seeded(seed + k)
+        let power: Vec<f32> = Vec.from_fn(rows * ACROSS) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+        for f in tones {
+            let more = f.level[k] * 30.0 / std.f64.sqrt((rows * f.wide).to_f64())
+            for t in 0..rows {
+                let x = 640.0 * k.to_f64() / 18.253611 + t.to_f64()
+                let place = f.at + f.drift * x + 0.5 * f.bend * x * x
+                let from = place.to_u64()
+                let part = place - from.to_f64()
+                for c in from..from + f.wide {
+                    power[t * ACROSS + c] = power[t * ACROSS + c] + (more * (1.0 - part)).to_f32()
+                    power[t * ACROSS + c + 1] = power[t * ACROSS + c + 1] + (more * part).to_f32()
+                }
+            }
+        }
+        power
+    }
+}
+
+priv fn looks_at(power: Vec<Vec<f32>>) -> Vec<Look> from { power } {
+    let looks: Vec<Look> = []
+    for k in 0..power.len() {
+        let s = Spectra { rows: power[k].len() / ACROSS, width: ACROSS, power: power[k], over: 15 }
+        looks.push(Look { on: true, start: 640.0 * k.to_f64(), s, noise: local_noise(total_power(s), 1024) })
+    }
+    looks
+}
+
+const FROM_EIGHT: Limits = Limits { max_steps: 392, min_snr: 8.0, method: .Full }
+/// Green Bank's fine resolution at 1420 MHz.
+const HYDROGEN: Axis = Axis { freq: 1.42e9, width: 2.7939677, tsamp: 18.253611, channels: 8192.0 }
+
+priv fn found_in(power: Vec<Vec<f32>>) -> Vec<Added> needs { std.tasks.Tasks } {
+    let looks = looks_at(power)
+    add_up(looks, listen_to_all(looks, FROM_EIGHT), HYDROGEN, FROM_EIGHT)
+}
+
+/// Whether one of the lines is that tone: the loudest line near it has this S/N, starts in this channel and moves by so many channels a spectrum.
+///
+/// The program tries fewer widths and drifts, and its lines step from one channel to the next at other moments, as those of `search` do. So it
+/// gets less, down to four fifths. Place and drift are known to a channel, or to half the width.
+priv fn has(found: Vec<Added>, snr: f64, at: f64, drift: f64, wide: u64) -> bool {
+    let give = 1.0 + wide.to_f64() / 2.0
+    found.any { a =>
+        let place = [middle_at(h, 0.0) - (wide - 1).to_f64() / 2.0 for h in a.on]
+        a.snr > 0.8 * snr && a.snr < 1.03 * snr && (place[0] - at).abs() <= give
+            // From the first scan to the third it is 1280 s, or 70.12 spectra.
+            && (place[2] - place[0] - drift * 70.12).abs() <= 2.0 * give
+            && a.on.all({ h => (h.steps.to_f64() / 15.0 - drift).abs() <= give / 15.0 })
+    }
+}
+
+/// The most that the turning Earth changes a drift at this frequency, spin^3 * radius / c, in channels per spectrum squared (`EARTH` in the script).
+const EARTH_BEND: f64 = 1.402e-3
+
+test "tones too faint for each scan are found in all three together" {
+    provide { std.tasks.PoolTasks } {
+        let power = three([
+            Faint { at: 1000.0, drift: 0.35, level: [6.0, 6.0, 6.0] },
+            Faint { at: 3000.0, drift: -2.6, wide: 3, level: [6.0, 6.0, 6.0] },
+            Faint { at: 5000.0, drift: 0.5, wide: 40, level: [6.0, 6.0, 6.0] },
+        ], 100)
+        for f in listen_to_all(looks_at(power), FROM_EIGHT) { assert f.lines.is_empty() }
+        let found = found_in(power)
+        assert found.len() == 3
+        assert has(found, 9.09, 1000.0, 0.346, 1)
+        assert has(found, 9.73, 3000.0, -2.599, 3)
+        assert has(found, 11.80, 5001.0, 0.488, 40)
+        // The loudest comes first.
+        assert found[0].snr >= found[1].snr && found[1].snr >= found[2].snr
+    }
+}
+
+test "a tone that bends as the turning Earth makes it is followed, and one that bends three times as much is lost" {
+    provide { std.tasks.PoolTasks } {
+        let once = found_in(three([Faint { at: 3000.0, drift: -0.4, bend: EARTH_BEND, level: [10.0, 10.0, 10.0] }], 200))
+        assert once.len() == 1 && once[0].snr > 0.8 * 14.59 && once[0].snr < 1.03 * 14.59
+        // In 70.12 spectra the drift changes by 0.098, or 1.5 steps in 15 spectra.
+        let turned = once[0].on[2].steps - once[0].on[0].steps
+        assert turned >= 1 && turned <= 2
+        // There is a line of S/N 11.9 that bends as this one does, and the loudest of those that are tried has 7.9. With seven bends and not
+        // three it would be found (docs/adr/0007, issue 165).
+        assert found_in(three([Faint { at: 3000.0, drift: -0.4, bend: 3.0 * EARTH_BEND, level: [10.0, 10.0, 10.0] }], 200)).is_empty()
+    }
+}
+
+test "what is missing in a scan, or is mostly in one, is no tone" {
+    provide { std.tasks.PoolTasks } {
+        for seed in 0..3 {
+            // All three together have S/N 34.6 and 11.4, which is enough. But one scan has nothing, or the two others have 4.8 between them.
+            assert found_in(three([Faint { at: 3000.0, drift: 0.35, level: [30.0, 0.0, 30.0] }], 300 + 10 * seed)).is_empty()
+            assert found_in(three([Faint { at: 3000.0, drift: 0.35, level: [13.0, 3.4, 3.4] }], 500 + 10 * seed)).is_empty()
+        }
+    }
+}
+
+test "what does not drift is left out, with all that looks like drift beside it" {
+    provide { std.tasks.PoolTasks } {
+        for level in [5.0f64, 20.0, 300.0] {
+            assert found_in(three([Faint { at: 3000.0, drift: 0.0, level: [level, level, level] }], 600)).is_empty()
+            assert found_in(three([Faint { at: 3000.0, drift: 0.0, wide: 40, level: [level, level, level] }], 610)).is_empty()
+        }
+        // A quarter of a channel in a spectrum is a drift, and half a channel is one for a wide tone, too.
+        assert found_in(three([Faint { at: 3000.0, drift: 0.25, level: [20.0, 20.0, 20.0] }], 600)).len() == 1
+        assert found_in(three([Faint { at: 3000.0, drift: 0.5, wide: 40, level: [20.0, 20.0, 20.0] }], 610)).len() == 1
+    }
+}
+
+test "a path that crosses loud lines gets nothing from them, and a faint tone is found behind one" {
+    provide { std.tasks.PoolTasks } {
+        // Lines that are there in one scan each and could be touched by one path.
+        let passing = [
+            Faint { at: 3000.0, drift: 0.3, level: [400.0, 0.0, 0.0] },
+            Faint { at: 3000.0, drift: 0.5, level: [0.0, 400.0, 0.0] },
+            Faint { at: 3000.0, drift: 0.4, level: [0.0, 0.0, 400.0] },
+        ]
+        assert found_in(three(passing.to_vec(), 700)).is_empty()
+        // In the second scan the loud line crosses the tone at a wide angle.
+        let found = found_in(three([Faint { at: 1000.0, drift: 0.35, level: [7.0, 7.0, 7.0] }, Faint { at: 1165.0, drift: -3.5, wide: 4, level: [0.0, 60.0, 0.0] }], 100))
+        assert has(found, 10.19, 1000.0, 0.346, 1)
+    }
+}
+
+test "noise alone gives no line, nor do scans with a piece missing" {
+    provide { std.tasks.PoolTasks } {
+        for seed in 0..4 { assert found_in(three([], 800 + 10 * seed)).is_empty() }
+        // Single channels of zeros in all scans, as where a file has its interference masked: one in 20, and one in 3.
+        for part in [20u64, 3] {
+            let rng = std.rand.seeded(5)
+            let gone: Vec<bool> = [rng.below(part) == 0 for _ in 0..ACROSS]
+            let masked = [[if gone[i % ACROSS] { 0.0f32 } else { scan[i] } for i in 0..scan.len()] for scan in three([], 900)]
+            assert found_in(masked).is_empty()
+        }
+        // In one scan a stretch holds nothing, in another no numbers.
+        let power = three([Faint { at: 3000.0, drift: 0.35, level: [7.0, 7.0, 7.0] }, Faint { at: 6000.0, drift: 0.35, level: [7.0, 7.0, 7.0] }], 910)
+        for t in 0..16 {
+            for c in 2048..4096 {
+                power[0][t * ACROSS + c] = 0.0
+                power[1][t * ACROSS + c] = std.f32.NAN
+            }
+        }
+        let found = found_in(power)
+        assert found.len() == 1 && has(found, 9.42, 6000.0, 0.343, 1)
+    }
+}
+
+test "scans of twelve spectra are added too, and steps are counted over those of the longest" {
+    provide { std.tasks.PoolTasks } {
+        let found = found_in(three([Faint { at: 4000.0, drift: 1.4, wide: 2, level: [8.0, 8.0, 8.0] }], 1000, 12))
+        // Three times S/N 8 together are 13.9.
+        assert found.len() == 1 && has(found, 13.9, 4000.0, 1.4, 2)
+    }
+}
+
+test "only three scans of the target that are equally long can be added" {
+    provide { std.tasks.PoolTasks } {
+        let power = three([Faint { at: 3000.0, drift: 0.35, level: [20.0, 20.0, 20.0] }], 1100)
+        let looks = looks_at(power)
+        let seen = listen_to_all(looks, FROM_EIGHT)
+        assert can_add(looks) && add_up(looks, seen, HYDROGEN, FROM_EIGHT).len() == 1
+        // One of them points elsewhere.
+        let two = Vec.from_fn(3) { k => Look { on: k != 1, ..looks[k].clone() } }
+        assert !can_add(two) && add_up(two, seen, HYDROGEN, FROM_EIGHT).is_empty()
+        let short = Vec.from_fn(3) { k => Look { s: Spectra { rows: if k == 2 { 8 } else { 16 }, ..looks[k].s }, ..looks[k].clone() } }
+        assert !can_add(short)
+    }
+}
