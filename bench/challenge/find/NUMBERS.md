@@ -7,8 +7,10 @@ For whoever judges or changes the contest. [README.md](README.md) is for whoever
 
     mkdir new
     python3 run.py new/scenes.csv the-search-0.2.0-quick the-search-0.2.0-quick-at-10 the-search-0.2.0-at-7 turboseti-2.3.2-at-2 search --again study/results/scenes.csv
+    python3 run.py new/scenes-0.4.0.csv "the-search-0.4.0-quick=the-search:PROGRAM" --again study/results/scenes.csv
     python3 run.py new/loose.csv the-search-0.2.0-at-6 turboseti-2.3.2-one-scan --again study/results/loose.csv
     python3 study/real.py hide new/real.csv 6 24 the-search-0.2.0-quick the-search-0.2.0-quick-at-10 turboseti-2.3.2-at-2 search -- DAY=PATTERN...
+    python3 study/real.py hide new/real-0.4.0.csv 5 24 "the-search-0.4.0-quick=the-search:PROGRAM" -- DAY=PATTERN...
     python3 study/real.py hide new/real-one-scan.csv 4 24 turboseti-2.3.2-one-scan -- DAY=PATTERN...
     python3 study/real.py false new/real-false.csv 6 16 the-search-0.2.0-quick -- DAY=PATTERN...   # and with 8 channels, both in one file
     python3 study/real.py shape new/real-shape.csv 1 8 -- DAY=PATTERN...
@@ -25,6 +27,9 @@ For whoever judges or changes the contest. [README.md](README.md) is for whoever
 
 The programs are where [`bench/radio/install`](../../radio/install) puts them (`$BENCH`). For turboSETI, run everything with the Python of its environment. The quick build is the release without its own test of
 completeness, which takes most of its time (5 s instead of 22 s for a scene). In 20 of 20 scenes both found the same signals in the same order.
+
+**The Search 0.4.0** was measured before its release, at commit [41e3d90](https://github.com/0xRowdy/the-search/commit/41e3d901aeea3b8497ab2847ee8dd71285fd5380) of [pull request 192](https://github.com/0xRowdy/the-search/pull/192). `PROGRAM` is its quick build: the same source with `SAMPLED` = 0 in `radio/survey.blood`. Here too both builds found the same signals in the same order in 20 of 20 scenes. It takes 7 s for a scene, and 26 s for the most crowded real channel. Its rows stand at the end of `scenes.csv` and `real.csv`, so add yours there before you run `tables.py`. If the search changes before the release, this has to be repeated. What it lists in real scans without a hidden signal is not counted here. Where this page gives no version, The Search is 0.2.0.
+
 The real scans are named in [`study/real-scans.txt`](study/real-scans.txt). They are not copied here, because we found no licence for them. The two files that `candidates.py`
 reads, `injections-in-58832.csv` and `false-alarms-in-58832.csv`, are cut from the hit lists of [`bench/radio`](../../radio), which are too large for the repository.
 
@@ -93,6 +98,9 @@ In our first scenes, which were busier than real channels, it fell from 0.092 to
 | Plain search | thin | 0.19 | 0.69 | 0.87 | 0.93 | 0.95 | 0.96 | 9 | 0.766 |
 | | wide | 0.34 | 0.81 | 0.93 | 0.97 | 0.96 | 0.97 | 7 | 0.831 |
 | | pulsed | 0.00 | 0.11 | 0.53 | 0.78 | 0.90 | 0.92 | 16 | 0.542 |
+| The Search 0.4.0 | thin | 0.04 | 0.54 | 0.80 | 0.81 | 0.80 | 0.81 | 12 | 0.634 |
+| | wide | 0.05 | 0.44 | 0.70 | 0.73 | 0.72 | 0.76 | 15 | 0.566 |
+| | pulsed | 0.00 | 0.03 | 0.40 | 0.69 | 0.80 | 0.82 | 21 | 0.456 |
 | The Search 0.2.0 | thin | 0.00 | 0.00 | 0.10 | 0.49 | 0.62 | 0.79 | 29 | 0.333 |
 | | wide | 0.00 | 0.00 | 0.02 | 0.18 | 0.24 | 0.33 | 61 | 0.128 |
 | | pulsed | 0.00 | 0.00 | 0.00 | 0.06 | 0.28 | 0.57 | 45 | 0.151 |
@@ -100,13 +108,14 @@ In our first scenes, which were busier than real channels, it fell from 0.092 to
 | | wide | 0.00 | 0.00 | 0.00 | 0.02 | 0.04 | 0.17 | 81 | 0.038 |
 | | pulsed | 0.00 | 0.00 | 0.00 | 0.01 | 0.13 | 0.27 | 64 | 0.068 |
 
-With a threshold of S/N 6 The Search gets 0.297 on the 20 scenes of the first secret, where it gets 0.207 as released. By drift, it finds 0.15 of the slowest third of the signals and 0.25 of the fastest; the plain search 0.67 and 0.74.
+With a threshold of S/N 6 The Search 0.2.0 gets 0.297 on the 20 scenes of the first secret, where it gets 0.207 as released. By drift, it finds 0.15 of the slowest third of the signals and 0.25 of the fastest; The Search 0.4.0 0.48 and 0.58; the plain search 0.67 and 0.74.
 
 **Odd signals** (`run.py --odd`), from outside the ranges and not counted, 20 scenes:
 
 | Program | Strong, S/N 60 to 600 | Slow, 0.004 to 0.8 Hz/s | Fitful, varies by 200% from scan to scan | Mean |
 |---|---|---|---|---|
 | Plain search | 0.99 | 0.68 | 0.28 | 0.649 |
+| The Search 0.4.0 | 0.95 | 0.63 | 0.09 | 0.556 |
 | The Search 0.2.0 | 0.94 | 0.32 | 0.02 | 0.425 |
 | turboSETI 2.3.2 | 0.52 | 0.10 | 0.00 | 0.207 |
 
@@ -139,15 +148,17 @@ We hid the same kinds of signals in real scans of three days, in 24 channels of 
 | Program | Made-up, 100 scenes | Real, 72 channels | 57457 | 57689 | 59103 |
 |---|---|---|---|---|---|
 | Plain search | 0.713 | 0.698 | 0.691 | 0.681 | 0.723 |
+| The Search 0.4.0, S/N 8 | 0.552 | 0.549 | 0.545 | 0.547 | 0.554 |
 | The Search 0.2.0, S/N 8 | 0.204 | 0.193 | 0.207 | 0.182 | 0.191 |
 | The Search 0.2.0, S/N 10 | 0.147 | 0.132 | 0.146 | 0.123 | 0.127 |
 | turboSETI 2.3.2 | 0.090 | 0.089 | 0.115 | 0.075 | 0.079 |
 | *S/N 8 minus S/N 10* | *0.057* | *0.061* | | | |
-| *The Search minus turboSETI* | *0.114* | *0.104* | | | |
-| *Plain search minus The Search* | *0.509* | *0.505* | | | |
+| *The Search 0.2.0 minus turboSETI* | *0.114* | *0.104* | | | |
+| *Plain search minus The Search 0.2.0* | *0.509* | *0.505* | | | |
+| *Plain search minus The Search 0.4.0* | *0.161* | *0.150* | | | |
 
-The order is the same, and so are the differences, as well as we can tell: in real channels they are 0.5 ± 0.6 points larger, 1.0 ± 0.9 smaller and 0.4 ± 1.7 smaller. **Crowded channels are the exception.** In channel 110 of 57457, where the noise itself is not steady and
-thousands of transmitters stand close together, the plain search gets 0.00 and The Search 0.06.
+The order is the same, and so are the differences, as well as we can tell: in real channels they are 0.5 ± 0.6 points larger, 1.0 ± 0.9 smaller and 0.4 ± 1.7 smaller; to The Search 0.4.0 it is 1.1 ± 1.5 smaller. **Crowded channels are the exception.** In channel 110 of 57457, where the noise itself is not steady and
+thousands of transmitters stand close together, the plain search gets 0.00, The Search 0.2.0 0.06 and The Search 0.4.0 0.14.
 
 **From how many days?** For made-up scenes the question does not arise. For real ones we have three days, too few to tell how much days differ. The scores of the plain search and of The Search differ between them by no more than luck makes (2.2 points where we expect 2.6, and 1.3 where we expect 1.1). Those of turboSETI differ
 by more: 2.2 points instead of 0.9. To see 1 point between two programs in real channels takes about 265 of them if one is the other with its finds in another order, and 1,180 for programs as unlike as the plain search and The Search. With 64 channels of each day that is 5 to 19 days. We would ask for ten.
