@@ -129,6 +129,11 @@ priv fn with_faint(here: Vec<(f64, f64, f64)>, there: Vec<(f64, f64, f64)>) -> e
     surveyed([recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { on } else { there }, 40 + i) for i in 0..6], .Real, Limits { min_snr: 8.0, ..EASY })?
 }
 
+/// The frequency in the summary of a tone that only the sum shows, and its S/N.
+priv fn numbers_in(summary: str) -> (f64, f64) {
+    (std.num.parse_f64(summary.split("one at ")[1].split(" ")[0]) ?? 0.0, std.num.parse_f64(summary.split(", S/N ")[1].split(",")[0]) ?? 0.0)
+}
+
 /// Of S/N 8.5 in each scan, or 8.5 * sqrt(3) = 14.7 in three. At each moment it lies in one channel, and a line that steps to the next at another moment gets
 /// nothing of it then. So about a quarter is missed, and one scan has too little.
 const FAINT_TONE: (f64, f64, f64) = (30_000.0, 9.0, 8.5)
@@ -144,7 +149,7 @@ test "a tone too faint for each scan is found in three of them added up, and lis
         let snr = std.num.parse_f64(parts[1].split(",")[0])?
         assert snr > 0.72 * 14.72 - 3.0 && snr < 14.72
         // Nothing says that it was there each time.
-        assert outcome(d, "seen-every-time") is .NotRun(why) && why.starts_with("only the scans of the target added up show it: S/N ") && why.ends_with(" in each, and it takes 8.0 to say that a scan has it")
+        assert outcome(d, "seen-every-time") is .NotRun(why) && why.starts_with("only the scans of the target added up show it, and that does not say that each of them has it: S/N ") && why.ends_with(" along its path")
         assert r.status(d) == .Unvetted
         assert r.searched.contains(" Three scans of the target added up along the path of a tone show 1 more that no scan has to show by itself.")
         assert r.searched.contains(" With the roles of target and elsewhere swapped, where nothing from the target can be found, there are 0 such tones instead of 1.")
@@ -166,6 +171,44 @@ test "what three scans added up show only elsewhere is a false alarm" {
         let there = with_faint([], [FAINT_TONE])?
         assert there.detections.len() == 1 && there.controls[0].passed == 0 && there.controls[1].passed == 1
         assert there.searched.contains(" there are 1 such tones instead of 0.")
+    }
+}
+
+test "a report of several windows gives each tone of the sum its own frequency, once, and those from the quietest band first" {
+    provide { std.tasks.PoolTasks } {
+        // Four coarse channels of 16384, each a window, 2.93 MHz wide. 1427 MHz, where a band ends that nobody may transmit in (47 CFR 2.106), is 32768 channels in.
+        let foff = 187.5 / 64.0 / 16384.0
+        let first = 1427.0 - 32_768.5 * foff
+        // Each has less than S/N 10 in a scan, and so much times sqrt(3) in three. The first is louder than all others, but in its band false alarms come up.
+        let here: Vec<(f64, f64, f64)> = [(5000.0, 9.0, 9.9), (32_800.0, 9.0, 7.5), (49_152.0, 9.0, 9.0), (60_000.0, 9.0, 8.2)]
+        // One begins where two windows meet, too, and the last is in the quieter band.
+        let there: Vec<(f64, f64, f64)> = [(9000.0, -9.0, 9.0), (16_384.0, 9.0, 9.0), (25_000.0, 9.0, 60.0), (55_000.0, -9.0, 9.0)]
+        let r = surveyed([wider(first, foff, 320.0 * i.to_f64(), if i % 2 == 0 { here.view_of() } else { there.view_of() }, 90 + i) for i in 0..6], .Real)?
+        assert r.detections.all { d => d.summary.starts_with("Only in three scans added up: ") }
+        let got = [numbers_in(d.summary) for d in r.detections]
+        // The place is known to a channel or two of 178.8 Hz.
+        let at = [first + foff * here[i].0 for i in [2u64, 3, 1, 0]]
+        assert got.len() == 4
+        for i in 0..4 { assert (got[i].0 - at[i]).abs() < 2.5 * foff }
+        // The loudest first in the band above 1427 MHz, but the loudest of all comes last.
+        assert got[0].1 > got[1].1 && got[1].1 > got[2].1 && got[3].1 > got[0].1
+        // Below 1427 MHz three are heard only elsewhere, one of them in each scan. The controls count that one by itself.
+        assert r.controls[0].passed == 1 && r.controls[1].passed == 3
+        for i in 0..4 { assert r.detections[i].checks[5].detail.contains(if i < 3 { " pointed at the target: 3. Only when it pointed elsewhere: 1." } else { " pointed at the target: 1. Only when it pointed elsewhere: 3." }) }
+        assert r.detections[3].checks[5].outcome is .NotRun(why) && why.contains("comes and goes with the telescope too")
+        assert r.searched.contains(" The others are listed: first those from bands where the fewest tones are heard only when the telescope pointed elsewhere,")
+    }
+}
+
+test "a simulated tone that would not get onto a full list is not found" {
+    provide { std.tasks.PoolTasks } {
+        // 160 tones that only the sum shows, of S/N 9.9 * sqrt(3) = 17.1 less what a line misses of them. Simulated ones of S/N 6.5 and 8 have 11.3 and 13.9 less as much.
+        let crowd: Vec<(f64, f64, f64)> = [(500.0 + 400.0 * i.to_f64(), 9.0, 9.9) for i in 0..160]
+        let r = measured([recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { crowd.view_of() } else { crowd.view_of()[0..0] }, 140 + i) for i in 0..6], Limits { max_steps: 15, ..EASY })?
+        assert r.detections.len() == 100
+        assert r.recovered.slice(0, 9).all { x => x.rate.hits == 0 } && r.recovered[13].rate.lo > 0.8
+        let left = r.searched.split(" More came back that the list has no room for, and nobody would see those, so they count as missed: ")[1].split(".")[0]
+        assert left.contains(" with S/N 8") && left.contains(" with S/N 11")
     }
 }
 

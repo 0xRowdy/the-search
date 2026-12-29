@@ -164,8 +164,22 @@ test "S/N is that of the samples no louder line has" {
         assert (found[1].snr / found[0].snr - 82.84 / 91.13).abs() < 0.03
         // If more is asked for than the first has left, it is not found.
         assert add_up(looks, seen, HYDROGEN, Limits { min_snr: 0.5 * (found[0].snr + found[1].snr), ..FROM_EIGHT }).len() == 1
+        // The report says the same S/N, and how many paths noise could have taken: it may begin in 8192 channels and end up to 392 / 15 * 85.12 = 2224.5 channels to
+        // either side, on three bends. That makes 1.0934e8.
+        let tracks = follow_added(looks, seen, [], HYDROGEN, FROM_EIGHT)
+        assert tracks.len() == 2
+        for i in 0..2 { assert tracks[i].snr == found[i].snr && tracks[i].added && (tracks[i].looks / 1.0934e8 - 1.0).abs() < 1.0e-3 }
     }
 }
+
+test "a line of the sum is part of a followed track if it runs with it in two scans, and not if it only crosses it in one" {
+    let k = Track { on: [signal_of(thin(chan), Spectra { rows: 16, width: 9000, power: [] }) for chan in [1000u64, 1300, 1600]], off: [], together: .None, would: [], snr: 60.0, shape: 1.0, ln_p: -900.0, looks: 1.0 }
+    for (at, yes) in [([1000u64, 1300, 1600], true), ([1003, 1303, 1900], true), ([1000, 1400, 1800], false), ([1100, 1300, 1500], false), ([1100, 1400, 1700], false)] {
+        assert belongs(Added { on: [thin(chan) for chan in at], snr: 20.0 }, k) == yes
+    }
+}
+
+priv fn thin(chan: u64) -> Hit { Hit { chan, steps: 3, wide: 1, snr: 30.0 } }
 
 test "a broad signal that drifts slowly is found, and one that stands still is not" {
     provide { std.tasks.PoolTasks } {
@@ -227,6 +241,14 @@ test "a tone beside a broad signal is another line" {
         for tone in [Faint { at: 3118.0, drift: 0.5, level: [20.0, 20.0, 20.0] }, Faint { at: 2988.0, drift: 0.1, level: [20.0, 20.0, 20.0] }] {
             assert found_in(three([broad, tone], 1900)).len() == 2
         }
+    }
+}
+
+test "what sticks out of a broad signal belongs to it as far as half its width beyond its edge, narrow or not" {
+    // The broad one ends at channel 5256, so half its width beyond that is 5384.
+    let broad = Through { on: [Hit { chan: 5000, steps: 0, wide: 256, snr: 60.0 }; 3], snr: 100.0 }
+    for (chan, wide, n) in [(5140u64, 1u64, 1u64), (5360, 1, 1), (5410, 1, 2), (5374, 100, 1), (5394, 100, 2)] {
+        assert parts_joined([Through { on: [Hit { chan, steps: 0, wide, snr: 10.0 }; 3], snr: 15.0 }, broad]).len() == n
     }
 }
 
@@ -331,6 +353,8 @@ test "only three scans of the target that are equally long can be added" {
         assert !can_add(two) && add_up(two, seen, HYDROGEN, FROM_EIGHT).is_empty()
         let short = Vec.from_fn(3) { k => Look { s: Spectra { rows: if k == 2 { 8 } else { 16 }, ..looks[k].s }, ..looks[k].clone() } }
         assert !can_add(short)
+        // Four of the target are not three of them, and what lies between them may be of any length.
+        assert !are_addable([true, true, true, true], [16u64, 16, 16, 16]) && are_addable([true, false, true, false, true], [16u64, 9, 16, 16, 16])
     }
 }
 
