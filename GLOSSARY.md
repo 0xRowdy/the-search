@@ -9,6 +9,9 @@ _Avoid_: signal, discovery.
 **Check**: a named attempt to explain a detection by something other than life. Its outcome is
 `Survived`, `Explained` or `NotRun`.
 
+**Ordinary case**: something that is not life and that a check cannot tell from a detection, such as a galaxy behind a star. The question
+is then how many as strong as the detection are to be expected (docs/research/18).
+
 **Refute**: the observation that would show a detection has an ordinary cause. Every detection names
 one.
 
