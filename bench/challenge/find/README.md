@@ -4,7 +4,7 @@ A prototype of a contest. Six radio scans are full of transmitters, and 36 signa
 better its score. **Every scan is SIMULATED.**
 
 What a signal looks like, and why it is scored like this, is in [note 19](../../../docs/research/19-scoring-a-search-for-hidden-signals.md); start with its section 1 if you are no astronomer. The prototype needs
-Python 3.11 or later and NumPy. A score that counts also needs Linux and [bubblewrap](https://github.com/containers/bubblewrap).
+Python 3.11 or later and NumPy. A score that counts also needs Linux on x86-64 and [bubblewrap](https://github.com/containers/bubblewrap) 0.8 or later.
 
 ## Try it
 
@@ -18,8 +18,10 @@ One scene says little: scores vary by about 7 points from one to the next. So co
 
 That runs your command, with the folder and the path of the list put at its end, and `search`, the program to beat: [`search.py`](search.py). It takes half a minute for a scene on one core.
 
-- **Your program runs in a sandbox,** a new one for every scene, without a network. It can read the scans, this folder and the Python that runs `run.py`. If yours lies elsewhere, name its folder with `--see`. It can write to `/tmp`, and
-  nothing of that is left when it ends.
+- **Your program runs in a sandbox,** a new one for every scene, without a network. It can read the scans, this folder and the Python that runs `run.py`. If yours lies elsewhere, name its folder with `--see`. It can write to `/tmp` (1 GiB) and
+  `/dev/shm` (64 MiB), and nothing of that is left when it ends.
+- **Programs take turns.** Each searches four scenes at once (`--workers`), and while one searches, no other does. So none can slow down another. That is the only way `run.py` works, and a score that counts comes from
+  one run with your program and the best in it, and nothing else at work on the computer.
 - **Every run makes new scenes.** `--again /tmp/mine.csv` makes those of an earlier run once more, so that you see what your change did. `python3 run.py -h` has all options.
 - On Ubuntu 24.04 or later, bubblewrap first needs `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
 
@@ -30,7 +32,7 @@ That runs your command, with the folder and the path of the list put at its end,
 | *The most that is possible* | *about 0.94* | | |
 | **`search.py`, the one to beat** | **0.664** | **0.698** | 2026-12-29 |
 | The Search 0.2.0 | 0.203 | 0.193 | 2026-12-29 |
-| turboSETI 2.3.2 | 0.091 | 0.089 | 2026-12-29 |
+| turboSETI 2.3.2, a [search program from Berkeley](https://github.com/UCBerkeleySETI/turbo_seti) | 0.091 | 0.089 | 2026-12-29 |
 
 **A new best** leads by 1 point (0.01) and by 4 standard errors on 200 new scenes that the best so far searches too, and does not score less than it on the real channels.
 
@@ -50,8 +52,9 @@ To add a build of The Search, on the same scenes and channels:
 - **Found** means: within 50 Hz, plus half the signal's width, both at the start and at the end of the first scan.
 - **Score of a scene:** the share of the hidden signals found before the first false alarm, before the second and before the third, averaged. Thin, wide and pulsed
   signals count the same. A signal listed twice counts once and is no false alarm the second time.
-- **If something goes wrong** your program gets 0 for that scene, and `run.py` says why: it crashed, took too long, wrote no list, or one that is not UTF-8, larger than 2 MB,
+- **If something goes wrong** your program gets 0 for that scene, and `run.py` says why: it crashed, took more than 300 s, wrote no list, or one that is not UTF-8, larger than 2 MB,
   or has a row that is not three finite numbers. Its other scenes count as usual, and so do all other entries.
+- **If something goes wrong with the best so far,** nobody's score counts until a person has looked. `run.py` says so and ends with exit code 2. The best is `search`, or what `--best` names.
 
 `--odd 4` adds four scenes with signals from outside the usual ranges: ten times stronger, five times slower, or there in one scan and almost gone in the next. Their score is
 shown and does not count. If it falls while the other one rises, a program has learned the generator and not the sky.

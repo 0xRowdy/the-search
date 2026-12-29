@@ -84,8 +84,8 @@ now. **Some of those 48 are lost tones.** Ten were in the first scan inside a si
 with a drift that differs from scan to scan, so the old track was hardly one signal. Four others are broad.
 But the last four are thin steady tones, there in all three scans:
 
-- 1556.060199 and 1556.088370 MHz. From one scan to the next the search takes the signal whose place and drift fit best, however strong it is. With more lines beside a tone it now took one of S/N 9 or 10
-  instead of the tone, which had S/N 45 and 17, and that one was not there in the third scan.
+- 1556.060199 and 1556.088370 MHz. From one scan to the next the search took the signal whose place and drift fit best, however strong it was. With more lines beside a tone it took one of S/N 9 or 10
+  instead of the tone, which had S/N 45 and 17, and that one was not there in the third scan. S/N counts now, see below, and both are followed again.
 - 1535.339560 MHz. Two lines 4 channels apart look like one with 5 steps of drift in the third scan. Before, the signal was broader in the second scan, and such a change was allowed.
 - 1547.441848 MHz. In the third scan it has S/N 8.0, just enough. A steep line of S/N 9.9 that crosses it there now takes two of its 16 samples.
 
@@ -100,6 +100,53 @@ in the Iridium one 499 of 1,120 and not 501.
 **What is still missed.** One of two lines that are closer than their strengths allow: 3 channels (8 Hz) if they are up to 2 times apart in strength, 7 channels for 12 times, 10 for 25, 20 for 100.
 A companion that drifts another way than the bright line is only found if it shows before that line is taken out. A telescope that adds more than 40 times
 the formula to its lines would have its skirts counted as lines. And the completeness in a report is that of single tones, which the report says.
+
+**S/N helps to choose how a track goes on, but rules nothing out.** A signal may be off in place and in drift, each by 1 at the most, and the one with the smallest sum was taken. Beside a tone that stands
+still, a faint line can win that by a hair ([issue 185](https://github.com/0xRowdy/the-search/issues/185)). Now 0.3 times the natural logarithm of how much louder or fainter it is than expected is added, so 3 times as loud, or a third,
+counts 0.33. If the track so chosen does not reach the last scan, it is made once more from the beginning with place and drift alone. So every signal of the
+first scan that was followed before still is. But its track can go another way, and a few that were right before are not now: in 134 cuts of its own the
+[review](https://github.com/0xRowdy/the-search/pull/187#issuecomment-8192533558) counts 27 such tones of 24,641, and 895 that are followed rightly only now.
+
+We compared that with two other ways. "Steady tones" are peaks of S/N 15 or more within 3 channels of the same place in the raw samples of all three scans of the target, found without the search. For the count by
+chance each scan but the first was shifted by another 9,000 to 71,000 channels, so that nothing real lines up. No SIMULATED tones were added:
+
+| | Before | S/N counts, once | **S/N counts, then without it** | Every next best signal is tried |
+|---|---:|---:|---:|---:|
+| Three stretches of 0.38 MHz around the lost tones: tones followed | 2,853 | 2,888 | **2,893** | 3,000 |
+| of 2,734 steady tones | 1,897 | 1,993 | **1,994** | 1,997 |
+| not heard elsewhere, and with the roles swapped | 0, 1 | 0, 1 | **0, 1** | 0, 1 |
+| 37 other cuts of three stars, some of which overlap: tones followed | 6,826 | 6,795 | **6,832** | 6,867 |
+| of 5,455 steady tones | 3,892 | 3,943 | **3,943** | 3,943 |
+| signals followed before and not now | | 37 | **0** | 0 |
+| not heard elsewhere, and with the roles swapped | 18, 19 | 18, 19 | **18, 19** | 22, 21 |
+| By chance, 37 cuts shifted in three ways: tones followed | 2,984 | 2,942 | **3,048** | 3,463 |
+| not heard elsewhere, and with the roles swapped | 269, 255 | 267, 261 | **270, 262** | 294, 272 |
+
+So the price is 2% more tracks by chance, and one more in 269 that is not heard elsewhere. Counting S/N once loses real lines: those of a GPS satellite grow from S/N 30 to 290 from one scan to the next, and a faint
+neighbour is more like them. Trying every next best signal finds hardly more steady tones, but 16% more tracks by chance, and in the real cuts four more tones that are not heard elsewhere. All four lie among the bursts of
+satellite phones from 1618 to 1620 MHz and move as fast as the search goes.
+
+Whole searches of three stars, 1024 to 1926 MHz, say the same:
+
+| | Before | **Now** | Every next best signal is tried |
+|---|---:|---:|---:|
+| Tones followed: Ross 128 | 61,148 | **61,318** | 61,774 |
+| Wolf 359 | 54,184 | **54,290** | 55,049 |
+| Lalande 21185 | 54,418 | **54,512** | 54,935 |
+| Not heard elsewhere, in the same order | 5, 10, 5 | **5, 10, 5** | 6, 13, 5 |
+| The same with the roles swapped | 3, 9, 35 | **3, 9, 35** | 4, 9, 36 |
+
+The 370 tones more are all heard elsewhere too, and the 20 that are not are the same as before. With the roles swapped one tone of Wolf 359 went and another came. Of the tones followed before, 2,786 (1.6%) now go through another
+signal in at least one scan.
+
+A second go needs no more trials in the chance of a track. They count every place and drift that the next signal could have had, whichever is taken. With SIMULATED lines at random places, in 2 of 1,000
+pairs of a channel and a drift, they allow for 442 tracks. There were 153 with place and drift alone, and there are 155 now.
+
+The 0.3 is not finely tuned. Counted once, 0.1, 0.3 and 1 find 1,961, 1,994 and 2,001 of the steady tones in the three stretches, and 2,815, 2,820 and 2,826 of 4,037 in three
+of the other cuts. Before it was 1,897 and 2,818. Taking the loudest signal finds fewer than before: 1,797 and 2,793. (Those numbers are from a copy of the tracking in Python, which rounds S/N to one decimal.)
+
+SIMULATED tones come back exactly as often as before, 1,434 of 3,199 in five of these cuts, crowded and quiet, and in the same processor time. So none of them is lost,
+but none was of the kind that is won here either, and the completeness in a report does not show it. In SIMULATED noise alone nothing reaches S/N 8, so there is nothing to follow either way.
 
 **The noise is that around each channel, not that of a block.** Up to version 0.2.0 it was measured in blocks of 1,024 channels, counted from
 where the reading began. That place hangs on the largest drift and the length of the cadence. So a cut of a file, or another set-up, gave the same tone
