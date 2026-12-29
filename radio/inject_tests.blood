@@ -63,7 +63,7 @@ test "a tone beats against the noise as a wave does" {
     assert (variance / (2.0 * 300.0 * 1000.0 / 51.0) - 1.0).abs() < 0.07
 }
 
-test "completeness in clean noise is nothing far below the threshold and everything far above, and repeats" {
+test "completeness in clean noise is nothing far below the threshold and everything far above" {
     provide { std.tasks.PoolTasks } {
         let rng = std.rand.seeded(5)
         let n: u64 = 260_000
@@ -81,6 +81,22 @@ test "completeness in clean noise is nothing far below the threshold and everyth
         // How many tones of S/N 20 pass 14: 1500 of each kind, simulated wave by wave in another program
         // (tools/check/recovery.py). Stronger or weaker injected ones would not agree.
         for (i, share) in [(9u64, 0.531f64), (10, 0.339)] { assert r[i].rate.lo < share && r[i].rate.hi > share && r[i].rate.n > 50 }
+    }
+}
+
+test "completeness is the same when it is measured again" {
+    provide { std.tasks.PoolTasks } {
+        let rng = std.rand.seeded(5)
+        let n: u64 = 60_000
+        let power: Vec<f32> = Vec.from_fn(16 * n) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+        let s = Spectra { rows: 16, width: n, power }
+        let looks: Vec<Look> = [Look { on: true, start: 0.0, s, noise: local_noise(total_power(s), 1024) }]
+        let axis = Axis { freq: 8.42e9, width: 2.7939677, tsamp: 18.253611, channels: n.to_f64() }
+        let limits = Limits { max_steps: 60, min_snr: 14.0, method: .Full }
+        let seen = listen_to_all(looks, limits)
+        let r = completeness(looks, seen, axis, limits, 9)
+        // Some come back and some do not, so there is something that could differ.
+        assert r[9].rate.hits > 0 && r[9].rate.hits < r[9].rate.n
         assert completeness(looks, seen, axis, limits, 9) == r
     }
 }
@@ -126,7 +142,7 @@ test "lost spectra cost a tone as much as the strength they held" {
             let g = Grid { rows: 16, width: n, power: Vec.from_fn(16 * n) { i => if i / n < gone { 0.0f32 } else { (1000.0 + 30.0 * rng.normal()).to_f32() } } }
             let lost = clean(mut g, 0, 1 << 20, 1024)
             let s = Spectra { rows: 16, width: n, power: g.power }
-            let looks: Vec<Look> = [Look { on: true, start: 0.0, s, noise: local_noise(total_power(s), 1024).without(lost) }]
+            let looks: Vec<Look> = [Look { on: true, start: 0.0, s, noise: local_noise(total_power(s), 1024, lost) }]
             let seen = listen_to_all(looks, limits)
             let real = follow(looks, seen, axis, limits)
             // No drift here is faster than one channel per spectrum, so three in four are of the second kind.
