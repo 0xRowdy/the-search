@@ -329,22 +329,25 @@ test "a scan of another place that lost a quarter of its spectra was not listene
     }
 }
 
+/// Of three scans of other places, the second loses a quarter of its spectra (`whole`), or half of them in the upper 24576
+/// channels. A copy would still be found with the other two. `mhz` is the width in which every scan has usable data.
+priv fn assert_width_looked_in(whole: bool, mhz: str) needs { std.tasks.Tasks } fails { Bad } {
+    let tone: Vec<(f64, f64, f64)> = [(30_000.0, 9.0, 60.0)]
+    let files = [recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i) for i in 0..7]
+    files[3] = if whole { cut_short(files[3].clone(), 4)? } else { holed(files[3].clone(), 8, 40_960, 65_536)? }
+    let r = surveyed(files, .Real)?
+    assert r.detections.len() == 1
+    assert outcome(r.detections[0], "lookalikes") == .NotRun("only $mhz MHz of the band has usable data in every scan")
+    assert r.detections[0].checks[4].detail.contains("Of the band $mhz MHz has usable data in every scan.")
+}
+
+test "copies were looked for nowhere if a scan lost a quarter of its spectra" {
+    provide { std.tasks.PoolTasks } { assert_width_looked_in(true, "0.000")? }
+}
+
 test "the width that copies were looked for in is that with usable data in every scan" {
-    provide { std.tasks.PoolTasks } {
-        // Of three scans of other places, the second loses a quarter of its spectra, or half of them in the upper 24576
-        // channels. A copy would still be found with the other two.
-        let tone: Vec<(f64, f64, f64)> = [(30_000.0, 9.0, 60.0)]
-        for whole in [true, false] {
-            let files = [recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i) for i in 0..7]
-            files[3] = if whole { cut_short(files[3].clone(), 4)? } else { holed(files[3].clone(), 8, 40_960, 65_536)? }
-            let r = surveyed(files, .Real)?
-            assert r.detections.len() == 1
-            // 65536 channels of 2.7939677 Hz, of which 40960 are whole in every scan.
-            let mhz = if whole { "0.000" } else { "0.114" }
-            assert outcome(r.detections[0], "lookalikes") == .NotRun("only $mhz MHz of the band has usable data in every scan")
-            assert r.detections[0].checks[4].detail.contains("Of the band $mhz MHz has usable data in every scan.")
-        }
-    }
+    // 65536 channels of 2.7939677 Hz, of which 40960 are whole in every scan.
+    provide { std.tasks.PoolTasks } { assert_width_looked_in(false, "0.114")? }
 }
 
 test "spectra lost in a part of the band are noticed at its edge too" {
