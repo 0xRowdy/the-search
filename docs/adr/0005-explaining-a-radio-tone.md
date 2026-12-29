@@ -44,7 +44,8 @@ recordings of one moment are one sighting.
 
 **Where the receiver is not known to hear, a tone stays open.** Green Bank's L-band receiver hears 1.10 to 1.90 GHz, but for a filter from
 1.20 to 1.34 GHz, and its files hold 1.02 to 1.93. A tone in the rest may have come in behind the receiver, and then it is not from the target.
-Such a tone is followed and listed as any other, and the check `through-the-receiver` is `NotRun`, so it cannot reach `FollowUp`.
+Such a tone is followed as any other, and the check `through-the-receiver` is `NotRun`, so it cannot reach `FollowUp`. If only three scans added up show
+it, it comes after all others in their list ([0007](0007-three-scans-added-up.md)).
 
 It is not `Explained`, because a filter weakens and does not shut out, and nobody has measured how much S/N a signal loses in it. The power
 recorded there does not tell. In the first spectrum of Ross 128 it is 185 times less at 1270 MHz than at 1350, but the noise that comes in

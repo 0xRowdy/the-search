@@ -102,7 +102,7 @@ The tones that each scan shows come first, and nothing about them changes. Behin
 scans added up". The report says how many there are in all, and how many there are if the roles of target and elsewhere are swapped. Where the two numbers are alike, such a list means nothing.
 On the web page (`the-search page`) they have a heading of their own with both numbers beside it, and count neither as "Not fully checked" nor as anything else. `the-search about` says both numbers before the first of them.
 
-**Which hundred.** First those from the bands (`radio/bands.blood`, or what lies between two of them) with the fewest false alarms, and among equally many the loudest. A false alarm is any tone that comes up with the roles
+**Which hundred.** First those from the bands (`radio/bands.blood`, or what lies between two of them) with the fewest false alarms, and among equally many the loudest. Tones where the receiver is not known to hear come after all of these (below). A false alarm is any tone that comes up with the roles
 swapped, whether each scan shows it or only the sum. That is the number that `false-alarms-nearby` gives. The first version listed the loudest. But interference is louder than what the sum is made for. In the observation below the 100th had S/N 14.0, and a
 SIMULATED tone with S/N 8 in each scan has 8 to 12 in the sum. So of all the faint tones that the program found nobody would have seen one. [The review](https://github.com/0xRowdy/the-search/pull/175#issuecomment-8187059514) compared three orders
 in that observation, before [#178](https://github.com/0xRowdy/the-search/pull/178):
@@ -112,6 +112,27 @@ in that observation, before [#178](https://github.com/0xRowdy/the-search/pull/17
 | S/N | 0 | 27 | 0% |
 | False alarms as loud in the band, then S/N | 35 | 11 | 83% |
 | All false alarms in the band, then S/N | 35 | 0 | 83% |
+
+**What the receiver is not known to hear comes last** ([issue 205](https://github.com/0xRowdy/the-search/issues/205)). Such a tone may have come in some other way than from the sky ([0005](0005-explaining-a-radio-tone.md)), so its place in the list is better given to another. It is not left out, because a signal
+from the target could still be in there. The report says how many of the quiet tones they are, and how many of those with the roles swapped.
+
+Up to 0.4.0 they had no order of their own, and in the six scans of Wolf 359 (GJ 406) of 2016 May 24 that went wrong. Green Bank's receiver has a filter from 1200 to 1340 MHz. At 1305 to 1307 MHz a pattern of lines flickers in all six scans, but is faint in the second scan of elsewhere. So with the
+roles swapped it seldom shows: from 1300 to 1350 MHz there are 382 quiet tones and only 22 false alarms, and this band came first:
+
+| Wolf 359 | 0.4.0 | Now |
+|---|---:|---:|
+| Listed, where the receiver is not known to hear | 97 | 0 |
+| Listed, from 1626.5 to 1670 MHz | 3 | 3 |
+| Listed, from two bands of satellites, 1610 to 1626.5 and 1670 to 1710 MHz | 0 | 97 |
+| SIMULATED tones with S/N 8 in the longest scan that came back and had no room, of 1,272 | 180 | 116 |
+| the same with room, so they count as found | 363 | 427 |
+| SIMULATED tones of all nine strengths without room, of 11,448 | 798 | 490 |
+
+"Now" is worked out beside the program, from every quiet tone, false alarm and SIMULATED tone that a build of 0.4.0 printed. The old order, worked out the same way, gives the 100 tones and the numbers in 0.4.0's report exactly. The list still says little about this star: where
+the receiver hears, only those 3 quiet tones lie outside of the bands of satellites in our table.
+
+**They still count as false alarms, for the whole of their band.** A filter or the end of what a receiver hears can lie in the middle of a band. `false-alarms-nearby` asks what comes and goes there, and that hangs on who may transmit, which is the same on both sides. A transmitter that is heard even behind
+the filter would be heard beside it too. And to leave these out could only let more tones pass that check. In the scans of Wolf 359 it would change neither the list nor what has room: the only such band with quiet tones where the receiver hears is the one from 1164 to 1300 MHz, and 647 of its 660 false alarms lie where it hears.
 
 **Found means listed.** A SIMULATED tone that only the sum shows counts as found if it would also get into that list. The report says how many more came back that the list has no room for, by strength. So its numbers are lower than the search deserves in a crowded band, and right for what a reader gets to see.
 
