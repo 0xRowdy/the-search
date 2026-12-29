@@ -103,6 +103,22 @@ def rules():
     return out
 
 
+def busy():
+    """How many transmitters the plain search finds beside the hidden signals. The distance is that of Kolmogorov and Smirnov: how far the two shares of channels with at most n of them are apart, for the worst n."""
+    seen = collections.defaultdict(dict)
+    with open(f"{sys.argv[1]}/rules.csv", newline="") as f:
+        for r in csv.DictReader(f):
+            if "odd" not in r["scenes"]:
+                for name in (r["scenes"], *([f"real {r['scene'].split('-')[0]}"] if r["scenes"] == "real" else [])): seen[name][r["scene"]] = [int(r[c]) for c in ("over_10", "over_20", "loud")]
+    n, rows = {name: np.array(list(by.values())) for name, by in seen.items()}, []
+    def below(x, at): return np.searchsorted(np.sort(x), at, "right") / len(x)
+    for name, x in n.items():
+        for i, s in enumerate((10, 20, 40)):
+            both = np.union1d(x[:, i], n["real"][:, i])
+            rows.append([name, len(x), s, *(f"{q:.0f}" for q in np.quantile(x[:, i], (0.1, 0.25, 0.5, 0.75, 0.9))), f"{abs(below(x[:, i], both) - below(n['real'][:, i], both)).max():.2f}"])
+    table("Transmitters that search.py finds beside the hidden signals", ["scenes", "number", "S/N above", "10%", "25%", "50%", "75%", "90%", "distance from real"], rows)
+
+
 def days(ruled):
     """How much real channels and days differ."""
     data = load("real")
@@ -202,6 +218,7 @@ if __name__ == "__main__":
     data = load("scenes")
     known_change(data)
     ruled = rules()
+    busy()
     luck(data, ruled)
     days(ruled)
     strengths(data)

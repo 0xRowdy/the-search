@@ -1,12 +1,14 @@
 """Compares rules for what search.py finds loud, on the files of keep.py:  python3 study/rules.py OUT.csv MADE [REAL] [--learn TRAIN]
 
 - plain: `search.hidden`, as an entry uses it.
+- deaf: all that is loud, whatever the scans beside the target say.
 - steady: also asks that the weakest scan of the target is at least half as loud as the loudest.
 - calm: the same finds as plain, but in the order of their S/N without the loudest scan.
 - fitted: also leaves out all that is stronger or drifts faster or slower than any hidden signal in scene.py.
 - learned: a classifier trained on made-up scenes (--learn; needs scikit-learn). Its features are those of the review of pull request 155.
 
-OUT.csv has the score of each kind of signal in each scene for each rule. `loud` is the number of transmitters there with S/N above 40 that are no hidden signals."""
+OUT.csv has the score of each kind of signal in each scene for each rule. `over_10`, `over_20` and `loud` say how many transmitters that are no hidden signals the plain
+search finds there with S/N above 10, 20 and 40."""
 import argparse, csv, glob, os, sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -36,6 +38,7 @@ def points(k, worth):
 
 
 def plain(k): return np.where(search.hidden(k.found, k.each, k.start), k.found[:, 0], -np.inf)
+def deaf(k): return k.found[:, 0]
 def steady(k): return np.where(k.on.min(1) > 0.5 * k.on.max(1), plain(k), -np.inf)
 def calm(k): return np.where(np.isfinite(plain(k)), k.on.sum(1) - k.on.max(1), -np.inf)
 
@@ -72,19 +75,20 @@ def learn(folder):
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser(); a.add_argument("out"); a.add_argument("folders", nargs="+"); a.add_argument("--learn"); a = a.parse_args()
-    rules = dict(plain=plain, steady=steady, calm=calm, fitted=fitted)
+    rules = dict(plain=plain, deaf=deaf, steady=steady, calm=calm, fitted=fitted)
     if a.learn: rules["learned"] = learn(a.learn)
     got, varies = {}, {}
     with open(a.out, "w", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
-        w.writerow("scenes,scene,loud,rule,kind,score".split(","))
+        w.writerow("scenes,scene,over_10,over_20,loud,rule,kind,score".split(","))
         for folder in a.folders:
             for path in sorted(glob.glob(f"{folder}/*.npz")):
                 k = Kept(path)
                 varies.setdefault(os.path.basename(folder.rstrip("/")) + (" " + k.name.split("-")[0] if "real" in folder else ""), []).append(k.scan[k.loud].std(1) / k.scan[k.loud].mean(1))
                 what = os.path.basename(folder.rstrip("/")) + (" odd" if k.kinds[0] in scene.ODD else "")
+                others = k.found[k.label < 0, 0]
                 for name, rule in rules.items():
-                    for kind, p in (by := points(k, rule(k))).items(): w.writerow([what, k.name, k.loud.sum(), name, kind, f"{p:.4f}"])
+                    for kind, p in (by := points(k, rule(k))).items(): w.writerow([what, k.name, *((others > s).sum() for s in (10, 20, 40)), name, kind, f"{p:.4f}"])
                     got.setdefault((what, name), []).append(list(by.values()))
     for (what, name), p in got.items():
         p, base = np.array(p), np.array(got[what, "plain"])
