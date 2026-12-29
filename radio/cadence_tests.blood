@@ -442,6 +442,27 @@ test "a line sums to the same whether its samples are added one by one or as run
     }
 }
 
+test "a line loses the samples that another line takes, and only those" {
+    // Three channels wide, and one channel up with each spectrum: 50 to 52, 51 to 53, 52 to 54, 53 to 55. Its twelve samples are 1, 2, 4 and so on,
+    // so their sum says which of them were added.
+    let h = Hit { chan: 50, steps: 3, wide: 3, snr: 0.0 }
+    let power: Vec<f32> = Vec.filled(4 * 100, 0.0)
+    for i in 0..12u64 { power[(i / 3) * 100 + 50 + i / 3 + i % 3] = (1u64 << i.to_u32()).to_f32() }
+    let s = Spectra { rows: 4, width: 100, power }
+    let noise = Noise { span: 100, mid: [0.0], sigma: [1.0], lost: [] }
+    // A line of S/N 0 takes one channel on each side as well, and one of S/N 1 takes two: 2 / pi, rounded up, and one more.
+    let falls = Hit { chan: 54, steps: -3, wide: 1, snr: 0.0 }       // 53 to 55, 52 to 54, 51 to 53, 50 to 52: the samples 16, 32, 64 and 128
+    let beside = Hit { chan: 47, steps: 0, wide: 1, snr: 1.0 }       // 45 to 49, so nothing
+    let above = Hit { chan: 56, steps: 0, wide: 1, snr: 1.0 }        // 54 to 58: 256, 1024 and 2048
+    for (others, left, n) in [([falls, beside, above], 527.0f64, 5.0f64), ([above, falls, beside], 527.0, 5.0), ([beside, above, beside], 767.0, 9.0), ([beside, beside, beside], 4095.0, 12.0)] {
+        let x = along(h, others.to_vec(), s, noise)
+        assert (x.snr - left * std.f64.sqrt(4.0 / n)).abs() < 1.0e-9 && (x.usable - n / 12.0).abs() < 1.0e-9 && x.robbed == (n < 12.0)
+    }
+    // Of a line 80 channels wide, three in each spectrum.
+    let wide = along(Hit { chan: 10, steps: 0, wide: 80, snr: 0.0 }, [Hit { chan: 85, steps: 0, wide: 1, snr: 0.0 }], s, noise)
+    assert (wide.usable - 77.0 / 80.0).abs() < 1.0e-9 && wide.robbed
+}
+
 /// What is followed through six scans of `rows` spectra each, 1000 s apart, in turn on and off the target. All hold
 /// the same tone, with 1 / 30 of `on` as its S/N in one sample, or of `off` in the scans of other places.
 priv fn uneven(rows: [u64; 6], rate: f64, on: f64, off: f64) -> Vec<Track> needs { std.tasks.Tasks } {
