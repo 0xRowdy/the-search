@@ -279,9 +279,9 @@ priv fn signal(chan: u64, low: u64, high: u64, steps: i64, wide: u64, snr: f64) 
     Signal { line: Hit { chan, steps, wide, snr }, from: low, to: high, low, high }
 }
 
-/// The S/N that the only track has in each scan of the target, if these signals and no others are found there. The scans have `rows` spectra, or 16 where
-/// it says nothing, and hold noise. There is one of another place after each.
-priv fn goes_through(each: Vec<Vec<Signal>>, rows: Vec<u64> = []) -> Vec<f64> {
+/// The tracks if these signals and no others are found in the scans of the target. The scans have `rows` spectra, or 16 where it says nothing, and hold
+/// noise. There is one of another place after each.
+priv fn tracks_among(each: Vec<Vec<Signal>>, rows: Vec<u64> = []) -> Vec<Track> {
     let looks: Vec<Look> = []
     let seen: Vec<Found> = []
     let none: Vec<Fake> = []
@@ -293,7 +293,12 @@ priv fn goes_through(each: Vec<Vec<Signal>>, rows: Vec<u64> = []) -> Vec<f64> {
         looks.push(Look { on: there, start: 361.5 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) })
         seen.push(Found { lines: [], signals: if there { each[i / 2].clone() } else { [] } })
     }
-    let tracks = follow(looks, seen, Axis { freq: 1.57e9, width: 2.8355034, ..axis() }, LIMITS)
+    follow(looks, seen, Axis { freq: 1.57e9, width: 2.8355034, ..axis() }, LIMITS)
+}
+
+/// The S/N that the only track among them has in each scan of the target.
+priv fn goes_through(each: Vec<Vec<Signal>>, rows: Vec<u64> = []) -> Vec<f64> {
+    let tracks = tracks_among(each, rows)
     if tracks.len() == 1 { [g.line.snr for g in tracks[0].on] } else { [] }
 }
 
@@ -316,14 +321,25 @@ test "a track goes on with the tone itself and not with a faint line beside it t
         let on = signal(3000, 2990, 3010, 1, 1, 40.0)
         let two: Vec<Signal> = [signal(2995, 2995, 2995, 1, 1, 20.0), signal(3005, 3005, 3005, 1, 1, 40.0)]
         assert goes_through([[on], two.clone(), [on]]) == [40.0, 40.0, 40.0] && goes_through([[on], two, [on]], [16, 4, 16]) == [40.0, 20.0, 40.0]
+        // As that goes with the root of the number of spectra, one of 10 there is further off than one of 20.
+        let halves: Vec<Signal> = [signal(2995, 2995, 2995, 1, 1, 10.0), signal(3005, 3005, 3005, 1, 1, 20.0)]
+        assert goes_through([[on], halves.clone(), [on]], [16, 4, 16]) == [40.0, 20.0, 40.0]
+        // The scan before is what counts, for its S/N and for its length, and not the first one.
+        assert goes_through([[on], [signal(3000, 2990, 3010, 1, 1, 20.0)], halves], [16, 4, 4]) == [40.0, 20.0, 20.0]
+        let (weak, grown) = (signal(3000, 2990, 3010, 1, 1, 10.0), signal(3000, 2990, 3010, 1, 1, 90.0))
+        assert goes_through([[weak], [grown], [signal(2995, 2995, 2995, 1, 1, 10.0), signal(3005, 3005, 3005, 1, 1, 90.0)]]) == [10.0, 90.0, 90.0]
     }
 }
 
 test "a track that ends too soon is tried again by place and drift alone" {
     provide { std.tasks.PoolTasks } {
         // 1576.097324 MHz there: a line of a GPS satellite that becomes nine times as loud. In the second scan two faint lines are more like it, and lead nowhere.
-        let second: Vec<Signal> = [signal(3088, 3088, 3088, 39, 3, 10.0), signal(3109, 3102, 3116, 45, 4, 289.2), signal(3136, 3136, 3136, 45, 4, 12.3)]
-        assert goes_through([[signal(3000, 2991, 3009, 45, 4, 32.4)], second, [signal(3216, 3203, 3227, 37, 3, 312.6)]]) == [32.4, 289.2, 312.6]
+        let (before, line, after) = (signal(3000, 2991, 3009, 45, 4, 32.4), signal(3109, 3102, 3116, 45, 4, 289.2), signal(3216, 3203, 3227, 37, 3, 312.6))
+        let second: Vec<Signal> = [signal(3088, 3088, 3088, 39, 3, 10.0), line, signal(3136, 3136, 3136, 45, 4, 12.3)]
+        assert goes_through([[before], second.clone(), [after]]) == [32.4, 289.2, 312.6]
+        // Every place where the next signal could have been counts as a trial already, so the same track without the two lines had as many.
+        let (again, alone) = (tracks_among([[before], second, [after]]), tracks_among([[before], [line], [after]]))
+        assert again.len() == 1 && alone.len() == 1 && again[0].looks == alone[0].looks
         // From the beginning, not only from where it ended: in the third of these five scans both can still go on.
         let (loud, faint) = (signal(3000, 3000, 3000, 1, 1, 90.0), signal(3003, 3003, 3003, 10, 1, 10.0))
         assert goes_through([[signal(3000, 2990, 3010, 1, 1, 10.0)], [faint, loud], [faint, loud], [loud], [loud]]) == [10.0, 90.0, 90.0, 90.0, 90.0]

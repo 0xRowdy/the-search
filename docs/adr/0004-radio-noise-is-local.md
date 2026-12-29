@@ -103,7 +103,9 @@ the formula to its lines would have its skirts counted as lines. And the complet
 
 **S/N helps to choose how a track goes on, but rules nothing out.** A signal may be off in place and in drift, each by 1 at the most, and the one with the smallest sum was taken. Beside a tone that stands
 still, a faint line can win that by a hair ([issue 185](https://github.com/0xRowdy/the-search/issues/185)). Now 0.3 times the natural logarithm of how much louder or fainter it is than expected is added, so 3 times as loud, or a third,
-counts 0.33. If the track so chosen does not reach the last scan, it is made once more from the beginning with place and drift alone. So every signal that was followed before still is.
+counts 0.33. If the track so chosen does not reach the last scan, it is made once more from the beginning with place and drift alone. So every signal of the
+first scan that was followed before still is. But its track can go another way, and a few that were right before are not now: in 134 cuts of its own the
+[review](https://github.com/0xRowdy/the-search/pull/187#issuecomment-8192533558) counts 27 such tones of 24,641, and 895 that are followed rightly only now.
 
 We compared that with two other ways. "Steady tones" are peaks of S/N 15 or more within 3 channels of the same place in the raw samples of all three scans of the target, found without the search. For the count by
 chance each scan but the first was shifted by another 9,000 to 71,000 channels, so that nothing real lines up. No SIMULATED tones were added:
@@ -136,6 +138,9 @@ Whole searches of three stars, 1024 to 1926 MHz, say the same:
 
 The 370 tones more are all heard elsewhere too, and the 20 that are not are the same as before. With the roles swapped one tone of Wolf 359 went and another came. Of the tones followed before, 2,786 (1.6%) now go through another
 signal in at least one scan.
+
+A second go needs no more trials in the chance of a track. They count every place and drift that the next signal could have had, whichever is taken. With SIMULATED lines at random places, in 2 of 1,000
+pairs of a channel and a drift, they allow for 442 tracks. There were 153 with place and drift alone, and there are 155 now.
 
 The 0.3 is not finely tuned. Counted once, 0.1, 0.3 and 1 find 1,961, 1,994 and 2,001 of the steady tones in the three stretches, and 2,815, 2,820 and 2,826 of 4,037 in three
 of the other cuts. Before it was 1,897 and 2,818. Taking the loudest signal finds fewer than before: 1,797 and 2,793. (Those numbers are from a copy of the tracking in Python, which rounds S/N to one decimal.)
