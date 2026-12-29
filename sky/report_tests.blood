@@ -26,7 +26,7 @@ priv fn passed(r: evidence.Report, name: str) -> u64 {
 }
 
 test "report: finds the one dip, stays quiet otherwise, and measures what it misses" {
-    let r = provide { std.tasks.PoolTasks } { report(simulated(8, 120), Limits.published(), About { searched: "Simulated stars.", terms: [], sources: [] }) }
+    let r = provide { std.tasks.PoolTasks } { report(simulated(8, 120), Limits.published(), About { searched: "Simulated stars.", terms: [], sources: [] }).0 }
     assert r.targets == 8
     assert r.detections.len() == 1
     let d = r.detections[0].clone()
@@ -69,7 +69,7 @@ test "report: it says which light curves and bands were not searched" {
     assert not_searched(stars, Limits.published()) == " 1 of the 4 light curves were not searched: fewer than 50 nights in two bands."
     stars[1].unusable = [Band.Z, Band.Y]
     stars[2].unusable = [Band.Z]
-    let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }) }
+    let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }).0 }
     assert r.targets == 3
     assert r.searched.contains(" vanished stars 0. 1 of the 4 light curves were not searched: fewer than 50 nights in two bands. In 3 band(s) of 2 star(s) there are measurements and still no brightness, because Rubin has no difference image or measured fewer than three times on the star. Nothing was looked for in those.")
 }
@@ -92,13 +92,13 @@ test "report: the seeing that one star's alerts give is used to check another" {
         let wide = (night >= 40 && night < 80) || (night >= 10 && night < 20)
         stars[1].seeings.push(Seeing { mjd: dates[i], fwhm: if wide { 1.5 } else { 1.0 } })
     }
-    let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }) }
+    let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }).0 }
     assert r.detections.len() == 1 && outcome(r.detections[0].checks, "seeing or crowding") is .Survived
 }
 
 test "report: without a quiet star it says that nothing was measured" {
     for stars in [simulated(0, 120), simulated(1, 120)] {
-        let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }) }
+        let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }).0 }
         assert r.targets == stars.len() && r.detections.len() == stars.len() && r.recovered.is_empty()
         assert r.searched.contains("was not measured") && !r.searched.contains("were hidden")
     }
@@ -177,7 +177,7 @@ test "report: failed exposures make no dip, and it says how many were left out" 
         if i / 2 >= 60 && i / 2 < 63 { stars[0].points[i] = Point { flux: 0.1 * p.flux, err: 0.3 * p.err, ..p } }
     }
     assert look(stars[0], Limits.published()).len() == 1
-    let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }) }
+    let r = provide { std.tasks.PoolTasks } { report(stars, Limits.published(), About { searched: "", terms: [], sources: [] }).0 }
     assert r.targets == 2 && r.detections.is_empty()
     assert r.searched.contains(" In 6 measurement(s) of 1 star(s) over half of the light was gone, and at most 15 minutes away it was not. ")
     assert r.searched.contains("An eclipse of minutes looks the same") && !r.searched.contains("in a row")
@@ -212,8 +212,8 @@ test "report: everything in it is the same with failed exposures and without the
         bad[k].points.push(Point { mjd: p.mjd - 0.001, flux: 0.1 * p.flux, err: 0.3 * p.err, ..p })
     } }
     let about = About { searched: "", terms: [], sources: [] }
-    let a = provide { std.tasks.PoolTasks } { report(clean, Limits.rubin(), about) }
-    let b = provide { std.tasks.PoolTasks } { report(bad, Limits.rubin(), about) }
+    let a = provide { std.tasks.PoolTasks } { report(clean, Limits.rubin(), about).0 }
+    let b = provide { std.tasks.PoolTasks } { report(bad, Limits.rubin(), about).0 }
     assert a.targets == 6 && rate_of(a, "even dip, 40% deep, 10 days wide") > 0.3
     assert b.targets == a.targets && b.detections == a.detections && b.controls == a.controls && b.recovered == a.recovered
 }
@@ -231,7 +231,7 @@ test "completeness: a made-up signal loses the same exposures as a real one" {
     assert uneven.without_failed() == uneven
     let dip = Signal { kind: .Dip, depth: 0.1, days: 50.0 }
     for (s, some) in [(steady, true), (uneven, false)] {
-        let back = [comes_back(s, dip, [s.clone()], Limits.published(), .MeasuredNight, k) for k in 0u64..20]
+        let back = [is_left(comes_back(s, dip, [s.clone()], Limits.published(), .MeasuredNight, k)) for k in 0u64..20]
         assert (back.count { b => b } >= 5) == some && back.any({ b => b }) == some
     }
 }
@@ -411,16 +411,16 @@ test "inject: a dimmed star keeps the noise of the sky" {
 test "completeness: a made-up dip that a check explains away does not count as found" {
     let s = made_up(400, [])
     let signal = Signal { kind: .Dip, depth: 0.4, days: 50.0 }
-    assert comes_back(s, signal, [], Limits.published(), .MeasuredNight, 1)
+    assert is_left(comes_back(s, signal, [], Limits.published(), .MeasuredNight, 1))
     // Only the star's own light is made fainter, and not the reference image.
     for i in 0..s.points.len() {
         s.points[i].visit = .Some(s.points[i].flux)
         s.points[i].reference = .Some(s.points[i].flux)
         s.points[i].place = .Some((s.ra, s.dec))
     }
-    assert comes_back(s, signal, [], Limits.published(), .MeasuredNight, 1)
+    assert is_left(comes_back(s, signal, [], Limits.published(), .MeasuredNight, 1))
     s.catalogue.variable = .Listed { what: "type RR* in SIMBAD" }
-    assert !comes_back(s, signal, [], Limits.published(), .MeasuredNight, 1)
+    assert !is_left(comes_back(s, signal, [], Limits.published(), .MeasuredNight, 1))
 }
 
 // The review of eab37fb: dips only on nights with data came back two or three times as often as dips on any day.
@@ -430,11 +430,11 @@ test "completeness: a dip that falls where nothing was measured is missed" {
     s.points = [p for p in s.points if p.mjd < 58105.0 || p.mjd > 58313.0]
     let dip = Signal { kind: .Dip, depth: 0.4, days: 10.0 }
     let field: [Star] = []
-    let back = Vec.from_fn(100) { seed => comes_back(s, dip, field, Limits.published(), .MeasuredNight, seed) }.count { b => b }
-    let any_day = Vec.from_fn(100) { seed => comes_back(s, dip, field, Limits.published(), .AnyDay, seed) }.count { b => b }
+    let back = Vec.from_fn(100) { seed => is_left(comes_back(s, dip, field, Limits.published(), .MeasuredNight, seed)) }.count { b => b }
+    let any_day = Vec.from_fn(100) { seed => is_left(comes_back(s, dip, field, Limits.published(), .AnyDay, seed)) }.count { b => b }
     assert back >= 90 && any_day >= 40 && any_day <= 60
     // The second is what a report gives.
-    let r = provide { std.tasks.PoolTasks } { report([s], Limits.published(), About { searched: "", terms: [], sources: [] }) }
+    let r = provide { std.tasks.PoolTasks } { report([s], Limits.published(), About { searched: "", terms: [], sources: [] }).0 }
     assert rate_of(r, dip.name()) >= 0.4 && rate_of(r, dip.name()) <= 0.6
 }
 
@@ -448,7 +448,7 @@ test "completeness: a dip somewhere else is not the made-up one" {
         let mid = nights[r.below(nights.len())]
         if (mid - 58300.0).abs() < 60.0 { continue }
         far += 1
-        assert !comes_back(s, faint, [], Limits.published(), .MeasuredNight, seed)
+        assert !is_left(comes_back(s, faint, [], Limits.published(), .MeasuredNight, seed))
     }
     assert far > 5
 }
@@ -458,19 +458,19 @@ test "completeness: a vanished star comes back" {
     let s = made_up(100, [])
     s.forced = true
     let gone = Signal { kind: .Vanished, depth: 1.0, days: 60.0 }
-    assert comes_back(s, gone, [], Limits.rubin(), .AnyDay, 1)
+    assert is_left(comes_back(s, gone, [], Limits.rubin(), .AnyDay, 1))
     // The review of #107: of 25 nights four are left on which it was there, and the search asks for ten.
     let few = made_up(25, [])
     few.forced = true
-    assert Limits.rubin().can_search(few) && !comes_back(few, gone, [], Limits.rubin(), .AnyDay, 1)
+    assert Limits.rubin().can_search(few) && !is_left(comes_back(few, gone, [], Limits.rubin(), .AnyDay, 1))
 }
 
 test "completeness: another dip of the same star is not the made-up signal" {
     // Its own dip is in the middle of the data, 600 days before the end.
     let at_the_end = Signal { kind: .Fade, depth: 0.0, days: 150.0 }
-    assert !comes_back(dipper(), at_the_end, [], Limits.published(), .AnyDay, 1)
+    assert !is_left(comes_back(dipper(), at_the_end, [], Limits.published(), .AnyDay, 1))
     // The same search does find that dip where it is asked about.
-    assert comes_back(dipper(), Signal { days: 1000.0, ..at_the_end }, [], Limits.published(), .AnyDay, 1)
+    assert is_left(comes_back(dipper(), Signal { days: 1000.0, ..at_the_end }, [], Limits.published(), .AnyDay, 1))
 }
 
 test "report: it says for how many stars the data could not have shown a change" {
@@ -487,7 +487,7 @@ test "report: it says for how many stars the data could not have shown a change"
     let gone = " For 4 of the 5 stars searched the data cannot show vanished stars: they list only what was seen, not the nights that missed it."
     assert not_shown(stars, limits) == "$fades$gone"
     // The report says so.
-    let r = provide { std.tasks.PoolTasks } { report([stars[0].clone()], limits, About { searched: "", terms: [], sources: [] }) }
+    let r = provide { std.tasks.PoolTasks } { report([stars[0].clone()], limits, About { searched: "", terms: [], sources: [] }).0 }
     assert r.searched.contains("vanished stars 0. For 1 of the 1 stars searched the data cannot show fades: ")
     for i in 0..5 { stars[i].references = both.clone(); stars[i].forced = true }
     assert not_shown(stars, limits) == ""

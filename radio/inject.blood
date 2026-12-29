@@ -24,19 +24,29 @@ pub fn completeness(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limi
     needs { std.tasks.Tasks }
     requires looks.len() > 0 && seen.len() == looks.len() && limits.max_steps > 0
 {
+    completeness_and_tones(looks, seen, axis, limits, seed).0
+}
+
+/// The same, and the tracks of the strongest tones that were found, for the checks to look at.
+priv fn completeness_and_tones(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limits, seed: u64) -> (Vec<evidence.Recovery>, Vec<Track>)
+    needs { std.tasks.Tasks }
+    requires looks.len() > 0 && seen.len() == looks.len() && limits.max_steps > 0
+{
     // One channel per spectrum, and the fastest drift searched.
     let slow = axis.width / axis.tsamp
     let fast = limits.max_steps.to_f64() * axis.width / span(axis, looks[0].s)
     let rng = std.rand.seeded(seed)
     let real = follow(looks, seen, axis, limits)
     let out: Vec<evidence.Recovery> = []
+    let strongest: Vec<Track> = []
     for level in LEVELS {
-        let rates = recovered(looks, seen, real, axis, limits, level, mut rng)
+        let (rates, found) = recovered(looks, seen, real, axis, limits, level, mut rng)
         let tone = "${steady(level)}, drift"
         let kinds = ["${slowest_tones(level)} ${fixed(slow / 4.0, 2)}", "$tone ${fixed(slow / 4.0, 2)} to ${fixed(slow, 2)}", "$tone ${fixed(slow, 2)} to ${fixed(fast, 1)}"]
         for i in 0..KINDS { out.push(evidence.Recovery { signal: "${kinds[i]} Hz/s", rate: rates[i] }) }
+        strongest = found
     }
-    out
+    (out, strongest)
 }
 
 /// How the entries for the slowest tones begin.
@@ -52,10 +62,10 @@ const CHECKS_LEFT_OUT: str = " A simulated tone counts as found if it is followe
 /// are counted by themselves because a short scan cannot tell them from the many lines that stand still.
 const KINDS: u64 = 3
 
-/// Injects one tone per stretch of band at one strength. Returns the rates for each kind.
+/// Injects one tone per stretch of band at one strength. Returns the rates for each kind, and the tracks of the tones that were found.
 priv fn recovered(
     looks: Vec<Look>, seen: Vec<Found>, real: Vec<Track>, axis: Axis, limits: Limits, level: f64, mut rng: std.rand.Rng,
-) -> Vec<evidence.Rate> needs { std.tasks.Tasks } {
+) -> (Vec<evidence.Rate>, Vec<Track>) needs { std.tasks.Tasks } {
     let s = looks[0].s
     let last = s.last()
     let t = span(axis, s)
@@ -106,13 +116,16 @@ priv fn recovered(
     let tracks = follow(with, all, axis, limits)
     let found: Vec<u64> = Vec.filled(KINDS, 0)
     let n: Vec<u64> = Vec.filled(KINDS, 0)
+    let theirs: Vec<Track> = []
     for tone in tones {
         let each = tone.steps.abs() / last.to_f64()
         let kind: u64 = if each <= 0.25 { 0 } else if each <= 1.0 { 1 } else { 2 }
         n[kind] = n[kind] + 1
-        if is_found(tone, tracks, real, known) { found[kind] = found[kind] + 1 }
+        if !is_found(tone, tracks, real, known) { continue }
+        found[kind] = found[kind] + 1
+        if among(tracks, tone, known) is .Some(i) { theirs.push(tracks[i].clone()) }
     }
-    [evidence.Rate.of(found[i], n[i]) for i in 0..KINDS]
+    ([evidence.Rate.of(found[i], n[i]) for i in 0..KINDS], theirs)
 }
 
 /// The same measurements made at several places in the band, as one. Interference differs from place to place, so tones
@@ -167,13 +180,13 @@ priv fn by_place(places: Vec<Vec<evidence.Recovery>>) -> str {
 /// Whether a tone is among the tracks found with it, and was not there without it: a real signal in the
 /// same place is not the tone. A drift is `known` to so many steps for each channel.
 priv fn is_found(tone: Tone, with: Vec<Track>, without: Vec<Track>, known: f64) -> bool {
-    is_among(with, tone, known) && !is_among(without, tone, known)
+    among(with, tone, known) is .Some(_) && among(without, tone, known) is .None
 }
 
-/// Whether one of the tracks has the tone's place and drift, within the width of its line, and is quiet
+/// Which of the tracks has the tone's place and drift, within the width of its line, and is quiet
 /// elsewhere.
-priv fn is_among(tracks: Vec<Track>, tone: Tone, known: f64) -> bool {
-    tracks.any { k =>
+priv fn among(tracks: Vec<Track>, tone: Tone, known: f64) -> Option<u64> {
+    tracks.find_index { k =>
         let h = k.on[0].line
         // A weak line may tilt: a step or two too many, and a channel or two too early.
         let far = (h.wide + 2).to_f64()

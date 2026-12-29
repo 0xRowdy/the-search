@@ -11,6 +11,9 @@ const BLOCK_CHANNELS: u64 = 1024
 /// Windows in which completeness is measured, about: enough to cover the band's quiet and busy parts.
 const SAMPLED: u64 = 8
 
+/// Simulated tones that the checks look at. Each is compared with every signal in all scans, which takes a while in a crowded band.
+const JUDGED: u64 = 100
+
 /// The most interference to list in a report. Hundreds of thousands of lines help nobody.
 const LISTED: u64 = 100
 
@@ -25,6 +28,15 @@ const LISTED: u64 = 100
 /// are lists of the satellites that could have been overhead; without any, tones in their bands stay unexplained. `parsecs` is how far
 /// away the target is, if that is known.
 pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, origin: evidence.Origin, limits: Limits, orbits: Vec<Orbits> = [], parsecs: Option<f64> = .None) -> evidence.Report
+    needs { std.tasks.Tasks }
+    fails { Bad }
+    requires sources.len() == files.len()
+{
+    survey_with_ceiling(files, on, sources, origin, limits, orbits, parsecs)?.0
+}
+
+/// `survey`, and how far the strongest simulated tones get that it finds.
+pub fn survey_with_ceiling(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, origin: evidence.Origin, limits: Limits, orbits: Vec<Orbits> = [], parsecs: Option<f64> = .None) -> (evidence.Report, Vec<ceiling.Ceiling>)
     needs { std.tasks.Tasks }
     fails { Bad }
     requires sources.len() == files.len()
@@ -66,21 +78,23 @@ pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
     let gaps: u64 = 0
     let swapped: Vec<Track> = []
     let places: Vec<Vec<evidence.Recovery>> = []
+    let tones: Vec<Track> = []
     // Completeness is measured in every `apart`-th of the windows that the receiver hears, spread over the bands.
-    let audible: Vec<u64> = []
+    // Each window has the frequency of its middle beside it, MHz.
+    let audible: Vec<(u64, f64)> = []
     for i in 0..windows.len() {
         let (b, index) = windows[i]
         let from = index * plans[b].window
         let (lo, hi) = edges(heads[b][0], from, std.num.min(from + plans[b].window, plans[b].nchans))
         if receiver is .Some(r) && !hears(r, lo, hi) { continue }
-        audible.push(i)
+        audible.push((i, (lo + hi) / 2.0))
     }
     let apart = std.num.max(audible.len() / SAMPLED, 1)
     let sampled = [audible[j] for j in 0..audible.len() if j % apart == apart / 2]
     let order = Vec.from_fn(windows.len()) { i => i }
     let parts = std.tasks.par_map_dynamic(order, 1) { i =>
         let (b, index) = windows[i]
-        let seed: Option<u64> = if sampled.contains(i) { .Some(1 + i) } else { .None }
+        let seed: Option<u64> = if sampled.any({ x => x.0 == i }) { .Some(1 + i) } else { .None }
         try search_window(files, plans[b], index, seed)
     }
     for part in parts {
@@ -92,6 +106,7 @@ pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
         gaps += w.gaps
         for k in w.swapped { swapped.push(k.clone()) }
         if !w.recovered.is_empty() { places.push(w.recovered.clone()) }
+        for k in w.tones { tones.push(k.clone()) }
     }
     let controls: Vec<evidence.Control> = []
     if ons > 1 && n > ons {
@@ -113,12 +128,13 @@ pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
             recovered[i].signal = recovered[i].signal.replace(" in the longest scan", " in the longest scan ($needs)")
         }
     }
+    let whole = Axis { channels: axis.channels - dead.to_f64(), ..axis }
     let report = evidence.Report {
         channel: .Radio,
         origin,
         searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}$CHECKS_LEFT_OUT",
         targets: if deaf == nchans { 0 } else { 1 },
-        detections: detections(worth_listing(tracks), swapped, heard, on, starts, rows, sources, origin, h, Axis { channels: axis.channels - dead.to_f64(), ..axis }, limits, receiver),
+        detections: detections(worth_listing(tracks), swapped, heard, on, starts, rows, sources, origin, h, whole, limits, receiver),
         controls,
         recovered,
         terms: ["Breakthrough Listen states no data licence: link to the data, do not copy it."],
@@ -129,7 +145,14 @@ pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
     for b in 0..bands {
         recorded.push(BandFiles { first: firsts[b], files: [File.open(files[i * bands + b])? for i in target], heads: [heads[b][i].clone() for i in target] })
     }
-    with_satellites(move report, worth_listing(tracks), recorded, counted_over(rows), limits.min_snr, orbits)?
+    // One tone at a time beside what is really there: they do not count as copies of each other.
+    let judged = std.num.min(tones.len(), JUDGED)
+    let some = [tones[i * tones.len() / judged].clone() for i in 0..judged]
+    let checked = detections(some, swapped, heard, on, starts, rows, sources, .Simulated, h, whole, limits, receiver)
+    // Nobody asks which satellites were overhead: that can explain a tone and never clears one, so just as many pass.
+    let around = std.text.join([fixed(x.1, 1) for x in sampled], ", ")
+    let ceilings: Vec<ceiling.Ceiling> = if !(report.recovered.any { x => x.rate.n > 0 }) { [] } else { [ceiling.of("steady tones, S/N ${fixed(LEVELS[LEVELS.len() - 1], 0)} in the longest scan, hidden around $around MHz and nowhere else", checked)] }
+    (with_satellites(move report, worth_listing(tracks), recorded, counted_over(rows), limits.min_snr, orbits)?, ceilings)
 }
 
 /// The lowest and the highest frequency of channels `from..to`, MHz.
@@ -181,6 +204,8 @@ priv struct Window {
     swapped: Vec<Track>
     /// Empty if completeness was not measured here.
     recovered: Vec<evidence.Recovery>
+    /// The strongest of the simulated tones that were found.
+    tones: Vec<Track>
 }
 
 /// Searches one window. Completeness is measured there if there is a `seed` for its random tones.
@@ -216,9 +241,10 @@ priv fn search_window(files: Vec<[u8]>, plan: Plan, index: u64, seed: Option<u64
             if !k.also_elsewhere() && within(k.on[0], from - lo, to - lo) { swapped.push(shifted(k, by)) }
         }
     }
-    let recovered = if seed is .Some(n) { completeness(looks, seen, axis, limits, n) } else { [] }
+    let none: (Vec<evidence.Recovery>, Vec<Track>) = ([], [])
+    let (recovered, tones) = if seed is .Some(n) { completeness_and_tones(looks, seen, axis, limits, n) } else { none }
     let (deaf, dead, gaps) = missing(looks, from - lo, to - lo)
-    Window { heard, tracks, deaf, dead, gaps, swapped, recovered }
+    Window { heard, tracks, deaf, dead, gaps, swapped, recovered, tones: [shifted(k, by) for k in tones] }
 }
 
 /// Channels `lo..hi` and what is missing to whole blocks, counted from the first of a file with `nchans` channels. So it does not hang on what
