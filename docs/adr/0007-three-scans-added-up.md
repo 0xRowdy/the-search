@@ -104,7 +104,7 @@ scans added up". The report says how many there are in all, and how many there a
 **Which hundred.** First those from the bands (`radio/bands.blood`, or what lies between two of them) with the fewest false alarms, and among equally many the loudest. A false alarm is any tone that comes up with the roles
 swapped, whether each scan shows it or only the sum. That is the number that `false-alarms-nearby` gives. The first version listed the loudest. But interference is louder than what the sum is made for. In the observation below the 100th had S/N 14.0, and a
 SIMULATED tone with S/N 8 in each scan has 8 to 12 in the sum. So of all the faint tones that the program found nobody would have seen one. [The review](https://github.com/0xRowdy/the-search/pull/175#issuecomment-8187059514) compared three orders
-in that observation:
+in that observation, before [#178](https://github.com/0xRowdy/the-search/pull/178):
 
 | Order | Listed, of the 35 outside four crowded bands | Listed from one comb at 1600 MHz | Chance of a faint tone (S/N 8.5 to 12.5 in the sum) anywhere in the band to be listed |
 |---|---:|---:|---:|
@@ -134,7 +134,7 @@ none was called "also there". The fifth above the carrier is not found at all. S
 | S/N in each scan | up to 0.04 Hz/s: before | sum | listed | 0.04 to 0.16: before | sum | listed | 0.16 to 4.1: before | sum | listed |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 5 |  | 2% | 2% |  | 3% | 3% |  | 0 | 0 |
-| 6.5 |  | 35% | 27% |  | 31% | 24% |  | 0 | 0.3% |
+| 6.5 |  | 35% | 27% |  | 31% | 24% |  | 0.3% | 0.3% |
 | 8 | 0 | 85% | 67% | 0 | 77% | 59% | 0 | 4% | 3% |
 | 11 | 8% | 91% | 73% | 6% | 96% | 75% | 0 | 11% | 9% |
 | 15 | 85% | 94% | 91% | 84% | 96% | 95% | 2% | 27% | 21% |
@@ -142,22 +142,25 @@ none was called "also there". The fifth above the carrier is not found at all. S
 | 30 | 93% | 93% | 93% | 95% | 96% | 95% | 38% | 92% | 79% |
 | 45 | 95% | 96% | 96% | 95% | 95% | 95% | 90% | 98% | 96% |
 
-336, 328 and 656 tones for each strength. S/N 5 and 6.5 were not measured before, and nothing was found at 8. A fast tone spreads over more channels, so it has less S/N in the search than this. What the sum loses at any strength fell on
-interference. What the list loses lies in three bands of satellites with more than 200 false alarms each: 545 SIMULATED tones of all strengths came back there and were not listed.
+336, 328 and 656 tones for each strength. "Before" is measured at `3586f51` and "listed" at `4bdb291`. "Sum" is from `92c2f35`, before #178, which moved the other two columns by two tones at most. S/N 5 and 6.5 were not measured before, and nothing was found at 8. A fast tone spreads over more channels, so it has less S/N in the search than this. What the sum loses at any strength fell on
+interference. What the list loses lies in three bands of satellites with more than 200 false alarms each: 546 SIMULATED tones of all strengths came back there and were not listed.
 
 In 24 made-up scenes that played no part in choosing the rules (the generator of [#155](https://github.com/0xRowdy/the-search/pull/155), seeds 170 and 171) the program finds 607 of 864 SIMULATED tones, and 262 without the sum. It lists 5 as quiet elsewhere that nobody put in
 as tones of the target, and 1 without the sum.
 
-**False alarms.** In that observation the sum shows 43,759 tones, 42,361 of them also elsewhere. **1,398 are quiet elsewhere, and with the roles swapped 1,282 are.** So being quiet elsewhere means nothing there by itself.
-1,363 and 1,256 of them lie in four bands of satellites (`radio/bands.blood`): 1518 to 1559 MHz (694 and 686), 1559 to 1610 (408 and 316), 1610 to 1626.5 (228 and 244) and 1670 to 1710 (33 and 10). In the rest of the band there are 35 and 26.
+**False alarms.** In that observation the sum shows 43,291 tones, 41,989 of them also elsewhere (`4bdb291`). **1,302 are quiet elsewhere, and with the roles swapped 1,278 are.** So being quiet elsewhere means nothing there by itself.
+All but 36 of the 1,302 lie in four bands of satellites (`radio/bands.blood`). How they are spread was counted at `92c2f35`, before #178, when there were 1,398 and 1,282: 1518 to 1559 MHz (694 and 686), 1559 to 1610 (408 and 316), 1610 to 1626.5 (228 and 244),
+1670 to 1710 (33 and 10), and the rest of the band (35 and 26).
 
-In 19 single stretches of 2^20 channels of the same kind of data (3 MHz, as wide as a coarse channel) that played no part in choosing the rules there is none, in either role. In the five that did there are 58, 1, 1, 0 and 0, and 171, 0, 0, 0
-and 0 with the roles swapped. The 58 and the 171 are both in the one from 1546.4 to 1549.4 MHz of the observation above.
+In 19 single stretches of 2^20 channels of the same kind of data (3 MHz, as wide as a coarse channel) that played no part in choosing the rules there is none, in either role. In the five that did there are 59, 1, 1, 0 and 0, and 172, 0, 0, 0
+and 0 with the roles swapped. The 59 and the 172 are both in the one from 1546.4 to 1549.4 MHz of the observation above.
 
-**What is listed.** All 35 from outside the four bands, then the 33 from 1670 to 1710 MHz, and the 32 loudest from 1610 to 1626.5. `fixed-to-the-ground` explains 8 of the 100, and the other 92 stay `Unvetted`. For 43 `off-source` could not be tested, because another signal crosses the path.
+**What is listed.** All 36 from outside the four bands, then the 31 from 1670 to 1710 MHz, and the 33 loudest from 1610 to 1626.5. `fixed-to-the-ground` explains 8 of the 100, and the other 92 stay `Unvetted`. For 42 `off-source` could not be tested, because another signal crosses the path.
 
-- The 35 come from some ten places. 15 lie within 0.12 MHz near 1452.7 MHz and drift alike, 5 near 1373.88 MHz, 4 near 1442.7, 3 near 1464.9 and 3 near 1627. Five are alone.
-- We looked at one from each of these ten places in the spectra. One lies on something broad that wanders through all six scans (1183.29 MHz), one on
+- The 36 come from some eleven places. 15 lie within 0.12 MHz near 1452.7 MHz and drift alike, 5 near 1373.88 MHz, 4 near 1442.7, 3 near 1464.9 and 3 near 1627. Six are alone.
+- The first of the list, at 1187.565 MHz with S/N 60, is no tone of its own. In the spectra its path is pieced together from two bright lines, one that drifts steadily and one that wanders, and both are there in all six scans. `off-source` could not be
+  tested, because another signal crosses the path. No check explains it yet ([#176](https://github.com/0xRowdy/the-search/issues/176)).
+- We looked at one from each of the ten other places in the spectra. One lies on something broad that wanders through all six scans (1183.29 MHz), one on
   bursts that are in all six (1626.72), and one on two bursts of a single spectrum, in the second and the third scan of the target (1373.88). Seven are narrow, move by 0.021 Hz/s at most, and are too faint to be seen by eye.
 - Between 1435 and 1518 MHz there are 24, and 6 with the roles swapped. All 24 are nearly still, and 15 of them look like one case, so the difference is smaller than it seems. We read nothing into it.
 
@@ -169,5 +172,5 @@ and 0 with the roles swapped. The 58 and the 171 are both in the one from 1546.4
 
 We have no list of these satellites for 2016.
 
-**What it costs.** The whole observation, six files of 256 coarse channels, took 2,076 s of processor time without the sum and 2,906 s with it (1.40 times), 437 and 610 s on the clock with five threads, and 3.5 and 4.3 GB of memory of its own, on an AMD
-Ryzen 7 9800X3D. One stretch of 2^20 channels by itself, with one thread and its simulated tones, takes 44 s of processor time instead of 24 when it is quiet, and 561 instead of 327 in the most crowded we have, from 1546.4 to 1549.4 MHz.
+**What it costs.** The whole observation, six files of 256 coarse channels, took 2,147 s of processor time without the sum (`3586f51`) and 3,071 s with it (`4bdb291`, 1.43 times), 469 and 655 s on the clock with five threads, and 3.4 and 4.3 GB of memory of its own, on an AMD
+Ryzen 7 9800X3D that was busy with other work too. One stretch of 2^20 channels by itself, with one thread and its simulated tones, takes 49 s of processor time instead of 25 when it is quiet, and 183 instead of 104 in the most crowded we have, from 1546.4 to 1549.4 MHz.
