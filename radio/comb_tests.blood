@@ -149,6 +149,25 @@ test "a tone that something hides all of in one scan is left open, and one that 
     }
 }
 
+test "a tone of which the search had only a part, because louder lines were in its way, is not explained by the S/N of that part" {
+    provide { std.tasks.PoolTasks } {
+        // The numbers of a SIMULATED tone in real scans, measured by another program (https://github.com/0xRowdy/the-search/pull/192#issuecomment-8196326523). The whole path has S/N 12.5, 11.8
+        // and 13.4. The signals that are also elsewhere leave 2.4, 5.0 and 4.6, from 33, 62 and 45% of the samples. The search had hardly more, 2.6, 5.0 and 5.2, which is too little for any tone.
+        let nothing = three([], 2700)
+        let a = Added { on: [Hit { snr: had, ..Hit { chan: 3000 + from, steps: 30, wide: 2, snr: 0.0 } } for (from, had) in [(0u64, 2.4f64), (70, 5.0), (140, 4.6)]], snr: 9.5 }
+        // Each spills over six channels more, so it takes the last 11, 6 and 9 of the 16 spectra.
+        let there: Vec<Signal> = [fills(3016, 3040), fills(3096, 3120), fills(3160, 3180)]
+        let seen = [Found { lines: [], signals: if i % 2 == 0 { [there[i / 2]] } else { there.clone() } } for i in 0..6]
+        // Two more that three scans would show, with S/N 10.4 and 15.6 in the sum, and one of 5.2 that they would not.
+        for (level, open) in [([12.5f64, 11.8, 13.4], true), ([6.0, 6.0, 6.0], true), ([3.0, 12.0, 12.0], true), ([3.0, 3.0, 3.0], false)] {
+            let looks = in_turn_of(three([Faint { at: 3000.0, drift: 2.0, wide: 2, level }], 2600), nothing)
+            let left = left_alone(a, [looks[0].clone(), looks[2].clone(), looks[4].clone()], looks, seen, [0, 2, 4], [1, 3, 5], HYDROGEN, 8.0) ?? return assert false
+            assert left.each[0].1 > 0.25 && left.each[0].1 < 0.4 && left.each[1].1 > 0.55 && left.each[1].1 < 0.7 && left.each[2].1 > 0.4 && left.each[2].1 < 0.55
+            assert left.tested != open
+        }
+    }
+}
+
 /// A path of S/N 60.1 that only the sum shows, of which this is left, and is as loud elsewhere on the path itself as noise is, or much louder.
 priv fn borrowing(left: Option<Left>, there: bool = false) -> Track {
     let g = signal_of(steep(3000), Spectra { rows: 16, width: COMB, power: [] })
@@ -172,6 +191,8 @@ test "a path is explained by what is left of it only if that is too little for a
         ([15.7f64, 40.7, 46.2], [15.7f64, 0.0, 40.8], [1.0f64, 0.0, 0.72], true), ([15.7, 40.7, 46.2], [15.7, 0.0, 40.8], [1.0, 1.0, 0.72], false), ([15.7, 6.0, 46.2], [15.7, 0.0, 40.8], [1.0, 0.0, 0.72], false),
         // By hand: S/N 4 in half of the samples is 5.66 in all, or by the noise 2.713 more, 8.37. Three scans of S/N 4.62 have 8.00 together: 4.62 = (1.35 + 1.918) / 0.7071.
         ([30.0, 30.0, 30.0], [4.0, 4.0, 4.0], [0.5, 0.5, 0.5], true), ([30.0, 30.0, 30.0], [1.36, 1.36, 1.36], [0.5, 0.5, 0.5], true), ([30.0, 30.0, 30.0], [1.34, 1.34, 1.34], [0.5, 0.5, 0.5], false),
+        // From 0.8 of the samples: 4.62 = (2.92 + 2.713 * 0.4472) / 0.8944.
+        ([30.0, 30.0, 30.0], [2.94, 2.94, 2.94], [0.8, 0.8, 0.8], true), ([30.0, 30.0, 30.0], [2.90, 2.90, 2.90], [0.8, 0.8, 0.8], false),
         // Together enough, but 7.07 is asked of the two others without the loudest. Each of them has 3.53 at most: 3.53 = (0.58 + 1.918) / 0.7071.
         ([30.0, 30.0, 30.0], [0.57, 0.57, 6.0], [0.5, 0.5, 0.5], false), ([30.0, 30.0, 30.0], [0.59, 0.59, 6.0], [0.5, 0.5, 0.5], true),
         // Nor a quarter of the loudest: that has 36.9 at least, (28.0 - 1.918) / 0.7071, and a quarter is 9.22 = (4.60 + 1.918) / 0.7071.
@@ -193,19 +214,43 @@ test "what could not be tested is not explained, and the check says what is left
     assert gone.outcome is .Explained && gone.detail == "$left Counted up to all of its samples, that is still too little for a tone, or not there each time."
 }
 
-priv fn text_of(added: Vec<Track>, quiet: u64) -> str {
-    added_text([i % 2 == 0 for i in 0..6], [16u64, 16, 16, 16, 16, 16], HYDROGEN, [320.0 * i.to_f64() for i in 0..6], added, quiet, 0, false)
+test "a path that borrows its power is not listed, is no false alarm, and does not count as a simulated tone that came back" {
+    provide { std.tasks.PoolTasks } {
+        let two: Vec<Track> = [lent(true), lent(false), borrowing(.None)]
+        assert in_order(two, [], band(1187.0)).len() == 1
+        let tone = Tone { chan: 3000.0, steps: 30.0 }
+        assert among([two[0].clone(), two[1].clone()], tone, 1.0) is .None && among(two, tone, 1.0) == .Some(2)
+        // A comb in all six scans, in which some paths borrow their power in either role (the first tests here).
+        let files = [written(1420.0, 2.7939677e-6, 320.0 * i.to_f64(), COMB, comb(100.0, i, 5001 + 7 * i)) for i in 0..6]
+        let r = surveyed(files, .Simulated, FROM_EIGHT)?
+        assert r.searched.contains(" cross or touch, in each scan of the target, ")
+        assert !(r.detections.any { d => d.summary.starts_with("Only in three scans added up") }) && r.controls[1].passed == 0
+    }
 }
 
-test "the report counts paths that borrow their power apart from those that are heard elsewhere, and says how many could not be tested" {
+priv fn text_of(added: Vec<Track>, quiet: u64) -> str {
+    added_text([i % 2 == 0 for i in 0..6], [16u64, 16, 16, 16, 16, 16], HYDROGEN, [320.0 * i.to_f64() for i in 0..6], band(1187.0), added, quiet, 0, false)
+}
+
+/// One that could not be tested, of this S/N and from this channel on.
+priv fn open_at(chan: u64, snr: f64) -> Track {
+    let g = signal_of(steep(chan), Spectra { rows: 16, width: COMB, power: [] })
+    Track { on: [g, g, g], snr, ..lent(false) }
+}
+
+test "the report counts paths that borrow their power apart from those that are heard elsewhere, and says how many could not be tested and where the loudest are" {
     let quiet = borrowing(.None)
     // One that is heard on the path itself as well is no more than that.
     let there = borrowing(.Some(Left { snr: 39.4, each: [x for x in REAL], tested: false }), true)
     assert quiet.is_quiet() && !there.is_quiet() && !lent(true).is_quiet() && !lent(true).also_elsewhere()
-    let all = text_of([quiet.clone(), there, lent(true), lent(false), lent(true), lent(false), lent(true)], 1)
-    assert all.starts_with(" Three scans of the target added up along the path of a tone show 7 more that no scan has to show by itself. 1 of those were also there when the telescope pointed elsewhere. 5 of those lead, in each scan of the target, through signals that are also there elsewhere, and without these too little is left. They are not listed. 2 of them could not be tested, and nothing explains them: the other signals take so many of their samples that what is left may be from a steady tone.")
+    // Channels are 2.7939677 Hz wide, so channel 3000 is at 1187 MHz and 8,381.9 Hz.
+    let open = [open_at(3000, 60.1), open_at(4000, 75.2), open_at(5000, 20.0), open_at(6000, 64.3)]
+    let all = text_of([quiet.clone(), there.clone(), lent(true), open[0].clone(), lent(true), open[1].clone(), open[2].clone(), open[3].clone()], 1)
+    assert all.starts_with(" Three scans of the target added up along the path of a tone show 8 more that no scan has to show by itself. 1 of those were also there when the telescope pointed elsewhere. Another 6 cross or touch, in each scan of the target, signals that are also there when the telescope points elsewhere. Without the parts where they do, they are too faint to count as found, so they are not listed. For 4 of them, the loudest at 1187.011176 MHz (S/N 75.2), 1187.016764 MHz (S/N 64.3), 1187.008382 MHz (S/N 60.1), we cannot say whether anything of their own is there, because the other signals cover too much of their path.")
     let tested = text_of([lent(true)], 0)
-    assert tested.contains(" 1 of those lead, ") && !tested.contains("also there when the telescope") && !tested.contains("could not be tested")
+    assert tested.contains(" 1 of those cross or touch, ") && !tested.contains("telescope pointed elsewhere.") && !tested.contains("we cannot say")
+    // If there are no more than three, all are named; one that is also heard on the path itself never is.
+    assert text_of([there.clone(), open[2].clone()], 0).contains(" For 1 of them, at 1187.013970 MHz (S/N 20.0), we cannot say ") && !text_of([there], 0).contains("we cannot say")
     assert !text_of([quiet], 1).contains(" of those ")
 }
 
