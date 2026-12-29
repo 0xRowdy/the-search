@@ -31,6 +31,7 @@ That runs your command, with the folder and the path of the list put at its end,
 |---|---|---|---|
 | *The most that is possible* | *about 0.94* | | |
 | **`search.py`, the one to beat** | **0.713** | **0.698** | 2026-12-29 |
+| The Search 0.4.0 ([which commit was measured](NUMBERS.md#repeat-them)) | 0.552 | 0.549 | 2026-12-29 |
 | The Search 0.2.0 | 0.204 | 0.193 | 2026-12-29 |
 | turboSETI 2.3.2, a [search program from Berkeley](https://github.com/UCBerkeleySETI/turbo_seti) | 0.090 | 0.089 | 2026-12-29 |
 
