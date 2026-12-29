@@ -72,3 +72,33 @@ test "simulated tones are judged at their own frequency, and from all over the b
         assert known[0].explained >= 20 && known[0].explained <= 32 && known[0].explained + known[0].open == 100
     }
 }
+
+test "simulated tones are judged in the file they are in, if each scan has several" {
+    provide { std.tasks.PoolTasks } {
+        // One file ends at 8400 MHz and the other begins there, where spacecraft far from Earth send.
+        let files: Vec<std.bytes.Bytes> = []
+        for i in 0..6 { for from in [8400.0f64 - 187.5 / 64.0, 8400.0] { files.push(wider(from, 187.5 / 64.0 / 8192.0, 320.0 * i.to_f64(), [], files.len(), 8192)) } }
+        let (_, ceilings) = survey_with_ceiling([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [source() for _ in 0..12], .Real, FEW)?
+        let known = ceilings[0].held.filter { h => h.by == "known-transmitters" }
+        assert known.len() == 1 && known[0].explained > 2 && known[0].open > 2
+    }
+}
+
+/// How many simulated tones `lookalikes` holds back in 105 MHz around 1420 MHz where `lines` are in every scan, and how many were checked.
+priv fn with_lookalikes(lines: Vec<(f64, f64, f64)>) -> (u64, u64) needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } {
+    let files = [wider(1378.0, 0.0064, 320.0 * i.to_f64(), lines, 1 + i, 16_384) for i in 0..6]
+    let (_, ceilings) = survey_with_ceiling([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [source() for _ in 0..6], .Real, FEW)?
+    let held: u64 = 0
+    for h in ceilings[0].held { if h.by == "lookalikes" { held += h.explained + h.open } }
+    (held, ceilings[0].checked)
+}
+
+test "simulated tones are judged beside the real signals: more of them have lookalikes among many lines" {
+    provide { std.tasks.PoolTasks } {
+        // One for every half step of drift that is searched.
+        let lines: Vec<(f64, f64, f64)> = [(200.0 + 250.0 * k.to_f64(), -15.0 + 0.5 * k.to_f64(), 60.0) for k in 0..61]
+        let (quiet, crowded) = (with_lookalikes([])?, with_lookalikes(lines)?)
+        assert quiet.1 > 8 && 4 * quiet.0 < quiet.1
+        assert crowded.1 > 8 && 4 * crowded.0 > 3 * crowded.1
+    }
+}
