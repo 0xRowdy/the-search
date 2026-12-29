@@ -198,6 +198,17 @@ Same settings, measured here. All three OFF scans (0012, 0014, 0016) give **0** 
 in turboSETI's own regression test (`test/pipelines_util.py`, run there at ±2 Hz/s). The upper line fails because in scan 0013 the strongest nearby peak is
 a different line, 117 channels from the predicted place.
 
+**Fainter lines that must be there.** Voyager puts its telemetry on "a symmetrical square wave signal" of 22.5 kHz ([Ludwig and Taylor, "Voyager Telecommunications", DESCANSO
+article 4, JPL 2002](https://descanso.jpl.nasa.gov/DPSummary/Descanso4--Voyager_new.pdf), section 2.2.4), and a square wave holds the odd harmonics of its frequency and no even ones. The first are the
+two sidebands in the table. The others are too faint for turboSETI's S/N 10. Added up beside the carrier in the three ON scans, 600 Hz wide, with `tools/check/voyager_harmonics.py`:
+
+| Times 22.5 kHz from the carrier | ±1 | ±2 | ±3 | ±4 | ±5 | ±6 | ±7 | ±8 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| S/N, below / above it | 313 / 309 | 0.9 / −0.6 | 31.5 / 28.8 | 0.9 / −0.5 | 11.8 / 11.2 | −1.0 / −0.3 | 3.9 / 8.1 | −2.1 / 0.6 |
+| The same in the OFF scans | −1.0 / −0.5 | 3.8 / 1.7 | −1.0 / −0.6 | −1.4 / −0.4 | −0.4 / 0.6 | 0.5 / −0.1 | −0.5 / −0.5 | 1.7 / 0.3 |
+
+So this is a known answer for a search that adds up scans. Ours lists the third harmonic above the carrier and the fifth below it, and loses the third below ([ADR 0007](../adr/0007-three-scans-added-up.md)).
+
 turboSETI's event levels (from source, `find_event/find_event.py`):
 
 | Level | Rule |

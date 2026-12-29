@@ -38,8 +38,8 @@ priv fn track(steps: f64) -> Track {
 }
 
 /// What `lookalikes` says in a search that goes to 392 steps and S/N 8.
-priv fn judged(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, when: Vec<f64>, rows: Vec<u64>, axis: Axis, h: Header) -> evidence.Check {
-    lookalikes(k, heard, without_still(heard), on, when, rows, axis, h, Limits { max_steps: 392, min_snr: 8.0, method: .Full })
+priv fn judged(k: Track, heard: Vec<Vec<Signal>>, on: Vec<bool>, when: Vec<f64>, rows: Vec<u64>, axis: Axis, h: Header, min_snr: f64 = 8.0) -> evidence.Check {
+    lookalikes(k, heard, without_still(heard), on, when, rows, axis, h, Limits { max_steps: 392, min_snr, method: .Full })
 }
 
 /// The verdict on a tone drifting `steps` a scan when `others` are heard too: a start channel, a drift,
@@ -370,12 +370,12 @@ test "copies are not ruled out unless one that was off during one turn away coul
     assert weak == "a copy needs S/N 19.5 in the longest scan of the target to be found in three scans if it was off during one turn away"
 }
 
-/// Whether copies are ruled out of a tone of S/N `each` in every scan, where no other line was found.
-priv fn ruled_out(each: f64) -> evidence.Outcome {
+/// Whether copies are ruled out of a tone of S/N `each` in every scan of the target, where no other line was found. Elsewhere it would have `share` of that.
+priv fn ruled_out(each: f64, share: f64 = 1.0, min_snr: f64 = 8.0) -> evidence.Outcome {
     let none: Vec<Vec<Signal>> = [[] for _ in 0..6]
     let h = band(1400.0)
-    let k = Track { would: [each for _ in 0..6], snr: each * std.f64.sqrt(3.0), ..track(9.0) }
-    judged(k, none, std.slice.to_vec(TURNS), starts(), even(), whole(h), h).outcome
+    let k = Track { would: [if t { each } else { share * each } for t in TURNS], snr: each * std.f64.sqrt(3.0), ..track(9.0) }
+    judged(k, none, std.slice.to_vec(TURNS), starts(), even(), whole(h), h, min_snr).outcome
 }
 
 test "copies are not ruled out of a tone so weak that one as loud would be missed" {
@@ -383,6 +383,9 @@ test "copies are not ruled out of a tone so weak that one as loud would be misse
     // (tools/check/copy_missed.py). With S/N 9 a copy that is there passes unseen beside 4.6 of 100 such tones.
     for each in [11.2f64, 12.0, 30.0] { assert ruled_out(each) == .Survived }
     for each in [8.0f64, 9.0, 11.1] { assert ruled_out(each) is .NotRun(_) }
+    // The scans elsewhere show 0.95 of it: then 0.95 of its S/N has to be 8 + 2.713 * sqrt(1 + 0.95^2 / 3) = 11.09. And above a threshold of 10 it is 13.13.
+    assert ruled_out(11.5, 0.95) is .NotRun(_) && ruled_out(11.7, 0.95) == .Survived
+    assert ruled_out(13.0, 1.0, 10.0) is .NotRun(_) && ruled_out(13.2, 1.0, 10.0) == .Survived
     let .NotRun(why) = ruled_out(9.0) else { assert false; return }
     assert why == "a copy as loud as the tone would have S/N 9.0 in one of the three scans that have to show it if it was off during one turn away, and needs 11.1 to be found there"
 }
@@ -418,6 +421,10 @@ test "a tone has to be there in three scans of the target" {
     let k = track(9.0)
     assert repeats(k).outcome is .Survived
     assert repeats(Track { on: k.on.slice(0, 2), ..k.clone() }).outcome is .NotRun(_)
+    // If it took the sum of the scans to find it nothing says that each has it, however loud its path is in each.
+    let on = k.on.clone()
+    on[1].line.snr = 27.9
+    assert repeats(Track { on: on, added: true, ..k.clone() }).outcome is .NotRun(why) && why.contains(", 27.9, ")
 }
 
 priv fn block(line: u64, low: u64, high: u64) -> Signal {
@@ -475,6 +482,37 @@ test "a report lists every track that is quiet elsewhere, but only the loudest o
     assert worth_listing(tracks.slice(0, 50)).len() == 50
 }
 
+/// A tone at so many MHz that only the sum shows, in channels of 1 kHz from 1500 MHz on.
+priv fn sum(mhz: f64, snr: f64, heard: bool) -> Track {
+    Track { on: [at((mhz - 1500.0) * 1000.0, 9.0)], off: [if heard { Heard { snr: 30.0, ln_p: .Some(-400.0) } } else { quiet() }], snr, added: true, ..track(9.0) }
+}
+
+/// How many of ten came back.
+priv fn came_back(signal: str, hits: u64) -> evidence.Recovery { evidence.Recovery { signal: signal.clone(), rate: evidence.Rate.of(hits, 10) } }
+
+test "tones that only the sum shows are listed by the false alarms in their band, then by S/N, and a simulated one has to get in among them" {
+    // 1518 MHz is where a band of satellites begins, and 1559 where the next does (47 CFR 2.106).
+    let h = Header { foff: 1.0e-3, ..band(1500.0) }
+    let alarms: Vec<f64> = [1530.0, 1540.0, 1570.0]
+    let got = in_order([sum(1520.0, 30.0, false), sum(1565.0, 9.0, false), sum(1501.0, 8.1, false), sum(1525.0, 40.0, false), sum(1502.0, 8.2, false), sum(1503.0, 50.0, true), sum(1566.0, 12.0, false)], alarms, h)
+    assert [(x.0.alarms, x.1.snr) for x in got] == [(0u64, 8.2f64), (0, 8.1), (1, 12.0), (1, 9.0), (2, 40.0), (2, 30.0)]
+    // The list has room for 100. Behind 30 tones where nothing comes up elsewhere there is room for 70 of those from 1518 MHz on.
+    let many = [sum(1501.0 + 0.1 * i.to_f64(), 9.0, false) for i in 0..30]
+    for i in 0..80 { many.push(sum(1520.0 + 0.1 * i.to_f64(), 100.0 - i.to_f64(), false)) }
+    let all = in_order(many, alarms, h)
+    assert all.len() == 110 && first_hundred(all).len() == 100 && first_hundred(all)[99].snr == 31.0 && first_hundred(got).len() == 6
+    for (mhz, snr, room) in [(1510.0f64, 8.0f64, true), (1550.0, 31.5, true), (1550.0, 30.5, false), (1600.0, 8.0, true)] { assert has_room(all, standing(mhz, snr, alarms)) == room }
+    assert has_room(all.slice(0, 99), standing(1550.0, 8.0, alarms))
+}
+
+test "a simulated tone that the list has no room for counts as missed, and the report says so" {
+    // Three kinds of drift for each strength, from S/N 5 and 6.5 on.
+    let left = without_unlisted([came_back("a", 5), came_back("b", 6), came_back("c", 7), came_back("d", 8)], [1, 3, 3])
+    assert [(x.signal.clone(), x.rate.hits, x.rate.n) for x in left] == [("a", 5u64, 10u64), ("b", 5, 10), ("c", 7, 10), ("d", 6, 10)]
+    assert left_out(true, [1, 3, 3, 6]).contains(" so they count as missed: 1 with S/N 5, 2 with S/N 6.5, 1 with S/N 8. No two are added close together, ")
+    assert !left_out(true, []).contains("count as missed") && !left_out(false, []).contains("list")
+}
+
 /// The same check of a tone at 1420 MHz with no interference near it, for a cadence written as in `scans`.
 priv fn no_alarms(order: str) -> evidence.Outcome {
     let rows = [if c == 'T' || c == 'O' { 107u64 } else { 18 } for c in order.chars()]
@@ -489,6 +527,17 @@ test "false alarms are not ruled out where a scan elsewhere could not have shown
         let c = false_alarms_nearby(k, 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [], min_snr)
         assert (c.outcome is .Survived) == enough && (c.outcome is .NotRun(_)) == !enough
         if enough { assert c.detail.ends_with(if last == 15.0 { "S/N 20.0 or more in a scan of the target." } else { "S/N 10.0 or more in a scan of the target." }) }
+    }
+}
+
+test "false alarms of three scans added up are asked for in the three elsewhere added up" {
+    // The tone has S/N 52 in three scans, and would have (30 + 30 + `last`) / sqrt(3) elsewhere: 43.30 with 15 in the last, though a single scan with S/N 15 could not have shown
+    // a false alarm above 16. Both are uncertain by the noise, so it has to be above the threshold by 2.713 * sqrt(1 + (43.30 / 52)^2) = 3.53.
+    for (last, min_snr, enough) in [(15.0f64, 16.0f64, true), (15.0, 39.7, true), (15.0, 39.9, false), (std.f64.NAN, 8.0, false)] {
+        let k = Track { off: [Heard { expected: 30.0, ..quiet() }, Heard { expected: 30.0, ..quiet() }, Heard { expected: last, ..quiet() }], added: true, ..track(9.0) }
+        let c = false_alarms_nearby(k, 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [], min_snr)
+        assert (c.outcome is .Survived) == enough && c.detail.contains("tones that each of three scans shows, or only all together, heard only when")
+        assert false_alarms_nearby(k, 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [1421.0], min_snr).outcome is .NotRun(_)
     }
 }
 

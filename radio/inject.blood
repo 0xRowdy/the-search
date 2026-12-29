@@ -5,6 +5,16 @@ namespace radio
 /// spread out more, so it scores lower. In a shorter scan the same tone scores lower too.
 const LEVELS: [f64; 7] = [8.0, 11.0, 15.0, 20.0, 30.0, 45.0, 70.0]
 
+/// Weaker ones, which hardly any scan shows by itself. They are measured if the scans of the target can be added up.
+const FAINT_LEVELS: [f64; 2] = [5.0, 6.5]
+
+/// All strengths that are measured, the weakest first.
+priv fn strengths(adds: bool) -> Vec<f64> {
+    let out = if adds { FAINT_LEVELS.to_vec() } else { [] }
+    for x in LEVELS { out.push(x) }
+    out
+}
+
 @derive(Copy)
 priv struct Tone {
     /// Where it is at the start of the first scan. Whole numbers are the middles of channels.
@@ -17,18 +27,45 @@ priv struct Tone {
 ///
 /// Tones are **simulated** and added to a copy of the real ON scans: steady, with a constant drift.
 /// Places and drifts are random and blind to what is there, so a tone lost under interference or in
-/// dropped data counts as missed. One counts as found if it is followed through every ON scan and not
-/// heard in the OFF scans, whatever the other checks would say of it. `seen` holds what was really
-/// found in each scan.
+/// dropped data counts as missed. One counts as found if it is followed through every ON scan, or found in all of
+/// them added up, and not heard in the OFF scans, whatever the other checks would say of it. `seen` holds what was
+/// really found in each scan.
 pub fn completeness(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limits, seed: u64) -> Vec<evidence.Recovery>
     needs { std.tasks.Tasks }
     requires looks.len() > 0 && seen.len() == looks.len() && limits.max_steps > 0
 {
-    completeness_and_tones(looks, seen, axis, limits, seed).0
+    let tracks = follow(looks, seen, axis, limits)
+    completeness_and_tones(looks, seen, tracks, follow_added(looks, seen, tracks, axis, limits), axis, limits, seed).recovered
 }
 
-/// The same, and the tracks of the strongest tones that were found, for the checks to look at.
-priv fn completeness_and_tones(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limits, seed: u64) -> (Vec<evidence.Recovery>, Vec<Track>)
+/// Every tone that is found, one way or the other.
+priv fn all_tracks(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limits) -> Vec<Track> needs { std.tasks.Tasks } requires seen.len() == looks.len() {
+    let out = follow(looks, seen, axis, limits)
+    for k in follow_added(looks, seen, out, axis, limits) { out.push(k.clone()) }
+    out
+}
+
+/// What simulated tones say of one window.
+priv struct Measured {
+    /// How many are found, for each strength and each kind of drift.
+    recovered: Vec<evidence.Recovery>
+    /// The strongest that are found, for the checks to look at.
+    tones: Vec<Track>
+    /// Those found that only the sum of the scans shows.
+    summed: Vec<Summed>
+}
+
+/// A simulated tone that only the sum of the scans shows. If the list of the report has no room for it, nobody would see it.
+@derive(Copy)
+priv struct Summed {
+    /// Where it counts in `Measured.recovered`.
+    entry: u64
+    chan: u64
+    snr: f64
+}
+
+/// `completeness`, and more of the tones that were found. `tracks` and `sums` are what `follow` and `follow_added` give without them.
+priv fn completeness_and_tones(looks: Vec<Look>, seen: Vec<Found>, tracks: Vec<Track>, sums: Vec<Track>, axis: Axis, limits: Limits, seed: u64) -> Measured
     needs { std.tasks.Tasks }
     requires looks.len() > 0 && seen.len() == looks.len() && limits.max_steps > 0
 {
@@ -36,36 +73,71 @@ priv fn completeness_and_tones(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, l
     let slow = axis.width / axis.tsamp
     let fast = limits.max_steps.to_f64() * axis.width / span(axis, looks[0].s)
     let rng = std.rand.seeded(seed)
-    let real = follow(looks, seen, axis, limits)
-    let out: Vec<evidence.Recovery> = []
-    let strongest: Vec<Track> = []
-    for level in LEVELS {
+    let real = tracks.clone()
+    for k in sums { real.push(k.clone()) }
+    let levels = strengths(can_add(looks))
+    let faint = levels.len() - LEVELS.len()
+    let parts: Vec<Vec<evidence.Recovery>> = [[] for _ in levels]
+    let out = Measured { recovered: [], tones: [], summed: [] }
+    // The weak ones last, so that the random numbers of the others do not hang on them.
+    for j in 0..levels.len() {
+        let at = (j + faint) % levels.len()
+        let level = levels[at]
         let (rates, found) = recovered(looks, seen, real, axis, limits, level, mut rng)
         let tone = "${steady(level)}, drift"
         let kinds = ["${slowest_tones(level)} ${fixed(slow / 4.0, 2)}", "$tone ${fixed(slow / 4.0, 2)} to ${fixed(slow, 2)}", "$tone ${fixed(slow, 2)} to ${fixed(fast, 1)}"]
-        for i in 0..KINDS { out.push(evidence.Recovery { signal: "${kinds[i]} Hz/s", rate: rates[i] }) }
-        strongest = found
+        parts[at] = Vec.from_fn(KINDS) { i => evidence.Recovery { signal: "${kinds[i]} Hz/s", rate: rates[i] } }
+        for (kind, k) in found {
+            if k.added { out.summed.push(Summed { entry: at * KINDS + kind, chan: k.on[0].line.chan, snr: k.snr }) }
+            if at + 1 == levels.len() { out.tones.push(k.clone()) }
+        }
     }
-    (out, strongest)
+    for p in parts { for x in p { out.recovered.push(x.clone()) } }
+    out
+}
+
+/// What was recovered, without so many found tones as `entries` has of each entry: they count as missed.
+priv fn without_unlisted(recovered: Vec<evidence.Recovery>, entries: Vec<u64>) -> Vec<evidence.Recovery> {
+    Vec.from_fn(recovered.len()) { i =>
+        let x = recovered[i]
+        evidence.Recovery { rate: evidence.Rate.of(x.rate.hits - entries.count { e => e == i }, x.rate.n), ..x.clone() }
+    }
+}
+
+/// What the report says of the found tones, by their `entries`, that the list has no room for.
+priv fn unlisted_text(entries: Vec<u64>) -> str {
+    let levels = strengths(true)
+    let each: Vec<str> = []
+    for i in 0..levels.len() {
+        let n = entries.count { e => e / KINDS == i }
+        if n > 0 { each.push("$n with S/N ${level_text(levels[i])}") }
+    }
+    if each.is_empty() { return "" }
+    " More came back that the list has no room for, and nobody would see those, so they count as missed: ${std.text.join(each, ", ")}."
 }
 
 /// How the entries for the slowest tones begin.
 pub fn slowest_tones(level: f64) -> str { "${steady(level)}, drift up to" }
 
 /// What was added, and when it counts as found.
-priv fn steady(level: f64) -> str { "steady tone followed and not heard elsewhere, S/N ${fixed(level, 0)} in the longest scan" }
+priv fn steady(level: f64) -> str { "steady tone followed and not heard elsewhere, S/N ${level_text(level)} in the longest scan" }
 
-/// What the rates leave out: a high one does not mean that a tone would reach `FollowUp`.
-const CHECKS_LEFT_OUT: str = " A simulated tone counts as found if it is followed through every scan of the target and not heard elsewhere, whatever the checks would say of it. No two are added close together, so how often a tone beside a louder one is missed was not measured. Where lookalikes or another check cannot run, no tone reaches FollowUp."
+priv fn level_text(level: f64) -> str { fixed(level, if level == std.f64.floor(level) { 0 } else { 1 }) }
+
+/// What the rates leave out: a high one does not mean that a tone would reach `FollowUp`. `unlisted` are the entries of the tones found that the list has no room for.
+priv fn left_out(adds: bool, unlisted: Vec<u64>) -> str {
+    let how = if adds { "it is followed through every scan of the target, or if only all of them added up show it and this report would list it," } else { "it is followed through every scan of the target" }
+    " A simulated tone counts as found if $how and not heard elsewhere, whatever the checks would say of it.${unlisted_text(unlisted)} No two are added close together, so how often a tone beside a louder one is missed was not measured. Where lookalikes or another check cannot run, no tone reaches FollowUp."
+}
 
 /// Kinds of tones, by their drift: up to a quarter of a channel per spectrum, up to one channel, and faster. The slowest
 /// are counted by themselves because a short scan cannot tell them from the many lines that stand still.
 const KINDS: u64 = 3
 
-/// Injects one tone per stretch of band at one strength. Returns the rates for each kind, and the tracks of the tones that were found.
+/// Injects one tone per stretch of band at one strength. Returns the rates for each kind, and the kinds and tracks of the tones that were found.
 priv fn recovered(
     looks: Vec<Look>, seen: Vec<Found>, real: Vec<Track>, axis: Axis, limits: Limits, level: f64, mut rng: std.rand.Rng,
-) -> (Vec<evidence.Rate>, Vec<Track>) needs { std.tasks.Tasks } {
+) -> (Vec<evidence.Rate>, Vec<(u64, Track)>) needs { std.tasks.Tasks } {
     let s = looks[0].s
     let last = s.last()
     let t = span(axis, s)
@@ -113,17 +185,17 @@ priv fn recovered(
     let heard = listen_to_all(Vec.from_fn(ons.len()) { i => with[ons[i]].clone() }, limits)
     let all = [f.clone() for f in seen]
     for i in 0..ons.len() { all[ons[i]] = heard[i].clone() }
-    let tracks = follow(with, all, axis, limits)
+    let tracks = all_tracks(with, all, axis, limits)
     let found: Vec<u64> = Vec.filled(KINDS, 0)
     let n: Vec<u64> = Vec.filled(KINDS, 0)
-    let theirs: Vec<Track> = []
+    let theirs: Vec<(u64, Track)> = []
     for tone in tones {
         let each = tone.steps.abs() / last.to_f64()
         let kind: u64 = if each <= 0.25 { 0 } else if each <= 1.0 { 1 } else { 2 }
         n[kind] = n[kind] + 1
         if !is_found(tone, tracks, real, known) { continue }
         found[kind] = found[kind] + 1
-        if among(tracks, tone, known) is .Some(i) { theirs.push(tracks[i].clone()) }
+        if among(tracks, tone, known) is .Some(i) { theirs.push((kind, tracks[i].clone())) }
     }
     ([evidence.Rate.of(found[i], n[i]) for i in 0..KINDS], theirs)
 }
@@ -164,7 +236,9 @@ priv fn clustered(places: Vec<evidence.Rate>) -> evidence.Rate {
 /// A sentence on how much the rates differ from place to place, for tones of one strength that move at most one channel per
 /// spectrum: those that interference hides most.
 priv fn by_place(places: Vec<Vec<evidence.Recovery>>) -> str {
-    let level: u64 = 4
+    if places.is_empty() { return "" }
+    // The weakest may not have been measured, so count from the strongest.
+    let level = places[0].len() / KINDS - 3
     let shares: Vec<f64> = []
     for p in places {
         let (hits, n) = (0u64, 0u64)
@@ -174,7 +248,7 @@ priv fn by_place(places: Vec<Vec<evidence.Recovery>>) -> str {
     if shares.len() < 2 { return "" }
     let (worst, best) = (shares[0], shares[0])
     for x in shares { worst = std.f64.min(worst, x); best = std.f64.max(best, x) }
-    " Simulated tones were added at ${shares.len()} places in the band: of those with S/N ${fixed(LEVELS[level], 0)} that move at most one channel per spectrum, ${fixed(worst, 0)}% came back at the worst place and ${fixed(best, 0)}% at the best."
+    " Simulated tones were added at ${shares.len()} places in the band: of those with S/N ${fixed(LEVELS[LEVELS.len() - 3], 0)} that move at most one channel per spectrum, ${fixed(worst, 0)}% came back at the worst place and ${fixed(best, 0)}% at the best."
 }
 
 /// Whether a tone is among the tracks found with it, and was not there without it: a real signal in the

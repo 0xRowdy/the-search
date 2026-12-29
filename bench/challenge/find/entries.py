@@ -7,13 +7,15 @@ import search
 
 
 def the_search(folder, program):
-    """Every tone it followed through the scans of the target that no check explains. That is what its report calls Unvetted or FollowUp."""
+    """Every tone it followed through the scans of the target, or found in all of them added up, that no check explains. That is what its report calls Unvetted or
+    FollowUp. `off-source` has to be sure of a followed tone. Of one that only the sum shows it seldom can be, as that is too faint to be missed in the scans elsewhere."""
     files = sorted(glob.glob(f"{folder}/*.fil"))
     report = json.loads(subprocess.run([program, "radio", *files, "--simulated", "--json"], check=True, capture_output=True).stdout)["report"]
     for d in report["detections"]:
         said = {c["name"]: c["outcome"] for c in d["checks"]}
-        if said["off-source"] != "Survived" or any(isinstance(o, str) and o == "Explained" for o in said.values()): continue
-        yield re.match(r"A tone at (\S+) MHz drifting by (\S+) Hz/s, S/N ([\d.]+)", d["summary"]).groups()
+        added = d["summary"].startswith("Only in three scans added up")
+        if said["off-source"] != "Survived" and not added or any(isinstance(o, str) and o == "Explained" for o in said.values()): continue
+        yield re.search(r"[Aa] tone at (\S+) MHz drifting by (\S+) Hz/s, S/N ([\d.]+)", d["summary"]).groups()
 
 
 def turboseti(folder, program, least="3", compare=True):

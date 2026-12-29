@@ -105,18 +105,21 @@ priv fn voyager_2020() -> Known
     // run of turboSETI (docs/research/01, "Known answer 2"), and so are the drifts. We add up three channels for lines as steep as these, so each of ours begins
     // one channel, 3 Hz, before it.
     // Each sideband holds a second line, 115 channels further on, that is as loud to within 1% (docs/adr/0004). Both would be Voyager 1.
+    // Behind them the report lists what only the three scans added up show.
     let ids = [d.id.clone() for d in r.detections]
-    if ids != ["radio-59046.92634-8419.565393", "radio-59046.92634-8419.542734", "radio-59046.92634-8419.520399"] { ok = false }
+    if ids.len() < 3 || ids.slice(0, 3) != ["radio-59046.92634-8419.565393", "radio-59046.92634-8419.542734", "radio-59046.92634-8419.520399"] { ok = false }
     // Voyager 1 moves away from us and the Earth's turning adds to it: the drift is downwards.
     let drifts = ["-0.367", "-0.357", "-0.367"]
     for i in 0..r.detections.len() { if i < 3 && !r.detections[i].summary.contains(" MHz drifting by ${drifts[i]} Hz/s, ") { ok = false } }
-    let explained = r.detections.all { d => r.status(d) == .Rejected && quiet_elsewhere(d) }
-    if !explained { ok = false }
+    let (followed, added) = (r.detections.slice(0, std.num.min(3, ids.len())), r.detections.slice(std.num.min(3, ids.len()), ids.len()))
+    // The faintest of those that only the sum shows would be too faint elsewhere for a judgement, so that is asked of the three alone.
+    if !(r.detections.all { d => r.status(d) == .Rejected }) || !(followed.all { d => quiet_elsewhere(d) }) { ok = false }
+    if !at_odd_harmonics([number_after(d.summary, "Only in three scans added up: a tone at ") for d in added], mut detail) { ok = false }
     // turboSETI's three lines in each scan of the target, and none in the others.
-    if !(r.detections.all { d => d.checks.any { c => c.name == "false-alarms-nearby" && c.outcome == .Survived && c.detail.contains(" at the target: 3. Only when it pointed elsewhere: 0.") } }) { ok = false }
-    for c in r.controls {
-        detail.push("\n    false alarms with the roles of target and elsewhere swapped: ${c.passed}")
-        if c.passed > 0 { ok = false }
+    if !(followed.all { d => d.checks.any { c => c.name == "false-alarms-nearby" && c.outcome == .Survived && c.detail.contains(" at the target: 3. Only when it pointed elsewhere: 0.") } }) { ok = false }
+    for i in 0..r.controls.len() {
+        detail.push("\n    false alarms with the roles of target and elsewhere swapped${if i == 0 { "" } else { ", only in three scans added up" }}: ${r.controls[i].passed}")
+        if r.controls[i].passed > 0 { ok = false }
     }
     // Slow tones well above the threshold must come back: the slowest, and those after them in the report.
     let measured: u64 = 0
@@ -127,8 +130,40 @@ priv fn voyager_2020() -> Known
         for x in r.recovered.slice(i - 1, i + 1) { detail.push("\n    found again of ${x.rate.n} simulated tones (${x.signal}): ${x.rate.hits}") }
         if evidence.Rate.of(a.rate.hits + b.rate.hits, a.rate.n + b.rate.n).lo < 0.9 { ok = false }
     }
-    if r.controls.len() != 1 || measured != 1 { ok = false }
+    // One control for tones followed from scan to scan, and one for those that only the sum shows.
+    if r.controls.len() != 2 || measured != 1 { ok = false }
     Known { name: "Voyager 1 in an ON-OFF cadence (Green Bank, 2020)", ok, detail }
+}
+
+/// Voyager 1 puts its telemetry on "a symmetrical square wave signal" of 22.5 kHz (Ludwig and Taylor, "Voyager Telecommunications", DESCANSO Design and
+/// Performance Summary Series, article 4, JPL 2002, section 2.2.4). A square wave holds the odd harmonics of its frequency and no even ones. So all
+/// that only the sum of three scans shows has to lie at 1, 3, 5 and so on times 22.5 kHz from the carrier.
+///
+/// The first harmonics are the two sidebands that every scan shows, and what the sum shows there are their flanks: nothing new. New are the third harmonic above
+/// the carrier and the fifth below it, and both have to be there. `tools/check/voyager_harmonics.py`, which shares no code with this program, follows the
+/// carrier and adds up the power beside it: S/N 29 to 32 at 3 times 22.5 kHz, 11 and 12 at 5 times, below 1 at 2 and 4 times, and below 1 at all odd ones in the
+/// scans that point elsewhere. The symbols spread each harmonic over some 600 Hz.
+///
+/// So this shows that the sum finds a signal that has to be there and that no scan shows by itself, and lists nothing where none can be. It does not show that
+/// every such signal is found. The third harmonic below the carrier is lost, though the sum shows it with S/N 21.3, more than any other: `off-source` calls it also there, for
+/// S/N 4.5 in one scan elsewhere, where the script sees nothing. The fifth above the carrier is not found either (docs/adr/0007).
+priv fn at_odd_harmonics(added: Vec<f64>, mut detail: str) -> bool {
+    detail.push("\n    only in three scans added up, from the carrier in units of the 22.5 kHz subcarrier:")
+    let ok = true
+    let flanks: u64 = 0
+    let there: Vec<i64> = []
+    for mhz in added {
+        let times = (mhz - 8419.542731) * 1.0e6 / 22500.0
+        let nearest = 2.0 * std.f64.floor(times.abs() / 2.0) + 1.0
+        let off = (times.abs() - nearest).abs() * 22500.0 > 600.0
+        if !off && nearest == 1.0 { flanks += 1; continue }
+        detail.push(" ${std.text.fmt_f64_fixed(times, 2)}")
+        if off { ok = false; detail.push(" (NOT AT AN ODD HARMONIC)") } else { there.push(if times < 0.0 { -nearest.to_i64() } else { nearest.to_i64() }) }
+    }
+    detail.push(", and $flanks beside the two sidebands")
+    for n in [3i64, -5] { if !there.contains(n) { ok = false; detail.push(". HARMONIC $n IS MISSING") } }
+    if !there.contains(-3) { detail.push(". Lost: -3, which counts as also there when the telescope pointed elsewhere") }
+    ok
 }
 
 priv fn quiet_elsewhere(d: evidence.Detection) -> bool {
