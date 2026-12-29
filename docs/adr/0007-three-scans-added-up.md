@@ -132,6 +132,7 @@ the report counts these paths apart from those that are heard elsewhere, says of
 By numbers alone, of 4.9 million SIMULATED steady tones that would be found with nothing in their way, this calls at most 0.7 in 100 explained in any of 1,548 settings. Of paths with nothing of their own it calls 97 in 100 explained if 20 to 90% of the samples are left in each scan
 (`tools/check/own_power.py`, which shares no code with the program). The search itself must not get in the way: it gives a path only the samples that louder lines leave. The first version took the S/N of that part for the most that a tone can have, and called 6 of
 the 20 SIMULATED tones explained that it left out in some real scans. With the S/N of the whole path it calls none of them that ([second look](https://github.com/0xRowdy/the-search/pull/192#issuecomment-8196326523)).
+What is left of a path is still never taken higher than what the search had of it. Without that, 3 more of the 392 paths below would stay open and not be explained. They would not be listed either way.
 
 The six scans of GJ 699 of 2016 March 10, before (`4bdb291`) and after (`7d797b4`). "Quiet" are tones that only the sum shows and that are quiet elsewhere. "Swapped" are false alarms of both kinds, as `false-alarms-nearby` counts them:
 
