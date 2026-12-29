@@ -5,12 +5,14 @@
     python3 -I tools/check/rubin_dips.py older  DIR       # the same stars in ZTF and Pan-STARRS, half a minute
     python3 -I tools/check/rubin_dips.py bright ANSWERS   # how much light stars lose by how bright they are, a minute
     python3 -I tools/check/rubin_dips.py chips  ANSWERS DIR   # where on the camera's chips light is lost, three minutes
+    python3 -I tools/check/rubin_dips.py failed ANSWERS DIR   # what the sky search leaves out as failed exposures, a minute after that
 
 REPORTS is a folder with sky-1.json to sky-16.json, from the release results-3. ANSWERS is the folder in which that search kept
 the answers of Fink (data/rubin-61402); `the-search sky` makes one for the day it runs. Every good answer is kept in DIR, so a
 second run asks nothing. An answer that is not what was asked for stops the script. It shares no code with the program.
 """
 import cmath, json, math, random, re, subprocess, sys, time, urllib.parse
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
@@ -491,15 +493,8 @@ def by_neighbours(fits, visit, chip, ra, dec):
     return complex(median(z.real for z in found), median(z.imag for z in found))
 
 
-def chips(folder, answers):
-    stars = kept(answers)[0]
-    lost, count = {}, defaultdict(int)
-    for i, rows in stars.items():
-        for b, (_, points) in curve(list(rows.values())).items():
-            for t, v, c, e, _ in points:
-                if e < 0.1:
-                    lost[i, v] = (c, b, t)
-                    count[v] += 1
+def drawn(folder, count):
+    """150 exposures by lot, the maps of their chips and of those in FAILED, and the least distance of an alert from an edge."""
     # The question goes to ALeRCE, which hands out no more than 200,000 rows, and some exposures have 5,000 of them.
     some = random.Random(129).sample(sorted(v for v, n in count.items() if n >= 50), 150)
     groups = [sorted({v for i, visits in FAILED.items() for v in visits}), *(some[k : k + 30] for k in range(0, 150, 30))]
@@ -511,6 +506,26 @@ def chips(folder, answers):
         rows = fetch(folder, f"alerts-{n}.json", TAP, whole, REQUEST="doQuery", LANG="ADQL", FORMAT="json", MAXREC=200000, QUERY=query)["data"]
         fits.update(places(rows))
         nearest = min([nearest] + [edge(r[1], complex(*r[4:])) for r in rows])
+    return some, fits, nearest
+
+
+def spot(fits, visit, ra, dec):
+    """How far from the edge of its chip a star was, the chip and the place on it. None if it was on none, or nobody knows."""
+    on = [(edge(d, z), d, z) for d, p in fits.get(visit, {}).items() if abs(dec - p[2]) < 0.4 for z in [on_chip(p, ra, dec)]]
+    best = max(on, key=lambda x: x[0], default=(-99, 0, 0))
+    return best if best[0] >= -12 else None
+
+
+def chips(folder, answers):
+    stars = kept(answers)[0]
+    lost, count = {}, defaultdict(int)
+    for i, rows in stars.items():
+        for b, (_, points) in curve(list(rows.values())).items():
+            for t, v, c, e, _ in points:
+                if e < 0.1:
+                    lost[i, v] = (c, b, t)
+                    count[v] += 1
+    some, fits, nearest = drawn(folder, count)
     print("Failed exposures, and where on the chip the star was")
     for i, visits in FAILED.items():
         for v in visits:
@@ -525,11 +540,10 @@ def chips(folder, answers):
     for (i, v), (c, b, t) in lost.items():
         if v not in some:
             continue
-        ra, dec = stars[i][v][2:4]
-        on = [(edge(d, z), d, z) for d, p in fits.get(v, {}).items() if abs(dec - p[2]) < 0.4 for z in [on_chip(p, ra, dec)]]
-        far, chip, z = max(on, key=lambda x: x[0], default=(-99, 0, 0))
-        if far < -12:
+        where = spot(fits, v, *stars[i][v][2:4])
+        if not where:
             continue
+        far, chip, z = where
         whole.append(c < -0.5)
         by_edge[max(0, min(20, 2 * int(far // 2)))].append(c < -0.5)
         (on_dead if far >= 10 and dead(chip, z) else elsewhere if far >= 10 else []).append(c < -0.5)
@@ -540,6 +554,46 @@ def chips(folder, answers):
     print("   by pixels to the edge:", ", ".join(f"{k} to {k + 2}: {share(v)}" if k < 20 else f"more: {share(v)}" for k, v in sorted(by_edge.items())))
     print(f"   less than 10 pixels from an edge {share(near)}, on the four dead amplifiers {share(on_dead)}, elsewhere {share(elsewhere)};"
           f" the first two make {100 * (sum(near) + sum(on_dead)) / sum(whole):.0f}% of all")
+
+
+def failed(folder, answers):
+    """The rule of `Star.losses` in sky/star.blood, written apart from it. A loss is sure if a tenth of it is more than the error."""
+    stars, count, deep, rows = kept(answers)[0], defaultdict(int), {}, []
+    for i in stars:
+        light = curve(list(stars[i].values()))
+        every = sorted((t, -c, e) for _, points in light.values() for t, _, c, e, _ in points)
+        when = [t for t, _, _ in every]
+        for b, (_, points) in light.items():
+            last = -1
+            for t, v, c, e, _ in points:
+                count[v] += e < 0.1
+                if -c <= 0.5 or 5 * e > -c / 2:
+                    last = -1
+                    continue
+                near = {m: every[bisect_left(when, t - m / 1440) : bisect_right(when, t + m / 1440)] for m in (5, 15, 60)}
+                deep[i, v] = t, b, {m: any(lost < -c / 4 and 5 * err <= -c / 2 for _, lost, err in x) for m, x in near.items()}
+                if t - last > 15 / 1440:
+                    rows.append([])
+                rows[-1].append((i, v))
+                last = t
+    gone = {m: {k for k, d in deep.items() if d[2][m]} for m in (5, 15, 60)}
+    long = [r for r in rows if len(r) >= 3 and gone[15] & {*r}]
+    out = gone[15] - {k for r in long for k in r}
+    share = lambda x, of: f"{len(x)} of {len(of)} ({100 * len(x) / len(of):.1f}%)"
+    print(f"Losses of over half of the light that are sure: {len(deep)}, in {len(rows)} rows in one band, {sum(len(r) >= 3 for r in rows)} of them three or longer")
+    print("   less than a quarter as much was lost within", ", ".join(f"{m} minutes: {share(x, deep)}" for m, x in gone.items()))
+    print(f"   left out as failed: {share(out, deep)}, in {len({i for i, _ in out})} stars")
+    print("Stars with three or more in a row of which any would be left out")
+    for i in sorted({r[0][0] for r in long}):
+        own = [r for r in long if r[0][0] == i]
+        print(f"   LSST {i}: kept", ", ".join(f"{len(r)} in {deep[r[0]][1]} from MJD {deep[r[0]][0]:.4f} to {deep[r[-1]][0]:.4f}" for r in own), f"and left out {sum(k[0] == i for k in out)} others")
+    some, fits, _ = drawn(folder, count)
+    where = defaultdict(list)
+    for i, v in deep:
+        if v in some and (place := spot(fits, v, *stars[i][v][2:4])):
+            far, chip, z = place
+            where["less than 10 pixels from an edge" if far < 10 else "on a dead amplifier" if dead(chip, z) else "elsewhere"].append((i, v))
+    print("In the exposures drawn by lot, left out:", ", ".join(f"{k} {share(out & {*x}, x)}" for k, x in where.items()))
 
 
 def dead(chip, z):
@@ -569,7 +623,7 @@ SHOW = {
 }
 
 if __name__ == "__main__":
-    todo = {"chance": chance, "dips": dips, "older": older, "bright": bright, "chips": chips}
-    if len(sys.argv) != (4 if sys.argv[1:2] == ["chips"] else 3) or sys.argv[1] not in todo:
+    todo = {"chance": chance, "dips": dips, "older": older, "bright": bright, "chips": chips, "failed": failed}
+    if sys.argv[1:2] == [] or sys.argv[1] not in todo or len(sys.argv) != (4 if sys.argv[1] in ("chips", "failed") else 3):
         sys.exit(__doc__)
     todo[sys.argv[1]](*sys.argv[:1:-1])
