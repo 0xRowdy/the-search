@@ -57,7 +57,7 @@ heard beside the target too. A row of an entry's list that fits no hidden signal
 The usual way is one allowance for all scans together: how much is found before false alarm number 14, say? We tried that on what real programs found in a real scan with 512 added signals.
 Nearly all false alarms come from the most crowded channels. So a program can win by *not searching* there:
 
-| Way to score, 14 real channels | turboSETI | turboSETI if it skips the most crowded channel |
+| Way to score, 14 real channels | turboSETI, a [search program from Berkeley](https://github.com/UCBerkeleySETI/turbo_seti) | turboSETI if it skips the most crowded channel |
 |---|---|---|
 | one allowance of 14 false alarms for all channels | 0.12 | **0.54** |
 | each channel by itself, average over 0, 1 and 2 false alarms (ours) | 0.55 | 0.54 |
@@ -131,14 +131,14 @@ Luck adds up: somebody who submits 1,000 programs that are no better than the be
 2. **On the 72 real channels it does not score less than the current best.** This is a veto and gives no points, because public scans can be learned by heart. It stops the rule above that gains 2.8 points on made-up scenes. A program that truly
    gains 2 points there fails it by bad luck in 8 of 100 cases at most. A person runs it, because we may not hand out these scans, and reads the program too.
 
-**On Yukon** there is one scoring run for a submission, and [the guide](https://www.yukon.org/llms-full.txt) says not to repeat one. So all 200 scenes and both programs have to be in that run. That takes under an hour
+**On Yukon**, a website that [hosts research challenges](https://www.yukon.org/llms-full.txt) and could run ours, there is one scoring run for a submission, and its guide says not to repeat one. So all 200 scenes and both programs have to be in that run. That takes under an hour
 with four cores. One contest there has a setting for the least improvement, `minScoreImprovementBips`. The guide does not explain it, and it is probably a share of the score and not points. We would not rely on it.
 
 ## 4. How do the answers stay hidden?
 
 ### What went wrong in 2021
 
-Breakthrough Listen ran a contest on [Kaggle](https://www.kaggle.com/c/seti-breakthrough-listen) in 2021, with 768 teams. Three things leaked:
+Breakthrough Listen, which calls itself the [largest program ever](https://breakthroughinitiatives.org/initiative/1) to look for civilizations beyond Earth, ran a contest on [Kaggle](https://www.kaggle.com/c/seti-breakthrough-listen) in 2021, with 768 teams. Three things leaked:
 
 1. **The time of the files.** They had been written in the order of their labels, and [the times were not reset](https://www.kaggle.com/c/seti-breakthrough-listen/discussion/246782). One
    [notebook](https://www.kaggle.com/c/seti-breakthrough-listen/discussion/246772) got 0.991 from them alone.
@@ -172,8 +172,9 @@ on two real days. Now every scene has new times, written in the files. The plain
    take a program that ignores where the telescope points from 0.15 to 1.
 3. The scenes are made one by one. The secret and the answers stay in the scorer's memory: in no file, on no command line and in no variable.
 4. For every scene each entry gets a new sandbox, the same as in the [speed challenge](../../bench/challenge/speed/README.md). It can only read: the scans, its own files and the system's. It has no network and an empty `/tmp`, and sees no other process. Nothing that it writes
-   or starts is left when it ends. Only its list comes out.
-5. If it crashes, takes too long or writes a list that cannot be read, it gets 0 for that scene, with the reason. Its other scenes count, and the run goes on for everybody.
+   or starts is left when it ends. Only its list comes out. While one entry searches, no other does, so none can slow down another.
+5. If it crashes, takes too long or writes a list that cannot be read, it gets 0 for that scene, with the reason. Its other scenes count, and the run goes on for everybody. But if that happens to the best so far, nothing counts until a
+   person has looked, or a new best could win by the other's bad luck.
 6. The scorer prints the total and the three kinds, and the score for odd signals beside it. Nothing for single scenes.
 
 `run.py` does all of this but rule 1 and the hiding of single scenes, which it prints. The run on a contest service is not built.
