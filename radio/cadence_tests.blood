@@ -244,6 +244,36 @@ test "a tone that crosses a bright line, or runs close beside one, is followed" 
     }
 }
 
+/// Whether tones, each with its distance from `TONE` in channels and its S/N, are followed as parts of one signal or of several: in each scan of the target
+/// every one of them is inside a signal that is followed, or a channel beside it.
+priv fn all_followed(tones: Vec<(f64, f64)>, seed: u64) -> bool needs { std.tasks.Tasks } {
+    let on = [Fake { at: TONE.at + apart, level, ..TONE } for (apart, level) in tones]
+    let none: Vec<Fake> = []
+    let tracks = followed([scan(320.0 * i.to_f64(), if i % 2 == 0 { on } else { none }, seed + i) for i in 0..6], Axis { freq: 1.5e9, ..axis() })
+    on.all { f =>
+        tracks.any { k =>
+            [0u64, 1, 2].all { i =>
+                let at = f.at + f.rate * 640.0 * i.to_f64()
+                at >= k.on[i].low.to_f64() - 1.5 && at <= k.on[i].high.to_f64() + 1.5
+            }
+        }
+    }
+}
+
+test "tones close together are followed, whichever is the louder in each scan" {
+    provide { std.tasks.PoolTasks } {
+        // Equal ones, as in https://github.com/0xRowdy/the-search/issues/172: the noise decides in each scan anew which one is the louder.
+        for (level, apart) in [(20.0f64, 3.0f64), (40.0, 5.0), (100.0, 7.0), (400.0, 10.0), (1000.0, 7.0), (3000.0, 20.0), (3000.0, 100.0)] {
+            for seed in [100u64, 200] { assert all_followed([(0.0, level), (apart, level)], seed) }
+        }
+        // One of them weaker, and a carrier between two others.
+        for (level, apart, weaker) in [(1000.0f64, 7.0f64, 100.0f64), (3000.0, 15.0, 100.0), (3000.0, 25.0, 30.0)] {
+            assert all_followed([(0.0, level), (apart, weaker)], 500)
+            assert all_followed([(0.0, level), (apart, weaker), (-apart, weaker)], 600)
+        }
+    }
+}
+
 test "a tone that misses one scan, or jumps between scans, is not followed" {
     provide { std.tasks.PoolTasks } {
         assert six([[TONE], [], [], [], [TONE], []]).is_empty()
