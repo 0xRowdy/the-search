@@ -70,16 +70,17 @@ The ten detections in air are five gases on three planets and one doubtful bump.
 - **Not fully checked** means that a check could not run. It does not mean that anything passed.
 - **The two tones that looked best**, in the scans of Lalande 21185, turned out to be [lines of a GPS
   satellite](docs/research/11-tones-from-gps.md) when we checked them by hand. The program now finds that by itself.
-- **None of the 15 open radio tones looks like a signal from its star.** 14 are made of short bursts where Iridium's
-  satellites send ([note 7](docs/research/07-satellites-overhead.md#are-the-open-tones-steady)). The last one is also there
-  when the telescope points beside the star.
+- **None of the 15 open radio tones looks like a signal from its star.** 14 are no steady tones: they come and go
+  within each scan, as the bursts of Iridium's satellites do, and lie where those send ([note
+  7](docs/research/07-satellites-overhead.md#are-the-open-tones-steady)). The last one is also there when the
+  telescope points beside the star.
 - **We looked at 14 of the 15 open heat stars by hand.** One is most likely noise, and two have a neighbour that may
   or may not give the heat. Eleven stay open ([note 13](docs/research/13-heat-stars-by-hand.md)). For the last one we
   only read what others found ([note 15](docs/research/15-radio-beside-heat-stars.md)): probably a galaxy behind it.
   Simulated noise alone leaves 0 to 8 such stars in one search.
-- **We looked at the 8 open Rubin dips by hand.** Five are pairs of stars that eclipse each other, and one is most likely a
-  star that is too bright for the camera. One is no larger than such stars usually scatter, and one stays open ([note
-  16](docs/research/16-rubin-dips-by-hand.md)). Roman's open dips were not looked at one by one.
+- **We looked at the 8 open Rubin dips by hand.** Five are pairs of stars that eclipse each other, and one is most
+  likely a star that is too bright for the camera. One is no larger than such stars usually scatter, and one stays
+  open ([note 16](docs/research/16-rubin-dips-by-hand.md)). Roman's open dips were not looked at one by one.
 - **A zero is not "nothing is there".** The program would have missed most weak signals, and many strong ones. Of the
   simulated signals that it did find, none got to "a person should look" ([how far a signal could have
   got](docs/results.md#how-far-could-a-signal-have-got)).

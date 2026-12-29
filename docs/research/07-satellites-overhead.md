@@ -154,7 +154,7 @@ GPS it then looks for the other lines of a satellite's code ([note 11](11-tones-
 6. The same is asked with the satellites at 40 wrong times. If more than 2 of them do as well, the fit says nothing.
 
 **A line with nothing on it has to get S/N 0, and scatter by 1.** Every mistake in this check broke that rule. It is
-a test in `radio/overhead_tests.blood`, and [what empty lines get](#what-a-line-with-nothing-on-it-gets) is
+a test in `radio/overhead_tests.blood`, and [what empty lines get](#where-bursts-fill-the-band) is
 measured below. It takes two things, the scatter of the noise and its level.
 
 - **The scatter is measured, not worked out.** It depends on how many samples were added up: 1 / √(18 s × 2.8 Hz) =
@@ -530,7 +530,7 @@ All five that are open above, if they are what they look like. It misses a tone 
 - one scan has a burst of a satellite that our lists lack, or put in the wrong place because it was moved,
 - two bursts overlap, so that the centre is that of neither,
 - several bursts too faint to be seen as such add up to S/N 8,
-- it lies near the edge of a coarse channel and is steep (see [above](#what-a-line-with-nothing-on-it-gets)),
+- it lies near the edge of a coarse channel and is steep (see [above](#where-bursts-fill-the-band)),
 - something else, however short, crosses the line in one scan.
 
 **A transmitter from elsewhere that sends in bursts like Iridium's, on Iridium's channels, at the moments when a
@@ -582,6 +582,20 @@ straight from the files. It shares no code with the program, but the lines are t
 
 So each of them is a few short bursts that happen to lie on one line, in a band where satellites send such bursts all the time.
 **This does not say who sent them.** A sender that is on for some seconds in each scan would look the same.
+
+## The tone at 1694.587 MHz
+
+**It is also there when the telescope points beside the star**, so it does not come from Ross 128. This was done by
+hand, not by the program, on 27 December 2026. A smooth curve through the tone in the three scans of the star alone runs
+through the same line in all three others, at 35, 5 and 16 times the scatter of the 760 paths beside it. Only spectra
+without bursts were counted.
+
+- **Found a second time.** The [reviewer of
+  results-4](https://github.com/0xRowdy/the-search/pull/171#issuecomment-8183053955) followed it with their own code. In
+  the scans beside the star it has S/N 37, 7.8 and 14.0, and the most at 200 other places near by is 4.3.
+- **The program cannot tell.** Bursts cross the track in the scans beside the star, so its own check did not run, then
+  and in results-4. On a cut of the 3 MHz around the tone it did run, and explained it.
+- **Who sends it is not known.** It lies among the weather satellites, but we do not know on which channels GOES sent.
 
 ## Known answers
 
