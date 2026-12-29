@@ -78,7 +78,8 @@ have nothing within 100 Hz of them now, and eight new ones had nothing there bef
 
 It takes less time because a hit is measured again only without the lines that can have spilled into it.
 
-SIMULATED tones, added one at a time to those cuts, come back as often as before: COMPL
+SIMULATED tones, added one at a time to those cuts, come back as often as before: 1,308 of 2,800, and 1,310 with 0.3.0. In the crowded cut it is 221 of 560 and in the quiet one 588 of 1,120, both times;
+in the Iridium one 499 of 1,120 and not 501.
 
 **What is still missed.** One of two lines that are closer than their strengths allow: 3 channels (8 Hz) if they are up to 2 times apart in strength, 7 channels for 12 times, 10 for 25, 20 for 100.
 A companion that drifts another way than the bright line is only found if it shows before that line is taken out. A telescope that adds more than 40 times
