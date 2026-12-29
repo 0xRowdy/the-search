@@ -23,7 +23,9 @@ it is also there when the telescope points elsewhere.
 
 **After that, the search changed once more.** All scans have to fit one drift now ([decision
 0005](../adr/0005-explaining-a-radio-tone.md)). Three of the five tones are left, at 1626.466, 1626.434 and 1623.798
-MHz, and the check explains none of them. Everything below is about the five.
+MHz, and the check explains none of them. Since the noise is measured around each channel ([decision
+0004](../adr/0004-radio-noise-is-local.md)) three others are left, at 1619.361, 1619.528 and 1624.351 MHz, and it
+explains none of these either. Everything below is about the five.
 
 **Do not lean on the number of explained tones.** For the same scans it was 5 of 14, then 0 of 5 and 1 of 5 while we
 repaired this check, and now it is 0 of 5. Which tones the search leaves is partly luck: with its noise measured in
@@ -567,7 +569,7 @@ open without step 4 too.
 | The tones | `tools/check/gj447_cut.py` makes the cuts, and `the-search radio` on the six of them, in order, prints the tones. It fetches the lists itself |
 | The control | the same with `!=` for `==` between the two names in `aimed` (`cli/main.blood`). The 20 ways: with three scans named there |
 | The first 14 and 24 tones | the check of today in the search of commit 945e2fc, which still raised samples. In the control it leaves 25: 1624.668732 MHz was put down to a copy then, and [no longer is](09-copies-by-chance.md) |
-| The noise in other blocks | the same with 256 or 512 added to `margin` in `search_window` (`radio/survey.blood`) |
+| The noise in other blocks | the same with 256 or 512 added to `margin` in `search_window` (`radio/survey.blood`), in version 0.2.0. Later ones have [no blocks for the noise](../adr/0004-radio-noise-is-local.md) |
 | How much the limits matter | the same with one number changed in `radio/overhead.blood`: a constant at the top, `min_snr` in `nothing_left`, or the `0.0` given to `passes`: -10 puts the satellites where they were 10 s before. In `spot`, for the noise as it was: `clear` is √(`h.tsamp` × `width` × `n`). For the levels as they were: `quiet` is `bins[bins.len() / 10]` with the bins in order, `scatter` that of all channels in the bins up to it, and `around` the median of the same channels as now |
 | Tones wrongly explained, and those that come and go | `tools/check/add_tones.py` |
 | How narrow a line a burst makes | `tools/check/bursts.py` |
