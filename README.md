@@ -4,7 +4,7 @@
 
 A program that searches public telescope data for signs of life, and tries hard to prove itself wrong. It looks for
 narrow radio tones, for stars whose light comes back as heat, for gases in the air of other planets, and for stars
-that dim or vanish. It is open, and written in [Blood](https://blood-lang.org).
+that dim or vanish. It is open, written in [Blood](https://blood-lang.org), and developed with the help of AI agents.
 
 **Nothing here is a claim that life has been found.** The most a result can say is that a person should look. So far
 none does. On the data searched so far hardly any could have, because some of the checks cannot run on them.
@@ -33,7 +33,7 @@ explanation, and how many made-up tones it would have missed. Then:
 | `./the-search air` | gases in the published James Webb spectra of 10 planets | half an hour on six cores |
 | `./the-search radio on1.h5 off1.h5 on2.h5 off2.h5 on3.h5 off3.h5` | scans that you have downloaded, in the order in which they were made | depends on them |
 | `./the-search roman 1018` | joins Roman's first public catalogues into the brightness over time of about 100,000 stars, and looks for stars that dim for hours ([note 14](docs/research/14-roman-dips.md)) | some minutes, 1.2 GB |
-| `./the-search verify` | does the published results that it should reproduce, one after the other | some minutes, 550 MB |
+| `./the-search verify` | does the published results that it should reproduce, one after the other | about ten minutes, 640 MB |
 
 Add `--json` to save a report, and turn reports into one web page:
 
@@ -97,17 +97,28 @@ once.
 
 ## What you can do
 
+This is for anyone who is curious about space and at home with a command line. You need no degree and no university.
+
+- **Ten minutes: tell us if your computer agrees.** Run `./the-search verify 2>&1 | tee verify.txt`. It downloads
+  640 MB and does published results again. Then [send us what it
+  said](https://github.com/0xRowdy/the-search/issues/new?template=verify.yml). We have tried only a few kinds of
+  computer, so a run without a `FAIL` helps too.
 - **Check something that is not fully checked.** Every detection in a report says what would show that it has an
   ordinary cause. [How we check one by hand](.claude/skills/verify-detection/SKILL.md) works for people too. Tell us
   what you find in an [issue](https://github.com/0xRowdy/the-search/issues), above all if it is dull.
 - **Show that we are wrong.** Many mistakes were found by somebody who did not believe a number.
-- **Change the program.** [CONTRIBUTING.md](CONTRIBUTING.md) is short. [docs/research](docs/research) says what exists
-  already, [docs/adr](docs/adr) why things are as they are, and [GLOSSARY.md](GLOSSARY.md) what the words mean. To
-  build it, on a Mac with Apple silicon or on Linux:
+- **Change the program.** Some issues are [good to begin
+  with](https://github.com/0xRowdy/the-search/labels/good%20first%20issue). [CONTRIBUTING.md](CONTRIBUTING.md) is
+  short. [docs/research](docs/research) says what exists already, [docs/adr](docs/adr) why things are as they are, and
+  [GLOSSARY.md](GLOSSARY.md) what the words mean. To build it, on a Mac with Apple silicon or on Linux:
 
       git clone https://github.com/0xRowdy/the-search && cd the-search
       export PATH="$(tools/install-blood.sh):$PATH"
       blood pkg fetch && blood build cli.main -o bin/the-search
+
+**You have a computer to spare?** We cannot use it yet. We want to hand out searches to anyone who would like to help,
+but first the program has to get better at judging what it finds. To hear when that changes, watch the releases of this
+repository.
 
 The search of Rubin's alerts is set to run by itself [every
 night](https://github.com/0xRowdy/the-search/actions/workflows/search.yml).
