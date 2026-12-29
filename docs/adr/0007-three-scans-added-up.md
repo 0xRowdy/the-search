@@ -105,7 +105,7 @@ elsewhere are swapped. Where the two numbers are alike, such a list means nothin
 **A known answer.** Voyager 1 puts its telemetry on a square wave of 22.5 kHz, so it has to send at the odd harmonics too ([research note 01](../research/01-technosignature-landscape.md), "Known answer 2"). In the cadence of 2020 only the sum shows
 six tones, and all six lie within 600 Hz of an odd harmonic, the third above the carrier among them. With the roles swapped there is none. `the-search verify radio` asks for that.
 
-**What it finds.** SIMULATED tones in the six scans of GJ 699 of 2016 March 10 (1023.9 to 1926.3 MHz, Green Bank), followed or found in the sum, and not heard elsewhere. S/N is that in each scan. Before is the search of each scan by itself:
+**What it finds.** SIMULATED tones in the six scans of GJ 699 of 2016 March 10 (1126.5 to 1876.5 MHz, Green Bank), followed or found in the sum, and not heard elsewhere. S/N is that in each scan. Before is the search of each scan by itself:
 
 | S/N in each scan | up to 0.04 Hz/s, before | now | 0.04 to 0.16, before | now | 0.16 to 4.1, before | now |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -139,5 +139,5 @@ drawn from the rest:
 
 `fixed-to-the-ground` explains 8 of the 100. The other 92 stay `Unvetted`. We have no list of these satellites for 2016, and for 39 `off-source` could not be tested, because another signal crosses the path.
 
-**What it costs.** The whole observation, six files of 308 coarse channels, took 2,076 s of processor time without the sum and 2,906 s with it (1.40 times), 437 and 610 s on the clock with five threads, and 3.5 and 4.3 GB of memory of its own, on an AMD
+**What it costs.** The whole observation, six files of 256 coarse channels, took 2,076 s of processor time without the sum and 2,906 s with it (1.40 times), 437 and 610 s on the clock with five threads, and 3.5 and 4.3 GB of memory of its own, on an AMD
 Ryzen 7 9800X3D. One coarse channel by itself, with one thread and its simulated tones, takes 44 s of processor time instead of 24 when it is quiet, and 561 instead of 327 in 57457/110, the most crowded we have.
