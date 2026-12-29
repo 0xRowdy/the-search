@@ -25,7 +25,7 @@ completeness, which takes most of its time (5 s instead of 22 s for a scene). In
 The real scans are named in [`study/real-scans.txt`](study/real-scans.txt). They are not copied here, because we found no licence for them. The two files that `candidates.py`
 reads, `injections-in-58832.csv` and `false-alarms-in-58832.csv`, are cut from the hit lists of [`bench/radio`](../../radio), which are too large for the repository.
 
-The scores were measured before the sandbox was there. In it the plain search and The Search 0.2.0 find the same signals with the same ranks in all 20 scenes of the first secret (`--again study/results/loose.csv`), and turboSETI gets the same score in the two that we tried.
+The scores were measured before the sandbox was there, with other programs at work beside them and a limit of 900 s. Nothing went wrong in any scene. In the sandbox the plain search and The Search 0.2.0 find the same signals with the same ranks in all 20 scenes of the first secret (`--again study/results/loose.csv`), and turboSETI gets the same score in the two that we tried.
 
 ## Four ways to score, tried on real data
 
@@ -105,6 +105,26 @@ With a threshold of S/N 6 The Search gets 0.296 on the 20 scenes of the first se
 | The Search 0.2.0 | 0.94 | 0.31 | 0.02 | 0.422 |
 | turboSETI 2.3.2 | 0.50 | 0.10 | 0.00 | 0.200 |
 
+## Rules and a classifier on top of the plain search
+
+[`rules.py`](study/rules.py) takes the finds of the plain search and changes their order or leaves some out. In points, against the plain search on the same scenes (standard error):
+
+| On top of the plain search | 100 made-up scenes | | 72 real channels | | 20 scenes with odd signals | |
+|---|---|---|---|---|---|---|
+| nothing | 0.664 | | 0.698 | | 0.642 | |
+| only signals that are steady from scan to scan | 0.383 | -28.1 (1.0) | 0.379 | -31.9 (1.4) | 0.363 | -27.9 (1.8) |
+| nothing stronger, slower or faster than the generator makes | 0.656 | -0.8 (0.2) | 0.696 | -0.2 (0.1) | 0.400 | -24.2 (1.2) |
+| in the order of their S/N without the loudest scan | 0.692 | +2.8 (0.5) | 0.683 | -1.5 (0.7) | 0.629 | -1.3 (0.9) |
+| a classifier, trained on 60 other made-up scenes | 0.782 | +11.7 (0.6) | 0.796 | +9.8 (1.1) | 0.748 | +10.6 (1.5) |
+
+| By kind | Made-up: thin | wide | pulsed | Real: thin | wide | pulsed |
+|---|---|---|---|---|---|---|
+| nothing | 0.720 | 0.779 | 0.493 | 0.758 | 0.809 | 0.526 |
+| only steady signals | 0.400 | 0.451 | 0.298 | 0.398 | 0.453 | 0.285 |
+| nothing outside the generator's ranges | 0.711 | 0.769 | 0.488 | 0.756 | 0.806 | 0.524 |
+| without the loudest scan | 0.741 | 0.819 | 0.516 | 0.746 | 0.799 | 0.503 |
+| the classifier | 0.835 | 0.881 | 0.629 | 0.847 | 0.896 | 0.644 |
+
 ## Real channels
 
 We hid the same kinds of signals in real scans of three days, in 24 channels of each, evenly spread over the band, crowded or not. The scans of 57457 and 57689 are in [`real-scans.txt`](study/real-scans.txt), those of 59103 in [the comparison](../../../docs/benchmarks/radio-baselines.md).
@@ -152,7 +172,7 @@ One scene has a spread (standard deviation) of 6.7 points for the plain search a
 | The Search and turboSETI | 6.5 | 14 | 82 | 328 |
 | the plain search and The Search | 9.3 | 28 | 171 | 683 |
 
-(Six scans each, 0.4 GB. A scene is deleted after its search, so with four at a time the disk never holds more than 1.6 GB.) Making a scene takes 3 s and searching it 30 s with the plain search on one core, so 200 scenes and two programs take under an hour on a computer with four. Strengths drawn one from each twelfth of the range are what keeps the spread this small.
+(Six scans each, 0.4 GB. A scene is deleted after its search, so with four at a time the disk never holds more than 1.6 GB of them.) Making a scene takes 3 s and searching it 30 s with the plain search on one core, so 200 scenes and two such programs take under an hour with four at a time. Strengths drawn one from each twelfth of the range are what keeps the spread this small.
 
 **Do signals in one channel share their luck?** In the real scan 58832 the variance between channels is 0.5 times that of independent signals for the best three programs, 1.5 times for turboSETI-rs and 1.1 times for bliss (last table of `candidates.py`). So the
 signals themselves hardly do. What they share is the *limit*: a single channel sets it for all in A to C. In D it cannot. In the made-up scenes the variance for the plain search is 1.1 to 1.4 times that of independent signals. Its false alarms push down several signals of a scene at once.
@@ -269,8 +289,9 @@ What stops others:
 
 | Rule | Value | Why |
 |---|---|---|
-| Time | 120 s for a scene on one core | The Search needs 22 s, turboSETI 38 s, the plain search 30 s. 200 scenes for two programs end within four hours on GitHub's free computers even if both use all their time ([4 cores, 16 GB, 14 GB of disk, 6 hours](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)) |
-| Memory | 3 GB | four at a time in 16 GB. The three scans of the target are 0.2 GB |
+| Time | 300 s for a scene | The Search needs 22 s, turboSETI 38 s, the plain search 30 s. The longest that any of them took here is 169 s, for the most crowded real channel. With the plain search and an entry that uses all its time, 200 scenes take 4.6 hours, four at a time: 50 × (3 + 30 + 300) s. GitHub's free computers give [6 hours, with 4 cores, 16 GB and 14 GB of disk](https://docs.github.com/en/actions/reference/runners/github-hosted-runners). They may be slower than ours: not tried |
+| Room for files | 1 GiB in `/tmp`, 64 MiB in `/dev/shm`, none elsewhere | all of it is memory. turboSETI writes a copy of every scan, 0.4 GB. 64 MiB is what [Docker](https://docs.docker.com/engine/containers/run/) gives |
+| Memory | 3 GB, **not enforced yet** ([issue 174](https://github.com/0xRowdy/the-search/issues/174)) | four at a time in 16 GB. The three scans of the target are 0.2 GB |
 | Rows | 10,000 | keeps scoring fast. More could not help: scoring stops at the third false alarm |
 | Found if | within 50 Hz at the start **and** the end of the first scan, plus half the signal's width | two ends test the drift too. 50 Hz is 18 channels, far more than programs round by. A row at random fits one of the 36 signals in 1 of 9,300 tries |
 | Two rows for one signal | the first counts, the second is ignored | a program should not lose by reporting both edges of a wide signal |

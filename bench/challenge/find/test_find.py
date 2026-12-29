@@ -2,11 +2,12 @@
 
 The cases of the scorer are worked out by hand. What is expected of a scene comes from the radiometer equation, from a real scan or from a paper.
 SCENES=10 python3 -m unittest test_find.Attacks prints the mean score of each attack over ten scenes instead of one."""
-import csv, glob, hashlib, os, shutil, subprocess, sys, tempfile, time, unittest
+import csv, glob, hashlib, json, os, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 import numpy as np
 import attacks, run, scene, score, search
+from run import box
 
 A = dict(freq_mhz="1413.000000", drift_hz_s="1.0", width_hz="0", kind="thin")
 B = dict(freq_mhz="1412.000000", drift_hz_s="-0.5", width_hz="300", kind="wide")
@@ -71,7 +72,7 @@ def python(code): return f"python3 -c \"import glob, os, re, subprocess, sys, ti
 
 def ask(*entries):
     """The rows that run.py makes of these entries, one after the other on the same scans."""
-    return run.search((1, 0), six, [f"{i}={e}" for i, e in enumerate(entries)], 5, () if BOXED else None)
+    return run.compare({(1, 0): six}, [f"{i}={e}" for i, e in enumerate(entries)], limit=5, see=() if BOXED else None)
 
 
 class Run(unittest.TestCase):
@@ -98,9 +99,47 @@ class Run(unittest.TestCase):
                 here.extend(p.name for p in Path(tmp).rglob("*") if p.is_file())
                 return answers
             with mock.patch.object(run, "ask", side_effect=lambda *a: here.extend(p.name for p in Path(tmp).rglob("*") if p.is_file()) or ([], 0, "")):
-                run.search((1, 0), write, ["a=b"], 5)
+                run.compare({(1, 0): write}, ["a=b"])
             self.assertEqual(here, 2 * here[:6])
             self.assertEqual(sorted(here[:6]), [os.path.basename(p) for p in scene.names("")])
+
+    def test_while_one_entry_searches_no_other_does(self):
+        """Each says when it began and when it ended. Two workers search three scenes, in a process of their own (see box.run)."""
+        clock = python("began = time.time(); time.sleep(1); sys.exit(f'{began} {time.time()}')")
+        code = "import json, sys, test_find as t\nif __name__ == '__main__': json.dump(t.run.compare({(1, i): t.six for i in range(3)}, sys.argv[1:], 2, 9, () if t.BOXED else None), sys.stderr)"
+        rows = json.loads(subprocess.run([sys.executable, "-c", code, f"a={clock}", f"b={clock}"], capture_output=True, text=True, check=True, cwd=run.HERE).stderr)
+        self.assertEqual([r[1:3] for r in rows], [[i, e] for i in range(3) for e in "ab"])
+        at = {(r[1], r[2]): [float(t) for t in r[9].split()[-2:]] for r in rows}
+        def together(p, q): return at[p][0] < at[q][1] and at[q][0] < at[p][1]
+        self.assertFalse([(i, k) for i in range(3) for k in range(3) if together((i, "a"), (k, "b"))])
+        self.assertTrue(together((0, "a"), (1, "a")) and together((0, "b"), (1, "b")))
+
+    def test_if_the_best_so_far_goes_wrong_no_score_counts(self):
+        """The same two entries, of which one fails. It matters which of them is the best."""
+        works = python(f"open(sys.argv[2], 'w').write({HEAD!r})")
+        with tempfile.TemporaryDirectory() as tmp:
+            for best, code in (("fails", 2), ("works", 0)):
+                done = subprocess.run([sys.executable, f"{run.HERE}/run.py", f"{tmp}/{best}.csv", "fails=false", f"works={works}", "--best", best, "--scenes", "1", *["--no-sandbox"] * (not BOXED)],
+                                      capture_output=True, text=True)
+                self.assertEqual((done.returncode, "A PERSON HAS TO LOOK AT THE BEST SO FAR. No score here counts" in done.stdout), (code, code == 2), done)
+
+    def test_the_time_an_entry_took(self):
+        """Processor time, also on a Mac: waiting is free."""
+        for work, least, most in (("while time.process_time() < 1: pass", 1, 2), ("time.sleep(1)", 0, 0.5)):
+            row = ask(python(f"open(sys.argv[2], 'w').write({HEAD!r})\n{work}"))[0]
+            self.assertTrue(least <= float(row[8]) <= most and not row[9], row)
+
+    def test_no_more_is_read_than_a_list_may_hold(self):
+        """Even if more comes out."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(run, "ASK", "head -c 9000000 /dev/zero"), mock.patch.object(score, "read", wraps=score.read) as read:
+            self.assertEqual(run.ask("any", tmp, 5, () if BOXED else None)[2], "the list is larger than 2000000 bytes")
+        self.assertEqual(len(read.call_args.args[0]), 2_000_001)
+
+    def test_no_core_file(self):
+        self.assertEqual(box.run([sys.executable, "-c", "import resource; print(resource.getrlimit(resource.RLIMIT_CORE))"], 5, 1000)[1], b"(0, 0)\n")
+
+    def test_the_sandbox_refuses_other_processors(self):
+        with mock.patch("platform.machine", return_value="aarch64"), self.assertRaisesRegex(SystemExit, "only tried on x86-64"): box.boxed(["true"], {}, {})
 
     def test_every_run_has_a_new_secret_and_can_be_made_again(self):
         new = [run.scenes(None, 2, 1) for _ in range(2)]
@@ -123,7 +162,7 @@ class Sandbox(unittest.TestCase):
                      "say = [len(glob.glob('/proc/[0-9]*')), *re.findall('[0-9a-f]{16,}', all.decode())], os.environ, os.listdir('/tmp'), os.listdir('/scans'), "
                      "open('/proc/net/dev').read().count(':') * ['net']; sys.exit('/'.join(' '.join(map(str, x)) for x in say))")
         with tempfile.TemporaryDirectory() as tmp:
-            subprocess.run([sys.executable, f"{run.HERE}/run.py", f"{tmp}/out.csv", f"spy={spy}", "--scenes", "1"], check=True, capture_output=True, cwd=run.HERE)
+            subprocess.run([sys.executable, f"{run.HERE}/run.py", f"{tmp}/out.csv", f"spy={spy}", "--scenes", "1"], check=True, capture_output=True, cwd=run.HERE, env={**os.environ, "OURS": 8 * "0123abcd"})
             with open(f"{tmp}/out.csv", newline="") as f: row = next(csv.DictReader(f))
         processes, names, left, scans, net = (x.split() for x in row["problem"].removeprefix("exit code 1: ").split("/"))
         self.assertEqual(len(bytes.fromhex(row["seed"])), 32)
@@ -147,6 +186,31 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(self.said(stays, look), ["started", "[]"])
         running = [p.read_bytes() for p in Path("/proc").glob("[0-9]*/cmdline") if p.exists()]
         self.assertFalse([c for c in running if b"61.25" in c.split(b"\0")])
+
+    def test_two_places_to_write_to_and_each_has_a_limit(self):
+        tries = python("say = [m.split()[1] for m in open('/proc/self/mounts') if m.split()[2] == 'tmpfs' and 'rw' in m.split()[3].split(',')]\n"
+                       "for d in ('/', '/dev', '/usr', '/etc', sys.argv[1], '/tmp', '/dev/shm'):\n"
+                       " try: open(d + '/x', 'w').close(); s = os.statvfs(d); say.append(f'{d}:{s.f_blocks * s.f_frsize >> 20}')\n except OSError: pass\n"
+                       "try: open('/dev/shm/x', 'wb').write(bytes(65 << 20))\nexcept OSError as e: say.append(e.strerror)\nsys.exit(' '.join(say))")
+        self.assertEqual(self.said(tries), ["/dev/shm /tmp /tmp:1024 /dev/shm:64 No space left on device"])
+
+    def test_every_run_has_a_session_keyring_of_its_own(self):
+        """The number of the keyring, from keyctl(KEYCTL_GET_KEYRING_ID, KEY_SPEC_SESSION_KEYRING, 0)."""
+        code = "import ctypes; k = ctypes.CDLL(None).syscall(250, 0, -3, 0)"
+        here = {}; exec(code, here)
+        rings = [int(s) for s in self.said(*2 * [python(f"{code}; sys.exit(str(k))")])]
+        self.assertEqual((min(rings) > 0, len({here["k"], *rings})), (True, 3))
+
+    def test_a_linked_python_shows_the_link_and_nothing_beside_it(self):
+        """A link to the program, and one to its folder. With --see for the folder they are in, all of that is there."""
+        file = os.path.realpath(sys.executable)
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as scans:
+            os.mkdir(f"{home}/bin"); os.symlink(file, f"{home}/bin/python"); os.symlink(os.path.dirname(file), f"{home}/folder"); Path(home, "bin/other").touch(); Path(home, "letter").touch()
+            for link, there in (("bin/python", "bin python"), (f"folder/{os.path.basename(file)}", f"folder {os.path.basename(file)}")):
+                with mock.patch.object(sys, "executable", f"{home}/{link}"):
+                    look = f"{home}/{link} -c \"import os, sys; sys.exit(' '.join(sorted(os.listdir('{home}')) + os.listdir(os.path.dirname('{home}/{link}'))))\""
+                    self.assertEqual(run.ask(look, scans, 5)[2], f"exit code 1: {there}")
+                    self.assertIn("bin folder letter ", run.ask(look, scans, 5, [home])[2])
 
 
 class Scene(unittest.TestCase):

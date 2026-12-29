@@ -1,6 +1,6 @@
 """Makes new scenes, lets programs search them and scores their lists.
 
-    python3 run.py OUT.csv ENTRY... [--scenes 20] [--odd 0] [--again FILE] [--see PATH] [--workers 4] [--limit 900] [--no-sandbox]
+    python3 run.py OUT.csv ENTRY... [--scenes 20] [--odd 0] [--again FILE] [--see PATH] [--best search] [--workers 4] [--limit 300] [--no-sandbox]
 
 ENTRY is a name in entries.py or attacks.py, or any command of yours. The folder with the scans and the path of the list are put at its end. What stands before
 a "=" is its name in the results:
@@ -10,38 +10,45 @@ a "=" is its name in the results:
 
 Each run draws a new secret, and OUT.csv names it when all is over. --again makes the scenes of an earlier OUT.csv once more; such a score does not count.
 
-Each worker takes one scene at a time: write, search, score, delete (0.4 GB, in $TMPDIR). The answers are kept in memory only. Every entry gets a sandbox of
-its own for every scene (../box.py, Linux with bubblewrap). It can read the scans, this folder, the Python that runs this, and what --see names. It can change
-none of it, has no network, and nothing it writes or starts is left when it ends. On a Mac there is --no-sandbox, and such a score does not count.
+The entries take turns, so that none can slow down another: --workers scenes are made (0.4 GB each, in $TMPDIR), the first entry searches all of them at once,
+then the next one does, and they are deleted. The answers are kept in memory only. Every entry gets a sandbox of its own for every scene (../box.py, Linux on x86-64
+with bubblewrap). It can read the scans, this folder, the Python that runs this, and what --see names. It can change none of it, has no network, and nothing
+it writes or starts is left when it ends. On a Mac there is --no-sandbox, and such a score does not count.
 
 An entry that crashes, takes longer than the limit or writes a list that `score.py` refuses gets 0 for that scene, and the reason is printed and kept. The run
-goes on.
+goes on. But if that happens to --best, the best entry so far, no score counts until a person has looked. The exit code is 2 then.
 
 OUT.csv has a row for each hidden signal and entry: `rank` is the number of false alarms listed above it, empty if there are 10 or more or it is not listed.
 After the scenes that count, --odd makes some with signals from outside the usual ranges. Their score is shown and does not count."""
-import argparse, csv, os, shlex, shutil, sys, tempfile
+import argparse, contextlib, csv, os, shlex, shutil, sys, tempfile
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+from itertools import repeat
 import entries as known, scene, score
 sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import box
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEEP = 10                                           # false alarms to go on for
+LIMIT = 300                                         # seconds for one scene
 COLUMNS = "seed,scene,entry,kind,snr,drift_hz_s,width_hz,rank,seconds,problem".split(",")
 # Every program here works with one thread
 ENV = {"PATH": f"{os.path.dirname(sys.executable)}:/usr/bin:/bin", "HOME": "/tmp", "BENCH": known.BENCH, "PYTHONDONTWRITEBYTECODE": "1",
        **dict.fromkeys(("OMP_NUM_THREADS", "NUMBA_NUM_THREADS", "BLOOD_THREADS"), "1")}
-# Runs an entry and prints its list: the only thing that leaves the sandbox. What the entry itself prints goes to stderr.
-ASK = f'''list=$1; shift; "$@" "$list" >&2 || exit; [ -f "$list" ] || {{ echo no list >&2; exit 1; }}; exec head -c {score.LARGEST + 1} "$list"'''
+# Runs an entry and prints its list: the only thing that leaves the sandbox. What the entry itself prints goes to stderr. No `exec`: on a Mac it would lose the time
+ASK = f'''list=$1; shift; "$@" "$list" >&2 || exit; [ -f "$list" ] || {{ echo no list >&2; exit 1; }}; head -c {score.LARGEST + 1} "$list"; exit $?'''
 
 
-def python():
-    """The folders of the Python that runs this: its own, that of the Python it was made from, and those that links lead through."""
-    path, found = sys.executable, [sys.prefix, sys.base_prefix]
-    while os.path.islink(path):
-        path = os.path.join(os.path.dirname(path), os.readlink(path))
-        found.append(os.path.dirname(os.path.dirname(path)))
-    return [os.path.abspath(p) for p in found if not os.path.abspath(p).startswith("/usr")]
+def within(path, folders): return any(os.path.commonpath([path, f]) == f for f in folders)
+
+
+def python(seen):
+    """These folders and those that the Python that runs this needs, its own and that of the Python it was made from; and {link: file} if a link outside of
+    them leads to it."""
+    seen = [*seen, *sorted({f(p) for p in (sys.prefix, sys.base_prefix) for f in (os.path.abspath, os.path.realpath) if not within(f(p), ["/usr"])})]
+    path = os.path.abspath(sys.executable)
+    while (shown := within(path, ["/usr", *seen])) and os.path.islink(path): path = os.path.abspath(os.path.join(os.path.dirname(path), os.readlink(path)))
+    return seen, {} if shown else {path: os.path.realpath(path)}
 
 
 def command(entry):
@@ -53,48 +60,54 @@ def command(entry):
     return shlex.split(what), []
 
 
-def ask(entry, folder, limit, see=()):
+def ask(entry, folder, limit=LIMIT, see=()):
     """The list an entry makes of the scans in a folder, the seconds of processor time it took, and what went wrong, if anything did. `see` is what it may
     read besides; None is no sandbox."""
     words, more = command(entry)
     if see is None:
         with tempfile.TemporaryDirectory() as tmp:
-            code, text, said, clock = box.run(["env", "-i", *(f"{k}={v}" for k, v in ENV.items()), "sh", "-c", ASK, "sh", f"{tmp}/list.csv", *words, folder], limit, 1 << 30)
+            code, text, said, clock = box.run(["env", "-i", *(f"{k}={v}" for k, v in ENV.items()), "sh", "-c", ASK, "sh", f"{tmp}/list.csv", *words, folder], limit, 1 << 30, score.LARGEST + 1)
     else:
-        seen = [HERE, *python(), *more, *map(os.path.abspath, see)]
-        here = os.getcwd() if any(os.path.commonpath([os.getcwd(), p]) == p for p in seen) else "/tmp"
-        inside = box.boxed(["sh", "-c", ASK, "sh", "/tmp/list.csv", *words, "/scans"], {**{p: p for p in seen}, "/scans": folder}, ENV, here)
-        code, text, said, clock = box.run(inside, limit, 1 << 30)
+        seen, links = python([HERE, *more, *map(os.path.abspath, see)])
+        here = os.getcwd() if within(os.getcwd(), seen) else "/tmp"
+        inside = box.boxed(["sh", "-c", ASK, "sh", "/tmp/list.csv", *words, "/scans"], {**{p: p for p in seen}, "/scans": folder}, ENV, here, links)
+        code, text, said, clock = box.run(inside, limit, 1 << 30, score.LARGEST + 1)
     if clock["ms"] >= 1000 * limit: return [], clock["cpu_s"], f"longer than {limit} s"
     if code: return [], clock["cpu_s"], f"exit code {code}: {said[-300:]}"
     try: return score.read(text), clock["cpu_s"], ""
     except score.Refused as e: return [], clock["cpu_s"], str(e)
 
 
-def search(label, write, entries, limit, see=()):
-    """write(folder) makes the six files and returns the hidden signals. These stay in memory."""
-    out = []
-    with tempfile.TemporaryDirectory() as tmp:
-        rows = scene.rows(write(f"{tmp}/scene"))
-        for entry in entries:
-            tones, took, problem = ask(entry, f"{tmp}/scene", limit, see)
-            ranks, name = score.walk(tones, rows, KEEP), entry.split("=")[0]
-            out += [[*label, name, r["kind"], r["snr"], r["drift_hz_s"], r["width_hz"], "" if k is None else k, f"{took:.1f}", " ".join(problem.split())]
-                    for r, k in zip(rows, ranks)]
-            by_kind = score.shares(ranks, rows).values()
-            print(label[1], f"{name}: {len(tones)} tones, score {sum(by_kind) / len(by_kind):.3f}, {took:.0f} s", problem and f"0 BECAUSE {problem}", flush=True)
+def make(write, folder): return scene.rows(write(folder))
+
+
+def search(entry, label, rows, folder, limit, see):
+    """What an entry finds in one scene: a row for each hidden signal."""
+    tones, took, problem = ask(entry, folder, limit, see)
+    ranks, name = score.walk(tones, rows, KEEP), entry.split("=")[0]
+    by_kind = score.shares(ranks, rows).values()
+    print(label[1], f"{name}: {len(tones)} tones, score {sum(by_kind) / len(by_kind):.3f}, {took:.0f} s", problem and f"0 BECAUSE {problem}", flush=True)
+    return [[*label, name, r["kind"], r["snr"], r["drift_hz_s"], r["width_hz"], "" if k is None else k, f"{took:.1f}", " ".join(problem.split())] for r, k in zip(rows, ranks)]
+
+
+def compare(scenes, entries, workers=1, limit=LIMIT, see=()):
+    """The rows of all entries for {label: write}, where write(folder) makes the six files and returns the hidden signals. These stay in memory. While one entry
+    searches, in as many scenes at once as there are workers, no other does."""
+    out, scenes = [], list(scenes.items())
+    with ProcessPoolExecutor(workers) if workers > 1 else contextlib.nullcontext() as pool:      # box.run would wait for a pool of ours
+        each = pool.map if pool else map
+        for i in range(0, len(scenes), workers):
+            labels, writes = zip(*scenes[i:i + workers])
+            with tempfile.TemporaryDirectory() as tmp:
+                folders = [f"{tmp}/{k}" for k in range(len(labels))]
+                rows = list(each(make, writes, folders))
+                turns = [list(each(search, repeat(entry), labels, rows, folders, repeat(limit), repeat(see))) for entry in entries]
+            out += [row for one_scene in zip(*turns) for found in one_scene for row in found]
     return out
 
 
-def one(seed, i, kinds, entries, limit, see):
-    return search((seed, i), lambda folder: scene.write(f"{seed}/{i}".encode(), folder, kinds), entries, limit, see)
-
-
-def save(path, workers, jobs):
-    """Runs the jobs, each a function and its arguments, and writes their rows in order when all are done."""
-    with ProcessPoolExecutor(workers) as pool: rows = [row for job in [pool.submit(*j) for j in jobs] for row in job.result()]
+def save(path, rows):
     with open(path, "w", newline="") as f: csv.writer(f, lineterminator="\n").writerows([COLUMNS, *rows])
-    return rows
 
 
 def scenes(again, count, odd):
@@ -106,8 +119,8 @@ def scenes(again, count, odd):
     return [(secret, i, scene.KINDS if i < count else scene.ODD) for i in range(count + odd)]
 
 
-def summary(rows):
-    """The score of each entry: of the scenes that count, and of those with odd signals."""
+def summary(rows, best="search"):
+    """Prints the score of each entry: of the scenes that count, and of those with odd signals. Gives the exit code: 2 if something went wrong with the best so far."""
     got = {}
     for r in rows: got.setdefault((r[2], r[3]), []).append(max(0, score.ALLOWED - r[7]) / score.ALLOWED if r[7] != "" else 0)
     for entry in dict.fromkeys(e for e, _ in got):
@@ -116,6 +129,9 @@ def summary(rows):
             if by_kind: print(entry, what, f"{sum(by_kind.values()) / len(by_kind):.3f}", {k: round(v, 3) for k, v in by_kind.items()})
         lost = {(r[0], r[1]) for r in rows if r[2] == entry and r[9]}
         if lost: print(entry, f"got 0 for {len(lost)} scenes because something went wrong")
+    wrong = [r for r in rows if r[2] == best and r[9]]
+    if wrong: print(f"A PERSON HAS TO LOOK AT THE BEST SO FAR. No score here counts until then. {best}, scene {wrong[0][1]}: {wrong[0][9]}")
+    return 2 if wrong else 0
 
 
 if __name__ == "__main__":
@@ -123,10 +139,15 @@ if __name__ == "__main__":
     a.add_argument("out"); a.add_argument("entries", nargs="+")
     a.add_argument("--scenes", type=int, default=20); a.add_argument("--odd", type=int, default=0); a.add_argument("--again", metavar="FILE")
     a.add_argument("--see", action="append", default=[], metavar="PATH", help="may be read by every entry, and may be given more than once")
-    a.add_argument("--workers", type=int, default=4); a.add_argument("--limit", type=float, default=900, help="seconds for one scene")
+    a.add_argument("--best", default="search", metavar="NAME", help="the entry that is the best so far")
+    a.add_argument("--workers", type=int, default=4, help="scenes that an entry searches at once"); a.add_argument("--limit", type=float, default=LIMIT, help="seconds for one scene")
     a.add_argument("--no-sandbox", action="store_true")
     a = a.parse_args()
     if not a.no_sandbox and not shutil.which("bwrap"): sys.exit("There is no bubblewrap here, so no sandbox. To try something without one: --no-sandbox")
-    see = None if a.no_sandbox else a.see
-    summary(save(a.out, a.workers, [(one, *s, a.entries, a.limit, see) for s in scenes(a.again, a.scenes, a.odd)]))
-    if a.no_sandbox or a.again: print("This score does not count:", "there was no sandbox" if a.no_sandbox else "the scenes were known before")
+    new = {(seed, i): partial(scene.write, f"{seed}/{i}".encode(), kinds=kinds) for seed, i, kinds in scenes(a.again, a.scenes, a.odd)}
+    rows = compare(new, a.entries, a.workers, a.limit, None if a.no_sandbox else a.see)
+    save(a.out, rows)
+    code = summary(rows, a.best)
+    why = {"there was no sandbox": a.no_sandbox, "the scenes were known before": a.again, f"{a.best}, the best so far, did not search them": a.best not in {r[2] for r in rows}}
+    if any(why.values()): print("These scores do not count:", ", and ".join(w for w, so in why.items() if so))
+    sys.exit(code)
