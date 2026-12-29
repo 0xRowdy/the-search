@@ -1,6 +1,7 @@
 """Existing programs, made to answer as an entry has to:  python3 entries.py NAME FOLDER LIST.csv
 
-An entry gets a folder with 1.on.fil to 6.off.fil and writes a list of tones. Each function here only translates."""
+An entry gets a folder with 1.on.fil to 6.off.fil and writes a list of tones. Each function here only translates. NAME is one of ENTRIES, or
+the-search:PATH for any build of The Search."""
 import csv, glob, json, os, re, subprocess, sys, tempfile
 import search
 
@@ -58,4 +59,4 @@ if __name__ == "__main__":
     with open(out, "w", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(("freq_mhz", "drift_hz_s", "score"))
-        w.writerows(ENTRIES[name](folder))
+        w.writerows(the_search(folder, name.split(":", 1)[1]) if name.startswith("the-search:") else ENTRIES[name](folder))

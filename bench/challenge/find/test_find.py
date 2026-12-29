@@ -2,7 +2,7 @@
 
 The cases of the scorer are worked out by hand. What is expected of a scene comes from the radiometer equation, from a real scan or from a paper.
 SCENES=10 python3 -m unittest test_find.Attacks prints the mean score of each attack over ten scenes instead of one."""
-import csv, glob, hashlib, os, tempfile, time, unittest
+import csv, glob, hashlib, os, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 import numpy as np
@@ -14,6 +14,7 @@ HIT_A, HIT_B = (1413.00002, 1.0), (1411.99985, -0.5)            # 20 Hz off, and
 HEAD = "freq_mhz,drift_hz_s,score\n"
 STARTS = np.array([0, 324, 651, 1001, 1360, 1710.0])            # s, from the names of the six scans of 59103 in bench/radio/data-files.txt
 SCENES = int(os.environ.get("SCENES", 1))
+BOXED = bool(shutil.which("bwrap"))
 
 
 def points(*rows): return score.score(rows, [A, B])
@@ -55,32 +56,97 @@ class Scorer(unittest.TestCase):
         bad = {"a,b\n1,2\n": "columns", "": "columns", HEAD + "1,2,x\n": "row 1", HEAD + "1,2\n": "row 1", HEAD + "1,2,3\n1,2,nan\n": "row 2 is not finite",
                HEAD + "1,2,3\n" * 10_001: "more than 10000 rows", HEAD + "1" * 200_000 + ",2,3\n": "not CSV", HEAD + "1,2,3\n" * 400_000: "larger", b"\xff\xfe,2,3\n": "UTF-8"}
         for text, why in bad.items():
-            with self.subTest(why), tempfile.NamedTemporaryFile() as f:
-                f.write(text if isinstance(text, bytes) else text.encode()); f.flush()
-                with self.assertRaisesRegex(score.Refused, why): score.read(f.name)
-        with self.assertRaisesRegex(score.Refused, "no list"): score.read("/nowhere/list.csv")
+            with self.subTest(why), self.assertRaisesRegex(score.Refused, why): score.read(text if isinstance(text, bytes) else text.encode())
+
+
+def six(folder):
+    """Six files of a few bytes in place of a scene, and one hidden signal."""
+    os.makedirs(folder)
+    for path in scene.names(folder): Path(path).write_text("a scan")
+    return [scene.Tone("thin", 1e6, 1.0, STARTS)]
+
+
+def python(code): return f"python3 -c \"import glob, os, re, subprocess, sys, time; {code}\""
+
+
+def ask(*entries):
+    """The rows that run.py makes of these entries, one after the other on the same scans."""
+    return run.search((1, 0), six, [f"{i}={e}" for i, e in enumerate(entries)], 5, () if BOXED else None)
 
 
 class Run(unittest.TestCase):
+    """What run.py makes of entries, which are one line each here."""
     def test_a_bad_entry_gets_0_and_the_run_goes_on(self):
-        def write(folder):
-            os.makedirs(folder)
-            for path in scene.names(folder): Path(path).touch()
-            return [scene.Tone("thin", 1e6, 1.0, STARTS)]
-        def python(code): return f"python3 -c \"import sys, time, os; {code}\""
         def says(text): return python(f"open(sys.argv[2], 'wb').write({text!r})")
         good = f"{HEAD}{scene.mhz(1e6)},1,5\n".encode()
-        entries = {"crashes": (python("sys.exit('oh no')"), "exit code 1: oh no"), "nan": (says(HEAD.encode() + b"1,2,nan"), "row 1 is not finite"),
-                   "binary": (says(b"\xff\xfe"), "not UTF-8"), "silent": (python("pass"), "no list"), "missing": ("/nowhere/program", "No such file"),
-                   "sleeps": (python("time.sleep(60)"), "longer than 5 s"), "pipe": (python("os.mkfifo(sys.argv[2])"), "no list"),
-                   "leaves-a-child": ("sh -c \"sleep 60 & exit 0\"", "no list"), "good": (says(good), "")}
+        entries = [(python("sys.exit('oh no')"), "exit code 1: oh no"), (says(HEAD.encode() + b"1,2,nan"), "row 1 is not finite"), (says(b"\xff\xfe"), "not UTF-8"),
+                   (python("pass"), "no list"), ("/nowhere/program", "exit code 127"), (python("time.sleep(60)"), "longer than 5 s"),
+                   (python("os.mkfifo(sys.argv[2])"), "no list"), (python("open(sys.argv[2], 'w').write('1' * 2_000_001)"), "larger than 2000000 bytes"), ("sh -c \"sleep 60 & exit 0\"", "no list"), (says(good), "")]
         began = time.time()
-        rows = run.search((1, 0), write, [f"{name}={command}" for name, (command, _) in entries.items()], 5)
+        rows = ask(*(e for e, _ in entries))
         self.assertLess(time.time() - began, 20)
-        self.assertEqual([r[2] for r in rows], list(entries))
-        for r, (_, why) in zip(rows, entries.values()):
+        self.assertEqual([r[2] for r in rows], [str(i) for i in range(len(entries))])
+        for r, (_, why) in zip(rows, entries):
             self.assertEqual(r[7], "" if why else 0)
             self.assertIn(why, r[9])
+
+    def test_answers_are_never_in_a_file(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tempfile, "tempdir", tmp), mock.patch.object(scene, "save_answers", side_effect=AssertionError):
+            here = []
+            def write(folder):
+                answers = six(folder)
+                here.extend(p.name for p in Path(tmp).rglob("*") if p.is_file())
+                return answers
+            with mock.patch.object(run, "ask", side_effect=lambda *a: here.extend(p.name for p in Path(tmp).rglob("*") if p.is_file()) or ([], 0, "")):
+                run.search((1, 0), write, ["a=b"], 5)
+            self.assertEqual(here, 2 * here[:6])
+            self.assertEqual(sorted(here[:6]), [os.path.basename(p) for p in scene.names("")])
+
+    def test_every_run_has_a_new_secret_and_can_be_made_again(self):
+        new = [run.scenes(None, 2, 1) for _ in range(2)]
+        self.assertEqual([[(i, kinds) for _, i, kinds in n] for n in new], 2 * [[(0, scene.KINDS), (1, scene.KINDS), (2, scene.ODD)]])
+        secrets = {s for n in new for s, _, _ in n}
+        self.assertEqual((len(secrets), {len(bytes.fromhex(s)) for s in secrets}), (2, {32}))
+        with tempfile.NamedTemporaryFile("w", suffix=".csv", newline="") as f:
+            csv.writer(f).writerows([run.COLUMNS, *([s, i, "x", k, 7, 1, 0, "", 1, ""] for s, i, kinds in new[0] for k in kinds)]); f.flush()
+            self.assertEqual(run.scenes(f.name, 99, 99), new[0])
+
+
+@unittest.skipUnless(BOXED, "there is no sandbox to test")
+class Sandbox(unittest.TestCase):
+    """What an entry sees of the machine, and what it leaves behind. What it finds it says when it fails, and run.py keeps that."""
+    def said(self, *entries): return [r[9].removeprefix("exit code 1: ") for r in ask(*entries)]
+
+    def test_an_entry_is_alone_and_cannot_see_the_secret(self):
+        """All that it can read of the processes and variables around it, in a run as a contest would make it."""
+        spy = python("all = b' '.join(open(p, 'rb').read() for p in glob.glob('/proc/[0-9]*/cmdline') + glob.glob('/proc/[0-9]*/environ')); "
+                     "say = [len(glob.glob('/proc/[0-9]*')), *re.findall('[0-9a-f]{16,}', all.decode())], os.environ, os.listdir('/tmp'), os.listdir('/scans'), "
+                     "open('/proc/net/dev').read().count(':') * ['net']; sys.exit('/'.join(' '.join(map(str, x)) for x in say))")
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([sys.executable, f"{run.HERE}/run.py", f"{tmp}/out.csv", f"spy={spy}", "--scenes", "1"], check=True, capture_output=True, cwd=run.HERE)
+            with open(f"{tmp}/out.csv", newline="") as f: row = next(csv.DictReader(f))
+        processes, names, left, scans, net = (x.split() for x in row["problem"].removeprefix("exit code 1: ").split("/"))
+        self.assertEqual(len(bytes.fromhex(row["seed"])), 32)
+        self.assertEqual((len(processes), processes[0] <= "3"), (1, True))          # the sandbox, its shell and the entry, and no long number anywhere
+        self.assertLessEqual(set(names), {*run.ENV, "PWD", "OLDPWD", "SHLVL", "_", "LC_CTYPE"})
+        self.assertEqual((left, sorted(scans), net), ([], [os.path.basename(p) for p in scene.names("")], ["net"]))
+
+    def test_scans_cannot_be_changed(self):
+        tries = python("f = sorted(glob.glob(sys.argv[1] + '/*'))[0]; done = []\nfor what in (lambda: os.chmod(f, 0o644), lambda: open(f, 'r+b'), lambda: os.remove(f), "
+                       "lambda: open(sys.argv[1] + '/new', 'w'), lambda: os.rename(f, f + '2'), lambda: open('/x', 'w').close() or os.symlink('/x', f)):\n"
+                       " try: what(); done.append('done')\n except OSError as e: done.append(e.strerror)\nsys.exit(' '.join(done))")
+        look = python("sys.exit(' '.join(open(f).read() for f in sorted(glob.glob(sys.argv[1] + '/*'))))")
+        changed, after = self.said(tries, look)
+        self.assertNotIn("done", changed)
+        self.assertEqual(after, " ".join(["a scan"] * 6))
+
+    def test_nothing_is_left_of_an_entry(self):
+        """No process, even one with a session of its own, and no file for the next scene."""
+        stays = python("open('/tmp/left', 'w'); open('/dev/shm/left', 'w'); subprocess.Popen(['sleep', '61.25'], start_new_session=True); sys.exit('started')")
+        look = python("sys.exit(str(os.listdir('/tmp') + os.listdir('/dev/shm')))")
+        self.assertEqual(self.said(stays, look), ["started", "[]"])
+        running = [p.read_bytes() for p in Path("/proc").glob("[0-9]*/cmdline") if p.exists()]
+        self.assertFalse([c for c in running if b"61.25" in c.split(b"\0")])
 
 
 class Scene(unittest.TestCase):

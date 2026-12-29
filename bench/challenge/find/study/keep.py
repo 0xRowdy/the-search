@@ -2,7 +2,7 @@
 
     python3 study/keep.py FOLDER WORKERS SEED SCENES [ODD]                    made-up scenes, SEED may be a list
     python3 study/keep.py FOLDER WORKERS real CHANNELS -- DAY=PATTERN...      real scans with the same made-up signals, see real.py"""
-import csv, glob, os, sys, tempfile
+import os, sys, tempfile
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -12,8 +12,7 @@ import scene, score, search
 def keep(path, write):
     if os.path.exists(path): return
     with tempfile.TemporaryDirectory() as tmp:
-        scene.save_answers(f"{tmp}/a.csv", write(f"{tmp}/scene"))
-        with open(f"{tmp}/a.csv", newline="") as f: answers = list(csv.DictReader(f))
+        answers = scene.rows(write(f"{tmp}/scene"))
         found, each, start = search.candidates(f"{tmp}/scene")
     label = np.full(len(found), -1)
     for i, row in enumerate(search.rows(found, scene.FCH1)): label[i] = next((j for j, a in enumerate(answers) if score.right(row, a)), -1)

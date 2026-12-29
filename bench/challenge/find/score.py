@@ -4,7 +4,7 @@
 
 The score of a scene: go down the list from the highest `score`. Note the share of the hidden signals found before the first false alarm,
 before the second, and so on up to ALLOWED. The mean of these shares is the score, each kind of signal counting the same."""
-import csv, math, os, sys
+import csv, io, math, sys
 
 ALLOWED = 3             # false alarms in one scene
 T = 292.057776          # s, one scan
@@ -17,26 +17,23 @@ FIELDS = ("freq_mhz", "drift_hz_s", "score")
 class Refused(Exception): pass
 
 
-def read(path):
-    """freq_mhz: where the middle of the tone is when the first scan starts. drift_hz_s: how fast it moves then. Whatever is wrong with the file, this
-    raises Refused and nothing else."""
+def read(text):
+    """The rows of a list, given as bytes. freq_mhz: where the middle of the tone is when the first scan starts. drift_hz_s: how fast it moves then.
+    Whatever is wrong with the list, this raises Refused and nothing else."""
+    if len(text) > LARGEST: raise Refused(f"the list is larger than {LARGEST} bytes")
     try:
-        if not os.path.isfile(path): raise Refused("no list")
-        if os.path.getsize(path) > LARGEST: raise Refused(f"the list is larger than {LARGEST} bytes")
-        with open(path, newline="", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            if not set(FIELDS) <= set(reader.fieldnames or ()): raise Refused(f"the columns have to be {','.join(FIELDS)}")
-            out = []
-            for row in reader:
-                if len(out) == MOST: raise Refused(f"more than {MOST} rows")
-                try: v = tuple(float(row[k]) for k in FIELDS)
-                except (TypeError, ValueError): raise Refused(f"row {len(out) + 1} is not three numbers") from None
-                if not all(map(math.isfinite, v)): raise Refused(f"row {len(out) + 1} is not finite")
-                out.append(v)
+        reader = csv.DictReader(io.StringIO(text.decode("utf-8"), newline=""))
+        if not set(FIELDS) <= set(reader.fieldnames or ()): raise Refused(f"the columns have to be {','.join(FIELDS)}")
+        out = []
+        for row in reader:
+            if len(out) == MOST: raise Refused(f"more than {MOST} rows")
+            try: v = tuple(float(row[k]) for k in FIELDS)
+            except (TypeError, ValueError): raise Refused(f"row {len(out) + 1} is not three numbers") from None
+            if not all(map(math.isfinite, v)): raise Refused(f"row {len(out) + 1} is not finite")
+            out.append(v)
         return out
     except UnicodeDecodeError: raise Refused("the list is not UTF-8") from None
     except csv.Error as e: raise Refused(f"the list is not CSV: {e}") from None
-    except OSError as e: raise Refused(f"the list cannot be read: {e.strerror}") from None
 
 
 def right(row, answer):
@@ -77,5 +74,5 @@ def score(rows, answers):
 
 if __name__ == "__main__":
     with open(sys.argv[1], newline="") as f: answers = list(csv.DictReader(f))
-    rows = read(sys.argv[2])
+    with open(sys.argv[2], "rb") as f: rows = read(f.read())
     print(f"score {score(rows, answers):.4f}", {k: round(v, 4) for k, v in shares(walk(rows, answers), answers).items()})

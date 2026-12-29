@@ -133,22 +133,29 @@ def luck(data, ruled):
     record({name: d for name, d in pairs.items() if name != "thresholds 7 and 10"}, 100 * spread(one["search.py"]))
 
 
-def record(pairs, alone, runs=400_000):
-    """How often a rule takes a program for a new best. The leads of a program over the best on two sets of 100 scenes are drawn from what was seen, moved to a true lead."""
-    def leads(d, true): return 100 * (d[rng.integers(0, len(d), (runs // 20, 200))] - d.mean()) + true
-    def halves(sd, true): return rng.normal(true, sd / 10, (runs, 2))
-    def together(x): return (x.mean(1) > 1) & (x.mean(1) > 3.5 * x.std(1, ddof=1) / x.shape[1] ** 0.5)
-    ways = {"2 points, then any lead in the second run": lambda x: (x[:, 0] > 2) & (x[:, 1] > 0), "2 points, twice": lambda x: (x > 2).all(1), "1 point, twice": lambda x: (x > 1).all(1)}
-    against = {"the recorded score of the best, on other scenes": 2 ** 0.5 * alone} | {pair: 100 * spread(d) for pair, d in pairs.items()}
+def record(pairs, alone, runs=1_000_000, at_once=50_000):
+    """How often a rule takes a program for a new best. Its leads over the best in 200 scenes are drawn from what was seen, moved to a true lead. An equal
+    program is tried both ways round, and the worse one counts."""
+    twice = "1 point, twice, in 100 scenes each"
+    rules = {twice: lambda x: (x.reshape(-1, 2, 100).mean(2) > 1).all(1)} | {f"1 point and {k} standard errors, over all 200": lambda x, k=k: (x.mean(1) > 1) & (x.mean(1) > k * x.std(1, ddof=1) / 200 ** 0.5)
+                                                                              for k in (3.5, 4)}
     rows = []
-    for name, way in (*ways.items(), ("1 point and 3.5 standard errors, over all 200", None)):
-        for pair, sd in against.items():
-            if way: passes = [way(halves(sd, t)).mean() for t in (0, 1, 2, 3, 5)]
-            elif pair in pairs: passes = [np.mean([together(leads(pairs[pair], t)).mean() for _ in range(20)]) for t in (0, 1, 2, 3, 5)]
-            else: continue
-            rows.append([name, pair, f"{sd:.1f}", f"{passes[0]:.5f}", f"{1 - (1 - passes[0]) ** 200:.2f}", *(f"{100 * p:.0f}%" for p in passes[1:])])
-    table("When is a program a new best? 200 scenes for each submission",
-          ["rule", "compared with", "SD of a scene, in points", "an equal program passes", "one of 200 of them does", *(f"true lead of {t}" for t in (1, 2, 3, 5))], rows)
+    for pair, d in pairs.items():
+        d = (100 * (d - d.mean())).astype("f4")
+        passes = {name: [] for name in rules}
+        for sign, true, n in ((1, 0, runs), (-1, 0, runs), (1, 1, at_once), (1, 2, at_once), (1, 3, at_once)):
+            got = collections.Counter()
+            for _ in range(n // at_once):
+                x = sign * d[rng.integers(0, len(d), (at_once, 200))] + true
+                for name, rule in rules.items(): got[name] += rule(x).sum()
+            for name in rules: passes[name].append(got[name] / n)
+        for name, (up, down, *gains) in passes.items():
+            rows.append([name, pair, f"{spread(d):.1f}", *(f"{100 * (1 - (1 - max(up, down)) ** tries):.1f}%" for tries in (200, 1000)), *(f"{100 * g:.0f}%" for g in gains)])
+    z, tail = 10 / (2 ** 0.5 * alone), lambda z: math.erfc(z / 2 ** 0.5) / 2                                                # 1 point in 100 scenes each, by a bell curve
+    rows.append([twice, "the recorded score of the best, on other scenes", f"{2 ** 0.5 * alone:.1f}", *(f"{100 * (1 - (1 - tail(z) ** 2) ** tries):.1f}%" for tries in (200, 1000)),
+                 *(f"{100 * tail(z * (1 - g)) ** 2:.0f}%" for g in (1, 2, 3))])
+    table("When is a program a new best? 200 scenes for each submission", ["rule", "compared with", "SD of a scene, in points", "one of 200 equal programs passes", "one of 1,000 does",
+                                                                           *(f"true lead of {t}" for t in (1, 2, 3))], sorted(rows, key=lambda r: list(rules).index(r[0])))
 
 
 def strengths(data):

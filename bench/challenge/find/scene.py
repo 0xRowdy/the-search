@@ -1,6 +1,6 @@
 """Makes SIMULATED scenes with hidden signals. Nothing in them is telescope data.
 
-    python3 -I scene.py SEED FOLDER        one scene, and its answers in FOLDER.csv beside it
+    python3 scene.py SEED FOLDER           one scene, and its answers in FOLDER.csv beside it
 
 A scene is one coarse channel of a Green Bank cadence: six scans, 1.on.fil to 6.off.fil, in turn on the target and beside it.
 Hidden signals are there only on the target. Decoys come from the same function with the same strengths, but are heard elsewhere
@@ -78,7 +78,7 @@ def log_between(rng, lo, hi, n=None): return np.exp(rng.uniform(np.log(lo), np.l
 
 def twinkle(rng, much):
     """The strength in each of six scans, on average 1. `much` is its standard deviation: near 0 if the gas between the stars scatters little, 1 if it scatters
-    much, and then the strengths are spread exponentially (Brzycki et al. 2023, arXiv:2307.08793, sections 2.1 and 2.2)."""
+    much, and then the strengths are spread exponentially (Brzycki et al. 2023, arXiv:2307.08793, equation 4). The steps in between, a gamma distribution, are our choice."""
     much = max(much, 0.01)
     return rng.gamma(much ** -2, much ** 2, 6)
 
@@ -216,11 +216,17 @@ def write(secret, folder, kinds=KINDS):
     return answers
 
 
+def rows(answers):
+    """The answers as score.py reads them."""
+    return [dict(kind=a.kind, freq_mhz=f"{mhz(a.at):.9f}", drift_hz_s=f"{a.drift:.6f}", width_hz=f"{a.width:.1f}", period_s=f"{a.period:.1f}", duty=f"{a.duty:.2f}",
+                 snr=f"{a.snr:.2f}") for a in answers]
+
+
 def save_answers(path, answers):
     with open(path, "w", newline="") as f:
-        w = csv.writer(f, lineterminator="\n")
-        w.writerow("kind,freq_mhz,drift_hz_s,width_hz,period_s,duty,snr".split(","))
-        for a in answers: w.writerow([a.kind, f"{mhz(a.at):.9f}", f"{a.drift:.6f}", f"{a.width:.1f}", f"{a.period:.1f}", f"{a.duty:.2f}", f"{a.snr:.2f}"])
+        w = csv.DictWriter(f, rows(answers)[0], lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows(answers))
 
 
 def mhz(hz): return FCH1 - (CHANS - 1) * DF / 1e6 + hz / 1e6
