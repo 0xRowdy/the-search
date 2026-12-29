@@ -11,10 +11,10 @@ priv struct Faint { at: f64, drift: f64, bend: f64 = 0.0, wide: u64 = 1, level: 
 const ACROSS: u64 = 8192
 
 /// Three scans of the target, 640 s from one to the next, with these tones in noise of 1000 ± 30.
-priv fn three(tones: Vec<Faint>, seed: u64, rows: u64 = 16) -> Vec<Vec<f32>> {
+priv fn three(tones: Vec<Faint>, seed: u64, rows: u64 = 16, across: u64 = ACROSS) -> Vec<Vec<f32>> {
     Vec.from_fn(3) { k =>
         let rng = std.rand.seeded(seed + k)
-        let power: Vec<f32> = Vec.from_fn(rows * ACROSS) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+        let power: Vec<f32> = Vec.from_fn(rows * across) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
         for f in tones {
             let more = f.level[k] * 30.0 / std.f64.sqrt((rows * f.wide).to_f64())
             for t in 0..rows {
@@ -23,8 +23,8 @@ priv fn three(tones: Vec<Faint>, seed: u64, rows: u64 = 16) -> Vec<Vec<f32>> {
                 let from = place.to_u64()
                 let part = place - from.to_f64()
                 for c in from..from + f.wide {
-                    power[t * ACROSS + c] = power[t * ACROSS + c] + (more * (1.0 - part)).to_f32()
-                    power[t * ACROSS + c + 1] = power[t * ACROSS + c + 1] + (more * part).to_f32()
+                    power[t * across + c] = power[t * across + c] + (more * (1.0 - part)).to_f32()
+                    power[t * across + c + 1] = power[t * across + c + 1] + (more * part).to_f32()
                 }
             }
         }
@@ -32,10 +32,10 @@ priv fn three(tones: Vec<Faint>, seed: u64, rows: u64 = 16) -> Vec<Vec<f32>> {
     }
 }
 
-priv fn looks_at(power: Vec<Vec<f32>>) -> Vec<Look> from { power } {
+priv fn looks_at(power: Vec<Vec<f32>>, over: u64 = 15, across: u64 = ACROSS) -> Vec<Look> from { power } {
     let looks: Vec<Look> = []
     for k in 0..power.len() {
-        let s = Spectra { rows: power[k].len() / ACROSS, width: ACROSS, power: power[k], over: 15 }
+        let s = Spectra { rows: power[k].len() / across, width: across, power: power[k], over }
         looks.push(Look { on: true, start: 640.0 * k.to_f64(), s, noise: local_noise(total_power(s), 1024) })
     }
     looks
@@ -45,8 +45,8 @@ const FROM_EIGHT: Limits = Limits { max_steps: 392, min_snr: 8.0, method: .Full 
 /// Green Bank's fine resolution at 1420 MHz.
 const HYDROGEN: Axis = Axis { freq: 1.42e9, width: 2.7939677, tsamp: 18.253611, channels: 8192.0 }
 
-priv fn found_in(power: Vec<Vec<f32>>) -> Vec<Added> needs { std.tasks.Tasks } {
-    let looks = looks_at(power)
+priv fn found_in(power: Vec<Vec<f32>>, across: u64 = ACROSS) -> Vec<Added> needs { std.tasks.Tasks } {
+    let looks = looks_at(power, 15, across)
     add_up(looks, listen_to_all(looks, FROM_EIGHT), HYDROGEN, FROM_EIGHT)
 }
 
@@ -100,6 +100,10 @@ test "a tone that bends as the turning Earth makes it is followed, and one that 
 }
 
 test "what is missing in a scan, or is mostly in one, is no tone" {
+    // A quarter of the loudest, and 5 without it: (8 + 4) / sqrt(2) is 8.5, and (3.5 + 3.5) / sqrt(2) is 4.95.
+    for (each, fine) in [([16.0f64, 8.0, 4.1], true), ([16.0, 8.0, 3.9], false), ([10.0, 3.6, 3.6], true), ([3.5, 10.0, 3.5], false)] {
+        assert is_each_time(Vec.from_fn(3) { k => each[k] }) == fine
+    }
     provide { std.tasks.PoolTasks } {
         for seed in 0..3 {
             // All three together have S/N 34.6 and 11.4, which is enough. But one scan has nothing, or the two others have 4.8 between them.
@@ -133,6 +137,117 @@ test "a path that crosses loud lines gets nothing from them, and a faint tone is
         // In the second scan the loud line crosses the tone at a wide angle.
         let found = found_in(three([Faint { at: 1000.0, drift: 0.35, level: [7.0, 7.0, 7.0] }, Faint { at: 1165.0, drift: -3.5, wide: 4, level: [0.0, 60.0, 0.0] }], 100))
         assert has(found, 10.19, 1000.0, 0.346, 1)
+        // Here a loud line crosses two tones in the third scan, where they have next to nothing: S/N 3.3 and 0.7 without its samples, and 12.7 and 14.8 with
+        // them. What is left is less than a quarter of the 22.8 and 8.6 in the first scan.
+        let crossed = three([
+            Faint { at: 1000.0, drift: 0.35, level: [30.0, 30.0, 4.0] },
+            Faint { at: 793.0, drift: 3.0, wide: 2, level: [0.0, 0.0, 200.0] },
+            Faint { at: 3000.0, drift: 0.35, level: [12.0, 12.0, 0.0] },
+            Faint { at: 2793.0, drift: 3.0, wide: 2, level: [0.0, 0.0, 200.0] },
+        ], 1270)
+        assert found_in(crossed).is_empty()
+        // A broad tone counts as a louder line too, though no scan shows it by itself: the third scan has only its power for a tone that is there in the two others.
+        let through = found_in(three([Faint { at: 5000.0, drift: 0.5, wide: 40, level: [22.0, 22.0, 22.0] }, Faint { at: 5130.0, drift: -1.0, level: [14.0, 14.0, 0.0] }], 1280))
+        assert through.len() == 1 && through[0].on[0].wide >= 32
+    }
+}
+
+test "S/N is that of the samples no louder line has" {
+    provide { std.tasks.PoolTasks } {
+        // Two equal tones, and a loud line crosses the first in the third scan and takes 8 of 16 spectra there. The script has S/N 82.84 and 91.13 for them.
+        let tone = Faint { at: 2000.0, drift: 0.5, wide: 2, level: [60.0, 60.0, 60.0] }
+        let looks = looks_at(three([tone, Faint { at: 1609.0, drift: 5.5, wide: 2, level: [0.0, 0.0, 600.0] }, Faint { at: 6000.0, ..tone }], 1850))
+        let seen = listen_to_all(looks, FROM_EIGHT)
+        let found = add_up(looks, seen, HYDROGEN, FROM_EIGHT)
+        // The loudest first, by what is left.
+        assert found.len() == 2 && found[0].on[0].chan > 5000
+        assert (found[1].snr / found[0].snr - 82.84 / 91.13).abs() < 0.03
+        // If more is asked for than the first has left, it is not found.
+        assert add_up(looks, seen, HYDROGEN, Limits { min_snr: 0.5 * (found[0].snr + found[1].snr), ..FROM_EIGHT }).len() == 1
+    }
+}
+
+test "a broad signal that drifts slowly is found, and one that stands still is not" {
+    provide { std.tasks.PoolTasks } {
+        // From the first scan to the third they move by 14 and 28 channels, much less than their width.
+        let found = found_in(three([Faint { at: 2000.0, drift: 0.2, wide: 100, level: [20.0, 20.0, 20.0] }, Faint { at: 5000.0, drift: -0.4, wide: 60, level: [12.0, 12.0, 12.0] }], 1400))
+        assert found.len() == 2
+        for (i, snr, at, moves) in [(0u64, 26.84f64, 2049.5f64, 14.0f64), (1, 19.63, 5029.5, -28.0)] {
+            let a = found[i]
+            assert a.snr > 0.75 * snr && a.snr < 1.03 * snr
+            assert (middle_at(a.on[0], 0.0) - at).abs() <= 8.0
+            assert (middle_at(a.on[2], 0.0) - middle_at(a.on[0], 0.0) - moves).abs() <= 6.0
+        }
+        for (wide, seed) in [(20u64, 1410u64), (60, 1420), (100, 1430), (170, 1440), (200, 1450)] {
+            assert found_in(three([Faint { at: 3000.0, drift: 0.0, wide, level: [20.0, 20.0, 20.0] }], seed)).is_empty()
+        }
+        // Nor does it seem to move if a loud line comes close to it in the third scan.
+        let looks = looks_at(three([Faint { at: 3000.0, drift: 0.0, wide: 100, level: [20.0, 20.0, 20.0] }, Faint { at: 3110.0, drift: 0.0, wide: 4, level: [0.0, 0.0, 300.0] }], 1460))
+        let line = Hit { chan: 2990, steps: 0, wide: 128, snr: 15.0 }
+        let still = laid_finely(Through { on: [line; 3], snr: 26.0 }, [[], [], [Hit { chan: 3110, steps: 0, wide: 4, snr: 300.0 }]], looks, [0.0, 35.06, 70.12])
+        assert still.on[0].chan == still.on[2].chan && still.on[2].steps == 0
+        // As broad as the widest lines are. There the noise is that of 1024 channels averaged from 128 each, or of a quarter of them.
+        let broad = found_in(three([Faint { at: 3000.0, drift: 2.0, wide: 250, level: [20.0, 20.0, 20.0] }], 1500, 16, 1 << 15), 1 << 15)
+        assert broad.len() == 1 && broad[0].on[0].wide == 256 && broad[0].snr > 0.75 * 24.22 && broad[0].snr < 1.03 * 24.22
+    }
+}
+
+test "a tone is where the line says, whichever way it drifts and wherever it starts" {
+    provide { std.tasks.PoolTasks } {
+        // Both start in the last channels of a strip of 4096 that is searched at once.
+        let tones = [Faint { at: 4080.0, drift: 1.4, level: [20.0, 20.0, 20.0] }, Faint { at: 4068.0, drift: -2.6, wide: 3, level: [20.0, 20.0, 20.0] }]
+        let power = three(tones.to_vec(), 1300)
+        // Steps are counted over 15 spectra, or over 31 if a scan elsewhere is longer.
+        for over in [15u64, 31] {
+            let looks = looks_at(power, over)
+            let found = add_up(looks, listen_to_all(looks, FROM_EIGHT), HYDROGEN, FROM_EIGHT)
+            assert found.len() == 2
+            for (i, snr) in [(0u64, 26.12f64), (1, 32.46)] {
+                let tone = tones[i]
+                let a = found[1 - i]
+                assert a.snr > 0.8 * snr && a.snr < 1.03 * snr
+                for k in 0..3 {
+                    let start = tone.at + (tone.wide - 1).to_f64() / 2.0 + tone.drift * 640.0 * k.to_f64() / 18.253611
+                    assert (middle_at(a.on[k], 0.0) - start).abs() <= 1.5
+                    assert (a.on[k].steps.to_f64() - tone.drift * over.to_f64()).abs() <= 2.0
+                }
+            }
+        }
+        // It drifts by 39 steps in a scan. That is found only if so many are asked for.
+        for (most, n) in [(392u64, 1u64), (20, 0)] {
+            let limits = Limits { max_steps: most, min_snr: 8.0, method: .Full }
+            let looks = looks_at(three([Faint { at: 4000.0, drift: 2.6, wide: 40, level: [20.0, 20.0, 20.0] }], 1310))
+            assert add_up(looks, listen_to_all(looks, limits), HYDROGEN, limits).len() == n
+        }
+    }
+}
+
+test "tones beside each other, and tones that cross, are found one by one" {
+    provide { std.tasks.PoolTasks } {
+        let tone = Faint { at: 2000.0, drift: 0.5, level: [20.0, 20.0, 20.0] }
+        // 20 channels further on, and one that crosses another in the middle of the second scan.
+        let crossing = Faint { at: 6000.0 + 3.5 * 42.0, drift: -3.0, wide: 3, level: [20.0, 20.0, 20.0] }
+        let found = found_in(three([tone, Faint { at: 2020.0, ..tone }, Faint { at: 6000.0, ..tone }, crossing], 1600))
+        assert found.len() == 4
+        // A loud broad one is a single line, whatever paths lead through it askew.
+        assert found_in(three([Faint { at: 3000.0, drift: 0.5, wide: 64, level: [150.0, 150.0, 150.0] }], 1610)).len() == 1
+    }
+}
+
+test "where spectra are lost S/N is less by the root of what is left, in averaged channels too" {
+    provide { std.tasks.PoolTasks } {
+        // The same tone where all is there, and where 3 of 16 spectra are lost in each scan.
+        let power = three([Faint { at: 1300.0, drift: 0.5, wide: 32, level: [40.0, 40.0, 40.0] }, Faint { at: 5396.0, drift: 0.5, wide: 32, level: [40.0, 40.0, 40.0] }], 1700)
+        let grids = Vec.from_fn(3) { k => Grid { rows: 16, width: ACROSS, power: power[k].clone() } }
+        for k in 0..3 { for t in [3u64, 7, 12] { for c in 4096..8192 { grids[k].power[t * ACROSS + c] = 0.0 } } }
+        let lost = Vec.from_fn(3) { k => clean(mut grids[k], 1, 1 << 40, 1024) }
+        let looks = Vec.from_fn(3) { k =>
+            let s = Spectra { rows: 16, width: ACROSS, power: grids[k].power, over: 15 }
+            Look { on: true, start: 640.0 * k.to_f64(), s, noise: local_noise(total_power(s), 1024, lost[k]) }
+        }
+        let found = add_up(looks, listen_to_all(looks, FROM_EIGHT), HYDROGEN, FROM_EIGHT)
+        assert found.len() == 2 && found[0].on[0].chan < 2048 && found[1].on[0].chan > 4096
+        assert (found[1].snr / found[0].snr - std.f64.sqrt(13.0 / 16.0)).abs() < 0.04
     }
 }
 
@@ -208,8 +323,8 @@ test "what is skipped could not have passed" {
                 for i in from * bin..std.num.min((from + 1) * bin, own) {
                     let x = Vec.from_fn(3) { k => rows[k][w.row[k] * width + w.shift[k] + i] }
                     let (most, least, sum) = (std.f32.max(x[0], std.f32.max(x[1], x[2])), std.f32.min(x[0], std.f32.min(x[1], x[2])), x[0] + x[1] + x[2])
-                    // S/N 8 in all, 1.2 in each and a quarter of the loudest, and 5 without the loudest.
-                    if sum >= 13.8564 && least >= 1.2 && least >= 0.25 * most && sum - most >= 7.07107 { best = std.f32.max(best, sum) }
+                    // S/N 8 in all, a quarter of the loudest in each, and 5 without the loudest.
+                    if sum >= 13.8564 && least >= 0.25 * most && sum - most >= 7.07107 { best = std.f32.max(best, sum) }
                 }
             }
             if best == 0.0 { continue }

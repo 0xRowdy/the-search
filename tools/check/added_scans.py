@@ -2,15 +2,15 @@
 other, and adding its samples one by one. For the tests of `add_up` (radio/together_tests.blood) and for docs/adr/0007.
 
     pip install numpy==2.4.0
-    python3 -I tools/check/added_scans.py tests     the numbers in the tests, a few seconds
+    python3 -I tools/check/added_scans.py tests     the numbers in the tests, a minute
     python3 -I tools/check/added_scans.py bends     how many bent tones are lost if three bends are tried, and if seven are, a minute
 
 `tests` makes the same SIMULATED scans as the tests, from the same numbers (SplitMix64 and Marsaglia's polar method, as in std.rand of Blood): noise of
-1000 +- 30 in 8192 channels and 16 spectra, three times, with one tone or more. The noise of a channel is the median of the 1024 around it, and
+1000 +- 30 in 8192 channels (or as many as it says) and 16 spectra, three times, with one tone or more. The noise of a channel is the median of the 1024 around it, and
 1.4826 times their median distance from that. For each tone it prints the S/N of the loudest line near it, together and scan by
 scan: any start, any drift in steps of 1/344 of a channel per spectrum, which are a quarter of the program's, as wide as one of the program's boxes.
 
-`bends` puts one SIMULATED tone at a time into noise and asks whether a line passes as in `add_up`: S/N 8 in all three scans together, 1.2 in each and a quarter of
+`bends` puts one SIMULATED tone at a time into noise and asks whether a line passes as in `add_up`: S/N 8 in all three scans together, in each a quarter of
 that in the loudest, and 5 without the loudest. Its drift is random, up to two channels per spectrum, and it bends some times as much as the turning Earth makes
 it at most. Then it prints how much the motion of some planets bends a tone at most."""
 import sys
@@ -43,12 +43,12 @@ def place(tone, x): return tone["at"] + tone["drift"] * x + 0.5 * tone.get("bend
 def path(tone, x): return np.floor(place(tone, x) + 0.5).astype(int)
 
 
-def scans(tones, seed):
+def scans(tones, seed, wide=WIDE):
     """Tones are blocks of `wide` channels that rise from the one at `at`. Between two channels they are in both, as much as they are near to
     each. All of that together has S/N level[k] in the k-th scan."""
     out = []
     for k in range(3):
-        p = LEVEL + SPREAD * normals(seed + k, ROWS * WIDE).reshape(ROWS, WIDE)
+        p = LEVEL + SPREAD * normals(seed + k, ROWS * wide).reshape(ROWS, wide)
         for f in tones:
             for t, x in enumerate(place(f, SPECTRUM[k])):
                 c, part, more = int(x), x - int(x), f["level"][k] * SPREAD / np.sqrt(ROWS * f["wide"])
@@ -63,31 +63,44 @@ def in_noise(p, lo, hi):
     z = p.sum(0)
     out = np.empty((ROWS, hi - lo))
     for c in range(lo, hi):
-        a = min(max(c - 512, 0), WIDE - 1024)
+        a = min(max(c - 512, 0), len(z) - 1024)
         near = z[a:a + 1024]
         m = np.median(near)
         out[:, c - lo] = (p[:, c] - m / ROWS) / (1.4826 * np.median(abs(near - m)) / np.sqrt(ROWS))
     return out
 
 
+def without(z, lo, k, crossing):
+    """Scan k with nothing in the samples of a line that crosses, nor in those beside it that would gain S/N 1/4 or more by the leakage of a tone as loud,
+    1 / (pi * distance)^2 of its power."""
+    z, more = z.copy(), int(np.ceil(2 * crossing["level"][k]**0.5 / np.pi)) + 1
+    for t, x in enumerate(place(crossing, SPECTRUM[k])):
+        a, b = int(x) - more - lo, int(x) + crossing["wide"] + more + 1 - lo
+        if b > 0: z[t, max(a, 0):b] = np.nan
+    return z
+
+
 def loudest(z, lo, tone, bends):
-    """S/N, first channel, drift, bend, width, and S/N in each scan."""
+    """S/N, first channel, drift, bend, width, and S/N in each scan. Samples that are not a number are left out."""
     widths = sorted({b << k for k in range(8) for b in range(1, 6)})
     widths = [w for w in widths if tone["wide"] / 2 <= w <= 2 * tone["wide"] + 1]
     far = 3 + tone["wide"] // 2
-    sums = [np.concatenate([np.zeros((ROWS, 1)), np.cumsum(s, 1)], 1) for s in z]
+    sums = [np.concatenate([np.zeros((ROWS, 1)), np.cumsum(np.nan_to_num(s), 1)], 1) for s in z]
+    counts = [np.concatenate([np.zeros((ROWS, 1)), np.cumsum(~np.isnan(s), 1)], 1) for s in z]
     best = (0,)
     for w in widths:
         at = np.arange(tone["at"] - far, tone["at"] + far + 1)
         for j in range(-34 - 344 * tone["wide"] // 40, 35 + 344 * tone["wide"] // 40):
             for b in bends:
                 d = round(tone["drift"] * 344 + j) / 344
-                each = []
+                power, many = [], []
                 for k in range(3):
                     x = SPECTRUM[k]
                     c = np.floor(at[:, None] + d * x + 0.5 * b * x * x + 0.5).astype(int) - lo
-                    each.append((sums[k][np.arange(ROWS), c + w] - sums[k][np.arange(ROWS), c]).sum(1) / np.sqrt(ROWS * w))
-                total = sum(each) / np.sqrt(3)
+                    power.append((sums[k][np.arange(ROWS), c + w] - sums[k][np.arange(ROWS), c]).sum(1))
+                    many.append((counts[k][np.arange(ROWS), c + w] - counts[k][np.arange(ROWS), c]).sum(1))
+                each = [p / np.sqrt(np.maximum(n, 1)) for p, n in zip(power, many)]
+                total = sum(power) / np.sqrt(np.maximum(sum(many), 1))
                 i = int(np.argmax(total))
                 if total[i] > best[0]: best = (total[i], at[i], d, b, w, [e[i] for e in each])
     return best
@@ -98,20 +111,37 @@ SCENES = {
     "bent as by the Earth": (200, [dict(at=3000, drift=-0.4, bend=EARTH, wide=1, level=(10, 10, 10))]),
     "three times as much": (200, [dict(at=3000, drift=-0.4, bend=3 * EARTH, wide=1, level=(10, 10, 10))]),
     "crossed by a loud line": (100, [dict(at=1000, drift=0.35, wide=1, level=(7, 7, 7))]),
+    "both ways across the edge of a strip": (1300, [dict(at=4080, drift=1.4, wide=1, level=(20, 20, 20)), dict(at=4068, drift=-2.6, wide=3, level=(20, 20, 20))]),
+    "broad and slow": (1400, [dict(at=2000, drift=0.2, wide=100, level=(20, 20, 20)), dict(at=5000, drift=-0.4, wide=60, level=(12, 12, 12))]),
+    "very broad, in 32768 channels": (1500, [dict(at=3000, drift=2, wide=250, level=(20, 20, 20))]),
     "two in one scene": (910, [dict(at=3000, drift=0.35, wide=1, level=(7, 7, 7)), dict(at=6000, drift=0.35, wide=1, level=(7, 7, 7))]),
 }
 
+# A louder line in the third scan crosses each of these tones there, in the ninth spectrum. With it the third scan has S/N enough.
+LOUD = dict(drift=3.0, wide=2, level=(0, 0, 200))
+CROSSED = (1270, [(dict(at=1000, drift=0.35, wide=1, level=(30, 30, 4)), dict(LOUD, at=793)), (dict(at=3000, drift=0.35, wide=1, level=(12, 12, 0)), dict(LOUD, at=2793))])
+
+
 def tests():
     for name, (seed, tones) in SCENES.items():
-        data = scans(tones, seed)
+        data = scans(tones, seed, 1 << 15 if "32768" in name else WIDE)
         for f in tones:
             ends = [path(f, SPECTRUM[k][t]) for k in range(3) for t in (0, -1)]
-            lo, hi = min(ends) - 150 - f["wide"], max(ends) + 150 + 2 * f["wide"]
+            lo, hi = min(ends) - 150 - 3 * f["wide"], max(ends) + 150 + 5 * f["wide"]
             z = [in_noise(p, lo, hi) for p in data]
             print(f"{name}: at {f['at']}, drift {f['drift']}, {f['wide']} wide")
             for what, bends in (("straight", [0]), ("bent by the Earth's bend at most", [0, -EARTH, EARTH]), ("bent as it is", [f.get("bend", 0)])):
                 t, at, d, b, w, each = loudest(z, lo, f, bends)
                 print(f"   loudest line, {what}: S/N {t:.2f} ({' '.join(f'{x:.2f}' for x in each)}), from {at} by {d:.3f} a spectrum, {w} wide")
+    seed, pairs = CROSSED
+    data = scans([f for pair in pairs for f in pair], seed)
+    for f, loud in pairs:
+        lo, hi = f["at"] - 150, f["at"] + 250
+        z = [in_noise(p, lo, hi) for p in data]
+        for what in ("with", "without"):
+            if what == "without": z[2] = without(z[2], lo, 2, loud)
+            t, *_, each = loudest(z, lo, f, [0])
+            print(f"crossed in the third scan, at {f['at']}, {what} the samples of the louder line: S/N {t:.2f} ({' '.join(f'{x:.2f}' for x in each)})")
 
 
 def passes(rng, times, snr, bends):
@@ -143,7 +173,7 @@ def passes(rng, times, snr, bends):
                     each.append((sums[k][np.arange(ROWS), c + w] - sums[k][np.arange(ROWS), c]).sum(1) / np.sqrt(ROWS * w))
                 each = np.array(each)
                 most, least, total = each.max(0), each.min(0), each.sum(0)
-                if ((total >= 8 * 3**0.5) & (least >= 1.2) & (least >= most / 4) & (total - most >= 5 * 2**0.5)).any():
+                if ((total >= 8 * 3**0.5) & (least >= most / 4) & (total - most >= 5 * 2**0.5)).any():
                     for n in bends: ok[n] |= abs(b) <= n // 2
     return ok
 
