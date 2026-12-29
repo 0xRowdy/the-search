@@ -236,6 +236,9 @@ list.
 
 Neither changes a verdict here: every tone that is not heard elsewhere is listed, and all these are far above any threshold.
 
+Both are mended since. The 100 are picked by the S/N of all scans together, the one that is printed. The noise is measured around each channel ([decision 0004](../adr/0004-radio-noise-is-local.md)), and by the same reckoning 1575.631 MHz has S/N 577 in the first
+scan in any cut. The numbers in this note are from before.
+
 **Hits that are there only when the telescope points at the star.** We took every hit that drifts and has S/N 25 in the list of 2017, as
 that paper did for its events, or S/N 10 in that of 2020. Then we asked for hits along its track in the other two scans of the star (no
 further from it than it drifts in one scan, or 12 Hz) and for none within 600 Hz of the track in the three elsewhere, as the paper of 2020

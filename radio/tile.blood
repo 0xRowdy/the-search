@@ -1,17 +1,28 @@
 namespace radio
 
-/// What a channel's drift-free sum looks like without a signal: middle and spread, one value for
-/// every `span` channels.
+/// What a channel's drift-free sum looks like without a signal: middle and spread.
 pub struct Noise {
+    /// Channels that the noise is measured in, and that lose a spectrum together.
     pub span: u64
+    /// One value for every channel if `each`, or else one for every `span` channels.
     pub mid: Vec<f64>
     pub sigma: Vec<f64>
     /// For each spectrum in turn, whether each block of `span` channels lost it. Empty if nothing was lost.
     pub lost: Vec<bool>
+    pub each: bool = false
 }
 
-/// Whether a block of channels lost a spectrum. Its samples then count for nothing.
-priv fn lacks(n: Noise, row: u64, block: u64) -> bool { !n.lost.is_empty() && n.lost[row * n.mid.len() + block] }
+/// Which of the values of `mid` and `sigma` is that of a channel.
+priv fn value_at(n: Noise, chan: u64) -> u64 { if n.each { chan } else { chan / n.span } }
+
+/// How many blocks of `span` channels there are, with what is left over as the last one.
+priv fn blocks_of(n: Noise) -> u64 { if n.each { (n.mid.len() + n.span - 1) / n.span } else { n.mid.len() } }
+
+/// Whether a channel lost a spectrum. Its sample then counts for nothing.
+priv fn lacks(n: Noise, row: u64, chan: u64) -> bool { !n.lost.is_empty() && n.lost[row * blocks_of(n) + chan / n.span] }
+
+/// `shrunk` where a channel is.
+priv fn shrunk_at(n: Noise, chan: u64) -> f64 { shrunk(n.lost, blocks_of(n), chan / n.span) }
 
 /// How much less spread a sum over all spectra has in a block that lost some of them. 1 if none are lost.
 priv fn shrunk(lost: Vec<bool>, blocks: u64, block: u64) -> f64 {
@@ -20,13 +31,6 @@ priv fn shrunk(lost: Vec<bool>, blocks: u64, block: u64) -> f64 {
     let there: u64 = 0
     for t in 0..rows { if !lost[t * blocks + block] { there += 1 } }
     std.f64.sqrt(there.to_f64() / rows.to_f64())
-}
-
-/// The same noise, if it was measured on a scan that lost some spectra: `lost` is what `clean` gives. The spread is
-/// scaled up to that of a whole scan.
-pub fn Noise.without(n: Noise, lost: Vec<bool>) -> Noise requires n.mid.len() > 0 && lost.len() % n.mid.len() == 0 {
-    let sigma = [n.sigma[b] / shrunk(lost, n.mid.len(), b) for b in 0..n.mid.len()]
-    Noise { span: n.span, mid: n.mid.clone(), sigma, lost: lost.clone() }
 }
 
 /// Part of a scan: `rows` spectra of `width` channels.
@@ -51,11 +55,11 @@ const ABSURD: f32 = 1.0e25
 ///
 /// The middle channel of each `coarse` channels holds the receiver's own DC spike, so it gets the mean of
 /// its neighbours. A block of `span` channels that holds a value which is no power at all, such as a
-/// NaN, is emptied, and `local_noise` over the same `span` then calls it unusable. So is a block that has lost a
+/// NaN, is emptied, and `local_noise` then calls it unusable. So is a block that has lost a
 /// quarter of its spectra or more.
 ///
 /// If a block has lost fewer, they get the level of the noise, which adds nothing to any sum. Returns which they
-/// are, for `Noise.without`.
+/// are, for `local_noise` over the same `span`.
 pub fn clean(mut g: Grid, first: u64, coarse: u64, span: u64) -> Vec<bool> requires coarse > 1 && span > 0 {
     let w = g.width
     let lost = find_lost(g, span)
@@ -144,10 +148,19 @@ priv fn load_tile(s: Spectra, noise: Noise, from: i64, width: u64, reversed: boo
     let lead = if from < 0 { std.num.min((0 - from).to_u64(), width) } else { 0 }
     let first = (from + lead.to_i64()).to_u64()
     let n = if first >= s.width { 0 } else { std.num.min(width - lead, s.width - first) }
+    // What one sample is without a signal, and what it is divided by. 0 stands for a channel with nothing usable in it.
+    let mid: Vec<f32> = Vec.filled(n, 0.0)
+    let scale: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        let b = value_at(noise, first + i)
+        if noise.sigma[b].is_infinite() { continue }
+        mid[i] = (noise.mid[b] / s.rows.to_f64()).to_f32()
+        scale[i] = (1.0 / (noise.sigma[b] * shrunk_at(noise, first + i))).to_f32()
+    }
     for t in 0..s.rows {
         let row = power.items.slice_mut(t * width, (t + 1) * width)
         let _ = std.slice.copy_from(mut row[lead..lead + n], s.power[t * s.width + first..t * s.width + first + n])
-        flatten(mut row[lead..lead + n], noise, first, s.rows)
+        flatten(mut row[lead..lead + n], mid, scale)
         if reversed {
             for i in 0..width / 2 { std.slice.swap(mut row, i, width - 1 - i) }
         }
@@ -155,28 +168,20 @@ priv fn load_tile(s: Spectra, noise: Noise, from: i64, width: u64, reversed: boo
     Grid { rows, width, power: move power }
 }
 
-priv fn flatten(mut row: [f32], noise: Noise, first: u64, rows: u64) {
+/// Turns power into units of the noise. Where nothing is usable the scale is 0, and so is the result: a NaN would spoil every line
+/// that passes through.
+priv fn flatten(mut row: [f32], mid: [f32], scale: [f32]) {
+    let none = std.simd.f32x8.splat(0.0)
     let i: u64 = 0
+    while i + 8 <= row.len() {
+        let by = std.simd.f32x8.load_slice(scale, i)
+        let x = std.simd.f32x8.mul(std.simd.f32x8.sub(std.simd.f32x8.load_slice(row, i), std.simd.f32x8.load_slice(mid, i)), by)
+        std.simd.f32x8.store_slice(std.simd.f32x8.select(by > none, x, none), mut row, i)
+        i += 8
+    }
     while i < row.len() {
-        let b = (first + i) / noise.span
-        let end = std.num.min((b + 1) * noise.span - first, row.len())
-        if noise.sigma[b].is_infinite() {
-            // Nothing usable here. A NaN would spoil every line that passes through.
-            std.slice.fill(mut row[i..end], 0.0)
-            i = end
-            continue
-        }
-        let mid = (noise.mid[b] / rows.to_f64()).to_f32()
-        let scale = (1.0 / (noise.sigma[b] * shrunk(noise.lost, noise.mid.len(), b))).to_f32()
-        while i + 8 <= end {
-            let x = std.simd.f32x8.sub(std.simd.f32x8.load_slice(row, i), std.simd.f32x8.splat(mid))
-            std.simd.f32x8.store_slice(std.simd.f32x8.mul(x, std.simd.f32x8.splat(scale)), mut row, i)
-            i += 8
-        }
-        while i < end {
-            row[i] = (row[i] - mid) * scale
-            i += 1
-        }
+        row[i] = if scale[i] > 0.0 { (row[i] - mid[i]) * scale[i] } else { 0.0 }
+        i += 1
     }
 }
 
