@@ -124,8 +124,8 @@ pub fn vanished(star: Star, first: Band, second: Band) -> Vanished {
     let .Some(b) = there(s, second) else { return .No }
     let last_seen = std.f64.max(a.seen[a.seen.len() - 1].to, b.seen[b.seen.len() - 1].to)
     let (after_a, after_b) = (a.after(last_seen), b.after(last_seen))
-    // Each of these nights could show light by chance, and so could the nights of each band together.
-    let tests = (after_a.len() + after_b.len() + 2).to_f64()
+    // `missing` asks twice about each of these nights, and noise could say yes each time.
+    let tests = (2 * (after_a.len() + after_b.len())).to_f64()
     let .Some((dates_a, left_a)) = a.missing(after_a, tests) else { return .No }
     let .Some((dates_b, left_b)) = b.missing(after_b, tests) else { return .No }
     let nights_seen = count_nights([n.from for n in a.seen], [n.from for n in b.seen])
@@ -160,25 +160,29 @@ priv fn there(s: Star, band: Band) -> Option<There> {
 priv fn There.after(t: There, last_seen: f64) -> Vec<Night> { [n for n in t.nights if n.from >= last_seen + DAYLIGHT] }
 
 /// Those of the nights `after` that missed it, and the most light it could still have had. `.None` if fewer than two could have shown it, or
-/// if there still is light: in any one night, or in all of them together, which shows a star that only became faint. `tests` is how many
-/// such questions are asked of this star. A fixed limit would find light by chance in the end, the sooner the more nights there are.
+/// if there is light: in any night alone, or in any night and all later ones together. That shows a star that only became faint, and one that
+/// came back faintly after a long time without light. `tests` is how many such questions are asked of this star. A fixed limit would find
+/// light by chance in the end, the sooner the more nights there are.
 priv fn There.missing(t: There, after: Vec<Night>, tests: f64) -> Option<(Vec<f64>, f64)> {
     let dates: Vec<f64> = []
     let left: f64 = 0.0
     let (weight, sum): (f64, f64) = (0.0, 0.0)
-    for n in after {
-        if shines(n.flux, n.err, tests) { return .None }
+    for i in 0..after.len() {
+        let n = after[after.len() - 1 - i]
         weight += 1.0 / (n.err * n.err)
         sum += n.flux / (n.err * n.err)
+        if shines(n.flux, n.err, tests) || shines(sum / weight, 1.0 / std.f64.sqrt(weight), tests) { return .None }
         if !n.deep(t.usual) { continue }
         dates.push(n.from)
         left = std.f64.max(left, (std.f64.max(n.flux, 0.0) + 3.0 * n.err) / t.usual)
     }
-    if dates.len() < 2 || shines(sum / weight, 1.0 / std.f64.sqrt(weight), tests) { .None } else { .Some((dates, left)) }
+    dates.reverse()
+    if dates.len() < 2 { .None } else { .Some((dates, left)) }
 }
 
-/// Whether Gaussian noise shows this much light less than once in 100 stars (`evidence.NOISE_P`), where each gets so many tests. Rubin's nights
-/// stray further than that, so in long light curves noise still hides some stars that are gone (docs/research/10).
+/// Whether Gaussian noise shows this much light less than once in 100 stars (`evidence.NOISE_P`), where each gets so many tests. What is not
+/// a number counts as light. Rubin's nights stray further than a Gaussian, and nobody knows yet what that costs in long light curves
+/// (docs/research/10).
 priv fn shines(flux: f64, err: f64, tests: f64) -> bool {
-    evidence.ln_p_global(evidence.ln_normal_sf(flux / err), tests) <= std.f64.ln(evidence.NOISE_P)
+    !(evidence.ln_p_global(evidence.ln_normal_sf(flux / err), tests) > std.f64.ln(evidence.NOISE_P))
 }
