@@ -82,6 +82,14 @@ class Total(unittest.TestCase):
                 self.assertEqual((got["score"], got["best"]["wrong"], "look" in got), (score, failed(here + there, 2), score is None))
         self.assertIn("NO SCORE. A PERSON HAS TO LOOK AT THE BEST SO FAR. It failed in 11 of 4 scenes: no list", got["verdict"])
 
+    def test_the_verdict_says_how_often_the_best_failed(self):
+        """Scenes with odd signals count here too, as a new best failed in none of them either. From five on it is a warning."""
+        for scenes, odd, said in ((0, 0, "a score"), (1, 0, "a score. The best so far failed in 1 of 6 scenes"), (2, 2, "a score. The best so far failed in 4 of 6 scenes"),
+                                  (4, 1, "a score. WARNING: the best so far failed in 5 of 6 scenes, and in none when it became the best")):
+            got = contest.total([one("a", 50, 50, wrong={"best": (scenes, odd)}), one("b", 50, 50)])
+            with self.subTest((scenes, odd)): self.assertEqual((got["verdict"], got["score"]), (said, 0.7963))
+        self.assertRegex(contest.total([one("a", 0, 0, wrong={"best": (1, 0)}), one("b", 0, 0)])["verdict"], "^NO SCORE. It leads .* errors[.] The best so far failed in 1 of 6 scenes$")
+
     def test_an_entry_that_fails_once_is_no_new_best(self):
         for scenes, odd in ((1, 0), (0, 1)):
             for best in (True, False):

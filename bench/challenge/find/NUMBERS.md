@@ -20,6 +20,7 @@ For whoever judges or changes the contest. [README.md](README.md) is for whoever
     python3 study/sizes.py new/train new/made new/real                                             # needs scikit-learn
     python3 study/candidates.py study/results
     python3 study/limit.py
+    python3 study/fails.py
     SCENES=10 python3 -m unittest test_find.Attacks
 
 The programs are where [`bench/radio/install`](../../radio/install) puts them (`$BENCH`). For turboSETI, run everything with the Python of its environment. The quick build is the release without its own test of
@@ -363,7 +364,16 @@ So 1.5 kB are enough for most of the gain, and wherever a program fits, such a m
 **The score on record scatters, the lead much less.** Every run has scenes of its own, and one scene has a spread of 6.9 points, so a score over 200 of them has a standard error of 6.9 / √200 = 0.5 points. The plain search got 0.701 to 0.708 in six runs. If a service only keeps the
 score, a program that is truly 1 point better has a lower number than the best before it in about 7 of 100 cases. What makes a new best is the lead on the same scenes, so `score.json` has both.
 
-**If a program fails.** A new best did not fail in any of its 240 scenes. Once it is the best, it may fail in 10 of the 200 that count. Those are a lead of 0, so they help the entry in nothing, and cost it a twentieth of its lead at most.
+**If a program fails.** A new best did not fail in any of its 240 scenes. Once it is the best, it may fail in 10 of the 200 that count. Those are a lead of 0, so they help the entry in nothing. They
+cost it a twentieth of its lead on average, and more if they are the scenes in which it leads most. This is how many of 40,000 made-up runs give a score ([`fails.py`](study/fails.py), with a spread of 6.9 points):
+
+| The entry truly leads by | The best never fails | It fails in 10 scenes by chance | It fails in the 10 that are worst for the entry |
+|---|---|---|---|
+| 0 points | 0.01% | 0.01% | 0% |
+| 2 points | 54% | 50% | 14% |
+| 3 points | 98% | 97% | 82% |
+
+So the verdict says in how many of the 240 scenes the best failed, and calls five or more a warning.
 
 **What the workflow cannot do.** It scores the commit that it is started on, and with the scorer of that commit. So whoever runs the contest has to allow changes in `entry` only; Yukon freezes the other paths when it imports a contest. And nothing here stops a program that is honest until some
 date and then plays worse, so that its author can win once more. That is what rule 3 of the README is for, and a person has to read the program.

@@ -49,6 +49,7 @@ On Linux x64 with git, clang 16 or later, bubblewrap 0.8 or later, and Python 3.
 - On a Mac, set `NO_SANDBOX=1` for build.sh and the tests, and give score.py `--no-sandbox`. Such a score does not count.
 
 On GitHub there is the workflow [speed-challenge](../../../.github/workflows/speed-challenge.yml). It scores the folder `radio` beside this file, and only runs when somebody starts it.
+One run is on at a time. Up to 100 others wait for their turn, and none is cancelled by the next.
 
 ## How a score is made
 

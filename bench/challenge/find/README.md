@@ -78,20 +78,26 @@ folder. Put yours in its place:
 
 The workflow [find-challenge](../../../.github/workflows/find-challenge.yml) scores the folder `entry`, and only runs when somebody starts it. Ten jobs build your program and the best so far. Only then
 does each draw a secret and make 20 new scenes, and 4 with odd signals, and both programs search them. The last job adds up. That is after about 20 minutes, and after an hour if both programs use nearly
-all the time they have. No score of a single scene is printed.
+all the time they have. No score of a single scene is printed. One run is on at a time. Up to 100 others wait for their turn, and none is cancelled by the next.
 
 **There is a score only for a new best,** with the full lead of 1 point and 4 standard errors. Otherwise the run says by how much it was missed, and ends as failed. A copy of the best gets nothing.
 If another program becomes the best while a run is on, that run gives no score either, and a new one has to be started.
 
-**To repeat a run,** take the commits and the secrets from its `score.json`. This makes one of its jobs again, and all sums have to be the same:
+**To repeat a run,** take the commits and the secrets from its `score.json`. This makes one of its jobs again, and all sums have to be the same. The packages
+install with Python 3.12 on Linux x86-64 only. With Python 3.14 and the same versions of NumPy and SciPy, the sums were the same too:
 
     git fetch origin ENTRY BEST && git checkout ENTRY
+    python3.12 -m venv /tmp/python && . /tmp/python/bin/activate && pip install -r requirements.txt
     python3 contest.py part /tmp/part.json commit:ENTRY --best commit:BEST --secret SECRET
 
-**If the best so far fails** in up to 10 of the 200 scenes that count, each of those is a lead of 0, and the run goes on. In the scenes with odd signals it does not matter at all. If it fails in more, or does not build,
-the run ends with exit code 2, and a person has to look. If the program is to blame, they put the one before it back on `main`. The `score.json` with which it won names that one, as the `commit` of `best`:
+**If the best so far fails** in up to 10 of the 200 scenes that count, each of those is a lead of 0, and the run goes on. In the scenes with odd signals it does not matter at all. The verdict names the number of all its
+failures, and from five on that is a warning, as it had none when it became the best. If it fails in more than 10 of the 200, or does not
+build, the run ends with exit code 2, and a person has to look. If the program is to blame, they put the one before it back on `main`. The `score.json` with which it won names that one, as the `commit`
+of `best`:
 
-    git rm -rq entry && git checkout COMMIT -- entry && git commit -m "bench: the best before is the best again"
+    git fetch origin COMMIT && git rm -rq entry && git checkout COMMIT -- entry && git commit -m "bench: the best before is the best again"
+
+A program that was taken back is barred and may not be sent again. The workflow cannot know that, so the rules of the contest have to say it.
 
 ## Files
 

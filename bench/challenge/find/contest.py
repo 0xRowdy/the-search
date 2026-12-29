@@ -20,6 +20,7 @@ SCENES, ODD, WORKERS = 20, 4, 4             # of one job
 BUILD, SLOWER = 120, 1.5                    # seconds for build.sh, and how much longer the best so far may take: a slow computer must not stop what has won on faster ones
 LEAD, ERRORS = 0.01, 4                      # what makes a new best: 1 point, and that many standard errors
 FORGIVEN = 10                               # in so many of the scenes that count the best so far may fail. Each is a lead of 0. If it fails in more, a person has to look
+WORTH_A_LOOK = 5                            # so many failures of the best so far, odd scenes included, are a warning: as a new best it failed in none of 240
 LOOK = "A PERSON HAS TO LOOK AT THE BEST SO FAR."
 WHOLE = score.ALLOWED * scene.EACH * len(scene.KINDS)       # what a scene gives to a program that finds everything before its first false alarm: 108
 # Characters that are not seen, though Python calls them printable: Default_Ignorable_Code_Point in https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt,
@@ -186,11 +187,12 @@ def total(parts, now=None):
     if len({(p["scenes"], p["odd"], json.dumps(p["sources"]["entry"]), *sorted(p["points"])) for p in parts}) > 1: raise Refused("the parts are not alike")
     if now and "best" not in parts[0]["points"]: raise Refused("the entry was not compared with the best so far")
     n = sum(p["scenes"] for p in parts)
+    every = n + sum(p["odd"] for p in parts)
 
     def shares(name, kinds, scenes): return {k: round(sum(p["points"][name][k] for p in parts) / (score.ALLOWED * scene.EACH * scenes), 4) for k in kinds} if scenes else {}
     def failed(name, what): return sum(p["wrong"][name][what] for p in parts)
     programs = {name: dict(parts[0]["sources"][name], score=round(sum(p["points"][name][k] for p in parts for k in scene.KINDS) / WHOLE / n, 4), kinds=shares(name, scene.KINDS, n),
-                           odd=shares(name, scene.ODD, sum(p["odd"] for p in parts)), slowest_s=max(p["slowest_s"][name] for p in parts),
+                           odd=shares(name, scene.ODD, every - n), slowest_s=max(p["slowest_s"][name] for p in parts),
                            wrong=dict(scenes=failed(name, "scenes"), odd=failed(name, "odd"), why=sorted({w for p in parts for w in p["wrong"][name]["why"]})[:5]))
                 for name in sorted(parts[0]["points"], reverse=True)}
     out = dict(verdict="a score", score=programs["entry"]["score"], unit="share of the hidden signals found, higher is better", counts=all(p["counts"] for p in parts), scenes=n, **programs)
@@ -202,10 +204,13 @@ def total(parts, now=None):
         out |= dict(lead=round(lead, 4), standard_error=round(error, 4), needed=round(need, 4))
         if lead < need: out = none(f"It leads the best so far by {100 * lead:.2f} points on the same {n} scenes and needs {100 * need:.2f}: at least {100 * LEAD:.0f}, and {ERRORS} standard errors")
     mine = programs["entry"]["wrong"]
-    if mine["scenes"] + mine["odd"]: out = none(f"The entry failed in {mine['scenes'] + mine['odd']} of {n + sum(p['odd'] for p in parts)} scenes, and a new best may not fail at all: {mine['why'][0]}")
+    if mine["scenes"] + mine["odd"]: out = none(f"The entry failed in {mine['scenes'] + mine['odd']} of {every} scenes, and a new best may not fail at all: {mine['why'][0]}")
     if "best" in programs:
         if len({p["sources"]["best"].get("tree") for p in parts} | ({now.get("tree")} if now else set())) > 1: out = none("Another program became the best while this run was on. Start a new one")
         if (bad := programs["best"]["wrong"])["scenes"] > FORGIVEN: out = none(f"{LOOK} It failed in {bad['scenes']} of {n} scenes: {bad['why'][0]}") | dict(look=True)
+        elif failures := bad["scenes"] + bad["odd"]:
+            warn = failures >= WORTH_A_LOOK
+            out["verdict"] += f". {'WARNING: the' if warn else 'The'} best so far failed in {failures} of {every} scenes" + ", and in none when it became the best" * warn
     return out | dict(secrets=[p["secret"] for p in parts])
 
 
