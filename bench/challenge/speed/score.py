@@ -1,6 +1,6 @@
 """Scores a program: its time divided by the release's on fresh made-up scans, if every report is the same. Writes score.json.
 
-    score.py --candidate PROGRAM --reference PROGRAM [--best PROGRAM] [--out score.json] [--scans 12] [--threads 4] [--seeds HEX,HEX,...]
+    score.py --candidate PROGRAM --reference PROGRAM [--best PROGRAM [--branch BRANCH]] [--out score.json] [--scans 12] [--threads 4] [--seeds HEX,HEX,...]
 
 For each scan: draw a seed, make a scan from it (make_scans.py), time the candidate and then the reference, and compare the reports.
 The reference runs last, so until the candidate has ended its answer does not exist anywhere. Then the candidate searches the scan AGAIN,
@@ -10,11 +10,13 @@ same too, but only that of a scan alone lists every signal and shows what the we
 The score is the candidate's wall time / the reference's, the geometric mean over the scans without the highest and the lowest:
 1 is as fast as the release, 0.5 is twice as fast.
 With --best, the best program so far searches the same scans. Then there is a score only if the candidate takes less than BETTER of
-its time. If anything is wrong with the candidate, there is no score, `wrong` in score.json says why, and the exit code is 1.
+its time. With --branch too, best.sh looks at that branch again once all is measured: if another program is the best there by then, there is
+no score, and a new scoring has to be started. If anything is wrong with the candidate, there is none either. `wrong` in score.json says why,
+and the exit code is 1.
 If the best is wrong, `best_wrong` says why. That is not the candidate's fault: its score is against the release alone, the exit code is 2,
 and a person has to look before anything counts. `verdict` says in words which of the three it is.
 """
-import argparse, json, os, re, shutil, statistics, sys, tempfile, time
+import argparse, json, os, re, shutil, statistics, subprocess, sys, tempfile, time
 
 import make_scans
 sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -75,8 +77,15 @@ def together(ratios):
     return round(statistics.geometric_mean(sorted(ratios)[1:-1] if len(ratios) > 4 else ratios), 4)
 
 
-def score(candidate, reference, seeds, threads, sandbox, best=None, folder=None, say=print):
-    """Scores a program on one scan from each seed but the last, and on the cadence of the last. Gives what score.json holds."""
+def changed(best, branch, script=os.path.join(os.path.dirname(os.path.abspath(__file__)), "best.sh")):
+    """Whether the best so far on this branch is another one now than when best.sh built `best`."""
+    with open(best + ".radio") as f:
+        return f.read() != subprocess.run([script, "--now", branch], check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def score(candidate, reference, seeds, threads, sandbox, best=None, folder=None, say=print, changed=lambda: False):
+    """Scores a program on one scan from each seed but the last, and on the cadence of the last. Gives what score.json holds.
+    `changed` is asked once all is measured: is another program the best by now?"""
     runs, wrong, best_wrong = [], [], []
 
     def compare(what, seed, which, turn, programs):
@@ -124,6 +133,8 @@ def score(candidate, reference, seeds, threads, sandbox, best=None, folder=None,
         cadence = compare("a cadence", seeds[-1], range(make_scans.SCANS), None, {"candidate": candidate, "reference": reference})
     share = lambda a, b: together([r[a]["ms"] / r[b]["ms"] for r in runs])
     to_best = share("candidate", "best") if best and not wrong and not best_wrong else None
+    if to_best and changed():
+        wrong.append("another program became the best while this scoring was on. Start a new one")
     if to_best and to_best >= BETTER:
         wrong.append(f"no new best: it takes {to_best} of the time of the best so far on the same scans, and less than {BETTER} is needed")
     verdict = f"NO SCORE. {wrong[0]}" if wrong else "a score"
@@ -157,6 +168,7 @@ def main():
     p.add_argument("--candidate", required=True, type=os.path.abspath)
     p.add_argument("--reference", required=True, type=os.path.abspath)
     p.add_argument("--best", type=os.path.abspath, help="the best program so far, which the candidate has to beat on the same scans")
+    p.add_argument("--branch", help="where best.sh found the best so far. It looks there again once all is measured, and if the best has changed, there is no score")
     p.add_argument("--out", default="score.json")
     p.add_argument("--scans", type=int, default=12)
     p.add_argument("--threads", type=int, default=4)
@@ -164,10 +176,12 @@ def main():
     p.add_argument("--folder", help="where to put the scans, 0.9 GB at most. In memory (/dev/shm) if there is such a place, so that no disk is timed")
     p.add_argument("--no-sandbox", action="store_true", help="for a Mac, or to try something. Such a score does not count")
     a = p.parse_args()
+    if a.branch and not a.best:
+        p.error("--branch needs --best")
     seeds = [bytes.fromhex(s) for s in a.seeds.split(",")] if a.seeds else [os.urandom(32) for _ in range(a.scans + 1)]
     folder = a.folder or ("/dev/shm" if os.path.isdir("/dev/shm") else None)
     start = time.monotonic()
-    result = score(a.candidate, a.reference, seeds, a.threads, not a.no_sandbox, a.best, folder)
+    result = score(a.candidate, a.reference, seeds, a.threads, not a.no_sandbox, a.best, folder, changed=lambda: bool(a.branch) and changed(a.best, a.branch))
     result["took_s"] = round(time.monotonic() - start)
     with open(a.out, "w") as f:
         json.dump(result, f, indent=1)
