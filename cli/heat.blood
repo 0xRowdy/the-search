@@ -194,13 +194,13 @@ priv fn picture_url(s: heat.Star, tiles: Vec<heat.Tile>, band: str) -> str requi
 priv fn from_cache(fresh: bool) -> Vec<bool> { if fresh { [false] } else { [true, false] } }
 
 /// Fetches one answer and reads it. An unreadable answer in the cache is asked for once more: services
-/// sometimes send an error page as if all were well.
+/// sometimes send an error page as if all were well. A question that had no answer in its time is not.
 priv fn ask<T>(url: str, fresh: bool, mut sources: Vec<evidence.Source>, parse: |[u8]| -> std.Result<T, heat.Bad>) -> Option<T>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
 {
-    let told = false
+    let (told, late) = (false, false)
     for reuse in from_cache(fresh) {
-        let got = answer(url, reuse, mut told) ?? continue
+        let got = if late { continue } else { answer(url, reuse, mut told, mut late) ?? continue }
         let file = std.sys.Fs.read(got.path) ?? continue
         match parse(file) {
             .Ok(read) => { sources.push(got.source.clone()); return .Some(read) }
@@ -212,11 +212,12 @@ priv fn ask<T>(url: str, fresh: bool, mut sources: Vec<evidence.Source>, parse: 
 }
 
 /// `told` becomes whether the question was not put, because its archive could not be reached. The user has been told that
-/// once, and is not told again for every star.
-priv fn answer(url: str, reuse: bool, mut told: bool) -> Option<archive.Fetched> needs { std.sys.Fs, std.sys.Process } {
+/// once, and is not told again for every star. `late` becomes whether it was put and had no answer in its time.
+priv fn answer(url: str, reuse: bool, mut told: bool, mut late: bool) -> Option<archive.Fetched> needs { std.sys.Fs, std.sys.Process } {
     told = false
-    try { .Some(archive.fetch_live(CACHE, url, 10_000_000, reuse)?) } catch {
-        archive.Error.Transfer { detail, .. } => { told = archive.left_alone(detail); .None }
+    late = false
+    try { .Some(archive.fetch_live(CACHE, url, 10_000_000, reuse, ANSWER_SECONDS)?) } catch {
+        archive.Error.Transfer { detail, .. } => { told = archive.left_alone(detail); late = archive.timed_out(detail); .None }
         archive.Error.Digest { .. } | archive.Error.Changed { .. } | std.sys.IoError { .. } => .None
     }
 }
@@ -231,10 +232,10 @@ priv fn ask_vizier(question: str, fresh: bool, mut sources: Vec<evidence.Source>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
 {
     let near = heat.nothing_searched()
-    let told = [false, false]
+    let (told, late) = ([false, false], [false, false])
     for reuse in from_cache(fresh) {
         for i in 0..VIZIERS.len() {
-            let got = answer("${VIZIERS[i]}$question", reuse, mut told[i]) ?? continue
+            let got = if late[i] { continue } else { answer("${VIZIERS[i]}$question", reuse, mut told[i], mut late[i]) ?? continue }
             let file = std.sys.Fs.read(got.path) ?? continue
             let read = try heat.read_near(std.text.from_utf8_lossy(file))
             if read is .Ok(more) && near.fill(more) { sources.push(got.source.clone()) }

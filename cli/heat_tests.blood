@@ -169,14 +169,20 @@ test "a swarm counts as found only if the checks do not explain it away, and not
 service Tried { fn times() -> u64 }
 
 /// Every question with `words` in its address goes wrong as `says`, which is what curl says about one of its five tries of 20
-/// seconds. All others are passed on.
+/// seconds. If it says that the answer stood still, there is only one, as long as the question allows. All others are passed on.
 layer Failing(move words: str, move says: str): std.sys.Process, Tried needs { std.sys.Process, std.sys.Clock } {
     let tried: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         if !cmd.args[cmd.args.len() - 1].contains(words) { return std.sys.Process.run_status(cmd)? }
         std.sync.Shared.with_mutex<u64, ()>(tried) { n => n += 1 }
-        std.sys.Clock.sleep(std.time.seconds(100))
-        std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr: "$says\n".repeat(5) }
+        let seconds: i64 = 100
+        let tries: u64 = 5
+        if says.contains("Operation too slow") {
+            tries = 1
+            for i in 1..cmd.args.len() { if cmd.args[i - 1] == "--speed-time" { seconds = std.num.parse_i64(cmd.args[i]) ?? 0 } }
+        }
+        std.sys.Clock.sleep(std.time.seconds(seconds))
+        std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr: "$says\n".repeat(tries) }
     }
     fn times() -> u64 { std.sync.Shared.with_mutex<u64, u64>(tried) { n => n } }
     fn pid() -> u32 { 7 }
@@ -236,6 +242,45 @@ test "an archive that stays out of reach is waited for once and not once per sta
         provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([("vizier", whole.replace("#Name: VIII/65/nvss\n", ""))]), Failing("idia", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("", 0) } {
             assert ask_vizier("/q", false, mut []).missing() == ["VIII/65/nvss"]
             assert std.sys.Fs.read_text("out")?.contains("VizieR did not search VIII/65/nvss for /q")
+        }
+    }
+}
+
+const NO_ANSWER: str = "curl: (28) Operation too slow. Less than 1000 bytes/sec transferred the last 90 seconds"
+
+test "an archive that takes the questions and says nothing costs a search a quarter of an hour, and stars that needed it are not counted" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let whole = std.sys.Fs.read_text(VIZIER)?
+        // Twenty stars in twenty places, so that no two questions are the same.
+        let rows = COLUMNS.clone()
+        for i in 1i64..21 { rows.push(sun_row(FIRST + 2 * i, 10.0 * i.to_f64(), [])) }
+        let (stars, _) = heat.read_stars(rows)?
+        let tools = tools_of(stars[0])
+        let usual = heat.usual_flicker(stars)
+        for service in ["irsa.ipac.caltech.edu/cgi-bin", "www.legacysurvey.org/viewer", "vo.astron.nl/tap"] {
+            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(service.clone(), NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable("", 10) } {
+                let start = std.sys.Clock.now()
+                provide { std.tasks.Tasks.Deterministic } {
+                    let made_up = through_checks(stars, tools, usual, 5.0e6, []).0
+                    assert made_up.rate.n == 0 && made_up.signal.ends_with("(except the pictures). Not counted: 20 that the cuts found but an archive gave no answer about")
+                }
+                // Worked out by hand: 90 seconds for each of the first two stars, once. The third begins at 180 seconds, and is asked about six times until
+                // 795, with 15 seconds between. Nobody is asked about the other 17.
+                assert Tried.times() == 8 && (std.sys.Clock.now() - start) / 1_000_000_000 == 795
+                let out = std.sys.Fs.read_text("out")?
+                assert out.split("$service does not answer in time: $NO_ANSWER. Either the archive is silent or the line is too slow. Waiting for it, for up to 10 minutes\n").len() == 2
+                // The three stars whose question was put are named, and the others are not.
+                assert out.split("$service is still out of reach. ").len() == 2 && out.split("no usable answer").len() == 4
+            }
+            // Five stars at a time, in whatever order.
+            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(service.clone(), NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable("", 10) } {
+                assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.times() < 20
+            }
+        }
+        // Each copy of VizieR is asked about three stars, and once about each. No star is told from one without sources near it.
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing("vizier", NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable("", 0) } {
+            for s in stars { assert ask_vizier(near_question(s), false, mut []) == heat.nothing_searched() }
+            assert Tried.times() == 6
         }
     }
 }
