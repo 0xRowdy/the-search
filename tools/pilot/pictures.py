@@ -76,7 +76,7 @@ def read(paths):
             s.dip = tuple(24 * (dip[k] - first) for k in ("first_mjd_utc", "last_mjd_utc"))
             inside = s.light[(s.hours >= s.dip[0] - 1e-6) & (s.hours <= s.dip[1] + 1e-6)]
             s.loss, s.most = 1 - np.nanmedian(inside), 1 - np.nanmin(inside)
-            if faint_row(s.hours, s.light, s.noise, *s.dip) or not seen_whole(s.hours, s.light, s.noise, *s.dip): continue
+            if faint_row(s.hours, s.light, s.noise, *s.dip) or not seen_whole(s.hours, s.light, s.peers, *s.dip): continue
             checks = {c["name"]: c for c in det["checks"]}
             known = checks["known variable star"]["detail"]
             if status == "Unvetted": opened.append(s)
@@ -101,23 +101,24 @@ def faint_row(hours, light, noise, start, end):
     return False
 
 
-def usual(light, noise):
-    """Where the light of `SIDE` measurements in a row is the usual one: their median is at most one typical scatter below it."""
-    return np.array([np.median(light[i:i + SIDE]) >= 1 - noise for i in range(len(light) - SIDE + 1)], bool)
+def usual(light, peers):
+    """Where the light of `SIDE` measurements in a row is the usual one: their median is at most the scatter of stars as bright below it. The star's own
+    scatter would not do, because a long dip makes it larger."""
+    return np.array([np.median(light[i:i + SIDE]) >= 1 - peers for i in range(len(light) - SIDE + 1)], bool)
 
 
-def seen_whole(hours, light, noise, start, end):
+def seen_whole(hours, light, peers, start, end):
     """Whether the light is the usual one some time before the dip from `start` to `end`, and some time after it. If not, one side is missing, and the dip
     looks lopsided only for that (docs/research/20-volunteer-pilot.md)."""
     there = np.isfinite(light)
-    return all(usual(light[there & side], noise).any() for side in (hours < start - 1e-6, hours > end + 1e-6))
+    return all(usual(light[there & side], peers).any() for side in (hours < start - 1e-6, hours > end + 1e-6))
 
 
-def explains(hours, light, noise):
+def explains(hours, light, peers):
     """Whether a picture is good enough to explain A or C: the light is the usual one at the very beginning and at the very end, and the second panel ends
     before the measurements do."""
     there = np.isfinite(light)
-    calm_ends = usual(light[there], noise)
+    calm_ends = usual(light[there], peers)
     return bool(calm_ends[0] and calm_ends[-1]) and panel_fits(hours[there], light[there])
 
 
@@ -253,10 +254,10 @@ class Maker:
         if best is None: return None
         off, light, err, deep, half, faint = best
         as_usual = light / np.nanmedian(light)
-        if faint_row(o.hours, light, donor.noise, middle - half, middle + half) or not seen_whole(o.hours, as_usual, donor.noise, faint[0], faint[-1]): return None
+        if faint_row(o.hours, light, donor.noise, middle - half, middle + half) or not seen_whole(o.hours, as_usual, donor.peers, faint[0], faint[-1]): return None
         if explain:
             there = o.hours[np.isfinite(light)]
-            if not explains(o.hours, as_usual, donor.noise) or middle - half <= there[SIDE - 1] or middle + half >= there[-SIDE]: return None
+            if not explains(o.hours, as_usual, donor.peers) or middle - half <= there[SIDE - 1] or middle + half >= there[-SIDE]: return None
         return picture(o.hours, light, err, "SIMULATED", f"a dip in the light of {o.name}", shape=shape.__name__, like=donor.name, largest_loss=deep, lasts_hours=2 * half, middle_at_hour=middle, stretched=host.stretch.tolist())
 
     def swung(s, pulsating, donors):
@@ -334,8 +335,8 @@ def main(secret, reports, out):
     with open(secret) as f: seed, _, salt = f.read().split()
     opened, pairs, pulsating, ordinary = read(reports)
     print(f"{len(opened)} open dips and {len(pairs)} at pairs of stars, whole and without a second one, {len(pulsating)} RR Lyrae stars that swing, {len(ordinary)} ordinary stars")
-    # Pairs as faint as they get, and as shallow as eight in ten of the open dips.
-    faint = [s for s in pairs if 20.0 <= s.ab < 21.0 and 0.07 <= s.most <= 0.31]
+    # Pairs as shallow as most of the open dips, and of these the ten faintest. OGLE lists hardly any that are as faint as an open dip.
+    faint = sorted((s for s in pairs if 19.5 <= s.ab < 21.0 and 0.07 <= s.most <= 0.31), key=lambda s: -s.ab)[:10]
     make = Maker(int.from_bytes(hashlib.sha256(seed.encode()).digest()[:16], "big"), ordinary)
     shown = [make.take(opened) for _ in range(OPEN)]
     test = [("A", real(make.take(faint), "a pair of stars that OGLE lists")) for _ in range(REAL_A)]
@@ -345,7 +346,7 @@ def main(secret, reports, out):
 
     # What explains a choice is easy to see: one of the quarter of the open dips that stand out most, or a bright pair. And nothing of it is missing.
     clear = sorted(opened, key=lambda s: -s.loss / s.noise)[:len(opened) // 4]
-    bright = sorted((s for s in pairs if s.ab < 20.0 and explains(s.hours, s.light, s.noise)), key=lambda s: max(restless(s, s)[:2]) / s.loss)[:5]
+    bright = sorted((s for s in pairs if s.ab < 20.0 and explains(s.hours, s.light, s.peers)), key=lambda s: max(restless(s, s)[:2]) / s.loss)[:5]
     swung = [s for s in pulsating if panel_fits(*(x[np.isfinite(s.light)] for x in (s.hours, s.light)))]
     explain = [("A1", "A", real(make.take(bright), "a pair of stars that OGLE lists")), ("A2", "A", make.dipped(even, clear, explain=True)),
                ("B1", "B", real(make.take(swung), "a pulsating star that OGLE lists")), ("B2", "B", make.swung(swung, clear)),

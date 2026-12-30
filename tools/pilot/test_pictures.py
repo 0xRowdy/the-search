@@ -122,6 +122,16 @@ class Drawn(unittest.TestCase):
                 self.assertEqual(self.secret[2].encode() in data, n == "key.json")
         for part in self.secret: self.assertNotIn(part, self.said)
 
+    def test_no_dip_is_made_with_a_side_missing(self):
+        opened, _, _, ordinary = pictures.read(self.reports)
+        make, donor = pictures.Maker(1, ordinary), min(opened, key=lambda s: abs(s.ab - 21))
+        def made(*dip):
+            donor.dip = dip
+            return [make.dip(shape, donor, False) is not None for shape in (pictures.even, pictures.fast_then_slow, pictures.slow_then_fast, pictures.two_bottoms) for _ in range(3)]
+        self.assertGreaterEqual(sum(made(9, 11)), 10)
+        # The last measurement is at hour 20.88. So after hour 20.4 there are three.
+        self.assertEqual(sum(made(18.4, 20.4)), 0)
+
     def test_the_seed_decides_and_the_salts_do_not(self):
         pictures_of = lambda key: [p["sha256"] for p in key["pictures"]]
         self.assertEqual(pictures_of(self.make("salts", [self.secret[0], "d8" * 32, "e9" * 32])), pictures_of(self.key))
@@ -156,7 +166,7 @@ class ByHand(unittest.TestCase):
         self.assertTrue(pictures.faint_row(hours, light, 0.05, 1, 3))
 
     def test_a_dip_is_seen_whole_if_the_usual_light_is_there_on_both_sides(self):
-        # The typical scatter is 2%, so five in a row with a median of 98% or more are at the usual light (docs/research/20-volunteer-pilot.md).
+        # The scatter of stars as bright is 2%, so five in a row with a median of 98% or more are at the usual light (docs/research/20-volunteer-pilot.md).
         hours = np.arange(20.0)
         def whole(after, before=(1.0,) * 6):
             light = np.concatenate([before, [0.8] * 4, after])
