@@ -65,7 +65,8 @@ def run_or_fail(command, limit, biggest, most):
 
     def before_it_starts():
         with contextlib.suppress(ValueError):                  # the caller may not have a core file either: then the limit is 0 and stays there
-            resource.setrlimit(resource.RLIMIT_CORE, (1, 1))   # at 0, Linux still calls the crash reporter, core(5), and a desktop warns. Not at 1: fs/coredump.c
+            resource.setrlimit(resource.RLIMIT_CORE, (1, 1))   # at 0, Linux still calls a crash reporter behind a pipe, core(5), and a desktop warns. Not at 1:
+                                                               # fs/coredump.c. One behind a socket (core_pattern "@...") is always called
         resource.setrlimit(resource.RLIMIT_FSIZE, (biggest, biggest))
         if sandbox:
             tasks = [n for n in (TASKS, resource.getrlimit(resource.RLIMIT_NPROC)[1]) if n != resource.RLIM_INFINITY]
