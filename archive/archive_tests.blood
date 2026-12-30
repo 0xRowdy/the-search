@@ -219,17 +219,17 @@ test "curl is told to keep to the protocol, the size limit, and our settings onl
     assert args[0] == "--disable"
     let line = std.text.join(args, " ")
     for part in [
-        "--fail ", "--proto =https ", "--proto-redir =https ", "--max-filesize 100 ", "--max-time 1800 ",
-        "--retry-max-time 600 ",
+        "--fail ", "--proto =https ", "--proto-redir =https ", "--max-filesize 100 ",
+        "--max-time 1800 --speed-limit 1000 --speed-time 60 --retry 4 --retry-connrefused --retry-max-time 600 ",
     ] {
         assert line.contains(part)
     }
     assert line.ends_with("--output out --location --globoff -- $URL")
-    // Someone who waits for less also retries for less.
-    assert std.text.join(curl_args(URL, "out", 100, "=https", "", 90), " ").contains("--max-time 90 --retry 4 --retry-connrefused --retry-max-time 90 ")
+    // The answer to a question may take as long in all, but is not asked for again after a silence.
+    assert std.text.join(curl_args(URL, "out", 100, "=https", "", 90), " ").contains("--max-time 1800 --speed-limit 1000 --speed-time 90 --retry 4 --retry-connrefused --retry-max-time 90 ")
     // A download may be moved, but one question to a broker is one request.
     let once = std.text.join(curl_args(URL, "out", 100, "=https", "", 90, "", true), " ")
-    assert line.contains(" --location ") && once.contains(" --retry 0 ") && !once.contains("--location")
+    assert line.contains(" --location ") && once.contains(" --max-time 90 ") && once.contains(" --retry 0 ") && !once.contains("--location")
     // Without a name, curl gives its own.
     // The question of a POST: an option of its own, so that nothing in it is read as one, and after `--` only the address.
     let asked = curl_args("$URL#q", "out", 100, "=https", "", 90, "", true, "--output x")
@@ -533,12 +533,15 @@ test "answers that are not the pieces are errors that say why, and are not kept"
     }
 }
 
-/// Stands in for curl with a server that sends nothing: says after how long it gave up.
-layer StalledCurl(): std.sys.Process {
+/// Stands in for a line on which each download takes `seconds`, and at one time nothing comes for `still` of them. It ends as curl ends it, by the
+/// limits that curl was given. What arrives is passed on.
+layer Line(seconds: u64, still: u64): std.sys.Process needs { std.sys.Process } {
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
-        let limit = ""
-        for i in 1..cmd.args.len() { if cmd.args[i - 1] == "--max-time" { limit = cmd.args[i].clone() } }
-        std.sys.Output { status: .Code(28), stdout: "", stderr: "gave up after $limit s" }
+        if still >= limit_of(cmd, "--speed-time") {
+            return std.sys.Output { status: .Code(28), stdout: "", stderr: "curl: (28) Operation too slow. Less than 1000 bytes/sec transferred the last ${limit_of(cmd, "--speed-time")} seconds" }
+        }
+        if seconds >= limit_of(cmd, "--max-time") { return std.sys.Output { status: .Code(28), stdout: "", stderr: "curl: (28) Operation timed out" } }
+        std.sys.Process.run_status(cmd)?
     }
     fn pid() -> u32 { 7 }
     fn self_path() -> str fails { std.sys.IoError } { "" }
@@ -547,10 +550,35 @@ layer StalledCurl(): std.sys.Process {
     fn exit(code: u8) { () }
 }
 
-test "a server that stalls is given up in a time that fits the pieces" {
-    provide { std.sys.MemFs, StalledCurl() } {
-        // A minute, and a second for every 50 kB: 0 s for 6 bytes and what comes with them, 200 s for 10 MB.
-        assert pieces_trouble(ABCXYZ)? == "gave up after 60 s"
-        assert trouble_with([(0, 3), (6, 10_000_000)], ABCXYZ)? == "gave up after 260 s"
+/// The number after an option of curl, or one that is never reached if it was not given.
+priv fn limit_of(cmd: std.sys.Command, option: str) -> u64 {
+    for i in 1..cmd.args.len() { if cmd.args[i - 1] == option { return std.num.parse_u64(cmd.args[i]) ?? 0 } }
+    1_000_000_000
+}
+
+/// What went wrong with each way to get a part of a file, or "" if it arrived.
+priv fn every_part() -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+    let of = Remote { url: URL, size: 9, tag: "\"v1\"" }
+    let out: Vec<str> = []
+    for way in 0..4 {
+        out.push(try {
+            let _ = if way == 0 { fetch_end("c", URL, 3, false)?.1 } else if way == 1 { fetch_part("c", of, 0, 3)? }
+                else if way == 2 { fetch_pinned_part("c", URL, 6, 3, XYZ)? } else { fetch_pieces("c", URL, [(0, 3), (6, 3)], ABCXYZ)? }
+            ""
+        } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" })
+    }
+    out
+}
+
+// Sixteen parts of 1,104,546 bytes, all at once over a line of 125 kB/s, arrived in 141 seconds (a trial with plain curl, in the review of pull request 226,
+// issuecomment-8225612831). A limit of 82 seconds lost all of them.
+test "a file over a slow line is waited for as long as something comes, and one that stands still is given up after a minute" {
+    for (seconds, still, arrives) in [(141u64, 0u64, true), (1700, 50, true), (1900, 0, false), (141, 61, false)] {
+        provide { std.sys.MemFs } {
+            let whys = provide { FakeServer("abcdefxyz", "\"v1\""), Line(seconds, still) } { every_part() }
+            provide { FakeCurl("abc", "200"), Line(seconds, still) } { whys.push(trouble("c", URL, ABC)?) }
+            assert whys.len() == 5
+            for why in whys { assert if arrives { why.is_empty() } else { timed_out(why) && why.ends_with(". Either the archive is silent or the line is too slow") } }
+        }
     }
 }
