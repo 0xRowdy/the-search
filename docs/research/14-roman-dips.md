@@ -264,6 +264,27 @@ Each number is uncertain by up to 10.
 - **What lasts days is lost altogether**, since the two runs cannot be compared.
 - Only one dip is listed for each star, the least likely one.
 
+## Light curves in the report
+
+Up to version 0.5.0 the report held light curves of 20 stars: the ten that vary most and the ten that vary least. Nobody could look at a dip. Since then it also
+holds, under `stars` with `--json`, one value and its error for each exposure of
+
+| | Detector 1 | Detector 2 | |
+|---|---:|---:|---|
+| the stars that dim | 215 | 223 | in the order of the detections, each with the first and last exposure in which it was faint |
+| pulsating stars that OGLE lists | 82 | 59 | with OGLE's name and type. 102 of the 141 are RR Lyrae stars |
+| ordinary stars | 200 | 200 | 20 for each half magnitude from AB 18 to 23, picked by chance from the half that scatters neither most nor least, without a dip and in no list |
+
+**A dip that is cut off is marked.** The report said so in words if a dip began or ended with its run. It now also says so if the star was not measured in its run before the
+dip, or after it, which holds for four more. With these, 71 of the 330 open dips are cut off. 253 of the others lie in the 21-hour run. Half of the 330 are at stars fainter than AB
+21.4, and 95 in 100 at stars brighter than AB 22.3.
+
+**What it costs.** A star takes 4 KB, against 29 KB for one of the twenty, because what belongs to an exposure stands once for all. A report with 200 exposures grows from 5.7 to 7.6 MB
+(detector 1) and from 6.0 to 7.9 MB (detector 2). The search takes as long as before, and the web page does not show the light curves and is as large as before. Everything else in the two
+reports of [results-5](https://github.com/0xRowdy/the-search/releases/tag/results-5) comes out the same.
+
+Why a star has no value in an exposure is only looked up for the twenty.
+
 ## What was left out, and why
 
 - **Gaia's variable stars.** Eight of the dips of detector 1 are at one, and OGLE lists all eight. Gaia's terms forbid

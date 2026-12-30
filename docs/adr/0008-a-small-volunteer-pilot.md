@@ -1,7 +1,7 @@
 # 0008: Volunteers look at pictures first, and run searches later
 
-**Status: proposed**, 2026-12-30. Nothing of it is built, and nobody has been asked. Reasons, numbers and sources are in
-[note 20](../research/20-volunteer-pilot.md).
+**Status: accepted** by the owner on 2026-12-30, with every suggestion in the first table. Nobody has been asked yet. Reasons, numbers and sources are
+in [note 20](../research/20-volunteer-pilot.md).
 
 People want to lend us computers. **Today's search needs a permission, a line to the archive, and eyes. A deeper search needs computers as well.**
 
@@ -12,15 +12,15 @@ People want to lend us computers. **Today's search needs a permission, a line to
 
 So the first pilot is about eyes.
 
-## What the owner decides now
+## What the owner decided
 
-| | Our suggestion |
+| The question | The answer |
 |---|---|
 | 1. Pictures first and alone, and searches at home as a second step? | Yes. It helps most and needs the least from the program |
 | 2. Zooniverse for the pictures? Free. It needs an account, shows a banner that they have not reviewed us, and the pictures are public | Yes |
 | 3. May we publish the judged light curves as numbers, with the votes but without names? | Yes. Nobody can test a check on a picture |
 | 4. Whom do we ask? | 6 to 10 people, one by one. No announcement before the numbers are in |
-| 5. The letter to Breakthrough Listen, which the owner has. It asks about results and credit, made-up signals in real scans, and downloads by volunteers | Send it. The pictures do not wait for it. Radio does |
+| 5. The letter to Breakthrough Listen. It asks about results and credit, made-up signals in real scans, and downloads by volunteers | The owner sends it. The pictures do not wait for it. Radio does |
 
 **To decide later:** a repository for jobs, naming volunteers, how much a day radio may load, BOINC.
 
@@ -42,9 +42,9 @@ So the first pilot is about eyes.
 | **C.** One dip of another shape: lopsided, or with two bottoms | SIMULATED dips |
 | I cannot tell | |
 
-- **45 test pictures, whose answer we know, and 75 open dips**, picked by chance from the 256 that lie whole within the 21 hours.
+- **45 test pictures, whose answer we know, and 75 open dips**, picked by chance from the 253 that lie whole within the 21 hours.
 - **All SIMULATED dips have one recipe:** in the light of an ordinary star, as deep, long and faint as an open dip. So only the shape tells A from C.
-- **Not asked:** whether only a part of the dip is there. The program can say that by itself, for 68 of the 330 open dips. And whether the points jump: no such star got into its list.
+- **Not asked:** whether only a part of the dip is there. The program says that by itself, for 71 of the 330 open dips. And whether the points jump: no such star got into its list.
 - **Six more pictures explain the choices.** Nobody hears whether they were right until the round is over, and the names of the pictures give nothing away.
 - **Five people see each picture. It is settled if at least four choose the same of A, B and C.**
 
@@ -66,7 +66,7 @@ So the first pilot is about eyes.
 | at least 45 of the 75 open dips are settled | Else the question does not fit real dips |
 | the owner needed at most two hours a week | |
 
-**We stop** if fewer than half of the votes are in after two weeks. We publish the numbers in any case. If one choice fails, we change it and show new pictures. If all works, the other 181 dips follow.
+**We stop** if fewer than half of the votes are in after two weeks. We publish the numbers in any case. If one choice fails, we change it and show new pictures. If all works, the other 178 dips follow.
 
 ## The second step: searches at home
 
@@ -92,7 +92,7 @@ So the first pilot is about eyes.
 
 ## Steps for the first pilot
 
-Only the first two change the program.
+Only the first two change the program, and what they add is in [note 14](../research/14-roman-dips.md#light-curves-in-the-report).
 
 1. `roman`: the report also holds the light curves of all dips, of the pulsating stars that OGLE lists, and of some ordinary stars.
 2. `roman`: a dip that the beginning or end of the observations cuts off is marked.
