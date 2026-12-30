@@ -182,6 +182,29 @@ test "radio: the distance given with --parsecs reaches the report, wherever it s
     }
 }
 
+test "radio: a report about files of which nobody said that they are simulated says so, and that the program cannot tell" {
+    let nobody = "Nobody said that these data are simulated, so they are called real. The program cannot tell."
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.Fs.write("a.fil", small_scan())?
+        for simulated in [false, true] {
+            // What is asked: the text, and then the JSON, which also makes the page.
+            let args: Vec<str> = if simulated { ["radio", "a.fil", "--simulated"] } else { ["radio", "a.fil"] }
+            assert guarded(args) == 0
+            let told = std.sys.Fs.read_text("out")?
+            assert told.contains(", SIMULATED data\n") == simulated && told.contains(", real data\n") != simulated && told.contains(nobody) != simulated
+            std.sys.Fs.remove("out")?
+            args.push("--json")
+            assert guarded(args) == 0
+            let saved: Judged = std.json.decode(std.sys.Fs.read_text("out")?)?
+            assert (saved.report.origin is .Simulated) == simulated && saved.report.searched.ends_with(nobody) != simulated
+            assert page.html([saved.report.clone()]).contains(nobody) != simulated
+            std.sys.Fs.remove("out")?
+        }
+        // `verify` searches files that it knows by their SHA-256, and goes this way.
+        assert !cadence([small_scan().view_of()], [evidence.Source { url: "file:a.fil", sha256: "", bytes: 0 }], .Real)?.searched.contains("Nobody said")
+    }
+}
+
 test "radio: the web page takes the two numbers beside the tones of the sum from the report" {
     provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.tasks.PoolTasks } {
         let names = ["$i.fil" for i in 0..6]

@@ -1,60 +1,71 @@
 namespace cli
 
-/// A list of satellites' orbits that the Internet Archive kept from CelesTrak.
-priv struct Kept { what: str, system: radio.System, mjd: f64, url: str, sha256: str }
+/// A list of satellites' orbits that the Internet Archive kept from CelesTrak. Its `lines` come with the program.
+priv struct Kept { what: str, system: radio.System, mjd: f64, url: str, sha256: str, lines: str }
 
 /// The lists nearest to scans we know: those of GJ 447 at Green Bank on 2016 May 24, and for GPS also those of GJ 411 on 2016 June 3 and of
 /// GJ 699 on 2016 March 10 and October 28. For another date, look for the
-/// nearest copies at `https://web.archive.org/web/2016*/celestrak.com/NORAD/elements/*` and add them here. The `id_` in
-/// an address asks for the file as it was. Nothing is searched for on its own: a list has to be pinned to be used.
+/// nearest copies at `https://web.archive.org/web/2016*/celestrak.com/NORAD/elements/*` and add them here and in
+/// cli/orbit_lists.blood. The `id_` in an address asks for the file as it was. Nothing is searched for on its own.
 priv fn kept_lists() -> Vec<Kept> {
     [
         Kept {
             what: "CelesTrak's list of Iridium satellites of 2016 May 7", system: .Iridium, mjd: 57515.0,
             url: "https://web.archive.org/web/20160507190630id_/http://celestrak.com:80/NORAD/elements/iridium.txt",
-            sha256: "2633c811f28e023ef025fa4153b53add6b00e4a2287bc918d8221151c5582613",
+            sha256: "2633c811f28e023ef025fa4153b53add6b00e4a2287bc918d8221151c5582613", lines: IRIDIUM_MAY_7,
         },
         Kept {
             what: "CelesTrak's list of Iridium satellites of 2016 June 8", system: .Iridium, mjd: 57547.0,
             url: "https://web.archive.org/web/20160608015935id_/http://celestrak.com/NORAD/elements/iridium.txt",
-            sha256: "ebf7e9edf77fede42a41a7a7a6463c55362dada48cdbb4abc54b4cf5dc0c95c6",
+            sha256: "ebf7e9edf77fede42a41a7a7a6463c55362dada48cdbb4abc54b4cf5dc0c95c6", lines: IRIDIUM_JUNE_8,
         },
         Kept {
             what: "CelesTrak's list of geostationary satellites of 2016 May 19", system: .Geostationary, mjd: 57527.0,
             url: "https://web.archive.org/web/20160519123223id_/http://www.celestrak.com:80/NORAD/elements/geo.txt",
-            sha256: "44b84c830feec47dfcd3063a94dece5b29680a8aaa8e81cc582f0dc63ee0758c",
+            sha256: "44b84c830feec47dfcd3063a94dece5b29680a8aaa8e81cc582f0dc63ee0758c", lines: GEOSTATIONARY_MAY_19,
         },
         Kept {
             what: "CelesTrak's list of GPS satellites of 2016 March 10", system: .Gps, mjd: 57457.0,
             url: "https://web.archive.org/web/20160310122816id_/http://www.celestrak.com/NORAD/elements/gps-ops.txt",
-            sha256: "eb811fdc30637c28d6a457db4cbbddb7ae59a167c60767832daa8d211818205a",
+            sha256: "eb811fdc30637c28d6a457db4cbbddb7ae59a167c60767832daa8d211818205a", lines: GPS_MARCH_10,
         },
         Kept {
             what: "CelesTrak's list of GPS satellites of 2016 May 29", system: .Gps, mjd: 57537.0,
             url: "https://web.archive.org/web/20160529155151id_/http://celestrak.com:80/NORAD/elements/gps-ops.txt",
-            sha256: "f8c517ffb5ba74ba3df1811d3471792e89471f929e0c0245b12dcf6e59a7ebb3",
+            sha256: "f8c517ffb5ba74ba3df1811d3471792e89471f929e0c0245b12dcf6e59a7ebb3", lines: GPS_MAY_29,
         },
         Kept {
             what: "CelesTrak's list of GPS satellites of 2016 November 7", system: .Gps, mjd: 57699.0,
             url: "https://web.archive.org/web/20161107222501id_/http://www.celestrak.com:80/NORAD/elements/gps-ops.txt",
-            sha256: "e3f88e3009b36e5019b05cce16f7bc7edb87500c15928572e4de6be8305dedb4",
+            sha256: "e3f88e3009b36e5019b05cce16f7bc7edb87500c15928572e4de6be8305dedb4", lines: GPS_NOVEMBER_7,
         },
     ]
 }
 
-/// The lists from within a month of a scan. One that cannot be fetched is named without its orbits, and the report says so.
-priv fn orbits_near(mjd: f64) -> Vec<radio.Orbits> needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } {
-    let out: Vec<radio.Orbits> = []
-    for k in kept_lists() {
-        if (k.mjd - mjd).abs() > 30.0 { continue }
-        let got: Option<(str, evidence.Source)> = try orbit_list(k)
-        if got is .None { std.sys.Stdio.eprintln("not used, because it could not be fetched: ${k.what}") }
-        out.push(radio.Orbits { what: k.what.clone(), system: k.system, got })
-    }
-    out
+/// The lists from within a month of a scan. They come with the program, so that everybody who searches the same scans gets the same report,
+/// whether or not the Internet Archive answers.
+priv fn orbits_near(mjd: f64) -> Vec<radio.Orbits> {
+    [radio.Orbits { what: k.what.clone(), system: k.system, got: .Some(orbit_list(k)) } for k in kept_lists() if (k.mjd - mjd).abs() <= 30.0]
 }
 
-priv fn orbit_list(k: Kept) -> (str, evidence.Source) needs { std.sys.Fs, std.sys.Process } fails { archive.Error, std.sys.IoError } {
-    let got = archive.fetch_pinned(CACHE, k.url, k.sha256, 1_000_000)?
-    (std.text.from_utf8_lossy(std.sys.Fs.read(got.path)?), got.source)
+/// A list as the Internet Archive has it, to the byte.
+priv fn orbit_list(k: Kept) -> (str, evidence.Source) {
+    let text = as_kept(k.lines)
+    let sha256 = ""
+    std.enc.push_hex(mut sha256, std.crypto.sha256(text), 32)
+    // A report names this file as its source, so it has to be this file.
+    assert sha256 == k.sha256
+    let bytes = text.len()
+    (text, evidence.Source { url: k.url.clone(), sha256, bytes })
+}
+
+/// CelesTrak fills names up with spaces to 24 characters, and ends every line as Windows does.
+priv fn as_kept(lines: str) -> str {
+    let out = ""
+    for l in lines.trim().split("\n") {
+        out.push(l)
+        if l.len() < 24 { out.push(" ".repeat(24 - l.len())) }
+        out.push("\r\n")
+    }
+    out
 }
