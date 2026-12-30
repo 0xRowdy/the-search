@@ -69,12 +69,19 @@ Yes, for the orbits. Read on 2026-12-30:
   express blanket approval for transfer/redistribution of basic SSA data and services accessed via www.Space-Track.org conditioned on appropriate citation. Publications of analysis based on
   USSPACECOM data also require appropriate citations. Basic SSA data are Two-Line Elements (TLEs) and Orbital Mean-element Messages (OMMs); SATCAT; and Satellite Decay and Reentry Data."
 - The user agreement on the same page forbids to pass data on "without prior express approval". The sentence above is that approval.
-- **CelesTrak**, which made the lists, passes on data of Space-Track, and says so: it "has received continuing authority to redistribute Space Track data" ([notice of 2007 May
-  16](https://celestrak.org/NORAD/elements/notice.php)). To the orbits it adds only which satellites are in a list, and marks such as `[+]` for one that works. On its [usage
+- It does not say what citation is "appropriate". So we name both the US Space Command and Space-Track.org.
+- One sentence there sounds the other way, under "Contact Us": "For permission to redistribute space-track data, information outside of what space-track provides, requests for launch
+  support, and requests for Conjunction Assessment, please submit an Orbital Data Request." We read it as meant for data that the approval does not cover, because the approval names two-line
+  elements.
+- **CelesTrak**, which made the lists, passes on data of Space-Track, and says so: it "has received continuing authority to redistribute Space Track data 'until superseded by formal
+  updated documentation signed out by either the AFSPC/A3 or 14 AF/CC.'" ([notice of 2007 May 16](https://celestrak.org/NORAD/elements/notice.php)). That is a permission for CelesTrak and not
+  for us, and we do not rely on it. To the orbits it adds only which satellites are in a list, and marks such as `[+]` for one that works. On its [usage
   policy](https://celestrak.org/usage-policy.php) and the pages that we read we found no terms for copies.
-- **The Internet Archive** only kept the copies.
+- **The Internet Archive** only kept the copies. Nobody of us has read its [terms](https://archive.org/about/terms.php): the page needs JavaScript. Its [help page on
+  rights](https://help.archive.org/help/rights/) says that they require people to use the collections "at their own risk and ensure that such use is non-infringing and in accordance with all
+  applicable laws".
 
-The source is named in each report, in `cli/orbit_lists.blood` and here.
+The source is named in each report that uses a list, in `cli/orbit_lists.blood`, in the README and here.
 
 ## How wrong an old orbit is
 
@@ -227,9 +234,9 @@ Where channels are wider than 11.7 Hz, too few of them lie 17 to 40 Hz beside a 
 There the check is `NotRun` and says so. A spectrum without any scatter counts as lost data.
 
 In every other case the answer is `NotRun`, with the reason. It is never `Survived`: our list may lack a satellite,
-and that must not make a tone look better. If the lists are missing or too old, or the telescope is not
-Green Bank or Parkes, it is `NotRun` too. The report names each list that is missing, because even one
-changes the result (see the table below). It also says that completeness does not include this check: a tone counts
+and that must not make a tone look better. If we have no list from near the date of the scans, or the telescope is not
+Green Bank or Parkes, it is `NotRun` too. The lists come with the program, because even one that is missing
+changes the result (see the table below). The report also says that completeness does not include this check: a tone counts
 as found if it is in every scan of the target and not heard elsewhere, whatever the other checks say.
 
 **Choices that are ours, made with the first 14 tones in view.** 1000 Hz comes from the table above. The contrast from
