@@ -26,7 +26,7 @@ in order to cheat, and what is still open is in [NUMBERS.md](NUMBERS.md).
 7. **A cadence of six scans** may take 1.1 times as long as with the release, and no run may take more than 1.5 times its memory. No run may take over 900 s.
 8. **A new best has to take less than 0.95 of the time of the best so far, on the same fresh scans.** Every submission is compared with it, an unchanged copy too.
    Two scores from two scorings do not show which program is faster. It can happen that a program has this lead and still gets a worse score than the one on record.
-   Only then, or if no machine with the right processor came (below), may it be sent again unchanged.
+   Only then, or if a run gave no score for a reason that is not the program's, may it be sent again unchanged.
 9. **A person reads each change before it wins**, and has both programs search real scans and fresh cadences. The reports have to be the same, and the time on a real scan shorter. A program that is
    only faster on our scans does not win.
 

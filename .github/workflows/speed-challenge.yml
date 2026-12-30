@@ -6,10 +6,11 @@ name: speed-challenge
 # on Yukon's branches yukon/baseline/* there is nothing to beat. Started on such a branch of The Search, it scores the release against itself,
 # which shows how much is luck on GitHub's machines.
 #
-# GitHub's machines have different processors, and only the one that bench/challenge/speed/processor names counts. So a run draws up to 30
-# machines, one after the other, and the first that has it scores. Before it builds anything it leaves the artifact `taken`, and whoever finds
-# that does not score. So whatever becomes of the first, a refused program, an error, a timeout or a lost machine, a run scores only once.
-# That needs one machine at a time: GitHub lets two of them leave an artifact of the same name.
+# GitHub's machines have different processors, and only the one that bench/challenge/speed/processor names counts. So a run draws 30 machines,
+# one after the other, and the first that has it scores. Before it builds anything it leaves the artifact `taken`, and whoever finds that does
+# not score. So whatever becomes of the first, a refused program, an error, a timeout or a lost machine, a run scores only once. That needs one
+# machine at a time: GitHub lets two of them leave an artifact of the same name. A machine that fails does not end the run, as it may be one that
+# nobody needs. The last job alone says whether there is a score, and leaves it as the artifact `score`.
 on: workflow_dispatch
 
 permissions: {}
@@ -22,11 +23,13 @@ concurrency:
 
 jobs:
   draw:
+    if: github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    continue-on-error: true
     strategy:
       max-parallel: 1
-      fail-fast: true
+      fail-fast: false
       matrix:
         draw: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
     permissions:
@@ -49,9 +52,11 @@ jobs:
           path: ${{ runner.temp }}/before
       - name: Does this machine score?
         id: machine
+        env:
+          DRAW: ${{ matrix.draw }}
         run: |
-          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then echo "::error::NO SCORE. A run has one try. Start a new one"; exit 1; fi
-          if "$SPEED"/processor.sh > "$RUNNER_TEMP/taken"; then counts=yes; fi
+          echo "draw $DRAW" > "$RUNNER_TEMP/taken"
+          if "$SPEED"/processor.sh >> "$RUNNER_TEMP/taken"; then counts=yes; fi
           cat "$RUNNER_TEMP/taken"
           if [ -e "$RUNNER_TEMP/before/taken" ]; then echo "no, an earlier one has taken this run"; elif [ "${counts:-}" ]; then echo "scores=yes" >> "$GITHUB_OUTPUT"; fi
       - name: Take this run
@@ -86,28 +91,35 @@ jobs:
         if: steps.machine.outputs.scores
         run: |
           best=(); if [ -e "$RUNNER_TEMP/best" ]; then best=(--best "$RUNNER_TEMP/best" --branch "$BRANCH"); fi
-          "$RUNNER_TEMP/python/bin/python" "$SPEED"/score.py --candidate "$RUNNER_TEMP/candidate" "${best[@]}" --reference "$RUNNER_TEMP/reference" --out score.json
+          "$RUNNER_TEMP/python/bin/python" "$SPEED"/score.py --candidate "$RUNNER_TEMP/candidate" "${best[@]}" --reference "$RUNNER_TEMP/reference" --out "$RUNNER_TEMP/score.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.machine.outputs.scores }}
         with:
-          name: score
-          path: score.json
+          name: result
+          path: ${{ runner.temp }}/score.json
 
-  # Without this, a run in which no machine had the right processor would end well, and without a score.
   verdict:
     needs: draw
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      # `taken`, and score.json from `result`. This is no error if there is none.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: taken
+          pattern: "{taken,result}"
           merge-multiple: true
       - name: Is there a score?
-        env:
-          DRAWS: ${{ needs.draw.result }}
         run: |
-          if [ "$DRAWS" != success ]; then echo "::error::NO SCORE. The machine that failed says why"; exit 1; fi
-          if [ ! -e taken ]; then echo "::error::NO SCORE, and that says nothing about the program: none of 30 machines had the processor that counts. Send it again"; exit 1; fi
-          echo "a score, from a machine that counts. $(cat taken)"
+          no() { echo "::error::NO SCORE$1"; exit 1; }
+          [ "$GITHUB_RUN_ATTEMPT" = 1 ] || no ". A run has one try. Start a new one"
+          [ -e taken ] || no ", and that says nothing about the program: no machine with the processor that counts took this run. Send it again"
+          cat taken
+          [ -e score.json ] || no ". It broke off before the end. The log of $(head -n 1 taken) says why"
+          jq .verdict score.json
+          jq -e .valid score.json > /dev/null || no " that counts. The line above says why, and the artifact result has all of it"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: score
+          path: score.json
+          if-no-files-found: error

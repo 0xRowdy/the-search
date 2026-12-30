@@ -201,7 +201,7 @@ submissions that were compared with it are scored again.
 
 ## If GitHub retires the processor
 
-The sign is that runs end with `none of 30 machines had the processor that counts`. If one machine in ten has it, that is 4% of the runs, and with one in twenty 21%. If it happens twice in a week:
+The sign is that runs end with `no machine with the processor that counts took this run`. If one machine in ten has it, that is 4% of the runs, and with one in twenty 21%. If it happens twice in a week:
 
 1. Count the processors in the logs of the last runs (`this processor: ...`). If the one that counts has become rare, take the one that comes most often. If some are about as common, take a newer one that does not stand apart in
    "On GitHub's runners".
