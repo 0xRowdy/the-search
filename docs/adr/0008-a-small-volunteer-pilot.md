@@ -1,7 +1,7 @@
 # 0008: Volunteers look at pictures first, and run searches later
 
-**Status: accepted** by the owner on 2026-12-30, with every suggestion in the first table. Nobody has been asked yet. Reasons, numbers and sources are
-in [note 20](../research/20-volunteer-pilot.md).
+**Status: accepted.** The owner said on 2026-12-30: go with your recommendation. The first table says what that was. Everything else here is our plan, not the owner's words.
+Nobody has been asked yet. Reasons, numbers and sources are in [note 20](../research/20-volunteer-pilot.md).
 
 People want to lend us computers. **Today's search needs a permission, a line to the archive, and eyes. A deeper search needs computers as well.**
 
@@ -12,15 +12,17 @@ People want to lend us computers. **Today's search needs a permission, a line to
 
 So the first pilot is about eyes.
 
-## What the owner decided
+## What the owner agreed to
 
-| The question | The answer |
+| | Why we recommended it |
 |---|---|
-| 1. Pictures first and alone, and searches at home as a second step? | Yes. It helps most and needs the least from the program |
-| 2. Zooniverse for the pictures? Free. It needs an account, shows a banner that they have not reviewed us, and the pictures are public | Yes |
-| 3. May we publish the judged light curves as numbers, with the votes but without names? | Yes. Nobody can test a check on a picture |
-| 4. Whom do we ask? | 6 to 10 people, one by one. No announcement before the numbers are in |
-| 5. The letter to Breakthrough Listen. It asks about results and credit, made-up signals in real scans, and downloads by volunteers | The owner sends it. The pictures do not wait for it. Radio does |
+| The test with pictures | It helps most and needs the least from the program |
+| It is on Zooniverse | Free. It needs an account, shows a banner that they have not reviewed us, and the pictures are public |
+| The answers are published, without names | Nobody can test a check on a picture. So we publish the light curves of the judged pictures with them |
+| People are asked one by one, and nothing is announced | The first round tests us |
+
+**Our plan for the rest:** we ask 6 to 10 people. The numbers come before any announcement. Searches at home are a second step. A letter to Breakthrough Listen asks about results and credit, made-up signals in
+real scans, and downloads by volunteers. The owner sends it. Only radio waits for the answer.
 
 **To decide later:** a repository for jobs, naming volunteers, how much a day radio may load, BOINC.
 
@@ -46,6 +48,7 @@ So the first pilot is about eyes.
 - **All SIMULATED dips have one recipe:** in the light of an ordinary star, as deep, long and faint as an open dip. So only the shape tells A from C.
 - **Not asked:** whether only a part of the dip is there. The program says that by itself, for 71 of the 330 open dips. And whether the points jump: no such star got into its list.
 - **Six more pictures explain the choices.** Nobody hears whether they were right until the round is over, and the names of the pictures give nothing away.
+- **The light curves that step 1 puts into the report come out only after the round.** Whoever has them can find out which pictures are SIMULATED. If a release of results comes first, it waits or leaves them out.
 - **Five people see each picture. It is settled if at least four choose the same of A, B and C.**
 
 **What happens to the votes**
