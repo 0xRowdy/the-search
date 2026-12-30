@@ -175,24 +175,25 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 
 | | Open dips | SIMULATED | How often the SIMULATED one has more | P |
 |---|---:|---:|---:|---:|
-| Measurements | 145 | 145 | 47 in 100 | 0.073 |
-| Longest gap (hours) | 0.2951 | 0.2951 | 53 in 100 | 0.03 |
-| Error far from the dip (%) | 0.7974 | 0.817 | 53 in 100 | 0.11 |
-| Error in the dip, against the others | 0.9556 | 0.9559 | 51 in 100 | 0.77 |
-| Scatter far from the dip (%) | 1.16 | 1.203 | 53 in 100 | 0.13 |
-| Scatter against the error | 1.406 | 1.379 | 49 in 100 | 0.65 |
-| Steps between neighbours far from it (%) | 1.075 | 1.134 | 55 in 100 | 0.023 |
-| Steps in the dip, against those | 1.284 | 1.423 | 56 in 100 | 0.0059 |
-| Highest point (% above usual) | 3.475 | 3.436 | 50 in 100 | 1 |
-| Points 5 errors off, far from the dip | 0 | 0 | 48 in 100 | 0.2 |
-| Largest loss (%) | 14.76 | 14.96 | 51 in 100 | 0.63 |
-| Length (hours) | 3.205 | 3.053 | 45 in 100 | 0.023 |
-| Size of the file (bytes) | 86,060 | 85,050 | 44 in 100 | 0.0054 |
+| Measurements | 145 | 145 | 49 in 100 | 0.53 |
+| Longest gap (hours) | 0.2951 | 0.2951 | 50 in 100 | 0.82 |
+| Error far from the dip (%) | 0.81 | 0.8386 | 52 in 100 | 0.22 |
+| Error in the dip, against the others | 0.9557 | 0.9579 | 51 in 100 | 0.57 |
+| Scatter far from the dip (%) | 1.152 | 1.223 | 53 in 100 | 0.086 |
+| Scatter against the error | 1.399 | 1.407 | 52 in 100 | 0.33 |
+| Steps between neighbours far from it (%) | 1.083 | 1.129 | 52 in 100 | 0.27 |
+| Steps in the dip, against those | 1.218 | 1.348 | 56 in 100 | 0.006 |
+| Highest point (% above usual) | 3.453 | 3.464 | 52 in 100 | 0.25 |
+| Points 5 errors off, far from the dip | 0 | 0 | 51 in 100 | 0.68 |
+| Largest loss (%) | 14.51 | 14.09 | 50 in 100 | 0.88 |
+| Length (hours) | 3.191 | 3.058 | 47 in 100 | 0.13 |
+| Size of the file (bytes) | 73,380 | 72,960 | 46 in 100 | 0.07 |
 
 50 in 100 is no difference. The P values (Mann-Whitney) look smaller than they are, because the same 209 open dips come back in several sets. The script prints six more numbers, and none differs more.
 
-- **All numbers together do not help either.** A program learned the best sum of them from eleven sets and was tried on the twelfth. With everything but the dip itself it was right in 51 of 100 pairs of a SIMULATED and an open dip, where guessing gives 50. With the dip it was right in 54.
-- **What is left:** the SIMULATED dips are a bit shorter, and lie a bit less smoothly. That is the shape: C has steep sides and two bottoms, and open dips mostly do not.
+- **All numbers together do not help either.** A program learned the best sum of them from eleven sets and was tried on the twelfth. With everything but the dip itself it was right in 53 of 100 pairs of a SIMULATED and an open dip, where guessing gives 50, and 41 to 67 in the single sets. With the dip it was right in 57.
+- **What is left:** the SIMULATED dips lie a bit less smoothly. That is the shape: C has steep sides and two bottoms, and open dips mostly do not.
+- **The comparison found a mistake.** At first the SIMULATED dips came out 5% too narrow, in all shapes, because we had measured them in another way than the open ones. Now both are measured as the picture shows them, and in the middle case they are equally long and deep.
 - **The eight real eclipses are brighter than most open dips**, AB 20.0 to 20.7, because OGLE lists hardly any fainter ones there. So their error bars are smaller. We cannot change that.
 - **This compares numbers.** Two agents who do not know the list look at the pictures before anybody else does.
 
@@ -200,13 +201,13 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 
 | | SHA-256 |
 |---|---|
-| The two reports, from the version that has the light curves, 2026-12-30 | `4541ce58d3b27b0891f52bc188c8344894c60e7b2875258b727492259cfc3251` and `754a9e71eb061212e8ba04f8dca0d64b5f9adb936f7718da558ca3559a547028` |
-| `secret.txt` with the seed, written down before the pictures were made | `fc03459679c8791752e1607c5be60847c7b42d4b72f699a5f7c95f28e7b2f307` |
-| `key.json`, what each picture is, with the SHA-256 of each picture | `39a4b8ea3ca64f5ae4b80ace1b08ebf0b85b66c05d1a5710aa0c652504605022` |
+| The two reports, from the version that has the light curves, 2026-12-30 | `0eab3157d898532bd619211f31a5a2cde005e7bc5439f1d9d1c4e0c23fa1b51b` and `4868be0726b661984bac39e399ec943fa045853e9eb9ebbfea823ede49e8b4ae` |
+| `secret.txt` with the seed, written down before the pictures were made | `0208bdd9314afe8684f32a5d6b7e33646901a3ca0f412d480a1fc215145e1521` |
+| `key.json`, what each picture is, with the SHA-256 of each picture | comes when the pictures are made |
 
 Both files hold 32 random bytes that serve for nothing else. Without these somebody could try seeds, or lists, until the SHA-256 fits.
 
-The pictures were made twice, with the same bytes. In this one set none of the numbers above differs between the 75 open and the 22 SIMULATED dips: the smallest P is 0.19. Nobody has looked at the 120 pictures yet, only at the six that explain the choices.
+**This is the second set.** The first had dips with a side missing, so we threw it away, with its seed. Of its 120 pictures only one had been looked at, by one of us.
 
 ### When is a picture settled?
 
