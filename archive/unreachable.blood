@@ -84,8 +84,10 @@ pub layer SkipUnreachable(move always: str, patience: u64): std.sys.Process need
                 .Ask => {}
             }
             let out = try std.sys.Process.run_status(cmd)
-            let late = if out is .Ok(o) && !put_once(cmd) { too_late(o) } else { "" }
-            let why = if !late.is_empty() { late } else if out is .Ok(o) { unreached(o) } else { NOT_STARTED }
+            // A question that is put only once does not count: who asks so has a rule of its own for when to stop.
+            let once = put_once(cmd)
+            let late = if out is .Ok(o) && !once { too_late(o) } else { "" }
+            let why = if !late.is_empty() { late } else if out is .Ok(o) { if once { "" } else { unreached(o) } } else { NOT_STARTED }
             let ended = std.sys.Clock.now()
             let alone = std.sync.Shared.with_mutex<std.Map<str, Host>, bool>(hosts) { m =>
                 if !late.is_empty() && !falls_silent(mut m, whom, url, began) { true } else {
@@ -194,14 +196,14 @@ priv fn service_of(url: str) -> str {
     "${path[0]}/${if path.len() > 2 { path[1].clone() } else { "" }}"
 }
 
-/// What curl said last, if it tried more than once and never got a connection; otherwise "". It says a line for each try, and
-/// writes the status 000 if no server answered at all, not even to point elsewhere. Of its exit codes, 6 is a name that nobody
-/// knows, 7 a connection refused, and 28 too long a wait. That may also be for the answer, of which `too_late` tells.
+/// What curl said last, if it got no connection with its last try, and no answer with those before; otherwise "". It says a line for each try, and
+/// writes the status 000 if no server answered the last one, not even to point elsewhere. Of its exit codes, 6 is a name that nobody
+/// knows, 7 no connection, and 28 too long a wait. That may also be for the answer, of which `too_late` tells.
 ///
-/// A question that is put only once does not count: who asks so has a rule of its own for when to stop.
+/// One line can be all: curl does not try again if there is no route to the server.
 priv fn unreached(out: std.sys.Output) -> str {
     let tries = tries_of(out)
-    if tries.len() < 2 || tries.any({ l => got_answer(l) || timed_out(l) }) || !out.stdout.starts_with("000") { return "" }
+    if tries.is_empty() || tries.any({ l => got_answer(l) }) || !out.stdout.starts_with("000") { return "" }
     tries[tries.len() - 1].clone()
 }
 

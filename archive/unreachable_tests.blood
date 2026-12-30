@@ -34,8 +34,8 @@ layer Heard: Notice needs { std.sys.Fs } {
 }
 
 /// What went wrong with a question, or "" if it was answered.
-priv fn asking(url: str, seconds: u64 = 100) -> str needs { std.sys.Fs, std.sys.Process } {
-    try { let _ = fetch_live("c", url, 100, false, seconds)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" }
+priv fn asking(url: str, seconds: u64 = 100, once: bool = false) -> str needs { std.sys.Fs, std.sys.Process } {
+    try { let _ = fetch_live("c", url, 100, false, seconds, "", once)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" }
 }
 
 // As curl said it on 2026-12-28, in https://github.com/0xRowdy/the-search/actions/runs/52285040417.
@@ -43,11 +43,15 @@ const SILENT: str = "curl: (28) Failed to connect to a.example port 443 after 20
 
 // As curl 8.7.1 and 8.23.0 say it of a server that takes the question and does not answer, or that stops in the middle, here after 90 seconds.
 const NO_ANSWER: str = "curl: (28) Operation too slow. Less than 1000 bytes/sec transferred the last 90 seconds\n"
+
+// As curl 8.23.0 says it on Linux without a route to the server, and 8.7.1 on macOS in almost the same words. It does not try again then, so this is all.
+const NO_ROUTE: str = "curl: (7) Failed to connect to a.example:443 after 0 ms: Could not connect to server\n"
 const HINT: str = "Either the archive is silent or the line is too slow"
 
 /// Stands in for curl and the network, in made-up time. a.example is away from one second to another, for each pair in `away`. Otherwise it
 /// answers in `answer` seconds, and every other server in five. A try takes `wait` seconds to fail, and curl waits longer before each new one, five
 /// tries in all. But if `wait` is SAYS_NOTHING, a.example takes each question and says nothing, and curl's only try ends once it has stood still for as long as it may.
+/// If it is GOES_AWAY, nobody is there any more for the four tries after that one. If it is WITHOUT_ROUTE, curl tries once and ends at once.
 layer Outage(move away: Vec<(u64, u64)>, wait: i64, answer: i64, start: u64): std.sys.Process, Asked needs { std.sys.Fs, std.sys.Clock } {
     let asked: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
@@ -62,9 +66,12 @@ layer Outage(move away: Vec<(u64, u64)>, wait: i64, answer: i64, start: u64): st
                 for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], "abc")? } }
                 return std.sys.Output { status: .Code(0), stdout: "200", stderr }
             }
-            if wait == SAYS_NOTHING {
+            if wait == WITHOUT_ROUTE { return std.sys.Output { status: .Code(7), stdout: "000\n\n", stderr: NO_ROUTE.clone() } }
+            if wait < 0 {
                 std.sys.Clock.sleep(std.time.seconds(given(cmd)))
-                return std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr: NO_ANSWER.clone() }
+                if wait == SAYS_NOTHING { return std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr: NO_ANSWER.clone() } }
+                std.sys.Clock.sleep(std.time.seconds(15))
+                return std.sys.Output { status: .Code(7), stdout: "000\n\n", stderr: "$NO_ANSWER${NO_ROUTE.repeat(4)}" }
             }
             std.sys.Clock.sleep(std.time.seconds(wait))
             stderr.push(SILENT)
@@ -81,6 +88,8 @@ layer Outage(move away: Vec<(u64, u64)>, wait: i64, answer: i64, start: u64): st
 
 const FOR_GOOD: u64 = 1_000_000
 const SAYS_NOTHING: i64 = -1
+const GOES_AWAY: i64 = -2
+const WITHOUT_ROUTE: i64 = -3
 
 /// For how many seconds an answer may stand still.
 priv fn given(cmd: std.sys.Command) -> i64 {
@@ -173,10 +182,7 @@ test "the same question again does not show that an archive is silent, and neith
             assert timed_out(asking("https://a.example/2", 90)) && timed_out(asking("https://a.example/3", 90)) && left_alone(asking("https://a.example/4", 90))
         }
         provide { Outage([(0, FOR_GOOD)], SAYS_NOTHING, 5, std.sys.Clock.now()), Heard, SkipUnreachable("", 0) } {
-            for i in 0..5 {
-                let why = try { let _ = fetch_live("c", "https://a.example/$i", 100, false, 90, "", true)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" }
-                assert timed_out(why)
-            }
+            for i in 0..5 { assert timed_out(asking("https://a.example/$i", 90, true)) }
         }
     }
 }
@@ -257,6 +263,26 @@ test "an archive that says it is busy and then falls silent is asked three quest
 }
 
 // So end curl 8.7.1 and 8.23.0 if one try stands still and the next is answered: with 0, the status of the answer, and the line about the first try.
+// Worked out by hand, for an outage of three minutes. Without a route one is asked at 0, 15, 30, ... seconds, and the 13th question, at 180, is answered.
+// If a.example first stands still for the 90 seconds that it may, a question takes 105, and the second one, at 120, ends at 225. The third is answered.
+test "a server to which there is no route is waited for, and so is one that stands still and then is gone" {
+    for (wait, times) in [(WITHOUT_ROUTE, 13u64), (GOES_AWAY, 3)] {
+        provide { std.sys.MemFs, std.sys.Clock.Test } {
+            provide { Outage([(0, 180)], wait, 5, std.sys.Clock.now()), Heard, SkipUnreachable("", 10) } {
+                assert asking("https://a.example/1", 90) == "" && Asked.times("a.example") == times
+                assert std.sys.Fs.read_text("out")? == "a.example cannot be reached: ${NO_ROUTE.trim()}. Waiting for it, for up to 10 minutes\na.example answers again\n"
+            }
+        }
+    }
+    // Nobody waits for a question that is put only once, and nothing is said.
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        provide { Outage([(0, 180)], WITHOUT_ROUTE, 5, std.sys.Clock.now()), Heard, SkipUnreachable("", 10) } {
+            for i in 0..5 { assert asking("https://a.example/$i", 90, true) == NO_ROUTE.trim() }
+            assert (std.sys.Fs.read_text("out") ?? "") == ""
+        }
+    }
+}
+
 test "a question that is answered at a later try is no silence, and shows that an archive is back" {
     // The last two bring nothing of use, but a server that is silent does not send them.
     for (status, why) in [("200", ""), ("204", "unexpected HTTP status 204"), ("300", "unexpected HTTP status 300")] {
@@ -513,10 +539,10 @@ test "an archive that answers, if only with an error, is asked the next question
         // An error about one place, a full queue, a slow answer, and a server that was reached in one of its tries.
         ("curl: (22) The requested URL returned error: 404\n", "404", "", true), (full.repeat(5), "503", "", true), (slow.repeat(5), "000", "", true),
         ("${SILENT.repeat(4)}$slow", "000", "", true), ("$full${SILENT.repeat(4)}", "000", "", true),
-        // Tried once only, as brokers are, and no curl at all.
-        (SILENT, "000", "", true), ("no such program", "", "", true),
+        // No curl at all.
+        ("no such program", "", "", true),
     ]
-    for says in [SILENT.repeat(5), refused.repeat(5), "curl: (6) Could not resolve host: a.example\n".repeat(5), "curl: (28) SSL connection timeout\n".repeat(5), "$refused$SILENT"] {
+    for says in [SILENT.repeat(5), refused.repeat(5), "curl: (6) Could not resolve host: a.example\n".repeat(5), "curl: (28) SSL connection timeout\n".repeat(5), "$refused$SILENT", NO_ROUTE.clone(), "$slow${refused.repeat(4)}"] {
         cases.push((says.clone(), "000", "", false))
         cases.push((says.clone(), "000", "b.example", false))
         cases.push((says.clone(), "000", "a.example", true))
