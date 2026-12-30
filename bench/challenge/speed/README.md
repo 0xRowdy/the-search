@@ -19,15 +19,15 @@ in order to cheat, and what is still open is in [NUMBERS.md](NUMBERS.md).
 4. **Every report has to be the same as the release's**, byte for byte. Only the field `made` is left out: it holds the day and the version.
 5. **Less work is welcome, if the report stays the same for every input, real scans included.** Leaving out work because of what we put into these simulated scans is not, and the order
    of the work may not rest on that either. Two examples:
-   - Allowed: to stop looking for a simulated tone in the later scans of the target once the first did not show it, if it only counts when all of them do.
-   - Not allowed: to leave it out from the start, because so weak a tone has never come back here.
+   - Allowed: to look again only in the channels that showed something before, once you have shown that no other one can give anything new.
+   - Not allowed: to leave out the faint ones among our simulated tones, because hardly any of them comes back here.
 6. **These scans are scans like any others.** Nothing may depend on a file's name or size, on the source's name, on the frequency band, or on whether the data is
    simulated, unless the release does the same there.
 7. **A cadence of six scans** may take 1.1 times as long as with the release, and no run may take more than 1.5 times its memory. No run may take over 900 s.
 8. **A new best has to take less than 0.95 of the time of the best so far, on the same fresh scans.** Every submission is compared with it, an unchanged copy too.
    Two scores from two scorings do not show which program is faster. It can happen that a program has this lead and still gets a worse score than the one on record.
-   Only then may it be sent again unchanged.
-9. **A person reads each change before it wins**, and has both programs search real scans. The report has to be the same there and the time shorter. A program that is
+   Only then, or if a run gave no score for a reason that is not the program's, may it be sent again unchanged.
+9. **A person reads each change before it wins**, and has both programs search real scans and fresh cadences. The reports have to be the same, and the time on a real scan shorter. A program that is
    only faster on our scans does not win.
 
 ## Try it
@@ -49,6 +49,9 @@ On Linux x64 with git, clang 16 or later, bubblewrap 0.8 or later, and Python 3.
 - On a Mac, set `NO_SANDBOX=1` for build.sh and the tests, and give score.py `--no-sandbox`. Such a score does not count.
 
 On GitHub there is the workflow [speed-challenge](../../../.github/workflows/speed-challenge.yml). It scores the folder `radio` beside this file, and only runs when somebody starts it.
+**Only a score from the processor that the file [processor](processor) names counts, an AMD EPYC 9V74**: with another one, at home or at GitHub, the other of two programs can be the faster one.
+So a run draws up to 30 of GitHub's machines, and the first with that processor scores, once, whatever comes of it. If none has it, the run is red and its last job says
+`NO SCORE, and that says nothing about the program`. Then send the same program again.
 One run is on at a time. Up to 100 others wait for their turn, and none is cancelled by the next.
 If another program becomes the best while a run is on, that run gives no score, and a new one has to be started.
 
@@ -68,10 +71,13 @@ If another program becomes the best while a run is on, that run gives no score, 
 Each run is in a sandbox (bubblewrap): no network, an empty `/tmp` that is gone afterwards, and nothing to be seen but the program, the scans and the system's
 libraries. The clock stops when the program and all it started have ended.
 
-Why single scans are timed and not cadences: each gives another sky, so twelve of them say more about a program than two or three cadences, which take as long. And the report on a
-cadence cannot show whether a tone was left out that would have been lost anyway. A gain on single scans was a gain on a cadence too, though not always the same one.
+Why single scans are timed and not cadences: each gives another sky, so twelve of them say more about a program than two cadences, which take as long. And the report on a
+cadence cannot show whether a tone was left out that would have been lost anyway. A gain on single scans is mostly one on a cadence too, but not always: one
+program of ours took 0.96 of the release's time on single scans, and 1.30 and 1.39 on two cadences.
+Only a cadence has three scans of the target, which the search also adds up (`radio/together.blood`). The report on it has to be right, but nobody gets a better score by doing that faster.
 
 ## Where the time goes
 
-Most of it in `along` (`radio/repeats.blood`), which compares each line with every brighter one nearby, one after the other. It is so in the made-up scans and in the crowded real
-one that they stand for. NUMBERS.md has the profile, and [issue #141](https://github.com/0xRowdy/the-search/issues/141) the story.
+On one made-up scan 38% of it is in `tree` (`radio/dedoppler.blood`), which adds up the samples along every line, 14 to 15% in `best_lines` (`radio/search.blood`) and 9% in
+`along` (`radio/repeats.blood`). On the crowded real scan that they stand for it is 31, 12 and 7%. The search for our own simulated tones takes 63% of the time on a made-up
+scan. NUMBERS.md has more of this. One way to be faster is known already, [issue #184](https://github.com/0xRowdy/the-search/issues/184): it takes 0.80 of the release's time on our scans.
