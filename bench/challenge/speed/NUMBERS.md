@@ -101,6 +101,29 @@ the workflow as it is. The other eight ran [at the same time](https://github.com
 Here the first one is the slower of the two, and on all of GitHub's processors it is the faster one. `tree` goes through more memory than `along`, and ours has a cache of 96 MB. Whether that is why was not tested.
 So a new best on one processor need not be one on another. Four runs on the same kind of processor agree to about 1%.
 
+**So only one of them counts**, the AMD EPYC 9V74 that the file [processor](processor) names. A run draws up to 30 machines, one after the other, and the first that has it scores. GitHub
+[promises](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 4 cores and 16 GB and no kind of processor. This is what 287 machines had on 2026-12-29 and 30:
+
+| Processor | Machines |
+|---|---|
+| Intel Xeon 6975P-C | 62 (22%) |
+| **AMD EPYC 9V74** | 57 (20%) |
+| AMD EPYC 7763 | 56 (20%) |
+| AMD EPYC 9V45 | 55 (19%) |
+| Intel Xeon Platinum 8573C | 36 (13%) |
+| Intel Xeon 6973P-C | 13 (5%) |
+| Intel Xeon Platinum 8370C | 8 (3%) |
+
+- **This changes**, and fast: the EPYC 9V74 was 7 of 20 machines at 10:42 UTC on 2026-12-30, and 0 of 20 at 10:48. Each machine writes its processor into the log of the run, so every run counts them again.
+- **Why this one:** four are about as common. Of these the EPYC 7763 stands apart from the others in the table before this one, and may go first: Microsoft has it in its
+  [Dasv5 machines, and the EPYC 9V74 in the newer Dasv6](https://learn.microsoft.com/en-us/azure/virtual-machines/dedicated-hosts/general-purpose-skus). Between the other three there is little to choose.
+- **How long it takes:** the eleven runs that looked for it had it after 1 to 7 machines. With a share of 20%, 1 run in 800 would find none among 30, if the draws did not depend on each other. They do, so it will be more.
+  Such a run ends after 5 minutes. After a scoring the rest of the 30 are drawn too, and the next run waits for that, up to 4 minutes.
+- **The release against itself** got [1.0000](https://github.com/0xRowdy/the-search/actions/runs/52735423975), [1.0018](https://github.com/0xRowdy/the-search/actions/runs/52735824712) and [1.0000](https://github.com/0xRowdy/the-search/actions/runs/52735829183) there, and 0.9992 in the first table. With itself as the best so far
+  it got [no score](https://github.com/0xRowdy/the-search/actions/runs/52735819973), as it took 0.9998 of the best's time. A scan took 7.4 to 7.5 s, and a scoring 8 minutes, or 9.5 with a best.
+- **A run scores only once.** Before it builds anything, the machine leaves the mark `taken`, and whoever finds that does not score. Tried on GitHub: a program that does not compile, one that is refused, a timeout
+  and a re-run. None led to a second scoring. The mark is needed: a timeout does not stop the draws, and 29 more machines came after it.
+
 ## Does it stand for the real scan?
 
 It should take its time in the same places as the crowded scan of [our benchmark](../../../docs/benchmarks/radio-baselines.md#a-crowded-scan)
@@ -158,7 +181,7 @@ reviewer tried it), and then only the reports catch it.
 
 ## Before a change wins
 
-1. It has a valid score, on a machine that counts, with the best so far as `--best`.
+1. It has a valid score from the workflow, so from the processor that counts and with the best so far as `--best`.
 2. A person reads it, with rules 5 and 6 in mind.
 3. The candidate, the best and the release search the crowded real scan, scan 0014 and Voyager 1, and five fresh cadences from `make_scans.py $(openssl rand -hex 32) FOLDER`, whose seeds nobody has
    seen before. The reports have to be the same. **The time counts as well**: on the crowded one the candidate has to be faster than the best. If it is not, it is only faster on our scans, and does not win.
@@ -176,15 +199,26 @@ submissions that were compared with it are scored again.
    the table above.
 4. Measure this page again.
 
+## If GitHub retires the processor
+
+The sign is that runs end with `none of 30 machines had the processor that counts`. If one machine in ten has it, that is 4% of the runs, and with one in twenty 21%. If it happens twice in a week:
+
+1. Count the processors in the logs of the last runs (`this processor: ...`). If the one that counts has become rare, take the one that comes most often. If some are about as common, take a newer one that does not stand apart in
+   "On GitHub's runners".
+2. Put its name into the file [processor](processor), just as the log has it.
+3. Measure "On GitHub's runners" again, as after a move of the release.
+4. Have the best so far scored again. The scores from before are from another processor, and Yukon would compare new ones with them.
+
 ## Open points
 
-- **Which processor counts?** GitHub's runners do not all have the same one, and which of two programs is faster can depend on it, by more than the lead of 5% (see "On GitHub's runners"). score.json names the
-  processor. The best is always timed beside the candidate on the same machine, so rule 8 holds for that machine and no other. Better would be one runner of our own, for all scores that count.
+- **Yukon and the draws.** A run leaves two artifacts, `score` and `taken`, and for that Yukon's guide wants `runner.scoreArtifactName` to be set, here to `score`. A run without a right machine fails, and Yukon will
+  show the submission as failed. The guide says to submit again then. It does not say whether the same program is taken twice. Ask before the import.
 - **Should the cadence count too?** 29% of its time goes into the sum of three scans, and nobody gets a score for making that faster. It is timed already. Between the two cadences above, the
   ratio of A, B and C differed by up to 2%, and that of the program without `along` by 7%. So more cadences have to be timed before anybody decides that.
-- **A smaller lead would do on one machine**, as a scoring now scatters by 0.7% at most between any two of the programs above. It has to stay at 5% as long as the processor changes from run to run.
-- **Yukon promotes a better submission by itself**, by `score` and not by `time_to_best`. On one machine no program with the lead of 5% gets a worse score than the recorded one of the best by luck. But on
-  GitHub's processors the score of one program scattered by 1.8%, and then it happens in 1 of 50 scorings. Then it may be sent again (rule 8).
+- **A smaller lead may do, now that only one processor counts.** Between any two of the programs above a scoring scatters by 0.7% at most on ours. On the EPYC 9V74 only the release against itself was timed more than once.
+  Other programs have to be timed there several times before anybody lowers the 5%.
+- **Yukon promotes a better submission by itself**, by `score` and not by `time_to_best`. On one machine no program with the lead of 5% gets a worse score than the recorded one of the best by luck. That was measured on ours. While
+  any of GitHub's processors could score, it would have been 1 of 50 scorings. If it happens, the program may be sent again (rule 8).
 - **best.sh takes the best from the default branch.** So the branch that Yukon promotes to has to be the default one there, or `BRANCH` in the workflow has to name it.
 - **The promotion comes before a person has read the change.** Yukon's guide does not say how to have it the other way round. Ask before the import. Until then a promoted change is provisional: if a
   person finds that it breaks a rule, the branch goes back to the best before it.
