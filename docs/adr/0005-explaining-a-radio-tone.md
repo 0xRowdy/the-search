@@ -335,7 +335,11 @@ reasons for each choice:
 - *One that nobody can judge is enough as well.* With the roles swapped, a tone can be there each time the telescope pointed elsewhere, while in a scan of the target data are missing on its track or
   another signal crosses it. Then nobody can tell whether it was gone at the target. If it was, it is a false alarm. So one of them in the band gives `NotRun`, with a reason and a number of its own. Up to version 0.4.1
   such a tone counted on neither side ([issue 158](https://github.com/0xRowdy/the-search/issues/158)), and we could not show that this lets no interference through. The number for the target leaves such tones out, and it decides nothing.
-- *The report says where no tone can pass.* One false alarm, or one tone that nobody can judge, closes a whole band to every tone, however loud it is. The report names these parts of what was searched, with the reason, and says how much of the band they are.
+  For tones of the sum it is the same: with the roles swapped 162 of the 817 for Barnard's star from 1.1 to 1.9 GHz are such tones, and 184 of the 908 at the star itself. The report gives these two numbers as well.
+- *The check and the control do not count quite alike.* For tones that each scan shows, the check also takes those that the scans of the target would show too faintly to be sure. The control does not, and nor does the check for tones of the sum, because nearly all of those are that faint. In results-5
+  there is none: all 31 that nobody can judge lack data or are crossed by another signal.
+- *The report says where no tone can pass.* One false alarm, or one tone that nobody can judge, keeps every tone in its band from passing, however loud it is. Such a band is searched like the rest, and tones there are listed by the same rules. But the search cannot tell them from interference that comes and goes
+  with the telescope. The report names these parts of the band, with the reason, and says how much of the band they are.
 - *Tones that belong together.* Lines of one broad signal count one by one, so the numbers can be compared with the tones in
   the report. The outcome does not depend on it, because one is enough.
 
@@ -420,9 +424,9 @@ The first alone, in SIMULATED scans that all hear equally well, 344 tones of eac
 | 20 | 194 | 194 | 169 |
 | 30 | 235 | 234 | 204 |
 
-Both, in the real scans of results-5, for the simulated tones of all strengths at the eight places where completeness is measured. Counted are those that came back scan by scan, from a build that prints each of them:
+Both, in the real scans of results-5, for the simulated tones of all strengths at the eight places where completeness is measured. Counted are those that came back scan by scan, from a build that prints each of them. The outcomes are worked out beside the program from what it prints:
 
-| Scans of | Came back | `Survived` in version 0.4.1 | With the limit of now | And one that nobody can judge is enough | Bands that only this closes |
+| Scans of | Came back | `Survived` in version 0.4.1 | With the limit of now | And one that nobody can judge is enough | Bands where only this lets no tone pass |
 |---|---:|---:|---:|---:|---|
 | Ross 128 | 4,394 | 3,486 (79%) | 2,658 (60%) | 2,658 (60%) | none |
 | Barnard's star, 1.1 to 1.9 GHz | 4,688 | 4,200 (90%) | 3,307 (71%) | 3,307 (71%) | none |
@@ -430,15 +434,15 @@ Both, in the real scans of results-5, for the simulated tones of all strengths a
 | Wolf 359 | 4,442 | 3,820 (86%) | 2,959 (67%) | 2,705 (61%) | 1164 to 1300 and 1518 to 1559 MHz |
 | Lalande 21185 | 4,337 | 3,361 (77%) | 2,655 (61%) | 2,196 (51%) | 960 to 1164 and 1559 to 1610 MHz |
 
-The limit costs weak tones most: at S/N 15 24 of 412 keep it for Ross 128, at S/N 20 424 of 518, at S/N 70 978 of 992. The second rule costs whole bands or nothing. In the bands of the table every tone gets `NotRun`, however loud it is.
-All that it costs for Wolf 359 is at one of the eight places, 1529.3 MHz, where 254 of 419 had `Survived` and none has it now: with the roles swapped three tones come up from 1518 to 1559 MHz, nobody can judge any of them, and so that whole band is closed.
+The limit costs weak tones most: at S/N 15 24 of 412 keep it for Ross 128, at S/N 20 424 of 518, at S/N 70 978 of 992. The second rule costs whole bands or nothing. In the bands of the table every tone gets `NotRun`, however loud it is. They are searched all the same.
+All that it costs for Wolf 359 is at one of the eight places, 1529.3 MHz, where 254 of 419 had `Survived` and none has it now: with the roles swapped three tones come up from 1518 to 1559 MHz, nobody can judge any of them, and so no tone in that whole band can pass.
 For Lalande 21185 it is two places: 1142.6 MHz, where 437 of 551 had it, and 1611.3 MHz, where it takes the last 22 of 549, those below 1610 MHz.
 No tone loses the chance of `FollowUp` by it there: others may send in all four bands, and `known-transmitters` clears a tone only in a protected one.
 
 Lalande 21185 was measured on the parts of its scans that the search reads at these places, not on whole scans checked again. Each part had the same SHA-256 where it came from and where it was searched. What was not copied cannot be unpacked,
-and the search ends with an error if it reads it, so a gap cannot pass as quiet sky. For Barnard's star from 1.1 to 1.9 GHz such parts gave the same answer as the whole scans, byte for byte. In all five searches the tones that came back add up to the completeness in results-5.
+and the search ends with an error if it reads it, so a gap cannot pass as quiet sky. For Barnard's star from 1.1 to 1.9 GHz such parts gave the same answer as the whole scans, byte for byte. In all five searches the tones that came back, together with those for which the list had no room, add up to the completeness in results-5.
 
-False alarms that can be judged close bands too, and did so before. How much of the band is closed to every tone that each scan shows, from the scans of results-5 searched with the roles swapped:
+False alarms that can be judged keep every tone in their band from passing too, and did so before. In how much of the band no tone can pass, however loud it is, from the scans of results-5 searched with the roles swapped:
 
 | Scans of | By false alarms | Only by tones that nobody can judge | Together |
 |---|---:|---:|---:|
@@ -448,10 +452,10 @@ False alarms that can be judged close bands too, and did so before. How much of 
 | Wolf 359 | 1.8% | 19.6% | 21.4% |
 | Lalande 21185 | 21.4% | 21.2% | 42.6% |
 
-For tones that only the sum shows it is much more, because far more of them come up with the roles swapped: 90.3% for Barnard's star from 1.1 to 1.9 GHz. For the other scans that was not measured, but each new report says it.
+For tones that only the sum shows such parts are much larger, because far more of them come up with the roles swapped: 90.3% for Barnard's star from 1.1 to 1.9 GHz. For the other scans that was not measured, but each new report says it.
 
-**A finer rule that we did not take.** It would count a tone that nobody can judge only if at least one scan of the target shows that it is quiet there. In the scans of results-5 that would open 1164 to 1300 MHz again for Wolf 359, and 1559 to 1610 MHz for
-Lalande 21185. The two other bands would stay closed. Nobody has shown that this rule lets no interference through: where no scan of the target can say anything about a tone, it may have been gone in all of them.
+**A finer rule that we did not take.** It would count a tone that nobody can judge only if at least one scan of the target shows that it is quiet there. In the scans of results-5 tones could pass again from 1164 to 1300 MHz for Wolf 359, and from 1559 to 1610 MHz for
+Lalande 21185. In the two other bands still none could. Nobody has shown that this rule lets no interference through: where no scan of the target can say anything about a tone, it may have been gone in all of them.
 
 **Scans need not be alike.** The scans of Proxima Centauri with blc1 last 30 minutes and those of other places 5.
 Two other places come in a row, and each band is a file of its own ([Sheikh et al.
