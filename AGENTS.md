@@ -47,3 +47,17 @@ way the code does.
 
 One concern per PR, green on `tools/gate.sh`. Say what you verified and how. Someone other than the
 author, person or agent, reviews it with `.claude/skills/review-science`.
+
+## Leave nothing behind
+
+On every computer you use, make one new folder for your work, named after the issue or PR and your
+part in it, such as `213-review`. If the name is taken, the folder is somebody else's: take another.
+Set `TMPDIR` to a folder inside it, so that temporary files go with it.
+
+Before you say that you are done, stop what you started, by process number and not by name. Then
+delete that folder and what you put elsewhere, such as container images. Whoever merges a PR removes
+its worktree when nobody works in it any more: `git worktree remove`, without `--force`.
+
+Delete only what you know you made. Agents may all run as the same user, so the owner of a file says
+nothing. If you are not sure, leave it and say so. If something has to stay, because a document cites
+it or a review needs it, say what it is, where, how large, what still needs it and when it can go.
