@@ -1,7 +1,7 @@
 """Tests of the harness, in a quarter of a minute.   THE_SEARCH=<the program> python3 test_speed.py     (on a Mac: NO_SANDBOX=1)
 
 `Reports` runs the real program on small scans: two coarse channels with four tones. `Runs` has shell scripts in place of programs, and `Rules`
-only says what programs did. `Best` and `Build` have scratch repositories, and `Build` a compiler that only copies.
+only says what programs did. `Best` and `Build` have scratch repositories, and `Build` a compiler that only copies. `Processor` has made-up computers.
 """
 import base64, contextlib, hashlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
@@ -288,6 +288,33 @@ class Turns(unittest.TestCase):
         self.assertGreater(len(full(0)), 10)
         for turn in range(1, 8):
             self.assertEqual(full(turn), {(w + 4 * turn) % 32 for w in full(0)})
+
+
+class Processor(unittest.TestCase):
+    """processor.sh, with a /proc/cpuinfo and a file `processor` of our own. The names are those that GitHub's machines gave on 2026-12-30."""
+    OURS, OTHER = "AMD EPYC 9V74 80-Core Processor", "AMD EPYC 9V45 96-Core Processor"
+
+    def counts(self, *cores, named=OURS + "\n"):
+        with tempfile.TemporaryDirectory() as folder:
+            script = shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "processor.sh"), folder)
+            for name, text in (("processor", named), ("cpuinfo", "".join(f"processor\t: {i}\n{c}flags\t\t: fpu\n\n" for i, c in enumerate(cores)))):
+                with open(os.path.join(folder, name), "w") as f:
+                    f.write(text)
+            p = subprocess.run([script, os.path.join(folder, "cpuinfo")], capture_output=True, text=True)
+        self.assertEqual(p.stderr, "")
+        return p.returncode == 0
+
+    def test_only_the_processor_that_is_named_counts(self):
+        def core(name): return f"model name\t: {name}\n"
+        self.assertTrue(self.counts(*[core(self.OURS)] * 4))
+        for name in (self.OTHER, "", "AMD EPYC 9V74", self.OURS + " v2", "Virtual " + self.OURS, self.OURS.lower()):
+            self.assertFalse(self.counts(*[core(name)] * 4), name)
+        self.assertFalse(self.counts(core(self.OURS), core(self.OTHER)))
+
+    def test_nothing_is_not_the_same_as_nothing(self):
+        for cores in ([], [""] * 4, ["model name\t: \n"] * 4):
+            for named in ("", "\n", self.OURS):
+                self.assertFalse(self.counts(*cores, named=named), (cores, named))
 
 
 class Scratch(unittest.TestCase):

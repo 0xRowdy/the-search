@@ -5,6 +5,10 @@ name: speed-challenge
 # to beat the best so far, which is the same folder on the default branch (best.sh), and there is no score if that has changed by the end. Only
 # on Yukon's branches yukon/baseline/* there is nothing to beat. Started on such a branch of The Search, it scores the release against itself,
 # which shows how much is luck on GitHub's machines.
+#
+# GitHub's machines have different processors, and only the one that bench/challenge/speed/processor names counts. So a run draws up to 30
+# machines, one after the other, and the first that has it scores. Before it builds anything it leaves the artifact `taken`, which a run can
+# have only once. So whatever becomes of it, a refused program, an error, a timeout or a lost machine, no other one scores in this run.
 on: workflow_dispatch
 
 permissions: {}
@@ -16,9 +20,14 @@ concurrency:
   queue: max
 
 jobs:
-  score:
+  draw:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        draw: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
     permissions:
       contents: read
     env:
@@ -30,29 +39,73 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      # This is no error if there is none.
+      - name: Has an earlier machine taken this run?
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: taken
+          merge-multiple: true
+          path: ${{ runner.temp }}/before
+      - name: Does this machine score?
+        id: machine
+        run: |
+          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then echo "::error::NO SCORE. A run has one try. Start a new one"; exit 1; fi
+          if [ -e "$RUNNER_TEMP/before/taken" ]; then echo "no, an earlier one did"; exit; fi
+          if "$SPEED"/processor.sh > "$RUNNER_TEMP/taken"; then echo "scores=yes" >> "$GITHUB_OUTPUT"; fi
+          cat "$RUNNER_TEMP/taken"
+      - name: Take this run
+        if: steps.machine.outputs.scores
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taken
+          path: ${{ runner.temp }}/taken
+          if-no-files-found: error
       # Ubuntu 24.04 does not let a program without an AppArmor profile, such as bubblewrap, make the namespaces that a sandbox needs.
       - name: Install the sandbox and NumPy
+        if: steps.machine.outputs.scores
         run: |
           sudo apt-get update -q && sudo apt-get install -qy bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install -q numpy==2.5.5
       - name: Build the release, and test the harness with it
+        if: steps.machine.outputs.scores
         run: |
           "$SPEED"/build.sh "$RUNNER_TEMP/reference"
           THE_SEARCH="$RUNNER_TEMP/reference" "$RUNNER_TEMP/python/bin/python" "$SPEED"/test_speed.py
       - name: Build the best so far
+        if: steps.machine.outputs.scores
         run: '"$SPEED"/best.sh "$REF" "$RUNNER_TEMP/best" "$BRANCH"'
       - name: Build the candidate, and test it
+        if: steps.machine.outputs.scores
         run: |
           [ -d "$SPEED/radio" ] || "$SPEED"/build.sh --radio "$SPEED/radio"
           "$SPEED"/build.sh "$RUNNER_TEMP/candidate" "$SPEED/radio"
       - name: Score
+        if: steps.machine.outputs.scores
         run: |
           best=(); if [ -e "$RUNNER_TEMP/best" ]; then best=(--best "$RUNNER_TEMP/best" --branch "$BRANCH"); fi
           "$RUNNER_TEMP/python/bin/python" "$SPEED"/score.py --candidate "$RUNNER_TEMP/candidate" "${best[@]}" --reference "$RUNNER_TEMP/reference" --out score.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.machine.outputs.scores }}
         with:
           name: score
           path: score.json
+
+  # Without this, a run in which no machine had the right processor would end well, and without a score.
+  verdict:
+    needs: draw
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: taken
+          merge-multiple: true
+      - env:
+          DRAWS: ${{ needs.draw.result }}
+        run: |
+          if [ "$DRAWS" != success ]; then echo "::error::NO SCORE. The machine that failed says why"; exit 1; fi
+          if [ ! -e taken ]; then echo "::error::NO SCORE, and that says nothing about the program: none of 30 machines had the processor that counts. Send it again"; exit 1; fi
+          echo "a score, from a machine that counts. $(cat taken)"
