@@ -1,110 +1,198 @@
-# 20. Lending computers: what we would gain, and what a small pilot can test
+# 20. Lending computers: where they help, and what a small pilot can test
 
 People ask whether they can lend us a computer. This note collects what is needed to decide that. [ADR 0008](../adr/0008-a-small-volunteer-pilot.md) proposes
 what to do. Measured on 2026-12-30 with the released version 0.4.1. It changes nothing in the program.
 
 Each number is marked: **[m]** measured by us, **[s]** from the source beside it, **[e]** our estimate, which can be wrong by a factor of a few.
 
-**In short:**
+**In short: today's search needs a permission, a line to the archive, and eyes. A deeper search needs computers as well.**
 
-- **Today we have enough computers.** The archive's index lists 1,238 complete sets of six scans in L and S band. Searching all of them as we do now takes one desktop
-  computer about a week **[e, from m]**. Downloading them takes that same computer five to seven weeks.
-- **What is scarce is something else:** the archive's line, a permission from Breakthrough Listen that nobody has asked for, and above all people who look at what is left over.
-  One Roman job takes about two minutes of processor time and leaves about 165 dips that nobody has looked at.
-- **It stays that way for each deeper search we could think of, taken by itself.** All deeper radio searches at once would keep a new desktop computer busy for one to two and a half years **[e]**.
-  There ten volunteers would help. The one search that nobody can do alone is in recordings of the raw voltages: tens of core-years for one star **[e]**. Most of those recordings were deleted.
-- **A report is the same on every computer we tried**, byte for byte: a Mac, Linux with Intel and with AMD, 1, 2 and 4 threads, radio and Roman. So two strangers' reports can be compared by
-  one line of 64 characters.
-- **So a first pilot should test two things:** can we trust a report from a stranger, and can strangers judge the leftovers well? It should not promise more computing.
+- **Today's search.** The archive lists about 2,340 complete sets of six scans in L and S band that hold the whole band in one file, 227 TB. One desktop computer searches them all in 13 days. To download them takes it 66 to 92 days
+  **[e, from m]**. And nobody has asked Breakthrough Listen whether volunteers may do that.
+- **What is left over is the larger part of the work.** One Roman job takes about two minutes of processor time and leaves about 165 dips that nobody has looked at.
+- **A deeper search.** Today the program measures in 8 places of the band what it misses. In every place it takes 8 times as long: 68 days on all eight cores of our newest computer, as long as the download. **From there on lent
+  computers help.** With all that is on our list it is two to four years for that computer **[e]**.
+- **A report is the same on every computer we tried**, byte for byte. So reports from two strangers can be compared by one line of 64 characters.
+- **Judged pictures can teach the program.** We have known answers for eclipses, and hardly any for the faint dips. Whoever judges pictures makes such answers, and then anybody can write a check and test it.
 
-## Do we need more computers?
+## Do we need more computers for today's search?
 
-Not for the searches we have.
+No.
 
 | | Radio, one set of six scans | Roman, one detector |
 |---|---:|---:|
-| Download | 77 to 94 GB **[m]** | 2.0 GB for 200 exposures **[m]** |
+| Download | 97 GB on average **[m]** | 2.0 GB for 200 exposures **[m]** |
 | Processor time | 0.7 hours on a new computer (Ryzen 7 9800X3D), 2 hours on an old one (i7-7700K) **[m]** | about 2 minutes **[e]**; 28 s for 48 exposures **[m]** |
 | Memory | 2.9 to 4.3 GB **[m]** | 0.5 to 0.8 GB for 48 exposures **[m]** |
-| Listed in the archive | 1,238 sets, about 120 TB **[m, at least]** | 18 detectors of one programme **[m]** |
+| Listed in the archive | 2,342 sets, 227 TB **[m]** | 18 detectors of one programme **[m]** |
 | Done | 5 | 2 |
-| All the rest, on one computer of ours | 7 days of searching, 35 to 49 days of download **[e]** | half an hour of searching, about four hours of download **[e]** |
+| All the rest, on one computer of ours | 13 days of searching, 66 to 92 days of download **[e]** | half an hour of searching, about four hours of download **[e]** |
 
-The 1,238 sets are in the [index of Green Bank files](https://seti.berkeley.edu/opendata), as far as we could read it: 568 in L band and 670 in S band. The index gives at most
-10,000 rows at a time and our last page was full, so there are more. The times are those of the release [results-5](https://github.com/0xRowdy/the-search/releases/tag/results-5): 469 and 510 s
-with 5 threads, and 2,359 to 2,529 s with 3.
+The times are those of the release [results-5](https://github.com/0xRowdy/the-search/releases/tag/results-5): 469 and 510 s with 5 threads, and 2,359 to 2,529 s with 3. One set is downloaded in 40 minutes at 40 MB/s and searched in 8.
 
-**Is 29 MB/s the archive's limit?** No. On the evening of 2026-12-27 one of our computers got 170 GB at 28.6 MB/s with four connections, and another one 185 GB at 40.0 MB/s, also with
-four **[m]**. A single connection gave 3 to 13 MB/s **[m]**. We do not know whether the archive or our own line stopped it at 40. We did not try to find out, because that would mean
-loading somebody else's server to see when it gives in.
+**Is 40 MB/s the archive's limit?** We do not know. On the evening of 2026-12-27 one of our computers got 170 GB at 28.6 MB/s with four connections, and another one 185 GB at 40.0 MB/s, also with
+four **[m]**. A single connection gave 3 to 13 MB/s **[m]**. We did not try for more, because that would mean loading somebody else's server to see when it gives in.
+
+### What is counted, and what is not
+
+We read the archive's [index](https://seti.berkeley.edu/opendata) in slices of time, because one answer holds 10,000 rows at most, and they are not in order. A **complete set** is one star, somewhere else, the same star, somewhere else, the same star, somewhere else, with less than half an hour
+between two scans. Files that are listed twice count once. "Star" is whatever the observers pointed at three times: a few are galaxies or test sources. All from the fine files (`0000`) of Green Bank **[m]**:
+
+| Band | Whole band in one file | In pieces, one file for each computer of the recorder |
+|---|---:|---:|
+| L | 1,045 sets, 95 TB | 148 observations, 13 TB |
+| S | 1,297 sets, 132 TB | 121 observations, 7 TB |
+| C | 64 sets, 39 TB | 169 observations, 39 TB |
+| X | 41 sets, 15 TB | 141 observations, 34 TB |
+
+- **"Today's search" means the two numbers in the first column for L and S band.** We have not tried our program on pieces.
+- Price et al. ([2020](https://arxiv.org/abs/1906.07750), table 3) used 1,013 sets in L and 1,076 in S band **[s]**. The index holds observations made after that paper too.
+- How one counts matters a little. The [reviewer of this note](https://github.com/0xRowdy/the-search/pull/218#issuecomment-8218954510) wrote a script of their own and found 2,348 sets in L and S band by time, and 2,244 by scan numbers.
+- **What is not in these numbers.** The 78,133 HDF5 files of Green Bank are 436 TB **[m]**. The whole index lists about 2.4 PB, some of it the same data in two formats, and 228 TB of that are fine files of the Parkes telescope at 1.3 to 1.4 GHz. The reviewer counted
+  that, we did not. The project's own history names 31 PB in use ([2026](https://arxiv.org/abs/2610.07482)) **[s]**.
 
 ## When do computers become scarce?
 
-"Today" is the search of 0.4.1 in all 1,238 sets: 0.3 core-years on the old computer **[e, from m]**. A "core-year" is one core of that computer for a year. Our newest computer has eight cores, each three times as fast **[m]**.
+"Today" is the search of 0.4.1 in the 2,342 sets: 0.54 core-years on the old computer **[e, from m]**. A "core-year" is one core of that computer for a year. Our newest computer has eight cores, each three times as fast **[m]**. So it does
+24 core-years in a year.
 
 | Search | Processor time against today | Core-years for what is listed | What is scarce there |
 |---|---|---:|---|
-| Today's radio search | 1 | 0.3 **[e]** | download, permission, judging |
-| Seven bends in place of three ([#165](https://github.com/0xRowdy/the-search/issues/165)) | 1.00 on a crowded stretch, 1.02 on a quiet one **[m]** | 0.3 **[e]** | the same |
-| Drifts up to 16.4 Hz/s in place of 4.1 ([#87](https://github.com/0xRowdy/the-search/issues/87)) | 3.0 on a quiet stretch, 5.6 on a crowded one **[m]** | 0.9 to 1.6 **[e]** | the same. A tone that drifts so fast is also fainter in these files |
-| Completeness measured in every place, not in 8 | 8 **[m]** on four quiet stretches | 2.3 **[e]** | the same |
-| Pulses ([#166](https://github.com/0xRowdy/the-search/issues/166)) | below 2 **[e]**: it looks again at lines that are added up already | below 0.6 **[e]** | judging: 23 false alarms in a real channel and not 19 |
-| C and X band, complete sets, 62 TB | 0.5 of today, by size **[e]** | 0.15 **[e]** | permission, and the program: the Earth bends a tone more there |
-| Parkes, 966 sets, 77 TB ([Price et al. 2020](https://arxiv.org/abs/1906.07750)) **[s]** | 0.6, by size **[e]** | 0.2 **[e]** | permission, download |
-| All of the above at once | 100 to 200 **[e]** | 30 to 60 **[e]** | **processor**, judging, permission, download |
-| Files with fine time steps (`0001`), 6.7 TB | another kind of search, which we do not have | not estimated | somebody who writes it |
-| **Raw voltages** | **50 times the data and about 100,000 times the time [e]** | **about 40 for one set of six scans with drifts up to 4 Hz/s, about 900 up to 100 Hz/s [e]** | **processor**, and the data: most are deleted |
+| Today's radio search | 1 | 0.5 **[e]** | permission, download, judging |
+| Seven bends in place of three ([#165](https://github.com/0xRowdy/the-search/issues/165)) | 1.00 on a crowded stretch, 1.02 on a quiet one **[m]** | 0.6 **[e]** | the same |
+| Drifts up to 16.4 Hz/s in place of 4.1 ([#87](https://github.com/0xRowdy/the-search/issues/87)) | 3.0 on a quiet stretch, 5.6 on a crowded one **[m]** | 1.6 to 3.0 **[e]** | the same. A tone that drifts so fast is also fainter in these files |
+| **Completeness measured in every place, not in 8** | **8.2 [m]** on four quiet stretches | **4.5 [e]** | **computers as well**: 68 days for our newest computer, 13 months for the old one, beside 66 days of download |
+| Pulses ([#166](https://github.com/0xRowdy/the-search/issues/166)) | below 2 **[e]**: it looks again at lines that are added up already | below 1.1 **[e]** | judging: 23 false alarms in a real channel and not 19 |
+| C and X band, 127 TB, more than half of it in pieces | 0.56 of today, by size **[e]** | 0.3 **[e]** | permission, and the program: we have not tried it on pieces, and the Earth bends a tone more there |
+| Parkes at 10 cm, 966 sets, 77 TB ([Price et al. 2020](https://arxiv.org/abs/1906.07750)) **[s]** | 0.34, by size **[e]** | 0.2 **[e]** | permission, download |
+| **All of the above at once** | about 95 to 175 **[e]** | 50 to 95 **[e]** | **computers**: two to four years for our newest one. Also judging, permission, download |
+| Files with fine time steps (`0001`), 17 TB from Green Bank | another kind of search, which we do not have | not estimated | somebody who writes it |
+| **Raw voltages** | **more than 100,000 for one set of six scans [e]** | **about 40 for one set with drifts up to 4 Hz/s, about 900 up to 100 Hz/s [e]** | **computers**, and a program and a permission |
 | Rubin, all variable stars of ten years, about 50 million ([one paper's number](https://arxiv.org/abs/2511.22634)) **[s]** | we search 3,276 stars now | not estimated. A strip of 200 stars takes minutes, most of it waiting | permission from the services that send light curves, and judging: 8 open dips in 3,276 stars would be about 120,000 |
 | Roman, survey of the galactic bulge | 54 TB, if a catalogue there is as large as those of today **[e]** | 0.1 **[e]** | judging. The survey has not begun as far as we know |
 
-Where the last rows come from:
+**The first case where lent computers help is completeness in every place.** It needs no new kind of search, and it serves our own rule: say what was missed. In 8 places, about 24 MHz of 900, we learn what the search finds on average. In every
+place we would also learn where in the band it is blind. There is a middle way: 80 places would take about three times as long as today **[e]**, and that is still less than the download.
 
-- **Raw voltages, the size.** The three products that Breakthrough Listen makes "take up roughly 2% the disk space of the original" ([Lebofsky et al. 2019](https://arxiv.org/abs/1906.07391)) **[s]**. That is about 5 TB
-  for one set of six scans, and counting 8-bit samples of 902 MHz gives 6.3 TB **[e]**. "In most cases the raw voltage data files were deleted once those products were generated"
-  ([the project's own history](https://arxiv.org/abs/2610.07482)) **[s]**.
-- **Raw voltages, the time.** SETI@home searched such data. One of its jobs held 107 s of a band 9.766 kHz wide, and a computer without a graphics card needed 7,746 s of processor time in the middle case. It tried
-  drifts up to 100 Hz/s ([Korpela et al. 2025](https://arxiv.org/abs/2506.14718), table 4) **[s]**. Our six scans in L band are 3.7 million such pieces **[e]**. A newer computer and a simpler search would be faster, but not by a factor of a
-  thousand. That is the kind of search for which SETI@home asked for volunteers.
-- **Roman's bulge survey** plans about 8,390 exposures of each field in each of six seasons ([STScI](https://roman-docs.stsci.edu/roman-community-defined-surveys/galactic-bulge-time-domain-survey)) **[s]**. We took six fields, 18 detectors, and
-  10 MB and 0.6 s for each exposure and detector, as we have now **[e]**.
+**The second case is everything at once:** two to four years for our newest computer beside about four months of download at 40 MB/s (431 TB). Without completeness in every place it is three to six months. For ten volunteers
+with a computer like our old one, running day and night, it would be one and a quarter to two and a half years. Each step also makes more tones that somebody has to judge.
 
-**So for each search by itself the answer is "download" or "judging".** Two cases are different:
+**The third case is raw voltages.** That is what SETI@home asked volunteers for.
 
-- **Everything deeper in radio at once.** That is one to two and a half years for our newest computer with eight cores, and 75 days of download at 40 MB/s **[e]**. Here volunteers would shorten the wait, if the archive agrees. But most of it is
-  one choice, to measure completeness in every place. In 8 places, as now, it is two to four months, not much longer than the download. And each step makes more tones that somebody has to judge.
-- **Raw recordings.** For those one needs a program that we do not have and data that hardly anybody kept.
+- **How large:** the three products that Breakthrough Listen makes "take up roughly 2% the disk space of the original" ([Lebofsky et al. 2019](https://arxiv.org/abs/1906.07391)) **[s]**. For one set in L band that is about 5 TB. Counting 8-bit samples of 902 MHz gives 6.3 TB **[e]**.
+- **How long:** a job of SETI@home held 107 s of a band 9.766 kHz wide, with drifts up to 100 Hz/s. In the middle case it took a processor 7,746 s of processor time and a graphics card of NVIDIA 548 s from beginning to end, where a processor needed
+  8,229. **Graphics cards did 86% of the computing** ([Korpela et al. 2025](https://arxiv.org/abs/2506.14718), table 4) **[s]**. Our six scans in L band are 3.7 million such pieces, in both polarisations and with an overlap of 20 s as there **[e]**. That gives the numbers in the table. A newer computer, a graphics card and a simpler search would each make it faster. We have measured none of
+  them.
+- **What there is:** "in most cases the raw voltage data files were deleted once those products were generated" ([the project's own history](https://arxiv.org/abs/2610.07482)) **[s]**. But not in all. The [reviewer](https://github.com/0xRowdy/the-search/pull/218#issuecomment-8218954510) counted 42,297 raw files of Green Bank in the index, 560 TB, most of them of one source of
+  radio bursts, and at least 101 TB of Parkes. We read the index up to MJD 57990: 24,031 files, 251 TB, with **28 complete sets of stars, 34 TB [m]**. 26 have scans of five minutes, in 0.3 to 1.3 TB. Two are of TRAPPIST-1, with scans of about one minute. The reviewer found a third one of it later.
+  Six raw scans of Voyager 1 are listed too, so there is something to test a program on. We asked for none of these files.
+- **What is missing** is a program and a permission, not data.
+
+**Roman's bulge survey** plans about 8,390 exposures of each field in each of six seasons ([STScI](https://roman-docs.stsci.edu/roman-community-defined-surveys/galactic-bulge-time-domain-survey)) **[s]**. We took six fields, 18 detectors, and
+10 MB and 0.6 s for each exposure and detector, as we have now **[e]**.
 
 Seven bends cost next to nothing. The factor of 1.57 in [#165](https://github.com/0xRowdy/the-search/issues/165) is for the sum alone, and the sum is a small part of a search.
 
 ## What does a volunteer have that we do not?
 
-| | Now | Later |
+| | For today's search | For a deeper one |
 |---|---|---|
-| Processor | not needed | for all deeper radio searches at once, and for raw voltages |
-| A line to the archive | not needed for Roman. For radio more lines help only if the archive wants to send more than the 40 MB/s that one of our computers got alone. If we keep below that out of courtesy, a hundred volunteers are not faster than we are | perhaps, if Breakthrough Listen says so |
-| Disk | not needed: a file can be deleted once it is searched | no |
-| A second run on a computer that is not ours | **useful**: it shows that a result does not hang on our computers | rarely, see [below](#how-rarely-is-a-second-run-needed) |
-| **Eyes** | **needed most.** Of 330 open Roman dips we glanced at 50, and the 16 detectors nobody searched would add about 2,600 **[e]** | more with each search |
-| **Ideas for a better search** | **needed**: the contests. A check that explains more dips saves more work than any number of computers | yes |
+| Processor | not needed | **needed**: completeness in every place, everything at once, raw voltages |
+| A line to the archive | not needed for Roman. For radio more lines help only if the archive wants to send more than the 40 MB/s that one of our computers got alone | the same |
+| Disk | not needed: a file can be deleted once it is searched | the same |
+| A second run on a computer that is not ours | **useful**: it shows that a result does not hang on our computers | now and then, see [below](#how-rarely-is-a-second-run-needed) |
+| **Eyes** | **needed most.** Of 330 open Roman dips we glanced at 50, and the other 16 detectors would add about 2,600 **[e]** | more with each search |
+| **Ideas for a better search** | **needed**: a check that explains more dips saves more work than any number of people | the same |
 
 ## Which work first?
 
 | | Radio | Roman | Heat | Air | Rubin (sky) |
 |---|---|---|---|---|---|
-| Download for one job | 77 to 94 GB; about 310 MB for 3 MHz | 2.0 GB | 93 to 185 MB | 14 MB | 35 MB for a strip |
+| Download for one job | 97 GB; about 310 MB for 3 MHz | 2.0 GB | 93 to 185 MB | 14 MB | 35 MB for a strip |
 | Time | 0.7 to 2 processor hours | 2 minutes | minutes | half an hour on six cores | 4 minutes, most of it waiting |
-| Left to do | 1,233 sets | 16 detectors; 330 dips to look at | nothing within 300 parsecs | planets that need work by hand first ([#92](https://github.com/0xRowdy/the-search/issues/92)) | a strip each night, and a workflow does it |
+| Left to do | 2,337 sets | 330 dips to look at; 16 detectors | nothing within 300 parsecs | planets that need work by hand first ([#92](https://github.com/0xRowdy/the-search/issues/92)) | a strip each night, and a workflow does it |
 | Same bytes on another day? | yes | yes, if the job names the version of each file | mostly | yes | **no**, alerts change every night |
 | Open for one job | 0 to 5 tones, and about 2,000 more that only three scans added up show | about 165 dips with 200 exposures, 95 with 100 | 15 stars in all | 1 in all | 0 to 1 dips |
-| Licence | **none stated, and nobody has asked** | public domain: [MAST](https://archive.stsci.edu/publishing/data-use) says "licensed under CC0" for NASA's data | Gaia: CC BY-NC | mostly CC BY | asks not to be overloaded |
+| Licence | **none stated, and nobody has asked** | public domain for most of it: [MAST](https://archive.stsci.edu/publishing/data-use) says that most data of NASA's missions there are "licensed under CC0" | Gaia: CC BY-NC | mostly CC BY | asks not to be overloaded |
 
-**Roman comes first.** The data are free, small and lie on Amazon's servers. The files have versions, so everybody can get the same bytes. 16 of 18 detectors have not been searched by us, and we know of no results of others. (There are other public programs for Roman's stars. We did not look at what they found.) It has a weak side, which
-volunteers must be told: with one filter over 28 hours no dip can be shown to be more than a pair of stars that eclipse each other ([note 14](14-roman-dips.md)). It is good work to practise on. It is unlikely to turn up anything unusual.
+**Roman comes first.** The data are free, small and lie on Amazon's servers. The files have versions, so everybody can get the same bytes. We have not searched 16 of the 18 detectors, and we know of no results of others. (There are other public programs for Roman's stars. We did not look at what they found.) It has a weak side, which
+people must be told: with one filter over 28 hours no dip can be shown to be more than a pair of stars that eclipse each other ([note 14](14-roman-dips.md)). It is good work to practise on. It is unlikely to turn up anything unusual.
 
 43 more programmes of Roman have public catalogues, 12,830 exposures with programme 1018 **[m]**. We counted them and did not look at which of them watch one field for hours. Our list of variable stars covers only the Large Magellanic Cloud.
 
 **Which radio scans has nobody searched with a program like ours?** The stars in L and S band were searched, scan by scan, down to S/N 10 ([Price et al. 2020](https://arxiv.org/abs/1906.07750)), and the scans of 2,623 stars again in four bands with another
 method ([2024](https://arxiv.org/abs/2412.05786)). We found nobody who adds the three scans of a star up. So all but our five sets are open for that.
+
+## What are the judged pictures for?
+
+**They become known answers.** The program cannot say what a dip looks like. It could learn it with new checks, and a check needs known answers to be tested on. For bright stars there are catalogues. Nine in ten of OGLE's pairs are
+brighter than AB 21, and half of our open dips are fainter than AB 21.4 **[m]**. For those nobody has an answer. A picture that five people judged alike is one: not proof of what the star is, but of what its light does.
+
+So one evening of judging is used three times: to sort the dips of today, to test the checks that anybody may write, and to see where the program goes wrong on faint, real light. A check that works saves more
+evenings than it cost, for these dips and for all later ones. Half of the settled pictures are published for that. The other half is kept back, so that a check can be tested on pictures that its author has not seen.
+
+### What the program can decide by itself
+
+People should not do what a few lines can do. We tried it on the published reports of detectors 1 and 2 **[m]**:
+
+- **"Only a part of the dip is there."** The program knows when each run begins and ends: 6.9 and 21.0 hours. Of the 330 open dips 68 touch an end, and 262 are whole. So we do not ask people about this. Of the whole ones 256 lie in the long run.
+- **"It goes up and down all the time" against "the points jump."** One number tells them apart: the mean square of the step from one point to the next, divided by the variance of all points ([von Neumann 1941](https://doi.org/10.1214/aoms/1177731677)). It is near 0
+  for a smooth curve and near 2 for points in random order. For the 20 stars that vary most in the two reports it is 0.02 to 0.25 for 11 and 1.8 to 2.4 for 9, with nothing between. All 11 are pulsating stars that OGLE lists, and none of the 9 is in
+  OGLE's lists. For the 20 steadiest stars it is 1.9 to 2.35.
+
+20 stars that vary strongly are an easy test. Whether the number also works for faint stars, we do not know. So the first pilot asks people about both once, and then we compare. If the program is right, nobody has to look at these again.
+
+### Known answers for each choice
+
+There are 15 for each. A star is used only once.
+
+| | What it is | How many there are, or how it is made |
+|---|---|---|
+| **A.** One dip, the same on both sides | real eclipses of pairs that OGLE lists as `NC`, not touching | 50 whole dips. In 41 of them there is one dip only. We take the 15 faintest, AB 20.5 to 21.1 **[m]** |
+| **B.** Up and down all the time | stars that OGLE lists as `RRab`, pulsating in about half a day | 11 of the stars that vary most, and 5 with a dip **[m]**. They have AB 19 to 20, so they are easier than the open dips. Eight get the noise of a star of AB 21.5 added. Those are SIMULATED |
+| **C.** The points jump | SIMULATED | the light of a star with a real dip, its points in random order |
+| **D.** One dip, but another shape | SIMULATED | a dip multiplied into the real light of a quiet star: it falls in a fifth of its length and comes back in four fifths, or the other way round, or has two bottoms. Depth (5 to 28%), length (1 to 5 hours) and brightness (AB 20.2 to 22.3) are those of the open dips |
+
+- **For D the report must also hold some quiet, faint stars.** Of the 20 steadiest stars in the two reports only a few are as faint as the open dips.
+- **Everything SIMULATED is made by one script from a fixed seed**, so that anybody gets the same pictures. The list of what each picture was is published when the round is over. Its SHA-256 is published before, so that we cannot change it.
+- **Each picture says "Some pictures here are SIMULATED. This may be one."**, the real ones too. Zooniverse hosts the pictures of every project publicly ([its rules](https://help.zooniverse.org/getting-started/lab-policies/)), and somebody may pass one on without the page around it.
+- **Nobody hears during the round whether they were right.** Zooniverse can tell them at once, but then the answer must be in the data that the page loads, and anybody can read it there. So eight other pictures explain the choices beforehand, with their answers.
+
+### When is a picture settled?
+
+**Five people look at it, and at least four of them say the same.** "I cannot tell" counts as something they said. Only votes with an account count, and only one for each person and picture.
+
+What follows from this, if a person is right with a chance of `p`, and wrong answers spread evenly over the other four **[e]**:
+
+| `p` | A known picture is settled, and rightly | All four choices reach 10 of 15 | 36 of the 60 open ones are settled |
+|---:|---:|---:|---:|
+| 0.90 | 92% | above 99% | above 99% |
+| 0.85 | 84% | 90% | above 99% |
+| 0.80 | 74% | 46% | 99% |
+| 0.75 | 63% | 7% | 75% |
+| 0.70 | 53% | below 1% | 16% |
+
+So a group that is right 85 times in 100 usually passes, and one that is right 75 times usually does not. In Planet Hunters and Space Warps people found 85 to 90% of the simulated ones ([below](#eyes-how-others-measure-judging)). **Each choice counts by itself.** People who say A to everything have 15 of 15 in A
+and nothing in the other three.
+
+Wrong answers do not spread evenly in life. If everybody mistakes D for A, D fails, and that is what the rule is for. The table of what was shown against what was said shows it.
+
+### How many people does it take?
+
+120 pictures with five votes each are 600 looks. At 30 s for each **[e]** that is five hours for all together. In Planet Hunters a person looked at 68 light curves on average, and half of them at 5 or fewer ([Schwamb et al. 2012](https://arxiv.org/abs/1205.6769)) **[s]**. So it
+takes about nine people like those, or five who do all 120 in an hour each. We would ask 6 to 10 people, one by one, and that is why the pilot is so small. All 330 open dips would be 14 hours, and all dips of the 16 other detectors, by the same rule, about 110 hours more.
+
+## Eyes: how others measure judging
+
+- **[Space Warps](https://arxiv.org/abs/1504.06148)** (gravitational lenses, on Zooniverse) mixed simulated lenses and pictures known to be empty into the stream: two of five at the beginning, one in ten later. Volunteers were told how often, and heard at once whether they were
+  right. From these answers a program worked out how much each person's vote counts. Volunteers found about 90% of the simulated lenses. 37,000 people looked at 430,000 pictures.
+- **[Planet Hunters](https://arxiv.org/abs/1205.6769)** hid simulated planets in real light curves. Each curve was seen by 5 people or more, normally 10. They found at least 85% of the planets larger than four times the Earth, and far fewer small ones.
+- **Votes for each picture:** 5 for simple and 20 for other sources in [Radio Galaxy Zoo](https://arxiv.org/abs/2412.14502), 40 to 80 in [Galaxy Zoo: CANDELS](https://arxiv.org/abs/1610.03070). We will have fewer people, so fewer votes, and must say so.
+
+**[Zooniverse](https://help.zooniverse.org/getting-started/lab-policies/) can be used by anybody, free.** A "public" project that is not on its list needs no review, shows a banner that says so, and may hold 10,000 pictures for each user. It
+stops showing a picture after a number of votes. Its [feedback](https://help.zooniverse.org/next-steps/feedback/) keeps the right answer in the picture's data. We have not made an account, so we have tried none of this.
+
+What we do not have: **the report does not hold the light curve of a dip**, only words and numbers. So there are no pictures yet.
 
 ## Is a report the same everywhere?
 
@@ -117,18 +205,102 @@ Yes, in every case we tried. Same day, same files, whole report with `--json`, c
 | Wolf 359, 1575 to 1578 MHz, crowded with GPS | 1 thread | 1 and 4 threads | 599,833 | `4c5288a4` |
 | Roman, programme 1018, detector 1, 48 exposures | 1 thread | 1 and 4 threads | 394,511 | `464a5416` |
 
-The reason is that Blood brings its own sines, exponentials and logarithms, and that the program adds numbers up in an order that does not hang on the number of threads. On the Mac we did not try four threads. The AMD
-processor had only the Voyager scans, and we have no other Mac. A pilot will try more.
+The [reviewer of this note](https://github.com/0xRowdy/the-search/pull/218#issuecomment-8218954510) found the same with two pieces of other scans and with six exposures of Roman's detector 5, with 1 to 7 threads and with the computers set to other languages and time zones.
 
-A report differs all the same in these cases, and a job must rule them out:
+The reason is that Blood brings its own sines, exponentials and logarithms, and that the program adds numbers up in an order that does not hang on the number of threads. The AMD
+processor had only the Voyager scans, and we have no other Mac. On Linux the program needs a processor with AVX2 and glibc 2.34 or newer, as the release says. Volunteers must be told.
+
+**A report differs all the same in these cases**, and a job must rule them out:
 
 - **The date and the version** (`made`). They are left out of the comparison, and the job names the version.
-- **A list that could not be fetched.** The radio search uses old lists of satellite orbits from web.archive.org. If one is missing, it says so and goes on. We blocked the network on purpose: the search of the piece with Iridium's satellites found the same
-  105 tones, but gave other reasons in its checks, and the report was 20% shorter. A job has to stop there.
+- **Roman's lists.** The program asks STScI each time which exposures it recommends. If there is no answer, it prints a line and picks from all exposures. It also goes on without OGLE's lists, or when it cannot look closer at a missing star. All of these change the report. So a job has to fix each
+  list by its SHA-256.
+- **Radio's lists of satellite orbits.** The program gets old ones from web.archive.org. If one is missing, it says so, goes on, and ends without an error. That is not rare: the reviewer got none of the four on one evening, and two addresses answered "too many requests". We blocked the network on purpose: the search of the piece with
+  Iridium's satellites found the same 105 tones, but gave other reasons in its checks, and the report was 20% shorter **[m]**.
 - **Files that change.** STScI replaces catalogues when it works on them again, and the list of exposures grows. A question to Amazon can name the version of a file, without an account; we tried it. A job has to name every exposure and its version.
 - **Rubin**, because of the nightly alerts.
 
 `sources` in each report holds the SHA-256 of every piece of data. So if two reports differ, one can see whether the data did or the computer.
+
+## The second step: searches at home
+
+It starts when the pictures have worked, the program can do a job, and at least ten people want it.
+
+**What it tests** is whether reports come out the same on computers that we have never seen, and whether people get along with our instructions. It does not test honesty: everybody knows that we repeat each job, so nobody has a reason to cheat.
+
+- **The work:** the 16 detectors that we have not searched, 200 exposures each, each done by two people: 32 runs. One is 2 GB, about a quarter of an hour at the 2 MB/s that we got in many small pieces, and about two minutes of processor time.
+- **Volunteers search first, and we repeat it afterwards.** If we ran the jobs beforehand, the volunteers would search nothing that is new. All 16 are 32 GB and an afternoon for us, so every single report is still checked.
+- **Success:** at least 31 of 32 fingerprints fit our own report, and we know why the last one did not. At Einstein@Home a little less than 1% of the results fail a first check.
+- **Reserving:** each run has its own issue. The first comment reserves it, and after three days without a result it is free again. Nobody takes both runs of one detector. Without this, people who start on the same evening would do
+  the same job three and four times.
+- **A test before:** detector 1 with 48 exposures, 590 MB. Its answer is public. It shows whether the computer and the instructions work.
+
+### The fingerprint, byte by byte
+
+**The first report must not be public before the second is in.** Whoever sees it can copy it. So people hand in a fingerprint, 64 characters and no file. It is the SHA-256 of these bytes, one after the other:
+
+1. the GitHub login in small letters, because GitHub takes `Anna1` and `anna1` for the same;
+2. one line break (byte `0a`);
+3. the name of the job, as it stands in the job file;
+4. one line break;
+5. the report as `--json` writes it, in UTF-8 and with the line break at its end, but without `"made":{"on":"…","version":"…"},`. These bytes, up to and with the comma, occur once and are cut out. Nothing else is changed.
+
+The line breaks keep login and job apart. Without them `anna1` with job `018-5` and `anna` with job `1018-5` would give the same. An example with `roman-1.json` of the release [results-5](https://github.com/0xRowdy/the-search/releases/tag/results-5), for the login `Anna1` and the job `018-5`, gives
+`16d66c5ca2969d2c4f58a06548a762a09ba897cd2db964e55a79d0633591be98` **[m]**. Anybody can repeat it:
+
+    ( printf 'anna1\n018-5\n'; sed -E 's/"made":\{"on":"[0-9-]+","version":"[0-9.]+"\},//' roman-1.json ) | shasum -a 256
+
+The login makes two people's fingerprints differ even if their reports are the same, so nobody can copy one. Whoever has the report can check both. **A login can be changed, and then somebody else may take the old one** ([GitHub](https://docs.github.com/en/account-and-profile/concepts/username-changes)). So the script that reads the
+issues also keeps the number of the account, which stays.
+
+### Handing in without a server
+
+| Way | Limits | What speaks for or against it |
+|---|---|---|
+| **Issue with a form** | 65,536 characters in the text (from an error message, GitHub's documentation does not say); files up to 25 MB beside it ([docs](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files)) | Everybody can do it in a browser. The text of an issue is easy to read safely if we ask for one line |
+| Pull request | files up to 100 MB ([docs](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github)) | Runs a workflow with a token that can only read, and new people wait for an approval. But a report of 6 MB stays in the history for ever |
+| Gist | the API sends the first 1 MB of a file; more than 10 MB only with git ([docs](https://docs.github.com/en/rest/gists/gists)) | The owner can delete or change it later |
+| File of a release | 2 GiB each | Only we can put it there |
+
+- **A script on our own computer reads the issues**, started by hand. It takes the author, as GitHub gives it, and one line of a fixed form, and ignores all else. We open a file from a volunteer only if two fingerprints differ and we have to find out why. Then it is data, with a limit of 20 MB.
+- **No workflow at first.** Workflows that start with an issue run with the rights of the repository, and text from an issue that gets into a script is run
+  ([docs](https://docs.github.com/en/actions/reference/security/secure-use)). On the computers that GitHub itself provides, its terms forbid work that has nothing to do with building and testing the software
+  ([terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#actions)). So they are no place to run searches.
+- **Too many people, or a flood of issues:** 32 issues are 32 runs, so more people cannot do more. GitHub can [limit for a time](https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository) who may open issues and comment. The script also counts only logins on a list that
+  the owner keeps.
+
+### What a volunteer risks and gives away
+
+- **It is a program from the internet that runs under your own account.** Our releases have SHA256SUMS and a signed statement by GitHub from which source and by which workflow they were built. `gh attestation verify` checks it. That shows that it is our program. It does not show that our program
+  is free of mistakes. On a Mac the system warns, because it is not notarised.
+- **A job file also comes from the internet.** So it holds names of exposures, versions and checksums, and nothing else. An address, a path or a field that the program does not know is an error.
+- **The program loads public files with `curl`** and writes only into its own folder. The instructions use `nice` and `BLOOD_THREADS=2`. To stop: Ctrl-C, and delete the folder. Nothing starts by itself again.
+- **Public for ever:** the login, the time and the fingerprint. The report holds no path, no name of the computer and no address. The archive sees the volunteer's IP address, as with any download.
+
+### How rarely is a second run needed?
+
+- **What a number of reports can show.** If none of `n` reports is wrong, at most about 3/`n` are (95%). After 32 runs that is 9%, after 100 it is 3%, after 300 it is 1%.
+- **What agreement proves.** Two equal reports show that nothing went wrong by accident. They do not show honesty: one person can have two accounts, although [GitHub's terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) allow a person only one free account, and one more for a machine. Only an answer
+  that we know and they do not shows that.
+- **What spot checks do.** Whoever makes up every report is caught by the first one that is checked. If one job in ten is done again by chance, that takes at most 29 jobs in 95 of 100 cases. If one in four is checked, it takes 11.
+- **What they do not do.** Somebody who makes up only one report in ten gets through 30 jobs in 74 of 100 cases, if one in ten is checked. So spot checks find people who always cheat, and not single bad reports. For a search in which one bad report matters, everything has to be done twice.
+- **So:** everything twice for each person's first five jobs, then one in ten by chance, without telling which. That is 10% more download and not 100%. After 300 reports without a wrong one, one in twenty is enough.
+
+### What would the archives notice?
+
+One job for each volunteer each day, each job done once:
+
+| Volunteers | Roman: GB a day | Roman: requests a second | Radio, one set a week each: MB/s all day |
+|---:|---:|---:|---:|
+| 10 | 20 | 0.2 | 1.6 |
+| 30 | 61 | 0.6 | 4.8 |
+| 100 | 202 | 1.9 | 16 |
+
+A Roman job asks for 1,634 pieces **[m]**. Amazon says that its storage answers at least 11,000 such requests a second for one folder ([AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html)) **[s]**. The whole of
+Roman, 16 detectors done twice, is 65 GB. Nobody will notice.
+
+Radio is another matter. A hundred volunteers with one set a week would take 16 MB/s all day from a university's server, and 32 if each set is searched twice. That is most of what one of our computers got when it was alone. It needs a yes. Until Breakthrough Listen names a number, all volunteers
+together should stay below 10 MB/s, a quarter of what one computer got.
 
 ## Can a radio job be a piece of the band?
 
@@ -141,42 +313,8 @@ Yes, but it costs more time than one would think, and it moves the judging to so
   more on each side ([ADR 0004](../adr/0004-radio-noise-is-local.md)).
 - **Checks are not the same.** `lookalikes`, `false-alarms-nearby`, `known-transmitters` and `echo-in-the-recorder` came out differently in the piece **[m]**, because they compare with the rest of the band. They have to be made again for the whole star.
 - **Pieces list more.** A report lists at most 100 tones that only three scans added up show. The piece with Iridium's satellites lists 98 for its 3 MHz, where the whole search has room for 8 **[m]**.
-- **Pieces take longer.** The program hides simulated tones to measure what it misses. For a whole band it does that in 8 places, for a piece everywhere. Four quiet pieces took 191 s of processor time each, and a piece of the whole search 23 s on
-  the same computer **[m]**.
-
-## What would the archives notice?
-
-One job for each volunteer each day, each job done once:
-
-| Volunteers | Roman: GB a day | Roman: requests a second | Radio, one set a week each: MB/s all day |
-|---:|---:|---:|---:|
-| 10 | 20 | 0.2 | 1.6 |
-| 30 | 61 | 0.6 | 4.7 |
-| 100 | 202 | 1.9 | 15.5 |
-
-A Roman job asks for 1,634 pieces **[m]**. Amazon says that its storage answers at least 11,000 such requests a second for one folder ([AWS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html)) **[s]**. The whole of
-Roman, 16 detectors done twice, is 65 GB. Nobody will notice.
-
-Radio is another matter. A hundred volunteers with one set a week would take 15.5 MB/s all day from a university's server, and 31 if each set is searched twice. That is most of what one of our computers got when it was alone. It needs a yes.
-
-## Handing in without a server
-
-| Way | Limits | What speaks for or against it |
-|---|---|---|
-| **Issue with a form** | 65,536 characters in the text (from an error message, GitHub's documentation does not say); files up to 25 MB beside it ([docs](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files)) | Everybody can do it in a browser. The text of an issue is easy to read safely if we ask for one line |
-| Pull request | files up to 100 MB ([docs](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github)) | Runs a workflow with a token that can only read, and new people wait for an approval. But a report of 6 MB stays in the history for ever |
-| Gist | the API sends the first 1 MB of a file; more than 10 MB only with git ([docs](https://docs.github.com/en/rest/gists/gists)) | The owner can delete or change it later |
-| File of a release | 2 GiB each | Only we can put it there |
-
-**The first report must not be public before the second is in.** Whoever sees it can copy it. A fingerprint solves this: the SHA-256 of the volunteer's login, the job and the report. The login makes two people's fingerprints differ even if their reports are the same, so nobody can copy one.
-Who has the report can check both. A stranger hands in 64 characters and no file.
-
-**A workflow is not needed at first.** GitHub's rules are strict for good reasons: workflows that start with an issue run with the rights of the repository, and text from an issue that gets into a script is run
-([docs](https://docs.github.com/en/actions/reference/security/secure-use)). Its terms also forbid using them for work that has nothing to do with building and testing the software
-([terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#actions)), so they are no place to run searches. For tens of people a script that one of us starts by hand is enough.
-
-**What agreement proves.** Two equal reports show that nothing went wrong by accident. They do not show honesty: one person can have two accounts, although [GitHub's terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) allow a person only one free account, and one more for a machine. Only an answer
-that we know and they do not shows that. For Roman we can have all of them: running all 16 detectors ourselves takes 32 GB and an afternoon.
+- **Pieces take longer**, because in a piece the program measures everywhere what it misses. Four quiet pieces took 191 s of processor time each, and a piece of the whole search 23 s on
+  the same computer **[m]**. So a search in pieces is the search with completeness in every place, whether one wants it or not.
 
 ## How others do it
 
@@ -192,33 +330,31 @@ that we know and they do not shows that. For Roman we can have all of them: runn
 
 We looked for projects that do all this on GitHub alone and found only small ones. None says in public how it checks results.
 
-## Eyes: how others measure judging
+## What has to be built for the later steps
 
-- **[Space Warps](https://arxiv.org/abs/1504.06148)** (gravitational lenses, on Zooniverse) mixed simulated lenses and pictures known to be empty into the stream: two of five at the beginning, one in ten later. Volunteers were told how often, and heard at once whether they were
-  right. From these answers a program worked out how much each person's vote counts. Volunteers found about 90% of the simulated lenses. 37,000 people looked at 430,000 pictures.
-- **[Planet Hunters](https://arxiv.org/abs/1205.6769)** hid simulated planets in real light curves. Each curve was seen by 5 people or more, normally 10. They found at least 85% of the planets larger than four times the Earth, and far fewer small ones.
-- **Votes for each picture:** 5 for simple and 20 for other sources in [Radio Galaxy Zoo](https://arxiv.org/abs/2412.14502), 40 to 80 in [Galaxy Zoo: CANDELS](https://arxiv.org/abs/1610.03070). We will have fewer people, so fewer votes, and must say so.
+The steps for the pictures are in the ADR. These wait until they are needed. Each is about one small pull request.
 
-**[Zooniverse](https://help.zooniverse.org/getting-started/lab-policies/) can be used by anybody, free.** A "public" project that is not on its list needs no review, shows a banner that says so, and may hold 10,000 pictures for each user. It has
-[training pictures with feedback](https://help.zooniverse.org/next-steps/feedback/), and stops showing a picture after a number of votes.
+**For searches at home**
 
-What we have for it: OGLE lists pairs of stars that eclipse each other in the same field, with the time of each eclipse. 47 of our dips on detector 1 are at such a time with 100 exposures ([note 14](14-roman-dips.md#known-answer)). They are real
-pictures with a known answer. Dips of an odd shape have to be SIMULATED.
+1. `roman --job FILE`: exactly the exposures, file versions and lists that the file names, or an error. Everything else in the file is refused.
+2. `fingerprint`: as [above](#the-fingerprint-byte-by-byte).
+3. The release workflow runs one small job on Linux and on a Mac and compares the bytes, so that a new version cannot break this unnoticed.
+4. The list of jobs, the instructions, the form for the issue and the script that reads the issues. Then a dry run with 200 exposures on three computers of ours: a Mac, Linux with Intel and with AMD.
 
-What we do not have: **the report does not hold the light curve of a dip**, only words and numbers. So there are no pictures yet.
+**For radio, if Breakthrough Listen says yes**
 
-**How much work is it?** 330 open dips, three votes each, and a fifth more with a known answer are about 1,200 looks. At 30 s for each **[e]** that is 10 hours for all volunteers together. For all dips of the 16 other detectors it would be 80 hours more. The searches themselves take half an hour.
+1. A job stops if a list of satellite orbits is missing.
+2. A search of a stretch of the band, with the ranges and their SHA-256 in the job. It can measure completeness in every place.
+3. The checks that need the whole band run once more over all pieces of a star.
+4. A check that explains more of the tones that only three scans added up show, about 2,000 for each set. Otherwise more searches only make a longer list.
 
-## How rarely is a second run needed?
-
-- **What a pilot can show.** If none of `n` reports is wrong, at most about 3/`n` are (95%). After the 32 runs of the pilot that is 9%, after 100 it is 3%, after 300 it is 1%.
-- **What spot checks do.** Whoever sends made-up reports is caught by the first one that is checked. If one job in ten is done again by chance, that takes at most 28 jobs in 95 of 100 cases, and then all their other jobs are done again. If one in four is checked, it takes 11.
-- **So:** everything twice for each person's first five jobs, then one in ten by chance, without telling which. That is 10% more download and not 100%. After 300 reports without a wrong one, one in twenty is enough.
+BOINC makes sense from then on, not before.
 
 ## What we could not find out
 
 - Whether Breakthrough Listen agrees to any of this, and how much its server can take.
 - How many people would come, how long they stay, and how long a look at a dip takes. The 30 s are a guess.
+- How well people do on faint, real light. That is what the pilot is for.
 - Time and memory of a Roman job with 200 exposures on a small computer. We measured 48, to keep the download small.
 - Whether STScI keeps old versions of its files, and for how long.
 - Whether other Roman programmes watch one field long enough.
@@ -226,7 +362,13 @@ What we do not have: **the report does not hold the light curve of a dip**, only
 
 ## How to get these numbers again
 
-The same report on two computers, from the released program. The six scans are those that `verify` fetches:
+**The sets**, with [a short script](../../tools/check/count_radio_sets.py). It asks the archive's index 28 questions, one after the other, and keeps the answers:
+
+    mkdir answers && python3 -I tools/check/count_radio_sets.py answers
+
+It does not ask for raw recordings. Whoever does should take slices of a few days and let each question end: MJD 57991 alone has more than 10,000 files, and the server became very slow while we asked for them.
+
+**The same report on two computers**, from the released program. The six scans are those that `verify` fetches:
 
     BLOOD_THREADS=1 ./the-search radio SCAN1 SCAN2 SCAN3 SCAN4 SCAN5 SCAN6 --json | shasum -a 256
     BLOOD_THREADS=1 ./the-search roman 1018 --detector 1 --exposures 48 --json | shasum -a 256       # 590 MB
@@ -234,3 +376,5 @@ The same report on two computers, from the released program. The six scans are t
 `made` holds the date, so run both on the same day or leave it out. `tools/check/cut_scan.py` cuts a stretch out of a scan without changing a stored byte. The pieces above are the stored chunks 102 (Iridium), 117 (GPS) and 163 to 166 (quiet) of the six scans of
 Wolf 359 of 2016-05-24. The two variants of the program differ from version 0.4.1 in one number each: `max_steps` in `cli/main.blood` (1568 for 392) and `BENDS` in `radio/together.blood` (7 for 3). They were timed with one thread on the Mac, on the six scans of Voyager 1 (65 s with the released program) and on the piece with Iridium's satellites
 (163 s). The wide one hides only a quarter as many simulated tones in a stretch, because each needs more room.
+
+**The dips.** All numbers about them come from `roman-1.json` and `roman-2.json` of the release [results-5](https://github.com/0xRowdy/the-search/releases/tag/results-5) and from [OGLE's lists](https://www.astrouw.edu.pl/ogle/ogle4/OCVS/lmc/). A dip touches an end if its middle, plus or minus half of its length, comes within 4 minutes of the first or last exposure of its run.

@@ -4,8 +4,8 @@ piece of the band?" in docs/research/20-volunteer-pilot.md.
     pip install numpy==2.5.5 h5py==3.16.0
     python3 -I cut_scan.py SCAN.h5 OUT.h5 FIRST LAST
 
-FIRST and LAST are stored chunks, counted from 0 at the top of the band: 1,048,576 channels or 2.97 MHz each in a file of Green Bank with fine channels. Prints how many
-bytes were copied, in how many ranges of the file they lie, and the start of their SHA-256, joined. Those ranges are what one would ask an archive for."""
+FIRST and LAST are stored chunks, counted from 0 at the top of the band: 1,048,576 channels each. That is 2.97 MHz in a file of Green Bank with channels of 2.84 Hz,
+and 2.93 MHz with channels of 2.79 Hz. Prints how many bytes were copied, in how many ranges of the file they lie, and the start of their SHA-256, joined. Those ranges are what one would ask an archive for."""
 import hashlib, sys
 import h5py, numpy as np
 
