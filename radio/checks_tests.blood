@@ -555,9 +555,9 @@ test "false alarms are not ruled out where a scan elsewhere could not have shown
     }
 }
 
-/// The check of a tone of S/N `each` in every scan of the target, with no interference near it. The scans elsewhere are as good, but in the last it would have `share` of that.
-priv fn as_loud(each: f64, share: f64 = 1.0) -> evidence.Outcome {
-    let k = Track { off: [Heard { expected: each, ..quiet() }, Heard { expected: each, ..quiet() }, Heard { expected: share * each, ..quiet() }], snr: each * std.f64.sqrt(3.0), ..track(9.0) }
+/// The check of a tone of S/N `each` in every scan of the target, with no interference near it. The scans elsewhere are as good, but in scan `weak` of them it would have `share` of that.
+priv fn as_loud(each: f64, share: f64 = 1.0, weak: u64 = 2) -> evidence.Outcome {
+    let k = Track { off: [Heard { expected: if i == weak { share * each } else { each }, ..quiet() } for i in 0..3], snr: each * std.f64.sqrt(3.0), ..track(9.0) }
     false_alarms_nearby(k, 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [], 8.0).outcome
 }
 
@@ -566,9 +566,43 @@ test "false alarms are not ruled out near a tone so weak that many as loud would
     // of 9 only 57 (tools/check/copy_missed.py).
     for each in [11.2f64, 12.0, 30.0] { assert as_loud(each) == .Survived }
     for each in [8.0f64, 9.0, 11.1] { assert as_loud(each) is .NotRun(_) }
-    // One that has 0.4 of it in one scan needs 8 + 2.713 * sqrt(1 + 0.4^2 / 3) = 10.78 there: 26.96 on the target.
-    assert as_loud(26.9, 0.4) is .NotRun(_) && as_loud(27.0, 0.4) == .Survived
+    // One that has 0.4 of it in one scan, whichever that is, needs 8 + 2.713 * sqrt(1 + 0.4^2 / 3) = 10.78 there: 26.96 on the target.
+    for weak in 0..3 { assert as_loud(26.9, 0.4, weak) is .NotRun(_) && as_loud(27.0, 0.4, weak) == .Survived }
     assert as_loud(9.0) == .NotRun("a false alarm as loud as this tone would have S/N 9.0 in one of the scans elsewhere, and needs 11.1 to be counted")
+}
+
+/// The check of a loud tone at 1420 MHz, with tones at these frequencies of which nobody can tell whether the target has them too.
+priv fn beside_untold(untold: Vec<f64>) -> evidence.Check { false_alarms_nearby(track(9.0), 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [], 8.0, untold) }
+
+test "whether a tone is there elsewhere is told only if each scan can say it, and all of them together" {
+    let k = track(9.0)
+    assert k.is_told()
+    let blind = Heard { ln_p: .None, ..quiet() }
+    for i in 0..3 { assert !(Track { off: [if j == i { blind } else { quiet() } for j in 0..3], ..k.clone() }).is_told() }
+    assert !(Track { together: .None, ..k.clone() }).is_told()
+    // Both kinds count in the band, each with its own number and reason, and one in another band does not.
+    assert beside_untold([]).outcome == .Survived && beside_untold([1427.5, 1399.9]).outcome == .Survived
+    let c = beside_untold([1426.9, 1427.5])
+    assert c.outcome is .NotRun(why) && why.starts_with("in this band a tone is there each time the telescope pointed elsewhere, and nobody can tell")
+    assert c.detail.ends_with(" Only when it pointed elsewhere: 0. Nobody can tell whether 1 more that are there each time it pointed elsewhere are there at the target too.")
+}
+
+test "a report says in which parts of the band no tone can pass false-alarms-nearby, and how much that is" {
+    // The scans of Wolf 359 and Lalande 21185 in results-5, and what a search of them with the roles swapped finds. By hand from the table of the FCC: 16.5 of 902.344 MHz are 1.8%,
+    // and with 136 and 41 MHz more 21.4%. For Lalande 21185 it is 136 + 41 + 16.5 and, of 960 to 1164 MHz only what was searched, 140.074 + 51: 42.6%.
+    let searched: Vec<(f64, f64)> = [(1023.926, 1926.27)]
+    let on = std.slice.to_vec(TURNS)
+    let (alarm, unknown) = ("because interference there comes and goes with the telescope", "because nobody can tell whether interference there comes and goes with the telescope")
+    let no = "of the band no tone can pass false-alarms-nearby, however loud it is:"
+    assert closed_text(searched, on, even(), [1624.15089, 1619.773987], [1539.615062, 1527.876061, 1177.225439], .None)
+        == " In 21.4% $no from 1610.0 to 1626.5 MHz, $alarm, and from 1164.0 to 1300.0, from 1518.0 to 1559.0 MHz, $unknown."
+    assert closed_text(searched, on, even(), [1626.242476, 1532.02229, 1188.87475], [1561.3003, 1535.317499, 1210.272636, 1099.984744], .Some([1700.0]))
+        == " In 42.6% $no from 1164.0 to 1300.0, from 1518.0 to 1559.0, from 1610.0 to 1626.5 MHz, $alarm, and from 1023.9 to 1164.0, from 1559.0 to 1610.0 MHz, $unknown. For tones that only three scans added up show, it is 4.4% of the band."
+    // The same band in two files, 1.8 to 1.85 and 1.85 to 1.9 GHz, counts once in each: nobody is in the table from 1710 to 1920 MHz.
+    assert closed_text([(1800.0, 1850.0), (1850.0, 1900.0), (1930.0, 1960.0)], on, even(), [], [1801.0], .None) == " In 76.9% $no from 1800.0 to 1850.0, from 1850.0 to 1900.0 MHz, $unknown."
+    assert closed_text(searched, on, even(), [], [], .Some([])) == " In every part of the band a tone that is loud enough can pass false-alarms-nearby. For tones that only three scans added up show, it is 0.0% of the band."
+    // Scans that do not take turns, two of the target first.
+    assert closed_text(searched, [true, true, false, false, true, false], even(), [], [], .None) == " No tone can pass false-alarms-nearby in these scans, because those of the target and those elsewhere are not alike."
 }
 
 test "false alarms of three scans added up are asked for in the three elsewhere added up" {

@@ -135,15 +135,9 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     }
     let controls: Vec<evidence.Control> = []
     if ons > 1 && n > ons {
-        controls.push(evidence.Control {
-            what: "The same scans with the roles swapped: signals heard every time the telescope pointed elsewhere and never when it pointed at the target",
-            passed: swapped.len(),
-        })
+        for c in with_roles_swapped("signals heard every time the telescope pointed elsewhere", swapped) { controls.push(c.clone()) }
         if are_addable(on, rows) && are_addable([!x for x in on], rows) {
-            controls.push(evidence.Control {
-                what: "The same for tones that only three scans added up show",
-                passed: added_swapped.len(),
-            })
+            for c in with_roles_swapped("tones heard only in three scans elsewhere added up", added_swapped) { controls.push(c.clone()) }
         }
     }
     // Simulated tones are as strong as an S/N in the longest scan of the target.
@@ -179,7 +173,7 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     for k in first_hundred(quiet) { listed.push(k.clone()) }
     let alone = [k.clone() for k in tracks if !k.also_elsewhere()]
     for x in quiet { alone.push(x.1.clone()) }
-    let nearby = Nearby { here: passing(tracks, on, rows, h), there: passing(swapped, [!x for x in on], rows, h), all_here: places_of(alone, h), all_there: alarms.clone() }
+    let nearby = Nearby { here: passing(tracks, on, rows, h), there: passing(swapped, [!x for x in on], rows, h), untold: not_passing(swapped, [!x for x in on], rows, h), all_here: places_of(alone, h), all_there: alarms.clone() }
     let target = [i for i in 0..n if on[i]]
     let recorded: Vec<BandFiles> = []
     for b in 0..bands {
@@ -191,7 +185,7 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     let report = evidence.Report {
         channel: .Radio,
         origin,
-        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${added_text(on, rows, Axis { freq: highest * 1.0e6, ..axis }, starts, heads[0][target[0]], added, quiet.len(), added_swapped.len(), !alarms.is_empty(), unheard)}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}$in_bursts${left_out(adds, unlisted)}",
+        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${added_text(on, rows, Axis { freq: highest * 1.0e6, ..axis }, starts, heads[0][target[0]], added, quiet.len(), added_swapped.len(), !alarms.is_empty(), unheard)}${closed_text(ends, on, rows, nearby.there, nearby.untold, if adds { .Some(alarms) } else { .None })}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}$in_bursts${left_out(adds, unlisted)}",
         targets: if deaf == nchans { 0 } else { 1 },
         detections: found,
         controls,
@@ -214,6 +208,16 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
 /// The entries of the simulated tones for which the list with these `quiet` ones has no room.
 priv fn no_room(found: Vec<Summed>, quiet: Vec<(Standing, Track)>, alarms: Vec<f64>, h: Header, receiver: Option<Receiver>) -> Vec<u64> {
     [x.entry for x in found if !has_room(quiet, standing(h.freq(x.chan), x.snr, alarms, receiver))]
+}
+
+/// How many of the `tracks`, found with the roles of target and elsewhere swapped, are in no scan of the target, and of how many nobody can tell.
+priv fn with_roles_swapped(which: str, tracks: Vec<Track>) -> Vec<evidence.Control> {
+    let told = tracks.count { k => k.is_told() }
+    let start = "The same scans with the roles of target and elsewhere swapped: $which"
+    [
+        evidence.Control { what: "$start, and in no scan of the target", passed: told },
+        evidence.Control { what: "$start, of which nobody can tell whether they are there at the target too, because in a scan of it data are missing on their track or another signal crosses it", passed: tracks.len() - told },
+    ]
 }
 
 /// The lowest and the highest frequency of channels `from..to`, MHz.
@@ -504,6 +508,8 @@ priv fn describe(bands: Vec<Header>, others: Vec<str>, plan: Plan, heard: Vec<Ve
         s.push(" $elsewhere of those were also there when the telescope pointed elsewhere")
         s.push(if elsewhere > LISTED { "; the $LISTED loudest of these are listed." } else { "." })
     }
+    let untold = tracks.count { k => !k.also_elsewhere() && !k.is_told() }
+    if untold > 0 && !others.is_empty() { s.push(" No scan elsewhere has ${tracks.len() - elsewhere - untold} of ${if elsewhere > 0 { "the others" } else { "them" }}. Of $untold nobody can tell, because in a scan elsewhere data are missing on their track or another signal crosses it.") }
     if deep > 0.0 { s.push(" ${fixed(100.0 * deep, 1)}% of the band belongs to spacecraft far from Earth, and any tone there is explained by them.") }
     for (n, why) in [(deaf, "a scan of the target and was not searched"), (dead - deaf, "a scan of another place, so less can be said of a tone there")] {
         if n > 0 { s.push(" ${fixed(100.0 * n.to_f64() / axis.channels, 1)}% of the band had no usable data in $why.") }
@@ -550,6 +556,8 @@ priv struct Nearby {
     /// Those that each scan shows, and that pass `off_source`.
     here: Vec<f64>
     there: Vec<f64>
+    /// Those that each scan elsewhere shows, that were not heard at the target, and that do not pass: mostly because nobody can tell whether they are there too.
+    untold: Vec<f64>
     /// All that are quiet on the other side, whether each scan shows them or only their sum: nearly all of the latter are too faint for `off_source`.
     all_here: Vec<f64>
     all_there: Vec<f64>
@@ -569,7 +577,7 @@ priv fn detections(
         let mhz = h.freq(g.line.chan)
         let summary = "${if k.added { "Only in three scans added up: a" } else { "A" }} tone at ${fixed(mhz, 6)} MHz drifting by ${fixed(sign * g.line.steps.to_f64() * axis.width / t, 3)} Hz/s, S/N ${fixed(k.snr, 1)}"
         if g.high > g.low { summary.push(", part of a signal ${fixed((g.to - g.from).to_f64() * axis.width, 0)} Hz wide") }
-        let checks: Vec<evidence.Check> = [repeats(k), off_source(k, on, rows), stands_still(k, on, starts, axis, over), known_transmitters(mhz), lookalikes(k, heard, moving, on, starts, rows, axis, h, limits), false_alarms_nearby(k, mhz, on, rows, if k.added { nearby.all_here } else { nearby.here }, if k.added { nearby.all_there } else { nearby.there }, limits.min_snr)]
+        let checks: Vec<evidence.Check> = [repeats(k), off_source(k, on, rows), stands_still(k, on, starts, axis, over), known_transmitters(mhz), lookalikes(k, heard, moving, on, starts, rows, axis, h, limits), false_alarms_nearby(k, mhz, on, rows, if k.added { nearby.all_here } else { nearby.here }, if k.added { nearby.all_there } else { nearby.there }, limits.min_snr, if k.added { [] } else { nearby.untold })]
         if receiver is .Some(r) && through_the_receiver(r, mhz) is .Some(c) { checks.push(c.clone()) }
         out.push(evidence.Detection {
             id: "radio-${fixed(h.tstart, 5)}-${fixed(mhz, 6)}",
