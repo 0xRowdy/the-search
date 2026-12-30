@@ -140,7 +140,8 @@ class Run(unittest.TestCase):
         self.assertEqual(len(read.call_args.args[0]), 2_000_001)
 
     def test_no_core_file(self):
-        self.assertEqual(box.run([sys.executable, "-c", "import resource; print(resource.getrlimit(resource.RLIMIT_CORE))"], 5, 1000)[1], b"(0, 0)\n")
+        """Nor a call of the crash reporter: core(5) says that Linux does not heed the limit there, but its fs/coredump.c heeds the 1."""
+        self.assertEqual(box.run([sys.executable, "-c", "import resource; print(resource.getrlimit(resource.RLIMIT_CORE))"], 5, 1000)[1], b"(1, 1)\n")
 
     def test_the_sandbox_refuses_other_processors(self):
         with mock.patch("platform.machine", return_value="aarch64"), self.assertRaisesRegex(SystemExit, "only tried on x86-64"): box.boxed(["true"], {}, {})

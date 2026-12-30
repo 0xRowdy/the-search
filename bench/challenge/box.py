@@ -64,7 +64,8 @@ def run_or_fail(command, limit, biggest, most):
         ctypes.CDLL(None).prctl(36, 1)                         # PR_SET_CHILD_SUBREAPER
 
     def before_it_starts():
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        with contextlib.suppress(ValueError):                  # the caller may not have a core file either: then the limit is 0 and stays there
+            resource.setrlimit(resource.RLIMIT_CORE, (1, 1))   # at 0, Linux still calls the crash reporter, core(5), and a desktop warns. Not at 1: fs/coredump.c
         resource.setrlimit(resource.RLIMIT_FSIZE, (biggest, biggest))
         if sandbox:
             tasks = [n for n in (TASKS, resource.getrlimit(resource.RLIMIT_NPROC)[1]) if n != resource.RLIM_INFINITY]
