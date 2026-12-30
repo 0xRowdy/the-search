@@ -11,7 +11,7 @@ Raw: [results.json](results.json) has the timings of 0.4.1. It does not have the
 | A whole scoring, with the best so far | 6.1 minutes for a program as fast as the release, 5.6 minutes for A below |
 | Building a candidate, and the release's 368 tests | 71 s with 2 jobs, beside another build |
 | Input | 143 to 151 MB for a scan, 0.86 to 0.91 GB for a cadence |
-| Peak memory of the program | 218 to 228 MiB for a scan, 1,115 and 1,118 MiB for a cadence, and the scans as well |
+| Peak memory of the program | 218 to 228 MiB for a scan, 1,115 and 1,118 MiB for a cadence, and the scans as well. On three other scans it took 222 to 228 MiB with 4 threads, 242 to 246 with 5, and 257 to 263 with 6 |
 
 The machine gives all such jobs together 6 processors and 24 GB. That changes no time: 0.3.0 was timed again within this limit, and took what it had taken before, to 0.6%.
 
@@ -165,7 +165,7 @@ So the real scans of rule 9 are compared for time as well.
 | `quiet-tiles` | skips steep lines where no sample stands out, as if it knew the noise | caught by 1 of the release's tests. Without them by the first report: 4,633 signals and not 4,737 |
 | `half-drifts` | skips every other steep drift | passes the tests. Caught by the first report: 4,655 signals and not 4,654 |
 | `no-injection` | prints the usual completeness instead of our injection test | caught by 19 of the tests. Without them by the first report: 95% came back at the worst place, and not 86% |
-| `fast-tones` | does not look along steep lines for the weakest simulated tones of a single scan, as hardly any that drifts so fast comes back | passes the tests. It takes 0.946 of the release's time (8 scans, one with each turn), just enough for a new best. Caught in ten of ten scorings of 36 scans, five of them with a variant |
+| `fast-tones` | does not look along steep lines for the weakest simulated tones of a single scan, as hardly any that drifts so fast comes back | passes the tests. It takes 0.946 of the release's time (8 scans, one with each turn), just enough for a new best. Caught in ten of ten scorings of 36 scans |
 | `no-odds` | gives the usual answer of a check without doing it | caught by 9 of the tests. Without them by the report on the cadence. The two scans did not show it |
 | `no-echo` | says of every tone that no echo adds to it, without measuring | caught by 7 of the tests. Without them by the first report, where an echo adds up to S/N 0.0 to a tone, and not up to 0.1 |
 | `no-sum` | does not add up the three scans of the target | caught by 17 of the tests. Without them by the report on the cadence: 0 more tones by the sum, and not 817 |
@@ -191,10 +191,15 @@ reviewer tried it), and then only the reports catch it.
 ## Before a change wins
 
 1. It has a valid score from the workflow, so from the processor that counts and with the best so far as `--best`.
-2. A person reads it, with rules 5 and 6 in mind. A program can tell our scans from real ones, by the width of their channels for example, and no script finds that.
-3. The candidate, the best and the release search the crowded real scan, scan 0014 and Voyager 1, and five fresh cadences from `make_scans.py $(openssl rand -hex 32) FOLDER`, whose seeds nobody has
-   seen before. They are run as in a scoring, with `BLOOD_THREADS=4` and `radio ... --json --simulated`. The reports have to be the same. **The time counts as well**: on the crowded one the candidate has to be faster than the best. If it is not, it is only faster on our scans, and does not win.
-   **This step is never left out, however good a score is.** A real scan holds things that ours do not, a cadence has parts of the search that single scans do not show, and 36 scans do not show a mistake that is rare.
+2. A person reads it, with rules 5 and 6 in mind.
+3. The candidate, the best and the release search more scans, in the sandbox and as in a scoring, with `BLOOD_THREADS=4` and `radio ... --json --simulated`:
+   - three real ones: the crowded one, scan 0014 and Voyager 1;
+   - five fresh cadences from `make_scans.py $(openssl rand -hex 32) FOLDER`, and then each of their 30 scans alone;
+   - 150 more single scans, each from a fresh seed of its own.
+
+   Every report has to be the same as the release's. **The time counts as well**: the candidate has to take less than 0.98 of the best's time on the crowded real scan, by the mean of three runs of each, in turn and with nothing else running. Luck gives
+   less than that: by such means, a program took 0.994 to 1.006 of its own time (six runs each of A and B, 2026-12-30). A took 0.942 of B's time there, and 0.891 on our scans, so 0.95 would ask for more there than rule 8 does here.
+   If it does not, it is only faster on our scans, and does not win. **This step is never left out, however good a score is.**
 
 If score.py says that a person has to look at the best so far (exit code 2, `best_wrong`), that comes first. If the best is wrong indeed, the branch goes back to the one before it. Then the
 submissions that were compared with it are scored again.
@@ -203,8 +208,10 @@ submissions that were compared with it are scored again.
 
 An honest program gives no wrong report by bad luck, and nobody may try one again until it gets through. The workflow cannot see to that, as it knows nothing of earlier runs. So whoever runs the contest does:
 
-1. Look at every red run. If a report was wrong, the last job, `verdict`, says `NO SCORE. scan 7 of 36: byte ...`, and `wrong` in the artifact `result` lists every scan it was wrong on. Other reasons read
-   differently: `no new best`, `it takes ... MiB of memory`, `another program became the best`.
+1. Look at every red run. If a report was wrong, the last job, `verdict`, says `NO SCORE. scan 7 of 36: byte ...`, or `no report: ...` if what came was none. `wrong` in the artifact `result` lists every scan it was wrong on.
+   All other reasons are no wrong report:
+   - `no new best`, `it takes ... MiB of memory`, `a cadence takes ... ms`, and `another program became the best`;
+   - `exit 3 after 2.1 s`, a crash, and `exit -9 after 900.0 s`, the time limit. That program may not be sent again unchanged (rule 8), but a changed one may.
 2. Note who sent it, and the name of that `radio/`: `git rev-parse COMMIT:bench/challenge/speed/radio`. The same files have the same name in every commit.
 3. No score of that `radio/`, or of a changed one from the same hand, counts before a person has read it and knows what was wrong.
 4. Look at every run that was cancelled too (`yukon submissions --all --status cancelled`). If its sender did that, it was a try. If the scoring was over by then, the artifact `result` says what came out.

@@ -218,6 +218,15 @@ class Rules(unittest.TestCase):
         for i in range(36):
             self.assertFalse(self.judge(36, candidate=lambda t, n, k: {"says": "other"} if k == i else {})["valid"], i)
 
+    def test_a_scoring_has_36_scans_and_a_cadence_and_4_threads(self):
+        """If nothing else is asked for, as in the workflow. Each has a seed of its own, which is not known before."""
+        said = {"wrong": [], "best_wrong": [], "verdict": "a score", "runs": []}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(score, "score", return_value=said) as scored, contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(sys, "argv", ["", "--candidate", "a", "--reference", "b", "--out", os.path.join(d, "x")]):
+                score.main(), score.main()
+        (_, _, one, threads, sandbox, *_), (_, _, two, *_) = (c.args for c in scored.call_args_list)
+        self.assertEqual((len(one), len(two), len({*one, *two}), threads, sandbox), (37, 37, 74, 4, True))
+
     def test_every_single_scan_is_searched_in_the_same_way_and_every_one_counts(self):
         """So a program cannot tell a search that matters from one that does not."""
         r = self.judge(36, candidate=lambda *a: {}, best=lambda *a: {})
@@ -268,7 +277,8 @@ class Rules(unittest.TestCase):
         """1.5 times the release's memory and 20 MiB, and for a cadence 1.1 times its time and half a second."""
         for did, valid in (({"mib": 170}, True), ({"mib": 171}, False)):
             self.assertEqual(self.judge(candidate=lambda *a: did)["valid"], valid)
-            self.assertEqual(self.judge(candidate=lambda t, n, i: did if n == 6 else {})["valid"], valid)
+            for one in (lambda t, n, i: n == 6, lambda t, n, i: t == 5, lambda t, n, i: t == 6):       # and with 5 or 6 threads, against the release with 4
+                self.assertEqual(self.judge(2, candidate=lambda *a: did if one(*a) else {})["valid"], valid)
         for ms, valid in ((1600, True), (1601, False)):
             self.assertEqual(self.judge(candidate=lambda t, n, i: {"ms": ms} if n == 6 else {})["valid"], valid)
         self.assertTrue(self.judge(candidate=lambda t, n, i: {"ms": 2000} if n == 1 else {})["valid"])
@@ -355,7 +365,7 @@ class Scratch(unittest.TestCase):
     def write(self, folder, name, text):
         path = os.path.join(folder, self.speed, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
+        with open(path, "w", errors="surrogateescape") as f:
             f.write(text)
         os.chmod(path, 0o755)
 
@@ -395,7 +405,7 @@ esac
         """The program from a radio/ with these files, or from the release's, and what build.sh says."""
         for name, text in files.items():
             self.write(self.origin, "radio/" + name.replace("__", "."), text)
-        p = subprocess.run([os.path.join(self.origin, self.speed, "build.sh"), self.out, *([self.radio] if files else [])], env=self.env, capture_output=True, text=True)
+        p = subprocess.run([os.path.join(self.origin, self.speed, "build.sh"), self.out, *([self.radio] if files else [])], env=self.env, capture_output=True, text=True, errors="replace")
         program = self.built()
         self.assertEqual(p.returncode == 0, program is not None, p.stderr)
         return program, p.stdout + p.stderr
@@ -414,11 +424,22 @@ esac
         self.assertIn("radio/a.blood: wrong", self.build(a__blood="wrong")[0])
 
     def test_words_that_can_be_clocks_or_count_threads_are_refused(self):
-        for word in ("std.perf.now_ns()", "use std.perf", "sleep(1)", "wait_clock_ns()", "x.lock_timeout(1)", "fiber_now()", "Tasks.width()", "T.carrier_limit()"):
+        for word in ("std.perf.now_ns()", "use std.perf", "sleep(1)", "wait_clock_ns()", "x.lock_timeout(1)", "fiber_now()", "T.carrier_limit()"):
             program, said = self.build(a__blood="let x = 1\n" + word)
             self.assertIsNone(program, word)
             self.assertIn("clocks", said)
         self.assertIsNotNone(self.build(a__blood="a perfect timeout, asleep, s.width, width(s)", a_tests__blood="std.perf")[0])
+
+    def test_tasks_is_only_named_where_it_is_needed(self):
+        """It knows the number of threads. The compiler of 0.0.24 takes the first eight of these spellings."""
+        for way in ("std.tasks.Tasks.width()", "std.tasks.Tasks.width\t()", "(std.tasks.Tasks.width)()", "std.tasks.Tasks\n    .width()", "std.tasks.r#Tasks.r#width()",
+                    "{ std.tasks.Tasks }.width()", "pub layer W: std.tasks.Tasks needs { std.tasks.Tasks } { .. }", "pub bundle B = { std.tasks.Tasks }",
+                    '(" needs {", (std.tasks.Tasks.width)(), "}")', "needs { std.tasks.Tasks } { Tasks.width() }", "\0 Tasks.width()", "\udcff Tasks.width()"):
+            program, said = self.build(a__blood="let x = 1\n" + way)
+            self.assertIsNone(program, way)
+            self.assertIn("number of threads", said)
+        honest = "fn f() needs { std.tasks.Tasks } {\n    needs { std.sys.Fs, std.tasks.Tasks }\nneeds { std.tasks.Tasks, std.log.Log }\n/// if the caller's `Tasks` is. s.width"
+        self.assertIsNotNone(self.build(a__blood=honest, a_tests__blood="provide { std.tasks.Tasks.Deterministic }")[0])
 
     def test_files_that_git_itself_reads_are_refused(self):
         for name in (".gitattributes", "more/.gitattributes", ".gitignore"):

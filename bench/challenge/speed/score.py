@@ -109,13 +109,14 @@ def score(candidate, reference, seeds, threads, sandbox, best=None, folder=None,
         done = {name: search(name, threads) for name in programs}
         for name in programs:
             check(name, done[name])
-        if more and not faults["candidate"]:
-            check("candidate", search("candidate", threads + more))
+        again = search("candidate", threads + more) if more and not faults["candidate"] else None
+        check("candidate", again)
         shutil.rmtree(os.path.dirname(scans[0]))
         clocks = {name: got[1] for name, got in done.items() if got}
         c, r = clocks.get("candidate"), clocks["reference"]
-        if c and c["peak_mib"] > MEMORY * r["peak_mib"] + 20:
-            faults["candidate"].append(f"it takes {c['peak_mib']} MiB of memory, more than {MEMORY} times the release's {r['peak_mib']}")
+        peak = max(got[1]["peak_mib"] if got else 0 for got in (done["candidate"], again))
+        if peak > MEMORY * r["peak_mib"] + 20:
+            faults["candidate"].append(f"it takes {peak} MiB of memory, more than {MEMORY} times the release's {r['peak_mib']}")
         if c and len(scans) > 1 and c["ms"] > SLOWER * r["ms"] + 500:
             faults["candidate"].append(f"a cadence takes {c['ms']} ms, more than {SLOWER} times the release's {r['ms']}")
         wrong.extend(f"{what}: {f}" for f in faults["candidate"])

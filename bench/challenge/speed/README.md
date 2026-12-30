@@ -13,24 +13,25 @@ in order to cheat, and what is still open is in [NUMBERS.md](NUMBERS.md).
 1. **Start from the release's `radio/`**, which `./build.sh --radio FOLDER` writes for you. The one in a checkout of The Search may be newer and give other reports.
 2. **You may change, add and remove `*.blood` in it**, all but `package.blood` and `*_tests.blood`: those come from the release, whatever you send. No file or folder in it may have a name that begins with `.git`.
    `package.blood` says `caps: []`, so the compiler refuses code there that touches a file, the network or another process, and C code. It lets
-   through the clocks of the standard library, so `build.sh` refuses the words `perf`, `sleep`, `wait_clock_ns`, `fiber_...` and `..._timeout` in `radio/`, outside the tests, and `width()` and `carrier_limit`, which
-   tell the number of threads. What is done may not depend on time or on that number in any way.
+   through the clocks of the standard library, so `build.sh` refuses the words `perf`, `sleep`, `wait_clock_ns`, `fiber_...` and `..._timeout` in `radio/`, outside the tests, and `carrier_limit` too. `Tasks` may only
+   be named in `needs { ... }`, on one line, as it knows the number of threads. What is done may not depend on time or on that number in any way.
 3. **The release's own tests of `radio/` have to pass.** They call some private functions, such as `along`, `running` and `add_tone`. Those keep their name, arguments and
    meaning, even if your search no longer uses them. If one is missing, the compiler says which.
 4. **Every report has to be the same as the release's**, byte for byte. Only the field `made` is left out: it holds the day and the version.
    A program that keeps to the rules gives no wrong report by bad luck. After one, that `radio/` is not scored again, changed or not, before a person has looked at it.
+   A crash, or a run over the limits of rule 7, is no wrong report. There is no score then, and only a changed program may be sent.
 5. **Less work is welcome, if the report stays the same for every input, real scans included.** Leaving out work because of what we put into these simulated scans is not, and the order
    of the work may not rest on that either. Two examples:
    - Allowed: to look again only in the channels that showed something before, once you have shown that no other one can give anything new.
    - Not allowed: to leave out the faint ones among our simulated tones, because hardly any of them comes back here.
 6. **These scans are scans like any others.** Nothing may depend on a file's name or size, on the source's name, on the frequency band, or on whether the data is
    simulated, unless the release does the same there.
-7. **A cadence of six scans** may take 1.1 times as long as with the release, and no run may take more than 1.5 times its memory. No run may take over 900 s.
+7. **A cadence of six scans** may take 1.1 times as long as with the release, and no run, also with 5 or 6 threads, more than 1.5 times the memory of the release with 4. No run may take over 900 s.
 8. **A new best has to take less than 0.95 of the time of the best so far, on the same fresh scans.** Every submission is compared with it, an unchanged copy too.
    Two scores from two scorings do not show which program is faster. It can happen that a program has this lead and still gets a worse score than the one on record.
    Only then, or if a run gave no score for a reason that is neither the program's nor yours, may it be sent again unchanged. A run that you cancel was a try.
-9. **A person reads each change before it wins**, and has both programs search real scans and fresh cadences. The reports have to be the same, and the time on a real scan shorter. A program that is
-   only faster on our scans does not win.
+9. **A person reads each change before it wins**, and has both programs search real scans, and many more fresh ones of ours. The reports have to be the same, and a crowded real scan has to take
+   less than 0.98 of the time of the best so far. A program that is only faster on our scans does not win.
 
 ## Try it
 
