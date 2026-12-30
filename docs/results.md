@@ -34,7 +34,7 @@ how many of them got to "a person should look":
 
 **In plain words: a zero here means that our checks cannot say "look at this" yet. It does not mean that we would have
 seen something if it were there.** [Note 18](research/18-tests-that-no-signal-can-pass.md) goes through the checks one
-by one, and [a proposal](adr/0006-a-check-that-needs-a-new-observation.md) says how to mend it.
+by one, and [ADR 0006](adr/0006-a-check-that-needs-a-new-observation.md) says what we do about it.
 
 ## Radio: narrow tones that drift
 
