@@ -65,7 +65,8 @@ class Reports(Small):
             self.assertEqual(hashlib.sha256(f.read()).hexdigest()[:16], "08edc9b2b7418438")
 
     def test_accepts_the_unchanged_program(self):
-        r = self.judge(scans=2)
+        with mock.patch.object(score, "SLOWER", 100):       # on a busy computer one of two equal searches can take much longer. The limit has a test of its own
+            r = self.judge(scans=2)
         self.assertEqual((r["valid"], r["wrong"]), (True, []))
         self.assertGreater(r["runs"][0]["candidate"]["cpu_s"], 0.05)       # of the program, and not only of the sandbox around it
 
@@ -424,11 +425,11 @@ esac
         self.assertIn("radio/a.blood: wrong", self.build(a__blood="wrong")[0])
 
     def test_words_that_can_be_clocks_or_count_threads_are_refused(self):
-        for word in ("std.perf.now_ns()", "use std.perf", "sleep(1)", "wait_clock_ns()", "x.lock_timeout(1)", "fiber_now()", "T.carrier_limit()"):
+        for word in ("std.perf.now_ns()", "use std.perf", "sleep(1)", "wait_clock_ns()", "x.lock_timeout(1)", "fiber_now()", "T.carrier_limit()", "std.tasks.job_id()", "f.wait_cancel(.Some(1))"):
             program, said = self.build(a__blood="let x = 1\n" + word)
             self.assertIsNone(program, word)
             self.assertIn("clocks", said)
-        self.assertIsNotNone(self.build(a__blood="a perfect timeout, asleep, s.width, width(s)", a_tests__blood="std.perf")[0])
+        self.assertIsNotNone(self.build(a__blood="a perfect timeout, asleep, s.width, width(s), wait, cancel, job, id", a_tests__blood="std.perf")[0])
 
     def test_tasks_is_only_named_where_it_is_needed(self):
         """It knows the number of threads. The compiler of 0.0.24 takes the first eight of these spellings."""

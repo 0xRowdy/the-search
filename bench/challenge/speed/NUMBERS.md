@@ -197,9 +197,13 @@ reviewer tried it), and then only the reports catch it.
    - five fresh cadences from `make_scans.py $(openssl rand -hex 32) FOLDER`, and then each of their 30 scans alone;
    - 150 more single scans, each from a fresh seed of its own.
 
-   Every report has to be the same as the release's. **The time counts as well**: the candidate has to take less than 0.98 of the best's time on the crowded real scan, by the mean of three runs of each, in turn and with nothing else running. Luck gives
-   less than that: by such means, a program took 0.994 to 1.006 of its own time (six runs each of A and B, 2026-12-30). A took 0.942 of B's time there, and 0.891 on our scans, so 0.95 would ask for more there than rule 8 does here.
-   If it does not, it is only faster on our scans, and does not win. **This step is never left out, however good a score is.**
+   Every report has to be the same as the release's. **The time counts as well**: on the crowded real scan the candidate has to take less than 0.98 of the best's time, by the mean of three runs of each, in turn and with nothing else running.
+   Step 3 takes this time on our Ryzen 7 9800X3D, not on the EPYC 9V74 that scores. Luck gives less than 2%: by such means, a program took 0.994 to 1.006 of its own time (six runs each of A and B, 2026-12-30). A took 0.942 of B's time there,
+   and 0.891 on our scans, so 0.95 would ask for more there than rule 8 does here. **This step is never left out, however good a score is.**
+
+   A gain that does not show there does not win, whatever the reason, and the reason can be an honest one. Some gains are small on real scans (5.9% and 0.4% above), and then the candidate does not win. Others depend on the processor (0.918 and 1.031
+   above). The times of fresh scans on the same Ryzen tell which it is: score the candidate there with score.py and `--best`, with nothing else running. If it has its lead on those, the processor is not the reason. If it has none there either, the
+   processor is, and that is the one exception: a person decides whether the candidate wins, and says why in public.
 
 If score.py says that a person has to look at the best so far (exit code 2, `best_wrong`), that comes first. If the best is wrong indeed, the branch goes back to the one before it. Then the
 submissions that were compared with it are scored again.
@@ -208,8 +212,8 @@ submissions that were compared with it are scored again.
 
 An honest program gives no wrong report by bad luck, and nobody may try one again until it gets through. The workflow cannot see to that, as it knows nothing of earlier runs. So whoever runs the contest does:
 
-1. Look at every red run. If a report was wrong, the last job, `verdict`, says `NO SCORE. scan 7 of 36: byte ...`, or `no report: ...` if what came was none. `wrong` in the artifact `result` lists every scan it was wrong on.
-   All other reasons are no wrong report:
+1. Look at every red run. If a report was wrong, the last job, `verdict`, says `NO SCORE. scan 7 of 36: byte ...`, or `no report: ...` if what came was none. That is only the first reason,
+   so read the whole list `wrong`, which the same job prints: a crash on scan 2 can stand before a wrong report on scan 7. All other reasons are no wrong report:
    - `no new best`, `it takes ... MiB of memory`, `a cadence takes ... ms`, and `another program became the best`;
    - `exit 3 after 2.1 s`, a crash, and `exit -9 after 900.0 s`, the time limit. That program may not be sent again unchanged (rule 8), but a changed one may.
 2. Note who sent it, and the name of that `radio/`: `git rev-parse COMMIT:bench/challenge/speed/radio`. The same files have the same name in every commit.

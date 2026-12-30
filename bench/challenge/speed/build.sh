@@ -23,7 +23,7 @@ blood=$("$work/src/tools/install-blood.sh" ${BLOOD_DIR:+"$BLOOD_DIR"})
 if [ -n "$from" ]; then
   if find "$from" -mindepth 1 -iname '.git*' | grep .; then echo "radio/ may not have files that git itself reads" >&2; exit 1; fi
   if grep -rnE '^ *test\b' --include='*.blood' --exclude='*_tests.blood' "$from"; then echo "tests go into *_tests.blood" >&2; exit 1; fi
-  if grep -rnwE 'perf|wait_clock_ns|[a-z_]+_timeout|sleep|fiber_[a-z]+|carrier_limit' --include='*.blood' --exclude='*_tests.blood' "$from"; then
+  if grep -rnwE 'perf|wait_clock_ns|[a-z_]+_timeout|sleep|wait_cancel|fiber_[a-z]+|carrier_limit|job_id' --include='*.blood' --exclude='*_tests.blood' "$from"; then
     echo "these words can be clocks or tell the number of threads, so radio/ may not have them" >&2; exit 1
   fi
   # `Tasks` knows the number of threads. Honest code only names it in needs { ... }.

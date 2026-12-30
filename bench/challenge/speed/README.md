@@ -13,7 +13,7 @@ in order to cheat, and what is still open is in [NUMBERS.md](NUMBERS.md).
 1. **Start from the release's `radio/`**, which `./build.sh --radio FOLDER` writes for you. The one in a checkout of The Search may be newer and give other reports.
 2. **You may change, add and remove `*.blood` in it**, all but `package.blood` and `*_tests.blood`: those come from the release, whatever you send. No file or folder in it may have a name that begins with `.git`.
    `package.blood` says `caps: []`, so the compiler refuses code there that touches a file, the network or another process, and C code. It lets
-   through the clocks of the standard library, so `build.sh` refuses the words `perf`, `sleep`, `wait_clock_ns`, `fiber_...` and `..._timeout` in `radio/`, outside the tests, and `carrier_limit` too. `Tasks` may only
+   through the clocks of the standard library, so `build.sh` refuses the words `perf`, `sleep`, `wait_clock_ns`, `wait_cancel`, `fiber_...` and `..._timeout` in `radio/`, outside the tests, and `carrier_limit` and `job_id` too. `Tasks` may only
    be named in `needs { ... }`, on one line, as it knows the number of threads. What is done may not depend on time or on that number in any way.
 3. **The release's own tests of `radio/` have to pass.** They call some private functions, such as `along`, `running` and `add_tone`. Those keep their name, arguments and
    meaning, even if your search no longer uses them. If one is missing, the compiler says which.
@@ -31,7 +31,7 @@ in order to cheat, and what is still open is in [NUMBERS.md](NUMBERS.md).
    Two scores from two scorings do not show which program is faster. It can happen that a program has this lead and still gets a worse score than the one on record.
    Only then, or if a run gave no score for a reason that is neither the program's nor yours, may it be sent again unchanged. A run that you cancel was a try.
 9. **A person reads each change before it wins**, and has both programs search real scans, and many more fresh ones of ours. The reports have to be the same, and a crowded real scan has to take
-   less than 0.98 of the time of the best so far. A program that is only faster on our scans does not win.
+   less than 0.98 of the time of the best so far, unless [only the processor is why it does not](NUMBERS.md#before-a-change-wins). A program that is only faster on our scans does not win.
 
 ## Try it
 
