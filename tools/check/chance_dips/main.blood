@@ -12,6 +12,7 @@ namespace chance_dips
 //     blocks-L       blocks of L days in another order. Inside of a block the nights keep theirs
 //     drift-F-T      SIMULATED: the nights in another order, and then a share F of the scatter is a slow drift that the star forgets after T days
 //     dip-D-W        SIMULATED: a dip that takes a share D of the light, W days wide at half depth, deepest on a night with data
+//     sides          nothing, and it prints only how many nights of each star and band are 3 and 5 deviations too faint, and too bright
 //     up-...         one of these, but the light curves are turned upside down first, so that no real dip is left in them
 //
 // It prints a line for each dip, fade and vanished star that the search finds, and for dips that miss only the search's limit for the score. With `memory-` before
@@ -36,6 +37,16 @@ priv fn count() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks 
         let lines = std.tasks.par_map_dynamic(Vec.from_fn(stars.len()) { i => i }, 1) { i =>
             let s = if up { stars[i].flipped() } else { stars[i].clone() }
             let out = ""
+            if args[1] == "sides" {
+                for band in sky.BANDS {
+                    let ns = s.nights(band)
+                    if ns.mjd.len() < limits.min_nights { continue }
+                    let faint = [[d for d in ns.dev if d >= t].len() for t in [3.0f64, 5.0]]
+                    let bright = [[d for d in ns.dev if d <= -t].len() for t in [3.0f64, 5.0]]
+                    out.push("sides 1 ${strip + 1} ${s.id.replace("LSST ", "")} ${band.name()} ${faint[0]} ${faint[1]} ${bright[0]} ${bright[1]}\n")
+                }
+                return out
+            }
             for round in from..to + 1 {
                 // Another stream for each star and round, whatever the way.
                 let r = std.rand.seeded(1_000_003 * round + 97 * i + 7_919 * strip)
@@ -68,7 +79,8 @@ priv fn strip_of(dec: f64) -> u64 {
 }
 
 /// The star with its blocks of nights in another order. A block begins with a night that is `days` or more after the first of the block before, so 0 makes each
-/// night a block. Each block keeps its measurements, in all bands, and the time between them.
+/// night a block. Each block keeps its nights in their order, with all bands, but they get the dates at the new
+/// place, so the days between them change.
 priv fn in_blocks(s: sky.Star, days: f64, mut r: std.rand.Rng) -> sky.Star {
     let nights = nights_of(s)
     let blocks: Vec<Vec<u64>> = []
@@ -205,7 +217,7 @@ priv fn alike(t: [f64], x: [f64]) -> [f64; 3] {
 }
 
 /// SIMULATED: the star with a slow drift, the same in all bands, that makes up `share` of its scatter and is forgotten after about `days`. The rest of the scatter shrinks,
-/// so that the star varies as much as before. The drift is an Ornstein-Uhlenbeck process, the "damped random walk" of Kelly et al. 2009 (arXiv:0903.5315), equation 1.
+/// so that the star varies as much as before. The drift is the CAR(1) process of Kelly et al. 2009 (arXiv:0903.5315), equation 1, later called a "damped random walk".
 priv fn drifting(s: sky.Star, share: f64, days: f64, mut r: std.rand.Rng) -> sky.Star {
     let nights = nights_of(s)
     let points: Vec<sky.Point> = []
