@@ -31,7 +31,7 @@ real inside these tests, and nowhere else. The tests are in [#153](https://githu
 | Radio | the same at 2295 or 8420 MHz | **Rejected** | explained by known-transmitters |
 | Heat | a star like the Sun, 250 pc away, half its light sent out again at 300 K, S/N 100, nothing beside it | Unvetted | background galaxy, published follow-up, dust disk; no chance given |
 | Air, bands | a bump of 200 ppm in two transits, each reduced twice | Unvetted | Binning, Star, Cloud or haze, Another gas, and the ways without life |
-| Air, gases | every fit wants the gas, ln B 99, for 13 gases on 3 kinds of planet | at best Unvetted, by the code | Star, Detector offset, and for each gas its way without life, unless that explains it; no chance given |
+| Air, gases | every fit wants the gas, ln B 99, for 13 gases on 3 kinds of planet | at best Unvetted, by the code | Star (and until 2026-12-30 Detector offset), and for each gas its way without life, unless that explains it; no chance given |
 | Rubin | 40% fainter for 10 days and 30% fainter on 12 other nights, 500 nights, every flag good (the reviewer's star) | Unvetted | **no check**; no chance given |
 | Rubin | the same with 315 nights | Unvetted | supernova; no chance given |
 | Rubin | a single dip, or a fade that stays, 500 or 600 nights | Unvetted | eclipsing binary; no chance given |
@@ -64,7 +64,7 @@ tell. Then it is not a fault of the check. It is the reason why a person should 
 | Heat | dust disk | **never** | (c) |
 | Heat | published follow-up | **never**: it is `Explained` or `NotRun` | no ordinary cause, but a task |
 | Air | Star | **never**. The model with spots can explain a gas away but not clear it, because its spots glow like black bodies | (a) |
-| Air | Detector offset, gas search | **never**, though every fit already lets each detector shift | wording |
+| Air | Detector offset, gas search | **never** when this was measured, though every fit already lets each detector shift. Since 2026-12-30 it says so, and passes | wording |
 | Air | Binning, Cloud or haze, Another gas, band search | **never**. The gas search does run them | (b) |
 | Air | the ways without life | **never**, for any gas (`air/planet.blood`). For 5 of 13 gases the program holds no rule at all | (b), then (c) |
 | Rubin | eclipsing binary | only from 11 separate faint times in 315 days, or 12 in 1,200 | (b), then (c) |
