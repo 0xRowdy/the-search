@@ -15,11 +15,22 @@ priv fn recording(mhz: f64, after: f64, tones: [(f64, f64, f64)], seed: u64) -> 
     wider(mhz, 2.7939677e-6, after, tones, seed)
 }
 
-/// `recording` with channels `foff` MHz wide, and `n` of them. Telescope 6 is Green Bank.
-priv fn wider(mhz: f64, foff: f64, after: f64, tones: [(f64, f64, f64)], seed: u64, n: u64 = SMALL, telescope: u32 = 0) -> std.bytes.Bytes {
+/// `recording` with channels `foff` MHz wide, and `n` of them. Telescope 6 is Green Bank. `dec` is written as in the file, -123000 for -12:30:00.
+priv fn wider(mhz: f64, foff: f64, after: f64, tones: [(f64, f64, f64)], seed: u64, n: u64 = SMALL, telescope: u32 = 0, dec: f64 = -123000.0) -> std.bytes.Bytes {
     let v: Vec<f32> = []
     let rng = std.rand.seeded(seed)
     for _ in 0..16 * n { v.push((1000.0 + 30.0 * rng.normal()).to_f32()) }
+    add_tones(mut v, n, after, tones)
+    // Green Bank's recorder leaves a line in the middle of each coarse channel.
+    let coarse = std.f64.round(187.5 / 64.0 / foff).to_u64()
+    if telescope == 6 {
+        for t in 0..16 { for k in 0..n / coarse { v[t * n + k * coarse + coarse / 2] = 1.0e6 } }
+    }
+    written(mhz, foff, after, n, v, telescope, dec)
+}
+
+/// Adds tones to the samples of `n` channels.
+priv fn add_tones(mut v: Vec<f32>, n: u64, after: f64, tones: [(f64, f64, f64)]) {
     for (chan, steps, level) in tones {
         for t in 0..16 {
             let scans = after / (15.0 * 18.253611) + t.to_f64() / 15.0
@@ -27,23 +38,17 @@ priv fn wider(mhz: f64, foff: f64, after: f64, tones: [(f64, f64, f64)], seed: u
             v[t * n + c] = v[t * n + c] + (level * 120.0 / 16.0).to_f32()
         }
     }
-    // Green Bank's recorder leaves a line in the middle of each coarse channel.
-    let coarse = std.f64.round(187.5 / 64.0 / foff).to_u64()
-    if telescope == 6 {
-        for t in 0..16 { for k in 0..n / coarse { v[t * n + k * coarse + coarse / 2] = 1.0e6 } }
-    }
-    written(mhz, foff, after, n, v, telescope)
 }
 
 /// A `.fil` scan of `n` channels with these samples.
-priv fn written(mhz: f64, foff: f64, after: f64, n: u64, v: Vec<f32>, telescope: u32 = 0) -> std.bytes.Bytes {
+priv fn written(mhz: f64, foff: f64, after: f64, n: u64, v: Vec<f32>, telescope: u32 = 0, dec: f64 = -123000.0) -> std.bytes.Bytes {
     let b = std.bytes.Bytes.new()
     put_str(mut b, "HEADER_START")
     put_str(mut b, "source_name")
     put_str(mut b, "SIMULATED")
     if telescope > 0 { put_int(mut b, "telescope_id", telescope) }
     put_f64(mut b, "src_raj", 40000.0)
-    put_f64(mut b, "src_dej", -123000.0)
+    put_f64(mut b, "src_dej", dec)
     put_f64(mut b, "tstart", 59000.0 + after / 86400.0)
     put_f64(mut b, "tsamp", 18.253611)
     put_f64(mut b, "fch1", mhz)
@@ -168,7 +173,7 @@ test "a tone too faint for each scan is found in three of them added up, and lis
         assert r.status(d) == .Unvetted
         assert r.searched.contains(" Three scans of the target added up along the path of a tone show 1 more that no scan has to show by itself.")
         assert r.searched.contains(" With the roles of target and elsewhere swapped, where nothing from the target can be found, there are 0 such tones instead of 1.")
-        assert !r.searched.contains("bend a tone here")
+        assert !r.searched.contains("can bend a tone")
         assert r.controls.len() == 2 && r.controls[1].passed == 0
     }
 }
@@ -262,7 +267,28 @@ test "the report says if the turning Earth bends a tone more than the search fol
         // docs/adr/0007: a step is 16 * 0.67 / 85.1^2 = 1.480e-3 channels a spectrum each spectrum for scans that take 85.1 spectra in all, and one and a half are
         // covered. The Earth makes 1.402e-3 at 1.42 GHz (`EARTH` in tools/check/added_scans.py), and 5.94 times that at 8.43 GHz: 3.75 times as much.
         let r = surveyed([recording(8430.0, 320.0 * i.to_f64(), [], 80 + i) for i in 0..6], .Real)?
-        assert r.searched.contains(" The turning Earth can bend a tone here by up to 3.8 times as much as the paths that were tried, and then it is missed.") || r.searched.contains("up to 3.7 times as much")
+        let equator = " For a telescope and a star on the equator, the turning Earth can bend a tone by up to"
+        assert r.searched.contains("$equator 3.74 times as much as the paths that were tried. A faint one that bends more than they do can be missed.")
+        // A band from 8430.0 to 8626.6 MHz, in channels of 3 kHz and spectra of 490.6 s: up to 2.57 times at its upper end, worked out in the same way, 2.54 in the middle and 2.51
+        // at the lower end. In two files the upper end is in the second.
+        let wide = [piece(wider(8430.0, 0.003, 320.0 * i.to_f64(), [], 80 + i), 0, SMALL, 26.875)? for i in 0..6]
+        let halves: Vec<std.bytes.Bytes> = []
+        for f in wide { for (a, b) in [(0u64, SMALL / 2), (SMALL / 2, SMALL)] { halves.push(piece(f, a, b)?) } }
+        for r in [surveyed(wide.clone(), .Real)?, surveyed_in(2, halves)?] { assert r.searched.contains("$equator 2.57 times as much") }
+    }
+}
+
+test "the report says what the turning Earth can do from that telescope and at that declination, if the header tells them" {
+    provide { std.tasks.PoolTasks } {
+        // Green Bank lies at 38.433 degrees north and 5003.4 km from the Earth's axis (a / sqrt(1 - e^2 sin^2) cos(latitude) of WGS 84, and 0.8 km up): 0.7845 of the radius. The
+        // target is at -12.5 degrees, cosine 0.9763. So it is 0.7659 of what it is on the equator: 2.86 times the paths at 8430 MHz, where that is 3.74. At 2700 MHz it is
+        // 0.92 times, and 1.20 on the equator. The first scan points to 60 degrees north, and does not count.
+        let there = " From this telescope and at this declination, the turning Earth can bend a tone by up to 2.86 times as much as the paths that were tried. A faint one that bends more than they do can be missed."
+        for (mhz, telescope, says) in [(8430.0f64, 6u32, there), (2700.0, 0, " For a telescope and a star on the equator, the turning Earth can bend a tone by up to 1.20 times"), (2700.0, 6, "")] {
+            let files: Vec<std.bytes.Bytes> = [wider(mhz, 2.7939677e-6, 320.0 * i.to_f64(), [], 80 + i, SMALL, telescope, if i == 0 { 600000.0 } else { -123000.0 }) for i in 0..6]
+            let r = survey_measuring([f.view_of() for f in files], [i % 2 == 1 for i in 0..6], [source() for _ in 0..6], .Real, EASY, [], .None, 0)?.0
+            assert if says == "" { !r.searched.contains("can bend a tone") } else { r.searched.contains(says) }
+        }
     }
 }
 
@@ -599,15 +625,15 @@ test "a tone is found at the right strength though a few spectra are lost" {
     }
 }
 
-/// Channels `from..to` of a file.
-priv fn piece(file: std.bytes.Bytes, from: u64, to: u64) -> std.bytes.Bytes fails { Bad } {
+/// Channels `from..to` of a file, with all times so many times as long.
+priv fn piece(file: std.bytes.Bytes, from: u64, to: u64, longer: f64 = 1.0) -> std.bytes.Bytes fails { Bad } {
     let h = read_header(file)?
     let b = std.bytes.Bytes.new()
     put_str(mut b, "HEADER_START")
     put_str(mut b, "source_name")
     put_str(mut b, h.source_name)
-    put_f64(mut b, "tstart", h.tstart)
-    put_f64(mut b, "tsamp", h.tsamp)
+    put_f64(mut b, "tstart", 59000.0 + (h.tstart - 59000.0) * longer)
+    put_f64(mut b, "tsamp", h.tsamp * longer)
     put_f64(mut b, "fch1", h.freq(from))
     put_f64(mut b, "foff", h.foff)
     put_int(mut b, "nchans", (to - from).to_u32())
@@ -641,6 +667,48 @@ test "a tone among strong lines has the same S/N wherever a cut of the file begi
         let whole = summary_at(surveyed(files, .Real)?, mhz)
         assert whole.contains(" drifting by 0.092 Hz/s, S/N ")
         for from in [1024u64, 27_333] { assert summary_at(surveyed([piece(f, from, SMALL)? for f in files], .Real)?, mhz) == whole }
+    }
+}
+
+/// A band that goes down from 1926.27 to 988.77 MHz, as Green Bank's files for L band do to 1026.27: 320 coarse channels of 1024 channels. Tones lie in it at 1899.04 and at
+/// 1099.24 MHz, 300 channels after a coarse channel begins.
+const IN_L: u64 = 327_680
+const L_WIDTH: f64 = 187.5 / 64.0 / 1024.0
+const AT_1899: u64 = 9_516
+const AT_1099: u64 = 289_068
+
+/// A scan of that band that starts `after` seconds into the cadence, with noise and tones only in 8192 channels around either place. No data came from the rest.
+priv fn whole_band(after: f64, tones: [(f64, f64, f64)], seed: u64) -> std.bytes.Bytes fails { Bad } {
+    let v: Vec<f32> = Vec.filled(16 * IN_L, 0.0f32)
+    let rng = std.rand.seeded(seed)
+    for t in 0..16 { for at in [AT_1899, AT_1099] { for c in at - 4396..at + 3796 { v[t * IN_L + c] = (1000.0 + 30.0 * rng.normal()).to_f32() } } }
+    add_tones(mut v, IN_L, after, tones)
+    piece(written(1926.26953125, -L_WIDTH, after, IN_L, v), 0, IN_L, 134.0)?
+}
+
+/// The tones that a report lists, and whether each is also there elsewhere.
+priv fn with_off_source(r: evidence.Report) -> Vec<(str, bool)> { [(d.summary.clone(), outcome(d, "off-source") is .Explained) for d in r.detections] }
+
+test "how far a tone may bend hangs on its own frequency, so a cut says the same of it as the whole band" {
+    provide { std.tasks.PoolTasks } {
+        // Scans of 10.2 hours, 11.9 hours from start to start, in channels of 2861 Hz. There the turning Earth bends a tone by up to 5.03 channels at 1899 MHz and 2.91 at
+        // 1099 (SPIN^3 * RADIUS / c * f / 2 * 42,880^2 / 2861, by hand), and by 3.86 in the middle of the band, 1458 MHz. That the drift is known to a channel in the 10.2 hours
+        // leaves 2 * (1 + 42,880 / 36,690) = 4.34 more. So from one scan of the target to the next the tone is followed if it lies up to 9 channels beside the straight path at
+        // 1899 MHz, and up to 7 at 1099. With the middle for both it would be 8.
+        for (off_1899, off_1099, followed) in [(9.0f64, 7.0f64, 2u64), (10.0, 8.0, 0)] {
+            let (high, low) = (AT_1899.to_f64(), AT_1099.to_f64())
+            let files: Vec<std.bytes.Bytes> = [whole_band(0.0, [(high, 6.0, 60.0), (low, 6.0, 60.0)], 90)?, whole_band(320.0, [(high + off_1899, 6.0, 60.0), (low + off_1099, 6.0, 60.0)], 91)?]
+            assert survey_measuring([f.view_of() for f in files], [true, true], [source(), source()], .Real, EASY, [], .None, 0)?.0.detections.len() == followed
+        }
+        // Elsewhere it is two channels more, because a line there still shares some samples with a path that is allowed: 11 at 1899 MHz and 9 at 1099, not 10 at both.
+        for (off_1899, off_1099, same) in [(11.0f64, 9.0f64, true), (12.0, 10.0, false)] {
+            let (high, low) = (AT_1899.to_f64(), AT_1099.to_f64())
+            let files: Vec<std.bytes.Bytes> = [whole_band(0.0, [(high, 6.0, 60.0), (low, 6.0, 60.0)], 90)?, whole_band(320.0, [(high + off_1899, 6.0, 60.0), (low + off_1099, 6.0, 60.0)], 91)?]
+            let whole = with_off_source(surveyed(files.clone(), .Real)?)
+            assert whole.len() == 2 && whole[0].0.starts_with("A tone at 1899.044") && whole[1].0.starts_with("A tone at 1099.239")
+            assert whole[0].1 == same && whole[1].1 == same
+            for (i, at) in [(0u64, AT_1899), (1, AT_1099)] { assert with_off_source(surveyed([piece(f, at - 4396, at + 3796)? for f in files], .Real)?) == [whole[i].clone()] }
+        }
     }
 }
 
