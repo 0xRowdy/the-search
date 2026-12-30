@@ -1,15 +1,21 @@
 # 0006: A check that only a new observation can settle
 
-**Status: proposed**, 2026-12-28, and changed after a [review](https://github.com/0xRowdy/the-search/pull/150#issuecomment-8172956113). The new types are
-not built. The counts behind this are in [note 18](../research/18-tests-that-no-signal-can-pass.md).
+**Status: accepted**, 2026-12-30, by the owner: one expected ordinary case per release, of all kinds together, 0.2 for each of five kinds, and
+[a chance of noise may be a count](#a-second-decision-a-chance-of-noise-may-also-be-a-count). [What is unsure](#what-is-unsure) stays open. The new types are not built.
+
+**What the owner accepted is [the text as proposed](https://github.com/0xRowdy/the-search/blob/c725293/docs/adr/0006-a-check-that-needs-a-new-observation.md)** on 2026-12-28 and changed after a
+[review](https://github.com/0xRowdy/the-search/pull/150#issuecomment-8172956113). What we added since is marked *ours*, but for the numbers of
+[results-5](https://github.com/0xRowdy/the-search/releases/tag/results-5): we counted again on the day it was accepted, and [what is different](#what-is-different-since-it-was-proposed)
+does not change the decision. The counts behind it are in [note 18](../research/18-tests-that-no-signal-can-pass.md).
 
 `FollowUp` means "a person should look". A detection gets it if every check ran and none explained it. But some checks cannot pass on any data
 that exist. WISE cannot tell a star from a galaxy behind it, and one dip in a day cannot rule out a second star. They say `NotRun`, which is true. So in
-heat, in air and for Roman no signal can pass every check. For Rubin one can, but the program gives it no chance of noise. In radio one can on 2.7% of the frequencies.
+heat, in air and for Roman no signal can pass every check. For Rubin one can, but the program gives it no chance of noise. In radio one can on 2.7% of the frequencies
+(*ours:* if our own control finds no tone there).
 
 What must not change: nothing is overclaimed, and a check that did not run is never reported as survived.
 
-## What we propose
+## What we decided
 
 **A check that did not run may say how many ordinary cases to expect.** There is no new outcome and no new status:
 
@@ -63,31 +69,32 @@ strong in both of two numbers to count: then many different cases each have few 
 - **By brightness and colour** it is 0.5 to 0.7 in that 52%, because the star is unusually red. Under a limit of one, dust alone would hold it back. But about 2 galaxies are expected
   there whose own count is as low as this star's. So 0.5 does not mean that one such galaxy in two releases gets through.
 
-We propose brightness alone. Colour may be used once that second number, 2, is what a check gives.
+So brightness alone counts. Colour may be used once that second number, 2, is what a check gives.
 
 ## The limit
 
-**We propose one expected ordinary case per release, of all kinds together.** The five kinds above share it equally, 0.2 each, whether or not they have a
-count yet. So a kind without a count leaves nothing over for the others. The limit means that about one false lead per release is worth a person's time. **This number is the owner's to decide.**
+**One expected ordinary case per release, of all kinds together.** The five kinds above share it equally, 0.2 each, whether or not they have a
+count yet. So a kind without a count leaves nothing over for the others. The limit means that about one false lead per release is worth a person's time. **The owner chose this number.**
 
-| Limit per release | For each of five kinds | Open detections of results-3 that move | A perfect heat star's galaxies (0.03) | Dips of Roman, if OGLE's list of pairs were complete |
+| Limit per release | For each of five kinds | Listed open detections of results-5 that move | A perfect heat star's galaxies (0.03) | Dips of Roman, if OGLE's list of pairs were complete |
 |---:|---:|---:|---|---|
-| 0.1 | 0.02 | 0 of 378 | hold it back: a star bright enough is too bright for WISE | 0 of 221 |
-| **1** | **0.2** | 0 of 378 | let it go if W4 is brighter than 3.8 | 0 of 221 |
-| 3 | 0.6 | 0 of 378 | let it go if W4 is brighter than 4.6 | 0 of 221 |
+| 0.1 | 0.02 | 0 of 762 | hold it back: a star bright enough is too bright for WISE | 0 of 221 |
+| **1** | **0.2** | 0 of 762 | let it go if W4 is brighter than 3.8 | 0 of 221 |
+| 3 | 0.6 | 0 of 762 | let it go if W4 is brighter than 4.6 | 0 of 221 |
 
 - **Nothing moves at any limit, because no open detection has all its numbers.** For dust, pairs of stars and tones there is none yet.
 - **Roman's dips would be the first.** Three known pairs dim as deeply as the deepest open dips, which allows up to 7.8. So with a complete list 3 dips would move once the limit for pairs is
   above 7.8, and 5 of 221 at 15. By depth and length together it would be 2 above 6.3, and 18 at 15. OGLE misses faint pairs, so its list lets none go.
 
-Compared with the other designs, for the 378 open detections of results-3:
+Compared with the other designs, for the 762 open detections that results-5 lists. The table in the [README](../../README.md) has 367 of them. The other 395 are radio tones that only three scans added up
+show.
 
-| Design | Radio, 21 | Heat, 15 | Air, 1 | Rubin, 11 | Roman, 330 | To `FollowUp` |
+| Design | Radio, 408 | Heat, 15 | Air, 1 | Rubin, 8 | Roman, 330 | To `FollowUp` |
 |---|---:|---:|---:|---:|---:|---:|
 | **A.** "Needs a new observation" never holds back | 0 | 0 | 0 | 0 | 221 | 221 |
 | A, and a missing chance of noise does not hold back either | 0 | 5 | 0 | 0 | 221 | 226 |
 | **B.** A status of its own between `Unvetted` and `FollowUp` | 0 | 0 or 5 | 0 | 0 | 221 | 0; the new status gets 221 or 226 |
-| **C.** A count, or it holds back (this proposal) | 0 | 0 | 0 | 0 | 0 | 0 |
+| **C.** A count, or it holds back (chosen) | 0 | 0 | 0 | 0 | 0 | 0 |
 
 - **A** would ask a person to look at 221 dips that look like eclipses ([note 14](../research/14-roman-dips.md)). A list that long hides the one that matters.
 - **B** is honest, but its new status would hold 221 dips and mean little.
@@ -99,7 +106,7 @@ Compared with the other designs, for the 378 open detections of results-3:
 
 | Channel | What it takes |
 |---|---|
-| Radio | How often ordinary tones get as far in quiet bands. Price et al. 2020 list every hit of 2,089 searches of other stars. For five searches a release, at most about 70 such tones may be among them. The same count could answer `known-transmitters`, `lookalikes` and `false-alarms-nearby` |
+| Radio | How often ordinary tones get as far in quiet bands. Price et al. 2020 list every hit of 2,089 searches of other stars. For five searches a release, at most about 70 such tones may be among them. The same count could answer `known-transmitters`, `lookalikes` and `false-alarms-nearby` (*ours:* [the last only where our own control finds no tone](#what-is-different-since-it-was-proposed)) |
 | Heat | **Out of reach, and likely to stay so.** Galaxies can be counted. Dust cannot be counted down to 0.2: see below |
 | Air | Out of reach. Nobody has a rate for gases made without life |
 | Rubin | Not this rule but a chance of noise (below), and a year of nights. A star that dims often and at no regular time passes the check for pairs as it is |
@@ -120,16 +127,33 @@ rules. It has to be below 0.01 per search, as for noise today.
 
 ## What is unsure
 
-1. **The limit**, and whether equal shares are fair. A new channel makes every share smaller.
-2. **A release is our own unit.** Two releases of the same data give two limits. Each new one should count only what is new in it.
+1. **Whether equal shares are fair.** A new channel makes every share smaller.
+2. **A release is our own unit.** Two releases of the same data give two limits. Each new one should count only what is new in it. *Ours:* by now results-3, 4 and 5 are of the same data.
 3. **How crowded a band is** has to be decided from others' data, before ours are looked at.
 4. **Is a control with shuffled nights fair to Rubin's slow fades?** Shuffling destroys the slow drift of ordinary stars. We have no answer.
 
-## If it is accepted
+## What is different since it was proposed
 
-- **First, whatever is decided:** every report says how far a signal could have got in it, and each channel has a test with a perfect signal that names what holds it back. That is a pull request of
-  its own, [#153](https://github.com/0xRowdy/the-search/pull/153).
-- **Then radio:** the count from Price et al. first, and the types in `evidence/` only if it comes out low enough to matter. Then Rubin's chance of noise.
+Counted on 2026-12-30, after the owner had accepted it, with the reports of results-5 (`tools/check/ordinary_cases.py`). The proposal had the numbers of results-3.
+
+- **Still no open detection has all its numbers**, so none moves at any limit. Heat, air and Roman are as they were. Rubin has 8 open dips and not 11: two were
+  failed exposures, and one star is too bright for the camera.
+- **Radio lists more.** 13 open tones show in each scan (21 before). Another 395 show only when three scans are added up. For those `seen-every-time` says `NotRun`, because the
+  sum cannot show that it is one tone and not three bursts ([ADR 0007](0007-three-scans-added-up.md)). They have to be observed again first, and stay `Unvetted` at best. *Ours:* so that check gets no count.
+- **`false-alarms-nearby` is stricter** ([#222](https://github.com/0xRowdy/the-search/pull/222), [#234](https://github.com/0xRowdy/the-search/pull/234)). It says `NotRun` where our own
+  control has seen a tone, or one that nobody can judge, and where a tone is too weak for false alarms to be counted. *Ours, and stricter than the proposal:* where our own control has seen such a tone, a
+  count from somebody else's searches does not clear this check. That control shows that the interference is in this band in these very scans, and an average over other scans says nothing against it.
+  In results-5 this holds for 404 of the 408 open tones. Each of the other 4 has another open check that such a count does not answer: `seen-every-time` for 3, `off-source` for 1.
+- **Every report says how far a signal could have got** ([#153](https://github.com/0xRowdy/the-search/pull/153)), and each channel has a test with a perfect signal that names what holds it back.
+  The proposal asked for that first.
+
+## What follows
+
+This is the order of the proposal. Each is a pull request of its own.
+
+- **Radio first:** the count from Price et al., and the types in `evidence/` only if it comes out low enough to matter.
+- **Then Rubin's chance of noise.** *Ours:* only if there is a fair control. A kind of change without one gets no number, and the report says why.
 - **`published follow-up` is no ordinary cause.** It keeps its power to explain a star that others have solved. Where nothing is known it becomes a line of advice, not an open check.
 - **Detector offset, in the gas search,** can say `Survived`: every fit already lets each detector shift.
-- **Old reports stay readable** if the count may be missing. The glossary and rule 2 in `CLAUDE.md` get the count.
+- **Old reports stay readable** if the count may be missing. The glossary and rule 2 in `AGENTS.md` get the count.
+- *Ours:* **before a change of statuses is merged,** the recorded answers of results-5 go through it, and every detection whose status changes is listed with the reason.
