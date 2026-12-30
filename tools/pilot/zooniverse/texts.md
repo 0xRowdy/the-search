@@ -45,7 +45,7 @@ Our program finds dips, but it cannot tell their shapes. Whoever writes a progra
 
 The Search is an open project that looks for signs of life in public telescope data. Nobody has found any so far, and we have not either. A strange dip would not be a sign of life. Most strange things in the sky turn out to have an ordinary reason, and so we have to know the ordinary things well.
 
-Everything is public: [the program, the data and what we found](https://github.com/0xRowdy/the-search).
+Everything is public: [the program, the data and what we found](https://github.com/0xRowdy/the-search). **Please do not look for the pictures there while the round is running.** Then your answer would say what stands in our lists, and we want to know what you see.
 
 ## What happens with your answers
 
