@@ -27,7 +27,7 @@ So the first pilot is about eyes.
 ## The first pilot: 120 pictures
 
 **What it is for.** The program finds dips but cannot say what they look like. Whoever writes a check for that needs real, faint dips to test it on, and hardly any catalogue has them.
-**So the judged pictures, 75 at most, become the last test for new checks. Anybody can write one.**
+**So the judged pictures, 75 at most, become the last test for new checks, and anybody can write a check.**
 
 **A picture** shows the light of one star over 21 hours, with error bars, and beside it the lowest part with its mirror image in grey. Under it stands: "Some pictures here are SIMULATED. This may be one."
 
