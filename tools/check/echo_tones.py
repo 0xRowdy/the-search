@@ -2,9 +2,10 @@
 scans, in the scans of the target only, and counts what the program says of them. Shares no code with the program.
 
     pip install numpy==2.5.5 h5py==3.16.0 hdf5plugin==7.1.0
-    python3 -I echo_tones.py cut SCANS OUT FIRST      SCANS holds the six files of a search. Coarse channels FIRST and the next, from the top of the file
-    python3 -I echo_tones.py put OUT WITH SEED        100 tones: 80 within 0.4 MHz of the outer borders, whose echoes come from the other coarse channel,
-                                                      and 20 farther from any border
+    python3 -I echo_tones.py cut SCANS OUT FIRST      SCANS holds the six files of a search. Coarse channels FIRST and the next two, from the top of the file:
+                                                      with fewer the program does not know where they begin
+    python3 -I echo_tones.py put OUT WITH SEED        100 tones in the first two: 80 within 0.4 MHz of their outer borders, whose echoes come from the
+                                                      other of the two, and 20 farther from any border
     the-search radio --json --simulated WITH/0.fil OUT/1.fil WITH/2.fil OUT/3.fil WITH/4.fil OUT/5.fil > WITH/report.json
     python3 -I echo_tones.py count WITH...
 Breakthrough Listen states no licence for its data, so do not pass the cuts on."""
@@ -32,10 +33,10 @@ def cut(scans, out, first):
             head += text("telescope_id") + struct.pack("<i", int(a["telescope_id"]))
             for k, v in (("tstart", a["tstart"]), ("tsamp", a["tsamp"]), ("fch1", a["fch1"] + a["foff"] * coarse * first), ("foff", a["foff"])):
                 head += text(k) + struct.pack("<d", float(v))
-            head += text("nchans") + struct.pack("<i", 2 * coarse) + text("nbits") + struct.pack("<i", 32) + text("HEADER_END")
+            head += text("nchans") + struct.pack("<i", 3 * coarse) + text("nbits") + struct.pack("<i", 32) + text("HEADER_END")
             with open(f"{out}/{i}.fil", "wb") as o:
                 o.write(head)
-                for row in range(d.shape[0]): o.write(d[row, 0, coarse * first:coarse * (first + 2)].astype("<f4").tobytes())
+                for row in range(d.shape[0]): o.write(d[row, 0, coarse * first:coarse * (first + 3)].astype("<f4").tobytes())
 
 
 def field(b, name, kind): return struct.unpack_from("<" + kind, b, b.index(name.encode()) + len(name))[0]
@@ -46,11 +47,11 @@ def put(out, there, seed):
     os.makedirs(there, exist_ok=True)
     files = [bytearray(open(f"{out}/{scan}.fil", "rb").read()) for scan in (0, 2, 4)]
     n, fch1, foff, tsamp = field(files[0], "nchans", "i"), field(files[0], "fch1", "d") * 1e6, field(files[0], "foff", "d") * 1e6, field(files[0], "tsamp", "d")
-    coarse = n // 2
-    near = rng.permutation(np.linspace(-0.395e6, 0.395e6, 80)) + rng.uniform(-500, 500, 80)     # Hz from the first border, or before the last
+    coarse = n // 3
+    near = rng.permutation(np.linspace(-0.395e6, 0.395e6, 80)) + rng.uniform(-500, 500, 80)     # Hz from the first border, or before the third
     far = rng.integers(0, 2, 20) * coarse * abs(foff) + rng.uniform(0.45e6, MHZ * 1e6 - 0.45e6, 20)
     away = np.r_[near, np.minimum(far % (MHZ * 1e6), MHZ * 1e6 - far % (MHZ * 1e6))]
-    hz = fch1 + np.sign(foff) * np.r_[np.where(near > 0, near, n * abs(foff) + near), far]
+    hz = fch1 + np.sign(foff) * np.r_[np.where(near > 0, near, 2 * coarse * abs(foff) + near), far]
     drift, snr = rng.uniform(-3.9, 3.9, 100), np.resize(LEVELS, 100)
     start = field(files[0], "tstart", "d")
     for scan, b in zip((0, 2, 4), files):

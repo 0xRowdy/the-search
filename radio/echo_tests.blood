@@ -27,6 +27,8 @@ priv struct Folded {
     /// Where the transmitter sends: above the lower border of the third coarse channel. Its echo is in the second.
     sends: u64 = SENDS
     echo: u64 = ECHOED
+    /// How many channels all of this moves in a scan.
+    steps: f64 = 6.0
     /// S/N of its steady line in each scan of the target. For 600 channels to each side its power is anything from 0 to `beside`, in units of the noise of one sample.
     line: [f64; 3] = [300.0, 300.0, 300.0]
     beside: f64 = 10.0
@@ -44,8 +46,8 @@ priv fn folded(m: Folded, i: u64) -> std.bytes.Bytes {
     let v: Vec<f64> = []
     for _ in 0..16 * n { v.push(1000.0 + 30.0 * rng.normal()) }
     for t in 0..16 {
-        // Six channels in a scan. An S/N of 1 is a standard deviation of the sum of 16 samples.
-        let along = std.f64.round(6.0 * (320.0 * i.to_f64() / (15.0 * 18.253611) + t.to_f64() / 15.0)).to_u64()
+        // An S/N of 1 is a standard deviation of the sum of 16 samples.
+        let along = std.f64.round(m.steps * (320.0 * i.to_f64() / (15.0 * 18.253611) + t.to_f64() / 15.0)).to_u64()
         if i % 2 == 0 {
             for c in 0..1200 { v[t * n + m.sends + c - 600] += 30.0 * m.beside * rng.unit() }
             v[t * n + m.sends + along] += m.line[i / 2] * 120.0 / 16.0
@@ -254,31 +256,43 @@ test "the borders are known by the recorder's own line in the middle of each coa
     }
 }
 
-test "three quarters of the coarse channels have to show their middle clearly, and at least two" {
+test "a line and its echo in the middles of two coarse channels are not the recorder's own lines" {
+    provide { std.tasks.PoolTasks } {
+        // Cut around both, 3072 channels after a border, as in the review of pull request 209. In the first scan half of the 16 spectra have them in the middle.
+        let cut = Folded { pieces: 2, lines: 2, middle: 1024, sends: FOLDS + 4095, echo: 4095, steps: 2.0, line: [900.0, 900.0, 900.0] }
+        assert asked_echo(cut)?.outcome is .NotRun(_)
+    }
+}
+
+priv fn up_to(n: u64) -> Vec<u64> { Vec.from_fn(n) { k => k } }
+
+test "three quarters of the coarse channels have to show their middle clearly, and at least three" {
     provide { std.tasks.PoolTasks } {
         // 16 of 36 are looked at: numbers 0, 2, 4, 6, 9 and so on.
-        for (without, known) in [(0u64, true), (8, true), (10, false), (36, false)] {
+        for (without, known) in [(up_to(0), true), (up_to(8), true), (up_to(10), false), (up_to(36), false), ([0, 4, 9], true)] {
             let file = wider(1370.0, COARSE_2048, 0.0, [], 5, MANY, 6)
             let h = read_header(file)?
             let v = file.view_of().to_vec()
             // As the search does it: the line gets what lies beside it. Or nothing is left there.
-            for t in 0..16 { for k in 0..without {
+            for t in 0..16 { for k in without {
                 let at = h.data_at + (t * MANY + k * 2048 + 1024) * 4
                 for j in 0..4 { v[at + j] = if k % 2 == 0 { v[at + j - 4] } else { 0 } }
             } }
             assert shows_borders(File.Fil { header: h.clone(), bytes: v }, h)? == known
         }
-        // One coarse channel alone may be a cut around something loud.
-        for (n, known) in [(1u64, false), (2, true)] {
-            let file = wider(1370.0, COARSE_2048, 0.0, [], 5, n * 2048, 6)
+        // One coarse channel may be a cut around something loud, and two around that and its echo. With 128 channels in each there is no room to look.
+        for (n, width, known) in [(1u64, 2048u64, false), (2, 2048, false), (3, 2048, true), (3, 128, false)] {
+            let file = wider(1370.0, 187.5 / 64.0 / width.to_f64(), 0.0, [], 5, n * width, 6)
             let h = read_header(file)?
             assert shows_borders(File.Fil { header: h.clone(), bytes: file.view_of().to_vec() }, h)? == known
         }
-        // S/N 10 in both middles is more than anything beside, but not what the recorder leaves.
-        let rng = std.rand.seeded(5)
-        let weak: Vec<f32> = Vec.from_fn(16 * 4096) { i => (1000.0 + 30.0 * rng.normal() + if i % 2048 == 1024 { 75.0 } else { 0.0 }).to_f32() }
-        let file = written(1370.0, COARSE_2048, 0.0, 4096, weak, 6)
-        let h = read_header(file)?
-        assert !shows_borders(File.Fil { header: h.clone(), bytes: file.view_of().to_vec() }, h)?
+        // S/N 10 in all middles is more than anything beside, but not what the recorder leaves. Nor does that count if something 60 channels away is louder.
+        for (line, beside) in [(75.0f64, 0.0f64), (1.0e6, 2.0e6)] {
+            let rng = std.rand.seeded(5)
+            let v: Vec<f32> = Vec.from_fn(16 * 6144) { i => (1000.0 + 30.0 * rng.normal() + if i % 2048 == 1024 { line } else if i % 2048 == 1084 { beside } else { 0.0 }).to_f32() }
+            let file = written(1370.0, COARSE_2048, 0.0, 6144, v, 6)
+            let h = read_header(file)?
+            assert !shows_borders(File.Fil { header: h.clone(), bytes: file.view_of().to_vec() }, h)?
+        }
     }
 }

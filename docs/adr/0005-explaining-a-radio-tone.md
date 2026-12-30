@@ -184,13 +184,16 @@ each just often enough ([MacMahon et al. 2018](https://arxiv.org/abs/1707.06024)
 beyond one edge of a coarse channel is folded in at the other, and is heard once more exactly one coarse channel away
 ([issue 201](https://github.com/0xRowdy/the-search/issues/201)). The check `echo-in-the-recorder` asks it of every tone:
 
-- *The borders come from the file.* It has to say that it is from Green Bank and hold a whole number of coarse channels, two at least, each a whole number of
+- *The borders come from the file.* It has to say that it is from Green Bank and hold a whole number of coarse channels, three at least, each a whole number of
   channels wide. Where they begin the recorder shows itself: it leaves a line of its own in the middle channel of each. We look at up to 16 of them, spread over
   the file. In three quarters of these the middle has to be higher than the 64 channels to each side, with S/N 20 or more. If somebody cut the file inside a
   coarse channel, by 1 channel or by half, the line is not there. If somebody took it out or filled it in, it is not there either. Then the check is `NotRun`. So
-  it is for a file with a single coarse channel, such as those of Voyager 1, because what is in the middle there may be what the file was cut around. And so it
-  is for other telescopes, for a source outside the file and for missing data. No tone from another telescope can reach `FollowUp` until somebody looks up how
-  its recorder cuts the band.
+  it is for a file with fewer than three coarse channels. What is in the middle of one, such as those of Voyager 1, may be what the file was cut around. And a
+  loud line and its echo are exactly one coarse channel apart, so a file that begins at the right place has them in the middles of two. A cut of GJ 411 like that
+  made an echo look like a tone of its own ([review of pull request 209](https://github.com/0xRowdy/the-search/pull/209#issuecomment-8207845322)). Three are no
+  proof either, but it takes bad luck: of cuts at every possible first channel of a scan, in one scan each of three stars, that review found 6 of three to
+  five coarse channels that would pass wrongly, and none of the larger ones that it tried. The check is `NotRun` too for other telescopes, for a source outside the file and for
+  missing data. No tone from another telescope can reach `FollowUp` until somebody looks up how its recorder cuts the band.
 - *How strong the echo is, is measured in the scan.* No formula gives it: near loud transmitters it is 0.27 to 4.5 times what a filter gives that fits
   elsewhere ([review of pull request 204](https://github.com/0xRowdy/the-search/pull/204#issuecomment-8200827494)). So we compare, sample by sample, the fine
   structure within 2.9 kHz of the tone with that at the source. Noise is folded in like all else, so this needs no loud signal. The tone's own channels are left
@@ -201,7 +204,7 @@ beyond one edge of a coarse channel is folded in at the other, and is heard once
   make a weaker one look too weak ([second look at pull request 206](https://github.com/0xRowdy/the-search/pull/206#issuecomment-8205959769)). That a single scan has less than the limit says nothing there. At least half of the S/N in question has to be echo, as for a satellite of GPS, so
   that a real tone just above the limit is not explained by a little help. We count the least that the error of the strength allows.
 - *`Survived` means that an echo is ruled out*: the tone would have been found even without the most that an echo can be. That is what the error allows, or, if that is more, 4.5 times
-  what the filter gives (but not more than all of the source): the most that anybody has seen, near the loudest transmitters. There the error alone is too small: by it 20 of 97 single
+  what the filter gives (but not more than all of the source): the most that anybody has seen in L band, near the loudest transmitters. There the error alone is too small: by it 20 of 97 single
   scans were cleared that hold as much as the filter lets through (the review). If the answer lies between the two, the check is `NotRun`.
 - *Farther than 0.4 MHz from a border it is `Survived` too*, and nothing is measured. Less than 7 millionths of a loud line come through there
   (`tools/check/echoes.py loud`). Where the receiver hears there is no check `through-the-receiver`, because that a tone lies there does not show how
@@ -221,18 +224,20 @@ beyond one edge of a coarse channel is folded in at the other, and is heard once
 
 It also explains 1624.392404 MHz towards Ross 128, which only the sum shows. Its S/N of 20.5 would be enough without the echo, but 11.6 of the 11.7 in the first scan are echo, so the tone is not there each time.
 
-*How many real tones it explains wrongly.* We took ten pairs of neighbouring coarse channels from the scans of these stars and added 100 SIMULATED tones to each, with S/N 5.5 to 20 in each scan of the target
-(`tools/check/echo_tones.py`). What lies around the border between the two is heard once more at the outer edges of the pair, and there we put 80 of the tones. The borders are at 1747.559, 1621.582 and 1454.590 MHz
+*How many real tones it explains wrongly.* We took three neighbouring coarse channels at ten places in the scans of these stars and added 100 SIMULATED tones to the first two of each, with S/N 5.5 to 20 in each scan of the target
+(`tools/check/echo_tones.py`). What lies around the border between these two is heard once more at the outer edges of the pair, and there we put 80 of the tones. The borders are at 1747.559, 1621.582 and 1454.590 MHz
 (Ross 128), 1688.965 and 1621.582 (GJ 406), and 1806.152, 1618.652, 1545.410, 1539.551 and 1381.348 (Lalande 21185). Six of them have loud transmitters beside them, all but 1806.152, 1747.559, 1688.965 and 1454.590:
 
 | From the nearest border | Found | Explained | Left open |
 |---|---:|---:|---:|
-| less than 60 kHz | 66 | 0 | 16 |
-| 60 to 160 kHz | 124 | 0 | 14 |
-| 160 to 400 kHz | 291 | 0 | 6 |
-| farther | 124 | 0 | 0 |
+| less than 60 kHz | 65 | 0 | 16 |
+| 60 to 160 kHz | 123 | 0 | 14 |
+| 160 to 400 kHz | 287 | 0 | 6 |
+| farther | 122 | 0 | 0 |
 
-So it is less than one in a hundred beside a border (none of 481), and none farther away, where nothing is measured. To see rarer cases, we asked the check alone about 33,960 SIMULATED tones in the same places, most of them
+So it is less than one in a hundred beside these borders (none of 475), and none farther away, where nothing is measured. Beside the loudest transmitters it can be more: of 1,198 SIMULATED tones on the paths of loud echoes at 1557.129 MHz (GJ 406),
+which only the sum shows, 21 were explained that the search would have listed without the echo, and 15 of 2,395 at 1551.27 MHz (GJ 406 and Ross 128). Most have S/N just above the limit
+([review of pull request 209](https://github.com/0xRowdy/the-search/pull/209#issuecomment-8207845322)). To see rarer cases, we asked the check alone about 33,960 SIMULATED tones in the same places, most of them
 just above the limit. It explained 7: three on the path of an echo by chance, and four where the echo was measured too strong. It left 2,657 open: 22% of those less than 60 kHz from a border, 14% from 60 to 160 and 2% from
 there on (the code is in [pull request 206](https://github.com/0xRowdy/the-search/pull/206), which still explained 8). An open check keeps a tone from `FollowUp`. That is the price of a `Survived` that rules an echo out: with the error alone as the limit 1,403 of
 34,275 were open.
@@ -252,7 +257,7 @@ public archive that we looked into, one of GJ 699 (57689_78091) and one of GJ 41
 | 140 to 220 kHz | 0.03 to 0.04 | 0.03 to 0.04 | 0.034 |
 | 220 to 350 kHz | 0.00 to 0.01 | 0.00 to 0.01 | 0.004 |
 
-- The check gives an answer. Around the border at 2249.121 MHz we added 300 SIMULATED tones to one scan of GJ 699 that stood in for all six. The search found 237. Of the 186 within 0.4 MHz of a border none was explained and 5 were left open. Asked alone about 3,453
+- The check gives an answer. We added 300 SIMULATED tones around the border at 2249.121 MHz to three coarse channels of one scan of GJ 699, which stood in for all six. The search found 237. Of the 186 within 0.4 MHz of a border none was explained and 5 were left open. Asked alone about 3,453
   tones there, the check explained none and left 133 open.
 - We have not seen the echo of a loud transmitter in S band: near the eleven borders of GJ 411 around its numbers 156 to 165 there was none. That an echo is up to 4.5 times as strong as the filter gives, we know from L band only.
 
