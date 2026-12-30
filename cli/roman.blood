@@ -77,7 +77,7 @@ priv fn roman_read(of: archive.Remote) -> (Result<roman.Exposure, str>, Vec<evid
         parquet.Bad.Corrupt { detail } => fail RomanFailure { what: "${of.url}: $detail" }
         parquet.Bad.Unsupported { detail } => fail RomanFailure { what: "${of.url}: cannot read $detail" }
         parquet.Bad.TooBig { detail } => fail RomanFailure { what: "${of.url}: $detail" }
-        archive.Error.Transfer { url, detail } => fail RomanFailure { what: "cannot fetch $url: $detail" }
+        archive.Error.Transfer { url, detail } => fail RomanFailure { what: "cannot fetch $url: $detail. What has arrived is kept in the folder $CACHE, and the next run does not fetch it again" }
         archive.Error.Digest { url, want, got } => fail RomanFailure { what: "$url has SHA-256 $got, expected $want" }
         archive.Error.Changed { url, want, got } => fail RomanFailure { what: "$url changed: $got, not $want" }
         std.sys.IoError { path, kind } => fail RomanFailure { what: "$path: $kind" }
@@ -170,11 +170,16 @@ priv fn roman_map(of: archive.Remote, reuse: bool, mut sources: Vec<evidence.Sou
     roman_part(map, at, len, mut sources)?
 }
 
+/// One part of a file. A search cannot do without most of them, so one that had no answer in its time is asked for once more. If the bucket has fallen
+/// silent, that waits for it with all the others (`archive.SkipUnreachable`), and nothing is missing if it comes back.
 priv fn roman_part(of: archive.Remote, at: u64, len: u64, mut sources: Vec<evidence.Source>) -> Vec<u8>
     needs { std.sys.Fs, std.sys.Process }
     fails { archive.Error, std.sys.IoError }
 {
-    let got = archive.fetch_part(CACHE, of, at, len)?
+    let got = try { archive.fetch_part(CACHE, of, at, len)? } catch {
+        archive.Error.Transfer { detail, .. } if archive.timed_out(detail) => archive.fetch_part(CACHE, of, at, len)?
+        _ => ?
+    }
     sources.push(got.source.clone())
     std.sys.Fs.read(got.path)?
 }

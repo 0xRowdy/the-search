@@ -396,6 +396,50 @@ test "roman: the command, from the lists on the web to what it prints" {
     }
 }
 
+/// How many parts of catalogues were asked for.
+service Parts { fn asked() -> u64 }
+
+/// After three parts of catalogues the bucket falls silent for so many seconds of made-up time. A part that is asked for in that time is given up after
+/// curl's five tries of a minute, and the 15 seconds between them.
+layer FallsSilent(seconds: u64): std.sys.Process, Parts needs { std.sys.Process, std.sys.Clock } {
+    // When each was asked for.
+    let times: std.sync.Shared<std.sync.Mutex<Vec<u64>>> = std.sync.Shared.new_mutex<Vec<u64>>(Vec.new<u64>())
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if !cmd.args.contains("--range") { return std.sys.Process.run_status(cmd)? }
+        let now = std.sys.Clock.now()
+        let silent = std.sync.Shared.with_mutex<Vec<u64>, bool>(times) { t => t.push(now); t.len() > 3 && now - t[3] < seconds * 1_000_000_000 }
+        if !silent { return std.sys.Process.run_status(cmd)? }
+        std.sys.Clock.sleep(std.time.seconds(315))
+        std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr: "curl: (28) Operation too slow. Less than 1000 bytes/sec transferred the last 60 seconds\n".repeat(5) }
+    }
+    fn asked() -> u64 { std.sync.Shared.with_mutex<Vec<u64>, u64>(times) { t => t.len() } }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+test "roman: a bucket that falls silent for some minutes loses nothing, and after a longer silence another run goes on from there" {
+    let web = provide { std.sys.Host } { stsci()? }
+    let words: Vec<str> = ["roman", "1018", "--json"]
+    // Of the catalogue without sources one part is read, and of the other three four each: 13. All runs end with 1, for three exposures are too few to search.
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, Printed, FakeStsci(web.clone()) } {
+        provide { FallsSilent(300) } {
+            assert started(words) == 1 && Parts.asked() == 14
+            let s: RomanSummary = std.json.decode(std.sys.Fs.read_text("out")?)?
+            assert s.used == 3 && s.read.len() == 14
+        }
+    }
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, Printed, FakeStsci(web.clone()) } {
+        provide { FallsSilent(100_000) } {
+            assert started(words) == 1 && !std.sys.Fs.exists("out")?
+            assert std.sys.Fs.read_text("err")?.contains(". What has arrived is kept in the folder data, and the next run does not fetch it again\n")
+        }
+        provide { FallsSilent(0) } { assert started(words) == 1 && Parts.asked() == 10 && std.sys.Fs.exists("out")? }
+    }
+}
+
 test "roman: lists that cannot be trusted are refused, said, and asked for again" {
     let web = provide { std.sys.Host } { stsci()? }
     let cases = [
