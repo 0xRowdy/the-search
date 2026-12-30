@@ -3,7 +3,7 @@
 SYNTHETIC votes. The columns and the shape of the JSON in them are those of Zooniverse's own program that writes the export:
 lib/formatter/csv/classification.rb and annotation_for_csv.rb in github.com/zooniverse/panoptes, read on 2026-12-30. Expected numbers are counted by hand."""
 import csv, importlib.util, io, json, os, pathlib, tempfile, unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
 spec = importlib.util.spec_from_file_location("count_votes", os.path.join(os.path.dirname(os.path.abspath(__file__)), "count.py"))
 c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
@@ -34,11 +34,11 @@ class Export:
 def key():
     """001 to 008 real eclipses, 009 to 015 SIMULATED A, 016 to 030 B, 031 to 040 lopsided, 041 to 045 two bottoms, 046 to 120 open."""
     def of(i):
-        if i <= 15: return dict(group="test", answer="A", simulated=i > 8, **({"shape": "even"} if i > 8 else {}))
-        if i <= 30: return dict(group="test", answer="B", simulated=True, shape="pulsating")
-        if i <= 45: return dict(group="test", answer="C", simulated=True, shape="slow_then_fast" if i <= 40 else "two_bottoms")
-        return dict(group="open", answer=None, simulated=False)
-    return {"salt": "s", "pictures": [{"picture": f"{i:03}", "what": f"star {i}", **of(i)} for i in range(1, 121)] + [{"picture": "A1", "group": "explain", "answer": "A", "simulated": False, "what": "a pair"}]}
+        if i <= 15: return dict(group="test", answer="A", origin="SIMULATED" if i > 8 else "Real", **({"shape": "even"} if i > 8 else {}))
+        if i <= 30: return dict(group="test", answer="B", origin="SIMULATED", shape="pulsating")
+        if i <= 45: return dict(group="test", answer="C", origin="SIMULATED", shape="slow_then_fast" if i <= 40 else "two_bottoms")
+        return dict(group="open", answer=None, origin="Real")
+    return {"salt": "s", "pictures": [{"picture": f"{i:03}", "what": f"star {i}", **of(i)} for i in range(1, 121)] + [{"picture": "A1", "group": "explain", "answer": "A", "origin": "Real", "what": "a pair"}]}
 
 
 def whole_round():
@@ -78,9 +78,64 @@ class Votes(unittest.TestCase):
     def test_the_round_begins_on_the_minute(self):
         for minute, votes in ((17 * 60 + 59, {}), (18 * 60, {"001": ["A"]})): self.assertEqual(Export().vote(1, "001", "A", minute=minute, day=15).read()[0], votes)
 
-    def test_an_answer_that_is_none_of_the_four_stops_it(self):
-        # What Zooniverse writes if it cannot find the text of an answer.
-        with self.assertRaisesRegex(ValueError, "classification 1001 .*unknown answer label"): Export().vote(1, "001", "A", text="unknown answer label").read()
+    def test_who_saw_a_picture_in_the_trial_does_not_vote_on_it_again(self):
+        for trial in (dict(day=15), dict(workflow="78", day=15)):
+            votes, left_out, _, people = Export().vote(1, "001", "A", **trial).vote(1, "001", "C").vote(1, "002", "B").vote(2, "001", "B").read()
+            self.assertEqual((votes, people), ({"001": ["B"], "002": ["B"]}, 2))
+            self.assertEqual(left_out["by somebody who saw that picture in the trial"], 1)
+
+    def test_the_round_ends_after_four_weeks(self):
+        # START is January 15, 18:00, so the end is February 12, 18:00.
+        for at, votes in (("2027-02-12 17:59:59 UTC", {"001": ["A"]}), ("2027-02-12 18:00:00 UTC", {})):
+            e = Export().vote(1, "001", "A"); e.rows[0]["created_at"] = at
+            self.assertEqual(e.read()[0], votes)
+
+    def test_of_two_votes_in_the_same_second_the_one_with_the_smaller_number_is_first(self):
+        e = Export().vote(1, "001", "C", minute=5).vote(1, "001", "A", minute=5)
+        e.rows[0]["classification_id"], e.rows[1]["classification_id"] = "1000", "999"
+        self.assertEqual(e.read()[0], {"001": ["A"]})
+
+    def test_a_number_without_its_zeros_is_the_same_picture(self):
+        # A spreadsheet program that has opened manifest.csv makes 1 of 001.
+        self.assertEqual(Export().vote(1, "1", "A").vote(2, "001", "B").read()[0], {"001": ["A", "B"]})
+
+    def test_a_picture_with_four_votes_lacks_one(self):
+        self.assertIn("Pictures that lack votes: 001, 003, 004", c.progress({"001": list("AAAA"), "002": list("AAAAA")}, {}, 5))
+
+    def test_a_broken_row_is_named_and_left_out_and_the_others_count(self):
+        # What a row can hold that is no vote. "unknown answer label" is what Zooniverse writes if it cannot find the text of an answer.
+        for column, sent, why in (("annotations", json.dumps([{"task": "T0", "value": "unknown answer label"}]), "an answer that is none of the four"),
+                                  ("annotations", json.dumps([{"task": "T0", "value": ["secret words"]}]), "an answer that is none of the four"), ("annotations", "[]", "an answer that is none of the four"),
+                                  ("annotations", "[" * 200000, "cannot be read"), ("annotations", "secret words", "cannot be read"), ("annotations", None, "cannot be read"),
+                                  ("subject_data", json.dumps({"9001": {"retired": None}}), "no number of a picture, so perhaps manifest.csv was not uploaded with the pictures"),
+                                  ("subject_data", json.dumps({"9001": {"picture": "121"}}), "a picture that is none of the 120"), ("subject_data", "{}", "cannot be read"),
+                                  ("created_at", "secret words", "cannot be read"), ("classification_id", "", "cannot be read")):
+            e, told = Export().vote(1, "001", "A").vote(2, "001", "B").vote(3, "001", "C"), []
+            e.rows[1][column] = sent
+            votes, left_out, _, people = c.read(e.rows, "77", START, lambda row, why: told.append((row, why)))
+            # The names of the columns are row 1 of the file, so the second vote is row 3.
+            self.assertEqual((votes, people, told, dict(left_out)), ({"001": ["A", "C"]}, 2, [(3, why)], {f"broken ({why})": 1}), sent)
+
+    def test_broken_rows_do_not_stop_the_count_and_what_was_sent_is_not_repeated(self):
+        e = Export().vote(1, "001", "A").vote(2, "001", "A", text="secret words " * 20000).vote(3, "001", "A")     # longer than Python's csv takes by itself
+        e.rows[2]["subject_data"] = "secret words"
+        with tempfile.TemporaryDirectory() as d:
+            e.save(f"{d}/export.csv"); said, named = io.StringIO(), io.StringIO()
+            with redirect_stdout(said), redirect_stderr(named): c.main([f"{d}/export.csv", "77", START])
+        self.assertIn("1 of 600 votes are in, from 1 people.", said.getvalue())
+        self.assertIn("Not counted: 1 broken (an answer that is none of the four), 1 broken (cannot be read).", said.getvalue())
+        self.assertEqual(named.getvalue(), "Row 3 is left out: an answer that is none of the four.\nRow 4 is left out: cannot be read.\n")
+
+    def test_who_sent_a_broken_answer_can_still_vote(self):
+        self.assertEqual(Export().vote(1, "001", "A", text="?").vote(1, "001", "B").read()[0], {"001": ["B"]})
+
+    def test_a_line_break_behind_an_answer_does_not_matter(self):
+        self.assertEqual(Export().vote(1, "001", "A", text=TEXT["A"] + "\n").read()[0], {"001": ["A"]})
+
+    def test_a_look_without_a_time_counts(self):
+        for metadata in ("{}", "secret words", None, json.dumps({"started_at": "2027-01-16T10:00:00Z", "finished_at": "secret words"})):
+            e = Export().vote(1, "001", "A"); e.rows[0]["metadata"] = metadata
+            self.assertEqual(e.read(), ({"001": ["A"]}, {}, [], 1))
 
     def test_four_of_five_settle(self):
         for votes, end in (("AAAAA", "A"), ("AABAA", "A"), ("AAABB", None), ("CCCC?", "C"), ("????A", None), ("?????", None), ("AAAA", None), ("BBBBB", "B")): self.assertEqual(c.settled(list(votes)), end, votes)
@@ -93,6 +148,7 @@ class Votes(unittest.TestCase):
     def test_the_result_of_a_whole_round(self):
         votes, left_out, seconds, people = whole_round().read()
         text, end, _ = c.result(votes, key(), seconds, people, left_out)
+        self.assertIn("This publication uses data generated via the Zooniverse.org platform", text)
         for line in ("600 of 600 votes are in, from 5 people. 120 of 120 pictures have 5.", "Half of the looks took less than 24 seconds.",
                      "| A, real eclipses | 8 | 40 | 0 | 0 | 0 | 8 | 0 | 0 | 0 |", "| A, SIMULATED | 7 | 24 | 0 | 8 | 3 | 3 | 0 | 0 | 4 |", "| B, SIMULATED | 15 | 0 | 50 | 0 | 25 | 0 | 10 | 0 | 5 |",
                      "| C, lopsided | 10 | 14 | 0 | 36 | 0 | 1 | 0 | 9 | 0 |", "| C, two bottoms | 5 | 0 | 10 | 15 | 0 | 0 | 0 | 0 | 5 |", "| Open dips | 75 | 296 | 64 | 15 | 0 | 40 | 0 | 3 | 32 |",
