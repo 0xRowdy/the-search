@@ -104,8 +104,22 @@ are heard only when the telescope points beside the star. Those cannot come from
 - **Six are faint, lone lines that we found only in the scans of the star, and we do not know who sends them:**
   1151.983011 MHz (Ross 128), 1385.110114, 1439.952967 and 1913.988527 MHz (Barnard's star), and 1124.999813 and
   1499.984493 MHz (Lalande 21185). They have S/N 8.3 to 18.0 in the sum, and none drifts by more than 0.07 Hz/s. Two
-  of them lie just below 1125 and 1500 MHz, where all six scans have a very strong line. How many such lines come up
-  with the roles swapped we have not looked at.
+  of them lie just below 1125 and 1500 MHz, where all six scans have a very strong line.
+- **About as many such lines come up where the star cannot be the sender, so six is about what one expects of
+  interference.** We made the same lists with the roles swapped: tones heard only beside the star, again 100 for each
+  search. In those 500 we found four faint, lone lines: 1439.989105 and 1442.833254 MHz (search of Ross 128), 2259.546267
+  MHz (Barnard's star) and, less surely, 1359.998842 MHz (Lalande 21185). Six of 500 stands for 0.4 to 2.6%, and four of
+  500 for 0.2 to 2.0% (95% ranges, as if no tone had to do with another).
+- **How we compared them:** a program with fixed limits ([lone_lines.py](../tools/check/lone_lines.py)) sorted out the
+  tones of both kinds that are bursts, echoes, combs or there in the other scans too. With loose limits it left 59, the
+  six among them. We looked at pictures of these, mixed and without names.
+- **The program alone says the same**: with its usual limits it leaves 10 of the 500 at the star and 8 of the 500 with
+  the roles swapped. It is coarser than looking. It keeps four of the six. The two just below 1125 and 1500 MHz it leaves
+  out, because louder lines are close by. The six others that it keeps at the star we know to be bursts, stripes, combs,
+  or lines that are in all six scans. With other limits it leaves 6 to 15 at the star and 6 to 14 with the roles
+  swapped.
+- **What that does not say:** who sends any one of the six. The numbers are small, so one unusual line among them would
+  not show in this comparison.
 - **What we did not look at:** the other 9,810 tones that seem to be only at the star. Another 4,832 cross signals that
   are also there beside the star, and are not listed. For 3,027 of those we cannot say whether anything of their own is
   there.
