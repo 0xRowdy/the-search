@@ -130,8 +130,9 @@ roles swapped it seldom shows: from 1300 to 1350 MHz there are 382 quiet tones a
 tones where the receiver hears, only 3 lie outside of the bands of satellites in our table. The other 97 places go to 1610 to 1626.5 and 1670 to 1710 MHz.
 
 **They still count as false alarms, for the whole of their band.** A filter or the end of what a receiver hears can lie in the middle of a band. To leave out the false alarms on the far side could only let more tones pass `false-alarms-nearby`. The price is
-that they push down the tones of the same band that are heard. In these three stars that cost nothing: for Wolf 359 and Ross 128 the list and what has room would be the same without them. For Lalande 21185, 217 of the 326 false alarms from
-1164 to 1300 MHz lie behind the filter: without them 30 tones of that band would take the places of 30 from 1518 to 1559 MHz, and 534 SIMULATED tones would have no room, not 510.
+that they push down the tones of the same band that are heard. For Wolf 359 and Ross 128 the list and what has room would be the same without them. For Lalande 21185 they cost something: 217 of the 326 false alarms from 1164 to 1300 MHz lie
+behind the filter. Without them 30 of the 180 tones that are heard there, those from S/N 11.2 on, would take the places of 30 from 1518 to 1559 MHz. Now none is listed, however loud. 534 SIMULATED tones would then have no room, not 510, but
+all 24 lie at 1528 to 1531 MHz. None was put from 1164 to 1200 MHz, so what a faint tone loses there was not measured.
 
 **Found means listed.** A SIMULATED tone that only the sum shows counts as found if it would also get into that list. The report says how many more came back that the list has no room for, by strength. So its numbers are lower than the search deserves in a crowded band, and right for what a reader gets to see.
 
