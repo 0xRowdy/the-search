@@ -191,7 +191,7 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 
 - **All numbers together do not help either.** A program learned the best sum of them from eleven sets and was tried on the twelfth. With everything but the dip itself it was right in 51 of 100 pairs of a SIMULATED and an open dip, where guessing gives 50. With the dip it was right in 54.
 - **What is left:** the SIMULATED dips are a bit shorter, and lie a bit less smoothly. That is the shape: C has steep sides and two bottoms, and open dips mostly do not.
-- **The eight real eclipses are brighter than most open dips**, AB 20 to 21, because OGLE does not know fainter ones. So their error bars are smaller. We cannot change that.
+- **The eight real eclipses are brighter than most open dips**, AB 20 to 21, because OGLE lists hardly any fainter ones there. So their error bars are smaller. We cannot change that.
 - **This compares numbers.** Two agents who do not know the list look at the pictures before anybody else does.
 
 ### What is fixed before the round
@@ -200,9 +200,11 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 |---|---|
 | The two reports, from the version that has the light curves, 2026-12-30 | `4541ce58d3b27b0891f52bc188c8344894c60e7b2875258b727492259cfc3251` and `754a9e71eb061212e8ba04f8dca0d64b5f9adb936f7718da558ca3559a547028` |
 | `secret.txt` with the seed, written down before the pictures were made | `fc03459679c8791752e1607c5be60847c7b42d4b72f699a5f7c95f28e7b2f307` |
-| `key.json`, what each picture is, with the SHA-256 of each picture | not made yet |
+| `key.json`, what each picture is, with the SHA-256 of each picture | `39a4b8ea3ca64f5ae4b80ace1b08ebf0b85b66c05d1a5710aa0c652504605022` |
 
 Both files hold 32 random bytes that serve for nothing else. Without these somebody could try seeds, or lists, until the SHA-256 fits.
+
+The pictures were made twice, with the same bytes. In this one set none of the numbers above differs between the 75 open and the 22 SIMULATED dips: the smallest P is 0.19. Nobody has looked at the 120 pictures yet, only at the six that explain the choices.
 
 ### When is a picture settled?
 
