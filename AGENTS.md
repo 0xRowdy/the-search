@@ -47,3 +47,10 @@ way the code does.
 
 One concern per PR, green on `tools/gate.sh`. Say what you verified and how. Someone other than the
 author, person or agent, reviews it with `.claude/skills/review-science`.
+
+## Leave nothing behind
+
+On every computer you use, work in one folder of your own, named after the issue or PR. Before you
+say that you are done, stop what you started and delete that folder, your files in `/tmp` and, once
+the PR is merged, your worktree. Delete only what you made yourself. If something has to stay, say
+what it is, where, how large, what still needs it and when it can go.
