@@ -99,9 +99,18 @@ are heard only when the telescope points beside the star. Those cannot come from
 - **The lists begin with bands where the receiver is known to hear.** Tones from the rest of the band come last, and none
   of them is listed here ([pull request 207](https://github.com/0xRowdy/the-search/pull/207)).
 - **We looked at all 500 listed ones in the raw scans, and nearly all are interference**: short bursts, crowds of
-  satellites' and phones' signals, stripes and combs of lines that are there beside the star too. 28 are echoes. Eleven
-  are faint, lone lines, and we do not know who sends them. With thousands of tones that pass with the roles swapped, a
-  few such lines are no surprise.
+  satellites' and phones' signals, stripes and combs of lines that are there beside the star too. 28 are echoes. Of the
+  500, the program explains 93, 12 are no stronger than noise, and 395 are not fully checked.
+- **Seven are faint, lone lines that we found only in the scans of the star, and we do not know who sends them:**
+  1151.983011 MHz (Ross 128), 1385.110114, 1439.952967 and 1913.988527 MHz (Barnard's star), and 1124.999813,
+  1499.984493 and 1681.333049 MHz (Lalande 21185). They have S/N 8.1 to 18.0 in the sum, and none drifts by more than
+  0.07 Hz/s. Two of them lie just below 1125 and 1500 MHz, where all six scans have a very strong line. How many such
+  lines come up with the roles swapped we have not looked at.
+- **What we did not look at:** the other 9,810 tones that seem to be only at the star. Another 4,832 cross signals that
+  are also there beside the star, and are not listed. For 3,027 of those we cannot say whether anything of their own is
+  there.
+- **1424.790929 MHz (Lalande 21185) lies where nobody may send**, and the report calls it not fully checked. By hand we
+  found what it is: one of many lines 1 kHz apart that wander together, and they are in all six scans.
 
 ### What the radio search can hear
 
@@ -122,7 +131,7 @@ brackets the widest 95% range.
 
 | S/N in the longest scan | drift up to 0.04 Hz/s | 0.04 to 0.16 Hz/s | 0.16 to 4.1 Hz/s |
 |---:|---:|---:|---:|
-| 5 | 2 to 4% (0 to 6) | 1 to 3% (0 to 6) | 0 to 0% (0 to 1) |
+| 5 | 2 to 4% (0 to 6) | 1 to 3% (0 to 6) | 0% (0 to 1) |
 | 6.5 | 28 to 41% (15 to 49) | 19 to 28% (11 to 39) | 0 to 1% (0 to 2) |
 | 8 | 65 to 86% (32 to 92) | 60 to 84% (30 to 89) | 2 to 5% (1 to 8) |
 | 11 | 73 to 94% (36 to 98) | 73 to 98% (35 to 99) | 8 to 12% (4 to 19) |
@@ -260,6 +269,9 @@ same. Only the radio search is new:
   187](https://github.com/0xRowdy/the-search/pull/187)). The tones followed went from 228,670 to 232,357, those not
   shown to be beside the star from 24 to 26, and the open ones from 15 to 13. 12 are open in both. The new one, at
   1619.465 MHz, is followed since tones close together are.
+- **For Barnard's star from 1.8 to 2.7 GHz 24 fewer tones are followed** (14,613, before 14,637). How far a tone may bend
+  hangs on its own frequency now, and below the middle of the file that is a little less ([pull request
+  211](https://github.com/0xRowdy/the-search/pull/211)). All of them are also there beside the star, before and now.
 - **It knows echoes in the telescope's recorder** ([issue 201](https://github.com/0xRowdy/the-search/issues/201)). They
   explain the three other tones that results-4 left open.
 

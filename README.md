@@ -78,7 +78,8 @@ that are heard only when the telescope points beside the star. Those cannot come
 | Lalande 21185 | 3,605 | 2,365 |
 
 None of them can get to "a person should look" before the star is observed again. We looked at the 500 that the reports
-list, and [nearly all are interference](docs/results.md#tones-that-only-three-scans-added-up-show).
+list. [Nearly all are interference](docs/results.md#tones-that-only-three-scans-added-up-show), and of seven faint lines
+we do not know who sends them.
 
 The ten detections in air are five gases on three planets and one doubtful bump. Some gases count more than once.
 
