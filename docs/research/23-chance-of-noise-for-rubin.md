@@ -77,7 +77,8 @@ False dips that no check explains, in one search of the 16 strips, by the number
   one search, and not 0.002. Before any check it is 0.13, 0.77 and 0.56, and not 0.04.
 - **The order of the nights does not rule it out.** If all stars drifted like that for 100 days, 51 to 63% of them would be above 99.8% of their orders. We see 3 to 4%. So about 5% of the stars can drift
   like that, at most 7%. Of the 458 stars with more than 40 nights 12% can, at most 16%, and nine in ten of these dips are theirs. Together that makes 0.04 dips with nine faint measurements in one
-  search, at most 0.05. With 300 days it is 0.03, and with 30 days 0.008. We do not say that these stars drift. A weaker memory of more stars looks the same, and makes fewer dips.
+  search. If each star counts by how many such dips it makes, it is 0.05 to 0.07, at most 0.10
+  ([the second review of this note](https://github.com/0xRowdy/the-search/pull/253#issuecomment-8237964133)). With 300 days it is 0.03 to 0.05, and with 30 days about 0.01. We do not say that these stars drift. A weaker memory of more stars looks the same, and makes fewer dips.
 - **Upside down is no control for dips.** Bumps come up seven times less often than dips, even with the nights in no order. Single nights are too faint more often than too bright: 1,387
   against 852 by three deviations or more, and 829 against 261 by five or more. So upside down gives too few false dips, however many stars there are.
 - **What lasts longer than 10 days cannot be tested like this.** To be fair to a dip a block has to be longer than the dip, and then it holds the same dip in each round. Few blocks
