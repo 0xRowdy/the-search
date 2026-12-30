@@ -21,10 +21,12 @@ import matplotlib.pyplot as plt
 
 RUN_GAP = 0.25          # days. A longer wait ends a run of exposures, as in roman/dips.blood
 FAINT = 3.0             # a point is faint this many times the noise below the median, as sky.PEAK
+SIDE = 5                # measurements in a row that show the usual light before and after a dip
 ALIKE = 0.15            # magnitudes between an open dip and the ordinary star that takes its place
 OPEN, EACH = 75, 15     # open dips, and test pictures for each choice
 REAL_A = 8              # of the 15 for A
-HALF = 0.25             # the second panel holds where at least this share of the largest loss is gone
+HALF = 0.25             # the second panel holds where at least this share of the largest loss is gone,
+PANEL = 2.2             # and it reaches this many times as far to both sides
 CHOICES = {"A": "One dip with one bottom, the same on both sides", "B": "It goes up and down all the time", "C": "One dip of another shape: lopsided, or with two bottoms"}
 SAID = "Some pictures here are SIMULATED. This may be one."
 
@@ -57,11 +59,12 @@ def longest_run(mjd):
 
 
 def read(paths):
-    """Open dips and pairs of stars that OGLE lists, each with one whole dip in the longest run and no second one, pulsating
+    """Open dips and pairs of stars that OGLE lists, each with one dip in the longest run that is seen whole, and no second one, pulsating
     stars, ordinary stars."""
     opened, pairs, pulsating, ordinary = [], [], [], []
     for path in paths:
         with open(path) as f: d = json.load(f)
+        if d["origin"] != "Real": sys.exit(f"{path} is not a report on real data")
         ex, kept = d["exposures"], d["stars"]
         mjd = [e["mjd_utc"] for e in ex]
         run = longest_run(mjd)
@@ -73,7 +76,7 @@ def read(paths):
             s.dip = tuple(24 * (dip[k] - first) for k in ("first_mjd_utc", "last_mjd_utc"))
             inside = s.light[(s.hours >= s.dip[0] - 1e-6) & (s.hours <= s.dip[1] + 1e-6)]
             s.loss, s.most = 1 - np.nanmedian(inside), 1 - np.nanmin(inside)
-            if faint_row(s.hours, s.light, s.noise, *s.dip): continue
+            if faint_row(s.hours, s.light, s.noise, *s.dip) or not seen_whole(s.hours, s.light, s.peers, *s.dip): continue
             checks = {c["name"]: c for c in det["checks"]}
             known = checks["known variable star"]["detail"]
             if status == "Unvetted": opened.append(s)
@@ -96,6 +99,40 @@ def faint_row(hours, light, noise, start, end):
         row = row + 1 if x < 1 - FAINT * noise and not start - 1e-6 <= h <= end + 1e-6 else 0
         if row == 3: return True
     return False
+
+
+def usual(light, peers):
+    """Where the light of `SIDE` measurements in a row is the usual one: their median is at most the scatter of stars as bright below it. The star's own
+    scatter would not do, because a long dip makes it larger."""
+    return np.array([np.median(light[i:i + SIDE]) >= 1 - peers for i in range(len(light) - SIDE + 1)], bool)
+
+
+def seen_whole(hours, light, peers, start, end):
+    """Whether the light is the usual one some time before the dip from `start` to `end`, and some time after it, and no long gap is in its lowest part. If not,
+    a side or the bottom is missing, and no answer is right (docs/research/20-volunteer-pilot.md)."""
+    there = np.isfinite(light)
+    return not gap(hours[there], light[there]) and all(usual(light[there & side], peers).any() for side in (hours < start - 1e-6, hours > end + 1e-6))
+
+
+def gap(hours, light):
+    """Whether measurements are missing for more than a quarter of the lowest part. The hill between two bottoms could hide there."""
+    middle, half, _ = lowest_part(hours, light)
+    waits = np.diff(hours[abs(hours - middle) <= half + 1e-6])
+    return len(waits) == 0 or waits.max() > max(half / 2, 1.5 * np.median(np.diff(hours)))
+
+
+def explains(hours, light, peers):
+    """Whether a picture is good enough to explain A or C: the light is the usual one at the very beginning and at the very end, and the second panel ends
+    before the measurements do."""
+    there = np.isfinite(light)
+    calm_ends = usual(light[there], peers)
+    return bool(calm_ends[0] and calm_ends[-1]) and panel_fits(hours[there], light[there])
+
+
+def panel_fits(hours, light):
+    """Whether the second panel shows nothing but hours in which the star was measured."""
+    middle, half, _ = lowest_part(hours, light)
+    return hours[0] <= middle - PANEL * half and middle + PANEL * half <= hours[-1]
 
 
 def swings(s):
@@ -199,24 +236,42 @@ class Maker:
         s.ordinary.remove(o)
         return Host(o, donor, s.random)
 
-    def dipped(s, shape, donor):
+    def dipped(s, shape, donors, explain=False):
+        """A dip of this shape, as long and as deep as that of one of the `donors`, in the light of an ordinary star."""
+        while True:
+            donor = s.take(donors)
+            for _ in range(5):
+                made = s.dip(shape, donor, explain)
+                if made: return made
+
+    def dip(s, shape, donor, explain):
+        """None if the noise of the ordinary star hides the dip or looks like a second one, or if one side of the dip is missing."""
         host = s.host(donor)
         o, (deep, half, middle), best = host.star, like(shape, donor), None
-        # The noise moves what is measured. So correct the dip for that, and keep the try that comes closest to the donor.
+        # The noise moves what is measured. So measure both in the same way, as the picture shows them, correct the dip, and keep the try that comes closest.
+        length, loss = size(donor.hours, donor.light)
         for _ in range(30):
             light, err = s.fainter.dim(host, 1 - deep * shape((o.hours - middle) / half))
             faint = o.hours[(light < 1 - FAINT * donor.noise) & (abs(o.hours - middle) < half)]
             if len(faint) < 2: break
-            loss = 1 - np.nanmedian(light[(o.hours >= faint[0]) & (o.hours <= faint[-1])])
-            longer, deeper = (donor.dip[1] - donor.dip[0]) / (faint[-1] - faint[0]), donor.loss / loss
+            longer, deeper = np.array([length, loss]) / size(o.hours, light)
             off = abs(np.log(longer)) + abs(np.log(deeper))
-            if best is None or off < best[0]: best = off, light, err, deep, half
+            if best is None or off < best[0]: best = off, light, err, deep, half, faint
             half, deep = half * np.clip(longer, 0.8, 1.25) ** 0.5, min(deep * np.clip(deeper, 0.8, 1.25) ** 0.5, 0.95)
-        # Another star, if the noise of this one hides the dip or looks like a second one.
-        if best is None: return s.dipped(shape, donor)
-        off, light, err, deep, half = best
-        if faint_row(o.hours, light, donor.noise, middle - half, middle + half): return s.dipped(shape, donor)
-        return picture(o.hours, light, err, True, f"SIMULATED: a dip in the light of {o.name}", shape=shape.__name__, like=donor.name, largest_loss=deep, lasts_hours=2 * half, middle_at_hour=middle, stretched=host.stretch.tolist())
+        if best is None: return None
+        off, light, err, deep, half, faint = best
+        as_usual = light / np.nanmedian(light)
+        if faint_row(o.hours, light, donor.noise, middle - half, middle + half) or not seen_whole(o.hours, as_usual, donor.peers, faint[0], faint[-1]): return None
+        if explain:
+            there = o.hours[np.isfinite(light)]
+            if not explains(o.hours, as_usual, donor.peers) or middle - half <= there[SIDE - 1] or middle + half >= there[-SIDE]: return None
+        return picture(o.hours, light, err, "SIMULATED", f"a dip in the light of {o.name}", shape=shape.__name__, like=donor.name, largest_loss=deep, lasts_hours=2 * half, middle_at_hour=middle, stretched=host.stretch.tolist())
+
+    def swung(s, pulsating, donors):
+        """One for B whose second panel shows nothing but hours in which the star was measured."""
+        while True:
+            made = s.swinging(s.take(pulsating), s.take(donors))
+            if panel_fits(np.array(made["light"]["hours"]), np.array(made["light"]["light"])): return made
 
     def swinging(s, pulsating, donor):
         host = s.host(donor)
@@ -226,44 +281,52 @@ class Maker:
         # From the bottom to the top as much as the dip is deep. The best and the worst measurement are left out.
         shrunk = deep / (np.percentile(swing, 98) - np.percentile(swing, 2))
         light, err = s.fainter.dim(host, 1 + shrunk * (swing - 1))
-        return picture(o.hours, light, err, True, f"SIMULATED: the swing of {pulsating.name}, times {shrunk:.2f}, in the light of {o.name}", shape="pulsating", like=donor.name, largest_loss=deep, stretched=host.stretch.tolist())
+        return picture(o.hours, light, err, "SIMULATED", f"the swing of {pulsating.name}, times {shrunk:.2f}, in the light of {o.name}", shape="pulsating", like=donor.name, largest_loss=deep, stretched=host.stretch.tolist())
 
 
-def picture(hours, light, err, simulated, what, **more):
+def picture(hours, light, err, origin, what, **more):
+    """What a picture shows. Its `origin` is "Real" or "SIMULATED", as in the reports, and goes with the numbers into each file."""
     there = np.isfinite(light) & np.isfinite(err)
-    usual = np.median(light[there])
-    return {"simulated": simulated, "what": what, **more, "light": {"hours": hours[there].tolist(), "light": (light[there] / usual).tolist(), "error": (err[there] / usual).tolist()}}
+    level = np.median(light[there])
+    return {"origin": origin, "what": f"{origin}: {what}", **more, "light": {"origin": origin, "hours": hours[there].tolist(), "light": (light[there] / level).tolist(), "error": (err[there] / level).tolist()}}
 
 
-def real(s, what): return picture(s.hours, s.light, s.err, False, f"{what}: {s.name}")
+def real(s, what): return picture(s.hours, s.light, s.err, "Real", f"{what}: {s.name}")
 
 
 # ---- drawing
 
 def lowest_part(hours, light):
-    """The middle and half the length of the stretch around the lowest light in which at least `HALF` of the largest loss is gone. Five
+    """The middle and half the length of the stretch around the lowest light in which at least `HALF` of the largest loss is gone, and that loss. Five
     measurements together count as one, so that a single bad one is no bottom."""
     five = np.array([np.median(light[max(0, i - 2):i + 3]) for i in range(len(light))])
     k = int(np.argmin(five)); level = 1 - HALF * (1 - five[k])
     a = b = k
     while a > 0 and five[a - 1] < level: a -= 1
     while b < len(five) - 1 and five[b + 1] < level: b += 1
-    return (hours[a] + hours[b]) / 2, max((hours[b] - hours[a]) / 2, 0.25)
+    return (hours[a] + hours[b]) / 2, max((hours[b] - hours[a]) / 2, 0.25), 1 - five[k]
+
+
+def size(hours, light):
+    """How long and how deep a dip looks."""
+    there = np.isfinite(light)
+    _, half, loss = lowest_part(hours[there], light[there] / np.median(light[there]))
+    return 2 * half, loss
 
 
 def draw(p, path):
     h, y, e = (np.array(p["light"][k]) for k in ("hours", "light", "error"))
     y, e = 100 * y, 100 * e
-    middle, half = lowest_part(h, y / 100)
+    middle, half, _ = lowest_part(h, y / 100)
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 15, "axes.edgecolor": SOFT, "axes.labelcolor": INK, "xtick.color": SOFT, "ytick.color": SOFT, "axes.titlesize": 16, "axes.titlecolor": INK, "axes.titlelocation": "left"})
     fig, (whole, part) = plt.subplots(1, 2, figsize=(14, 7), dpi=100, width_ratios=[1.75, 1], sharey=True)
     fig.subplots_adjust(left=0.075, right=0.985, top=0.93, bottom=0.185, wspace=0.05)
     marks = dict(fmt="o", ms=5, color=BLUE, ecolor=BLUE, elinewidth=1.2, capsize=0, zorder=3)
     whole.errorbar(h, y, e, **marks)
     whole.set(xlim=(-0.4, 21.4), xticks=range(0, 22, 3), xlabel="Hours", ylabel="Light of the star, in % of its usual light", title="All 21 hours")
-    reach = 2.2 * half
+    reach = PANEL * half
     near = abs(h - middle) <= reach * 1.05
-    part.plot((2 * middle - h - middle)[near], y[near], "o", ms=7, mfc="white", mec=GREY, mew=1.6, zorder=2, label="the same, mirrored")
+    part.plot((2 * middle - h - middle)[near], y[near], "o", ms=7, mfc="white", mec=GREY, mew=1.6, zorder=2, label="the light, mirrored")
     part.errorbar((h - middle)[near], y[near], e[near], label="the light", **marks)
     part.set(xlim=(-reach * 1.08, reach * 1.08), xlabel="Hours before and after its middle", title="The lowest part, and its mirror image")
     part.legend(loc="upper center", bbox_to_anchor=(0.5, -0.115), ncols=2, frameon=False, handletextpad=0.2, columnspacing=1.2, labelcolor=INK, fontsize=14)
@@ -286,21 +349,22 @@ def main(secret, reports, out):
     with open(secret) as f: seed, _, salt = f.read().split()
     opened, pairs, pulsating, ordinary = read(reports)
     print(f"{len(opened)} open dips and {len(pairs)} at pairs of stars, whole and without a second one, {len(pulsating)} RR Lyrae stars that swing, {len(ordinary)} ordinary stars")
-    # Pairs as faint as they get, and as shallow as eight in ten of the open dips.
-    faint = [s for s in pairs if 20.0 <= s.ab < 21.0 and 0.07 <= s.most <= 0.31]
+    # Pairs as shallow as most of the open dips, and of these the ten faintest. OGLE lists hardly any that are as faint as an open dip.
+    faint = sorted((s for s in pairs if 19.5 <= s.ab < 21.0 and 0.07 <= s.most <= 0.31), key=lambda s: -s.ab)[:10]
     make = Maker(int.from_bytes(hashlib.sha256(seed.encode()).digest()[:16], "big"), ordinary)
     shown = [make.take(opened) for _ in range(OPEN)]
     test = [("A", real(make.take(faint), "a pair of stars that OGLE lists")) for _ in range(REAL_A)]
-    test += [("A", make.dipped(even, make.take(opened))) for _ in range(EACH - REAL_A)]
+    test += [("A", make.dipped(even, opened)) for _ in range(EACH - REAL_A)]
     test += [("B", make.swinging(make.take(pulsating), make.take(opened))) for _ in range(EACH)]
-    test += [("C", make.dipped(shape, make.take(opened))) for shape in (fast_then_slow, slow_then_fast, two_bottoms) for _ in range(EACH // 3)]
+    test += [("C", make.dipped(shape, opened)) for shape in (fast_then_slow, slow_then_fast, two_bottoms) for _ in range(EACH // 3)]
 
-    # What explains a choice is easy to see: one of the quarter of the open dips that stand out most, or a bright pair.
+    # What explains a choice is easy to see: one of the quarter of the open dips that stand out most, or a bright pair. And nothing of it is missing.
     clear = sorted(opened, key=lambda s: -s.loss / s.noise)[:len(opened) // 4]
-    bright = sorted((s for s in pairs if s.ab < 20.0), key=lambda s: max(restless(s, s)[:2]) / s.loss)[:5]
-    explain = [("A1", "A", real(make.take(bright), "a pair of stars that OGLE lists")), ("A2", "A", make.dipped(even, make.take(clear))),
-               ("B1", "B", real(make.take(pulsating), "a pulsating star that OGLE lists")), ("B2", "B", make.swinging(make.take(pulsating), make.take(clear))),
-               ("C1", "C", make.dipped(fast_then_slow, make.take(clear))), ("C2", "C", make.dipped(two_bottoms, make.take(clear)))]
+    bright = sorted((s for s in pairs if s.ab < 20.0 and explains(s.hours, s.light, s.peers)), key=lambda s: max(restless(s, s)[:2]) / s.loss)[:5]
+    swung = [s for s in pulsating if panel_fits(*(x[np.isfinite(s.light)] for x in (s.hours, s.light)))]
+    explain = [("A1", "A", real(make.take(bright), "a pair of stars that OGLE lists")), ("A2", "A", make.dipped(even, clear, explain=True)),
+               ("B1", "B", real(make.take(swung), "a pulsating star that OGLE lists")), ("B2", "B", make.swung(swung, clear)),
+               ("C1", "C", make.dipped(fast_then_slow, clear, explain=True)), ("C2", "C", make.dipped(two_bottoms, clear, explain=True))]
 
     all_ = [{"answer": a, "group": "test", **p} for a, p in test] + [{"answer": None, "group": "open", **real(s, "an open dip")} for s in shown]
     order = make.random.permutation(len(all_))

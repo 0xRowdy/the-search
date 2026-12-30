@@ -48,10 +48,11 @@ def main(folders):
     for i, d in enumerate(map(Path, folders)):
         light = json.loads((d / "light.json").read_text())
         for p in json.loads((d / "key.json").read_text())["pictures"]:
-            if p["group"] != "open" and (p["group"] == "explain" or p["answer"] == "B" or not p["simulated"]): continue
+            if p["group"] != "open" and (p["group"] == "explain" or p["answer"] == "B" or p["origin"] == "Real"): continue
             n = numbers(p, light[p["picture"]], d / "upload" / f"{p['picture']}.png")
-            (made if p["simulated"] else real).append(n)
-            sets.append((i, p["simulated"], n))
+            simulated = p["origin"] == "SIMULATED"
+            (made if simulated else real).append(n)
+            sets.append((i, simulated, n))
     print(f"{len(real)} open dips and {len(made)} SIMULATED ones\n\n| | Open dips | SIMULATED | Larger if SIMULATED | P |\n|---|---:|---:|---:|---:|")
     for k in real[0]:
         a, b = (np.array([n[k] for n in g], float) for g in (real, made))

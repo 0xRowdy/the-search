@@ -25,12 +25,21 @@ priv struct Search {
     trials: u64
 }
 
-/// The search by itself: the dip of each star in `ranked` that has one.
-pub fn Field.dips(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>) -> Vec<Event>
+/// What the search says of each star.
+pub struct Found {
+    /// The dip of each star that has one.
+    pub dips: Vec<Event>
+    /// The light curves that were searched in one run at least and have no dip. A star measured too seldom in every run is in neither.
+    pub nothing: Set<u64>
+}
+
+/// The search by itself.
+pub fn Field.dips(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>) -> Found
     needs { std.tasks.Tasks }
     requires levels.len() == f.frames.len()
 {
-    some(f.find_all(f.search(levels, ranked)))
+    let s = f.search(levels, ranked)
+    s.sorted(f.find_all(s))
 }
 
 priv fn Field.search(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>) -> Search needs { std.tasks.Tasks } {
@@ -56,15 +65,19 @@ priv fn Field.find_all(f: Field, s: Search) -> Vec<Option<Event>> needs { std.ta
     std.tasks.par_map_dynamic(Vec.from_fn(s.ranked.len()) { i => i }, 1000) { i => f.find(s, i, .AsMeasured) }
 }
 
-priv fn some(found: Vec<Option<Event>>) -> Vec<Event> {
-    let out: Vec<Event> = []
-    for e in found { if e is .Some(e) { out.push(e.clone()) } }
+/// `found` has the dip of each star of `ranked`.
+priv fn Search.sorted(s: Search, found: Vec<Option<Event>>) -> Found {
+    let out = Found { dips: [], nothing: Set.new() }
+    for i in 0..found.len() {
+        if found[i] is .Some(e) { out.dips.push(e.clone()) }
+        else if s.measured[i].any({ n => n >= s.need }) { let _ = out.nothing.insert(s.ranked[i].curve) }
+    }
     out
 }
 
 /// Looks for stars that dim for hours, tries to explain what it finds, repeats the search where nothing can have dimmed,
-/// and measures what it misses. `ranked` holds the stars to search. The dips stand in the order of the detections.
-pub fn Field.dimming(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>, with: Context) -> (evidence.Report, Vec<ceiling.Ceiling>, Vec<Event>)
+/// and measures what it misses. `ranked` holds the stars to search. The dips in `Found` stand in the order of the detections.
+pub fn Field.dimming(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>, with: Context) -> (evidence.Report, Vec<ceiling.Ceiling>, Found)
     needs { std.tasks.Tasks }
     requires with.parts.len() == f.frames.len() && levels.len() == f.frames.len()
 {
@@ -72,18 +85,18 @@ pub fn Field.dimming(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>
     let told = "${with.about.searched} ${f.told(s)}"
     // A control and made-up dips would show nothing either.
     if s.trials == 0 {
-        return (evidence.Report { channel: .Sky, origin: .Real, searched: told, targets: 0, detections: [], controls: [], recovered: [], terms: with.about.terms.clone(), sources: with.about.sources.clone() }, [], [])
+        return (evidence.Report { channel: .Sky, origin: .Real, searched: told, targets: 0, detections: [], controls: [], recovered: [], terms: with.about.terms.clone(), sources: with.about.sources.clone() }, [], Found { dips: [], nothing: Set.new() })
     }
     let targets = s.measured.count { m => m.any { n => n >= s.need } }
     let found = f.find_all(s)
-    let dips = some(found)
-    let detections = std.tasks.par_map_dynamic(dips, 1) { e => f.detection(s, e, with) }
+    let what = s.sorted(found)
+    let detections = std.tasks.par_map_dynamic(what.dips, 1) { e => f.detection(s, e, with) }
     let controls: Vec<evidence.Control> = []
-    for (how, what) in [
+    for (how, told) in [
         (Order.UpsideDown, "The same light curves mirrored, so that only a star that brightens for hours can pass, such as one that flares or pulsates. A fault that only takes light away cannot show here"),
         (.Shuffled, "The same light curves with the exposures of each run in random order. This shows whether the chance is worked out right. It does not show whether one exposure tells something about the next"),
     ] {
-        controls.push(evidence.Control { what: what.clone(), passed: std.tasks.par_map_dynamic(Vec.from_fn(s.ranked.len()) { i => i }, 1000) { i => f.find(s, i, how).is_some() }.count { b => b } })
+        controls.push(evidence.Control { what: told.clone(), passed: std.tasks.par_map_dynamic(Vec.from_fn(s.ranked.len()) { i => i }, 1000) { i => f.find(s, i, how).is_some() }.count { b => b } })
     }
     let (recovered, checked) = f.completeness(s, found, with)
     let ceilings: Vec<ceiling.Ceiling> = if recovered.is_empty() { [] } else { [ceiling.of("dips that last hours", checked)] }
@@ -93,7 +106,7 @@ pub fn Field.dimming(f: Field, levels: Vec<Option<f64>>, ranked: Vec<Steadiness>
         targets, detections, controls, recovered
         terms: with.about.terms.clone(), sources: with.about.sources.clone()
     }
-    (report, ceilings, dips)
+    (report, ceilings, what)
 }
 
 /// Which runs were searched, and which could not be.
