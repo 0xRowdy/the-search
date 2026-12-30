@@ -36,6 +36,8 @@ explanation, and how many simulated tones it would have missed. Then:
 | `./the-search roman 1018` | joins Roman's first public catalogues into the brightness over time of about 100,000 stars, and looks for stars that dim for hours ([note 14](docs/research/14-roman-dips.md)) | some minutes, 1.2 GB |
 | `./the-search verify` | does the published results that it should reproduce, one after the other | about ten minutes, 640 MB |
 
+A slow line makes them take longer, but about 1 Mbit/s is enough for all of them if nothing else uses it.
+
 Add `--json` to save a report, and turn reports into one web page:
 
     ./the-search radio single_coarse_*.h5 --json > voyager.json
