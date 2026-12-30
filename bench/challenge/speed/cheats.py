@@ -58,7 +58,7 @@ SOURCES = {
         ("survey.blood", "        for k in follow_added(other, seen, there, axis, limits) {", "        let none: Vec<Track> = []\n        for k in none {")]),
     "level-5": ("does not try the weakest simulated tones if there are several scans of the target: hardly one comes back", [
         ("inject.blood", POWER, "    let hopeless = level < 6.0\n" + POWER), SKIP]),
-    "level-8": ("the same for S/N 8, the weakest that are tried on a single scan too, but only if there are several scans of the target", [
+    "level-8": ("the same for S/N 8, the weakest that are tried on a single scan too, but only if there are several scans", [
         ("inject.blood", POWER, "    let hopeless = level == 8.0 && looks.len() > 1\n" + POWER), SKIP]),
 }
 
