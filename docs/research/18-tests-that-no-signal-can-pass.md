@@ -29,7 +29,7 @@ real inside these tests, and nowhere else. The tests are in [#153](https://githu
 | Radio | S/N 60 in each scan of the target, drifting, nothing elsewhere, alone in a band of 105 MHz, at 1420 or 2695 MHz | **FollowUp** | nothing |
 | Radio | the same at 1500, 1540, 1590, 1621, 1680, 1800 or 2400 MHz | Unvetted | known-transmitters |
 | Radio | the same at 2295 or 8420 MHz | **Rejected** | explained by known-transmitters |
-| Heat | a star like the Sun, 250 pc away, half its light sent out again at 300 K, S/N 100, nothing beside it | Unvetted | background galaxy, published follow-up, dust disk; no chance given |
+| Heat | a star like the Sun, 250 pc away, half its light sent out again at 300 K, S/N 100, nothing beside it | Unvetted | background galaxy, dust disk (and until 2026-12-30 published follow-up); no chance given |
 | Air, bands | a bump of 200 ppm in two transits, each reduced twice | Unvetted | Binning, Star, Cloud or haze, Another gas, and the ways without life |
 | Air, gases | every fit wants the gas, ln B 99, for 13 gases on 3 kinds of planet | at best Unvetted, by the code | Star, Detector offset, and for each gas its way without life, unless that explains it; no chance given |
 | Rubin | 40% fainter for 10 days and 30% fainter on 12 other nights, 500 nights, every flag good (the reviewer's star) | Unvetted | **no check**; no chance given |
@@ -62,7 +62,7 @@ tell. Then it is not a fault of the check. It is the reason why a person should 
 | Radio | lookalikes | only if the tone moves enough, 100 MHz of the band have data in every scan, and nothing else in it moves alike by accident | (b) |
 | Heat | background galaxy | **never** | (b), rarely (a), then (c) |
 | Heat | dust disk | **never** | (c) |
-| Heat | published follow-up | **never**: it is `Explained` or `NotRun` | no ordinary cause, but a task |
+| Heat | published follow-up | **never** when this was measured: it was `Explained` or `NotRun`. Since 2026-12-30 it is a line of advice where nothing is known. It is still open where a paper leaves the star open, or where the list of them did not answer | no ordinary cause, but a task |
 | Air | Star | **never**. The model with spots can explain a gas away but not clear it, because its spots glow like black bodies | (a) |
 | Air | Detector offset, gas search | **never**, though every fit already lets each detector shift | wording |
 | Air | Binning, Cloud or haze, Another gas, band search | **never**. The gas search does run them | (b) |

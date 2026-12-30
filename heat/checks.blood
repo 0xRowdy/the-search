@@ -198,8 +198,8 @@ priv fn show(x: f64, places: u64) -> str { std.text.fmt_f64_fixed(x, places) }
 /// Tries every ordinary explanation. `searched` is how many stars had the chance to show up.
 pub fn checks(c: Excess, templates: [Star], around: Surroundings, usual: Usual, searched: f64) -> Vec<evidence.Check> {
     let s = c.star
-    [
-        galaxy(s, searched), shift(s, around), second_star(around), seen_beside(s, around), radio(s, templates, around), haze(around), published(s, around), disk(around), young(s),
+    let out = [
+        galaxy(s, searched), shift(s, around), second_star(around), seen_beside(s, around), radio(s, templates, around), haze(around), disk(around), young(s),
         if usual.variability(s) is .Some(v) {
             check("variable star", if v > MAX_VARIABILITY { .Explained } else { .Survived },
                 "varies ${show(v, 2)} times as much as usual for its brightness; the limit is $MAX_VARIABILITY")
@@ -213,6 +213,8 @@ pub fn checks(c: Excess, templates: [Star], around: Surroundings, usual: Usual, 
             "absolute G ${show(s.mag[0] - dimming(c.fit.cover), 2)} without the swarm, colour BP-RP ${show(s.mag[1] - s.mag[2], 2)}"),
         saturated(s),
     ]
+    if published(s, around) is .Some(k) { out.push(k) }
+    out
 }
 
 /// Whether the star behind the swarm would be a giant or a white dwarf (Hephaistos II, Eqs. A1 and A2). The
@@ -370,17 +372,19 @@ priv fn haze(around: Surroundings) -> evidence.Check {
     check(name, if h > MAX_HAZE { .Explained } else { .Survived }, "the sky glows at ${show(h, 2)} MJy/sr at 100 micrometres; the limit is $MAX_HAZE")
 }
 
-priv fn published(s: Star, around: Surroundings) -> evidence.Check {
+/// What others found out about this star. `None` if we know of nothing: that is no ordinary cause that was left untested (docs/adr/0006), so `report_on` says
+/// to search the literature instead.
+priv fn published(s: Star, around: Surroundings) -> Option<evidence.Check> {
     let name = "published follow-up"
     for (id, explained, paper) in FOLLOWED_UP {
         if id != s.id { continue }
-        return if explained { check(name, .Explained, paper) } else { check(name, .NotRun { why: "the paper leaves it open: $paper" }, "") }
+        return .Some(if explained { check(name, .Explained, paper) } else { check(name, .NotRun { why: "the paper leaves it open: $paper" }, "") })
     }
     if (std.slice.any(around.near.sources) { n => n.catalogue == EXTREME }) {
-        return check(name, .NotRun { why: "already published, and the paper leaves it open: listed by Theissen & West 2017 (arXiv:1702.08465, table 4) among stars with extreme infrared light, for which they suggest dust from colliding planets" }, "")
+        return .Some(check(name, .NotRun { why: "already published, and the paper leaves it open: listed by Theissen & West 2017 (arXiv:1702.08465, table 4) among stars with extreme infrared light, for which they suggest dust from colliding planets" }, ""))
     }
-    if not_searched(around, [EXTREME]) is .Some(o) { return check(name, o, "") }
-    check(name, .NotRun { why: "this program knows of no follow-up of this star; search the literature" }, "")
+    let o = not_searched(around, [EXTREME])?
+    .Some(check(name, o, ""))
 }
 
 priv fn disk(around: Surroundings) -> evidence.Check {
@@ -420,6 +424,7 @@ pub fn report_on(c: Excess, fine: Option<Fit>, templates: [Star], around: Surrou
     let (plain, _) = bare(s, templates)
     let f = fine ?? c.fit
     let grid = if fine is .Some(_) { "" } else { ", on the coarse grid" }
+    let read = if published(s, around) is .None { "A published follow-up that this program does not know of, so search the literature first; or an" } else { "An" }
     evidence.Detection {
         id: "heat-${s.id}",
         channel: .Heat,
@@ -430,7 +435,7 @@ pub fn report_on(c: Excess, fine: Option<Fit>, templates: [Star], around: Surrou
         ln_p_local: .None,
         trials: searched,
         checks: checks(c, templates, around, usual, searched),
-        refute: "An infrared picture sharper than 0.5 arcseconds, such as JWST's, that shows the heat beside the star; or a mid-infrared spectrum with the features of dust or of a galaxy.",
+        refute: "$read infrared picture sharper than 0.5 arcseconds, such as JWST's, that shows the heat beside the star; or a mid-infrared spectrum with the features of dust or of a galaxy.",
         sources: sources.clone(),
     }
 }
