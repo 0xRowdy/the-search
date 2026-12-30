@@ -357,8 +357,18 @@ real tone loses nothing by it outside the protected bands, because it cannot rea
   expected, 64, 160 and 223 cadences had a false tone on the target, and 55, 58 and 11 had one that still survived. Both counts were those put in for 64, 152 and
   197 of them. In the rest the search missed some of the lines.
 - *Simulated tones in the real scans of Ross 128.* In the protected band, 1400 to 1427 MHz, 161 of 240 with S/N 20 were followed and quiet elsewhere. There is
-  no false alarm in either role, and all 161 survived with the limit of then, S/N 8 in the weakest scan elsewhere. With the limit of now this is not measured yet. Among the satellite phones, 1617.8 to 1626.4 MHz, it was 52 of 240, and with S/N 40 109 of 240. All of them
+  no false alarm in either role, and all 161 survived with the limit of then, S/N 8 in the weakest scan elsewhere. Among the satellite phones, 1617.8 to 1626.4 MHz, it was 52 of 240, and with S/N 40 109 of 240. All of them
   get `NotRun`, and none is rejected by the count.
+- *Such tones with the limit of now.* These are not the 240 of then but a new draw, put in with `tools/check/add_tones.py` from 1400.2 to 1426.8 MHz (seed 20). Half drift by less than 0.16 Hz/s, half by up to 3.9 Hz/s, which spreads
+  them over several channels. Again there is no false alarm in either role, and no tone that nobody can judge:
+
+  | S/N | Followed and quiet elsewhere, of 240 | `Survived` if S/N 8 were enough | `Survived` now | Of the slow half | Of the fast half |
+  |---:|---:|---:|---:|---:|---:|
+  | 15 | 119 | 119 | 51 | 51 of 115 | 0 of 4 |
+  | 20 | 134 | 133 | 119 | 116 of 116 | 3 of 18 |
+  | 30 | 170 | 168 | 141 | 116 of 116 | 25 of 54 |
+
+  This band is protected, so here a tone that loses `Survived` loses the chance of `FollowUp`. At S/N 20 that is 14 of 134, all of them fast. That fewer are followed than the 161 of then can come from the other tones or from the rules since then. We did not measure which.
 - *The real scans, 1024 to 1926 MHz.* From 1610 to 1626.5 MHz, the band of the satellite phones, 14 tones pass only on the target and 21 only
   elsewhere. That is 8 and 15 if lines closer than 1.5 kHz are one signal. All 14 get `NotRun`. One other tone passes, at 1555.5 MHz, with none elsewhere
   from 1518 to 1559 MHz. That is no more than chance allows, and satellites transmit there too, so it stays `Unvetted`. No status changes.
@@ -417,11 +427,16 @@ Both, in the real scans of results-5, for the simulated tones of all strengths a
 | Ross 128 | 4,394 | 3,486 (79%) | 2,658 (60%) | 2,658 (60%) | none |
 | Barnard's star, 1.1 to 1.9 GHz | 4,688 | 4,200 (90%) | 3,307 (71%) | 3,307 (71%) | none |
 | Barnard's star, 1.8 to 2.7 GHz | 4,648 | 3,464 (75%) | 2,709 (58%) | 2,709 (58%) | none |
-| Wolf 359 | not measured yet | | | | 1164 to 1300 and 1518 to 1559 MHz |
-| Lalande 21185 | not measured yet | | | | 960 to 1164 and 1559 to 1610 MHz |
+| Wolf 359 | 4,442 | 3,820 (86%) | 2,959 (67%) | 2,705 (61%) | 1164 to 1300 and 1518 to 1559 MHz |
+| Lalande 21185 | 4,337 | 3,361 (77%) | 2,655 (61%) | 2,196 (51%) | 960 to 1164 and 1559 to 1610 MHz |
 
 The limit costs weak tones most: at S/N 15 24 of 412 keep it for Ross 128, at S/N 20 424 of 518, at S/N 70 978 of 992. The second rule costs whole bands or nothing. In the bands of the table every tone gets `NotRun`, however loud it is.
+All that it costs for Wolf 359 is at one of the eight places, 1529.3 MHz, where 254 of 419 had `Survived` and none has it now: with the roles swapped three tones come up from 1518 to 1559 MHz, nobody can judge any of them, and so that whole band is closed.
+For Lalande 21185 it is two places: 1142.6 MHz, where 437 of 551 had it, and 1611.3 MHz, where it takes the last 22 of 549, those below 1610 MHz.
 No tone loses the chance of `FollowUp` by it there: others may send in all four bands, and `known-transmitters` clears a tone only in a protected one.
+
+Lalande 21185 was measured on the parts of its scans that the search reads at these places, not on whole scans checked again. Each part had the same SHA-256 where it came from and where it was searched. What was not copied cannot be unpacked,
+and the search ends with an error if it reads it, so a gap cannot pass as quiet sky. For Barnard's star from 1.1 to 1.9 GHz such parts gave the same answer as the whole scans, byte for byte. In all five searches the tones that came back add up to the completeness in results-5.
 
 False alarms that can be judged close bands too, and did so before. How much of the band is closed to every tone that each scan shows, from the scans of results-5 searched with the roles swapped:
 
