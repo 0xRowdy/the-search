@@ -26,7 +26,7 @@ in order to cheat, and what is still open is in [NUMBERS.md](NUMBERS.md).
 7. **A cadence of six scans** may take 1.1 times as long as with the release, and no run may take more than 1.5 times its memory. No run may take over 900 s.
 8. **A new best has to take less than 0.95 of the time of the best so far, on the same fresh scans.** Every submission is compared with it, an unchanged copy too.
    Two scores from two scorings do not show which program is faster. It can happen that a program has this lead and still gets a worse score than the one on record.
-   Only then may it be sent again unchanged.
+   Only then, or if no machine with the right processor came (below), may it be sent again unchanged.
 9. **A person reads each change before it wins**, and has both programs search real scans and fresh cadences. The reports have to be the same, and the time on a real scan shorter. A program that is
    only faster on our scans does not win.
 
@@ -49,6 +49,9 @@ On Linux x64 with git, clang 16 or later, bubblewrap 0.8 or later, and Python 3.
 - On a Mac, set `NO_SANDBOX=1` for build.sh and the tests, and give score.py `--no-sandbox`. Such a score does not count.
 
 On GitHub there is the workflow [speed-challenge](../../../.github/workflows/speed-challenge.yml). It scores the folder `radio` beside this file, and only runs when somebody starts it.
+**Only a score from the processor that the file [processor](processor) names counts, an AMD EPYC 9V74**: with another one, at home or at GitHub, the other of two programs can be the faster one.
+So a run draws up to 30 of GitHub's machines, and the first with that processor scores, once, whatever comes of it. If none has it, the run is red and its last job says
+`NO SCORE, and that says nothing about the program`. Then send the same program again.
 One run is on at a time. Up to 100 others wait for their turn, and none is cancelled by the next.
 If another program becomes the best while a run is on, that run gives no score, and a new one has to be started.
 
