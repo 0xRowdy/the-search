@@ -221,7 +221,7 @@ processor had only the Voyager scans, and we have no other Mac. On Linux the pro
 - **The date and the version** (`made`). They are left out of the comparison, and the job names the version.
 - **Roman's lists.** The program asks STScI each time which exposures it recommends. If there is no answer, it prints a line and picks from all exposures. It also goes on without OGLE's lists, or when it cannot look closer at a missing star. All of these change the report. So a job has to fix each
   list by its SHA-256.
-- **Radio's lists of satellite orbits.** The program gets old ones from web.archive.org. If one is missing, it says so, goes on, and ends without an error. That is not rare: the reviewer got none of the four on one evening, and two addresses answered "too many requests". We blocked the network on purpose: the search of the piece with
+- **Radio's lists of satellite orbits, up to version 0.4.1.** Later versions bring them along, so this cannot happen any more. Version 0.4.1 gets old ones from web.archive.org. If one is missing, it says so, goes on, and ends without an error. That is not rare: the reviewer got none of the four on one evening, and two addresses answered "too many requests". We blocked the network on purpose: the search of the piece with
   Iridium's satellites found the same 105 tones, but gave other reasons in its checks, and the report was 20% shorter **[m]**.
 - **Files that change.** STScI replaces catalogues when it works on them again, and the list of exposures grows. A question to Amazon can name the version of a file, without an account; we tried it. A job has to name every exposure and its version.
 - **Rubin**, because of the nightly alerts.
