@@ -22,7 +22,7 @@ import numpy as np
 WIDE, ROWS, TSAMP, STARTS = 8192, 16, 18.253611, (0.0, 640.0, 1280.0)
 LEVEL, SPREAD = 1000.0, 30.0
 SPECTRUM = np.array([[s / TSAMP + t for t in range(ROWS)] for s in STARTS])  # when each spectrum begins, counted in spectra
-# The turning Earth: spin^3 * radius / c (IERS Conventions 2010, table 1.1), for 1420 MHz and channels of 2.7939677 Hz, per spectrum squared.
+# The turning Earth: spin^3 * radius / c (IERS Conventions 2010, tables 1.2 and 1.1), for 1420 MHz and channels of 2.7939677 Hz, per spectrum squared.
 EARTH = 7.292115e-5**3 * 6378136.6 / 299792458 * 1.42e9 / 2.7939677 * TSAMP**2
 
 

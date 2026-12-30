@@ -140,7 +140,13 @@ class Run(unittest.TestCase):
         self.assertEqual(len(read.call_args.args[0]), 2_000_001)
 
     def test_no_core_file(self):
-        self.assertEqual(box.run([sys.executable, "-c", "import resource; print(resource.getrlimit(resource.RLIMIT_CORE))"], 5, 1000)[1], b"(0, 0)\n")
+        """Nor a call of a crash reporter behind a pipe: core(5) says that Linux does not heed the limit there, but its fs/coredump.c heeds the 1. Who
+        starts it with a hard limit of 0 keeps that."""
+        look = "import resource; print(resource.getrlimit(resource.RLIMIT_CORE))"
+        ask = f"import sys; sys.path.insert(0, '..'); import box; print(box.run([sys.executable, '-c', {look!r}], 5, 1000)[1].decode(), end='')"
+        for given, then in ("ulimit -Sc 0", "(1, 1)\n"), ("ulimit -c 0", "(0, 0)\n"):
+            with self.subTest(given):
+                self.assertEqual(subprocess.run(["sh", "-c", given + '; exec "$@"', "sh", sys.executable, "-c", ask], capture_output=True, text=True).stdout, then)
 
     def test_the_sandbox_refuses_other_processors(self):
         with mock.patch("platform.machine", return_value="aarch64"), self.assertRaisesRegex(SystemExit, "only tried on x86-64"): box.boxed(["true"], {}, {})
