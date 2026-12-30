@@ -54,11 +54,27 @@ now at 1619.361118 MHz.
 
 | | |
 |---|---|
-| Lists used | [CelesTrak](https://celestrak.org) of 2016 [May 7](https://web.archive.org/web/20160507190630id_/http://celestrak.com:80/NORAD/elements/iridium.txt) and [June 8](https://web.archive.org/web/20160608015935id_/http://celestrak.com/NORAD/elements/iridium.txt) (Iridium, 17 days before the scans and 14 after) and [May 19](https://web.archive.org/web/20160519123223id_/http://www.celestrak.com:80/NORAD/elements/geo.txt) (geostationary), as the Internet Archive kept them. SHA-256 in `cli/orbits.blood` |
-| Terms | The data are the US Space Command's. Its [documentation page](https://www.space-track.org/documentation) gives everyone permission to pass on two-line elements if the source is named. The report names it. We link to the lists and fetch them, and keep only the lines of three satellites in the code: Iridium 39 for `verify`, Iridium 98 and GOES 13 for the tests |
+| Lists used | [CelesTrak](https://celestrak.org) of 2016 [May 7](https://web.archive.org/web/20160507190630id_/http://celestrak.com:80/NORAD/elements/iridium.txt) and [June 8](https://web.archive.org/web/20160608015935id_/http://celestrak.com/NORAD/elements/iridium.txt) (Iridium, 17 days before the scans and 14 after) and [May 19](https://web.archive.org/web/20160519123223id_/http://www.celestrak.com:80/NORAD/elements/geo.txt) (geostationary), as the Internet Archive kept them. Their addresses and SHA-256 are in `cli/orbits.blood`, and those of the lists of GPS satellites |
+| Terms | We may pass the lists on if we name the source ([its words](#may-we-pass-the-lists-on)). The report names it |
+| Where they are now | The six lists come with the program, in `cli/orbit_lists.blood`, 118 KB. Nothing is fetched. Until version 0.4.1 the program got them from the Internet Archive, which sometimes answered "too many requests". Then a list was missing, and two people got different reports for the same scans |
 | What is missing | The Archive keeps a copy when it happens to, some weeks apart. Satellites whose orbits are not published are missing, and one that was moved between two lists can be in the wrong place in both. So a list can say who was up, never that nobody was |
 
 Space-Track itself has the full history, but it needs an account, so it is not used.
+
+### May we pass the lists on?
+
+Yes, for the orbits. Read on 2026-12-30:
+
+- **US Space Command**, whose data these are, on its [documentation page](https://www.space-track.org/documentation), under "Redistribution of Basic SSA Information": "USSPACECOM has provided
+  express blanket approval for transfer/redistribution of basic SSA data and services accessed via www.Space-Track.org conditioned on appropriate citation. Publications of analysis based on
+  USSPACECOM data also require appropriate citations. Basic SSA data are Two-Line Elements (TLEs) and Orbital Mean-element Messages (OMMs); SATCAT; and Satellite Decay and Reentry Data."
+- The user agreement on the same page forbids to pass data on "without prior express approval". The sentence above is that approval.
+- **CelesTrak**, which made the lists, passes on data of Space-Track, and says so: it "has received continuing authority to redistribute Space Track data" ([notice of 2007 May
+  16](https://celestrak.org/NORAD/elements/notice.php)). To the orbits it adds only which satellites are in a list, and marks such as `[+]` for one that works. On its [usage
+  policy](https://celestrak.org/usage-policy.php) and the pages that we read we found no terms for copies.
+- **The Internet Archive** only kept the copies.
+
+The source is named in each report, in `cli/orbit_lists.blood` and here.
 
 ## How wrong an old orbit is
 
@@ -211,8 +227,8 @@ Where channels are wider than 11.7 Hz, too few of them lie 17 to 40 Hz beside a 
 There the check is `NotRun` and says so. A spectrum without any scatter counts as lost data.
 
 In every other case the answer is `NotRun`, with the reason. It is never `Survived`: our list may lack a satellite,
-and that must not make a tone look better. If the lists cannot be fetched or are too old, or the telescope is not
-Green Bank or Parkes, it is `NotRun` too. The report names each list that could not be fetched, because even one
+and that must not make a tone look better. If the lists are missing or too old, or the telescope is not
+Green Bank or Parkes, it is `NotRun` too. The report names each list that is missing, because even one
 changes the result (see the table below). It also says that completeness does not include this check: a tone counts
 as found if it is in every scan of the target and not heard elsewhere, whatever the other checks say.
 
@@ -642,4 +658,5 @@ The 2824 bursts, the line at 1694.587 MHz, the scatter around the 14 tones, the 
 to its neighbour, what an empty line gets in step 4, and the first version of the check came from scripts that are
 not kept here.
 
-To check scans of another date, add the nearest lists to `kept_lists` in `cli/orbits.blood`, with their SHA-256.
+To check scans of another date, add the nearest lists to `kept_lists` in `cli/orbits.blood`, with their SHA-256, and their lines to
+`cli/orbit_lists.blood`.
