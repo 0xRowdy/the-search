@@ -31,7 +31,7 @@ def report(detector, random):
         dips.append({"first_mjd_utc": MJD[seen[0]], "last_mjd_utc": MJD[seen[-1]], "start_cut_off": False, "end_cut_off": False, "light": light(ab, 1 - deep * np.cos(np.pi / 2 * np.clip((HOURS - middle) / half, -1, 1)) ** 2, 1.2)})
     detections, statuses, dips = [], [], []
     for _ in range(130): dip(random.uniform(20.5, 22), "not listed", "Unvetted")
-    for k in range(20): dip(19.5 if k < 6 else 20.5, f"OGLE-LMC-ECL-{k}, NC, 3 days", "Rejected")
+    for k in range(20): dip(19.0 if k < 6 else 20.5, f"OGLE-LMC-ECL-{k}, NC, 3 days", "Rejected")
     for k in range(5):
         dip(21, "not listed, unfinished", "Unvetted", middle=20.5)
         dip(20.5, f"OGLE-LMC-ECL-{k}, NC, unfinished", "Rejected", middle=0.4)
@@ -171,15 +171,71 @@ class ByHand(unittest.TestCase):
         np.testing.assert_allclose(pictures.slow_then_fast(x), pictures.fast_then_slow(-x))
 
     def test_three_faint_measurements_in_a_row_are_a_second_dip(self):
-        hours, light = np.arange(10.0), np.ones(10)
-        light[[1, 2, 3]] = 0.8
-        self.assertFalse(pictures.faint_row(hours, light, 0.05, 1, 3))
-        light[[6, 8]] = 0.8
-        self.assertFalse(pictures.faint_row(hours, light, 0.05, 1, 3))
-        light[7] = np.nan       # not measured, so the row goes on
-        self.assertFalse(pictures.faint_row(hours, light, 0.05, 1, 3))
-        light[9] = 0.8
-        self.assertTrue(pictures.faint_row(hours, light, 0.05, 1, 3))
+        hours, light = np.arange(20.0), np.ones(20)
+        light[1:6] = 0.8
+        second = lambda: pictures.second_dip(hours, light, 0.05, 0.05, 1, 5)
+        self.assertFalse(second())
+        light[[12, 14]] = 0.8
+        self.assertFalse(second())
+        light[13] = np.nan      # not measured, so the row goes on
+        self.assertFalse(second())
+        light[15] = 0.8
+        self.assertTrue(second())
+
+    def test_a_weaker_second_dip_is_one_too_and_a_drift_or_the_edge_of_the_dip_is_none(self):
+        # The dip loses 20%, so a second one has to lose more than 5%. Two times the scatter is 2%. The search itself would see nothing with a noise of 5%.
+        hours, one = np.arange(40.0), np.ones(40); one[10:16] = 0.8
+        def second(places, light, base=one): 
+            x = base.copy(); x[places] = light
+            return pictures.second_dip(hours, x, 0.05, 0.01, 10, 15)
+        self.assertTrue(second(slice(26, 31), 0.93)); self.assertTrue(second(slice(0, 5), 0.93), "one that has begun before")
+        self.assertFalse(second(slice(26, 31), 0.96), "too weak")
+        self.assertFalse(second(slice(26, 28), 0.93), "two points are no dip")
+        self.assertFalse(second(slice(16, 22), 0.94), "the light has not come back in between")
+        self.assertFalse(second(slice(0, 40), one * (1 + 0.03 * np.sin(hours / 6))), "a drift of 3%")
+        shallow = np.ones(40); shallow[10:16] = 0.95
+        self.assertFalse(pictures.second_dip(hours, np.where((hours > 25) & (hours < 31), 0.985, shallow), 0.05, 0.01, 10, 15), "less than two times the scatter")
+
+    def test_the_mirror_line_goes_through_the_middle_of_an_even_dip(self):
+        # An even dip around hour 10.03, with a scatter of 2%. One stray point on its edge moves the middle between both ends, and not the line.
+        hours, random, off = 0.145 * np.arange(145), np.random.default_rng(3), []
+        for _ in range(40):
+            light = 1 - 0.2 * pictures.even((hours - 10.03) / 2) + random.normal(size=145) * 0.02
+            middle, half, _ = pictures.lowest_part(hours, light)
+            off.append([abs(x - 10.03) for x in (middle, pictures.mirror(hours, light, middle, half))])
+        old, new = np.median(off, axis=0)
+        self.assertLess(new, 0.05); self.assertLess(new, 0.8 * old)
+        # A lopsided one has no such line: blue and grey lie apart wherever it is.
+        light = 1 - 0.2 * pictures.fast_then_slow((hours - 10) / 2)
+        at = pictures.mirror(hours, light, *pictures.lowest_part(hours, light)[:2])
+        near = abs(hours - at) < 1.5
+        self.assertGreater(np.max(abs(light[near] - np.interp(2 * at - hours[near], hours, light))), 0.05)
+
+    def test_the_second_panel_shows_nothing_but_measured_hours(self):
+        hours = 0.145 * np.arange(145)
+        # Up and down with a period of 8 hours. The lowest points are at hours 1 and 9 and 17, and the first a little lower. Its surroundings are cut off.
+        light = 1 - 0.1 * np.cos(2 * np.pi * (hours - 1) / 8) - 0.005 * (hours < 3)
+        at, reach = pictures.panel(hours, light)
+        self.assertTrue(min(abs(at - 9), abs(at - 17)) < 0.2 and at - reach >= 0 and at + reach <= hours[-1], (at, reach))
+        # One dip close to the beginning: the panel gets narrower, but it holds the dip.
+        light = 1 - 0.2 * pictures.even((hours - 2.5) / 2)
+        at, reach = pictures.panel(hours, light)
+        self.assertAlmostEqual(at, 2.5, 1); self.assertAlmostEqual(reach, 2.5, 1)
+        # In the middle it reaches 2.2 times as far as a quarter of the loss: 2.2 * 2/3 * 2 hours = 2.93.
+        at, reach = pictures.panel(hours, 1 - 0.2 * pictures.even((hours - 10) / 2))
+        self.assertAlmostEqual(at, 10, 1); self.assertAlmostEqual(reach, 2.93, delta=0.2)
+
+    def test_a_stray_point_does_not_squeeze_the_picture(self):
+        hours, err = 0.145 * np.arange(145), np.full(145, 0.01)
+        light = 1 - 0.2 * pictures.even((hours - 10) / 2) + np.random.default_rng(3).normal(size=145) * 0.01
+        low, high = pictures.limits(hours, light, err)
+        self.assertLess(low, 100 * (light - err).min()); self.assertGreater(high, 100 * (light + err).max())
+        far = light.copy(); far[[20, 120]] = 1.5, 0.5
+        self.assertEqual([round(x) for x in pictures.limits(hours, far, err)], [round(low), round(high)])
+        far = light.copy(); far[int(np.argmin(light))] = 0.6      # in the dip nothing is hidden
+        self.assertLess(pictures.limits(hours, far, err)[0], 60)
+        far = light.copy(); far[20:23] = 1.5                      # three in a row are not stray
+        self.assertGreater(pictures.limits(hours, far, err)[1], 150)
 
     def test_a_dip_is_seen_whole_if_the_usual_light_is_there_on_both_sides(self):
         # The scatter of stars as bright is 2%, so five in a row with a median of 98% or more are at the usual light (docs/research/20-volunteer-pilot.md).
