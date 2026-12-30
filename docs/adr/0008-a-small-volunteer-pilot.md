@@ -144,7 +144,7 @@ Each can be one issue, and each with code in it one small pull request. Those ma
 5. \* `roman --job FILE`: exactly the exposures and file versions that the file names, or an error.
 6. \* `fingerprint`: the SHA-256 of login, job and report without `made`.
 7. The release workflow runs one small job on Linux and on a Mac and compares the bytes, so that a new version cannot break this unnoticed.
-8. The repository of the pilot: job list, instructions, form for the issue, and the script that reads them. A dry run on three computers of ours, one with an AMD processor, with 200 exposures.
+8. The repository of the pilot: job list, instructions, form for the issue, and the script that reads them. A dry run with 200 exposures on three computers of ours: a Mac, Linux with Intel and with AMD.
 9. The 16 detectors, four a week, and 20 dips from each.
 10. The numbers, in a note.
 

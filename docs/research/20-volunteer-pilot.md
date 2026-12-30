@@ -13,7 +13,7 @@ Each number is marked: **[m]** measured by us, **[s]** from the source beside it
   One Roman job takes about two minutes of processor time and leaves about 165 dips that nobody has looked at.
 - **It stays that way for each deeper search we could think of, taken by itself.** All deeper radio searches at once would keep a new desktop computer busy for one to two and a half years **[e]**.
   There ten volunteers would help. The one search that nobody can do alone is in recordings of the raw voltages: tens of core-years for one star **[e]**. Most of those recordings were deleted.
-- **A report is the same on every computer we tried**, byte for byte: Mac and Linux, 1, 2 and 4 threads, radio and Roman. So two strangers' reports can be compared by
+- **A report is the same on every computer we tried**, byte for byte: a Mac, Linux with Intel and with AMD, 1, 2 and 4 threads, radio and Roman. So two strangers' reports can be compared by
   one line of 64 characters.
 - **So a first pilot should test two things:** can we trust a report from a stranger, and can strangers judge the leftovers well? It should not promise more computing.
 
@@ -112,13 +112,13 @@ Yes, in every case we tried. Same day, same files, whole report with `--json`, c
 
 | Search | Mac (M2 Max) | Linux (i7-7700K) | Bytes | SHA-256 begins |
 |---|---|---|---:|---|
-| Voyager 1, six scans | 1 and 2 threads | 1 and 4 threads | 36,641 | `7038ce48` |
+| Voyager 1, six scans | 1 and 2 threads | 1 and 4 threads, and 1 thread on an AMD Ryzen 7 9800X3D | 36,641 | `7038ce48` |
 | Wolf 359, 1620 to 1623 MHz, crowded with Iridium's satellites | 1 thread | 1 and 4 threads | 435,560 | `69235bd9` |
 | Wolf 359, 1575 to 1578 MHz, crowded with GPS | 1 thread | 1 and 4 threads | 599,833 | `4c5288a4` |
 | Roman, programme 1018, detector 1, 48 exposures | 1 thread | 1 and 4 threads | 394,511 | `464a5416` |
 
-The reason is that Blood brings its own sines, exponentials and logarithms, and that the program adds numbers up in an order that does not hang on the number of threads. On the Mac we did not try four threads. We tried no
-AMD processor for this and no other Mac. A pilot will.
+The reason is that Blood brings its own sines, exponentials and logarithms, and that the program adds numbers up in an order that does not hang on the number of threads. On the Mac we did not try four threads. The AMD
+processor had only the Voyager scans, and we have no other Mac. A pilot will try more.
 
 A report differs all the same in these cases, and a job must rule them out:
 
@@ -222,7 +222,7 @@ What we do not have: **the report does not hold the light curve of a dip**, only
 - Time and memory of a Roman job with 200 exposures on a small computer. We measured 48, to keep the download small.
 - Whether STScI keeps old versions of its files, and for how long.
 - Whether other Roman programmes watch one field long enough.
-- A report from an AMD processor to compare. The computer that we wanted to use was busy.
+- Whether crowded scans and Roman give the same report on an AMD processor too. That computer was busy, so it only had the small job.
 
 ## How to get these numbers again
 
