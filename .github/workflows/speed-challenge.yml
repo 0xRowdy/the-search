@@ -10,7 +10,8 @@ name: speed-challenge
 # one after the other, and the first that has it scores. Before it builds anything it leaves the artifact `taken`, and whoever finds that does
 # not score. So whatever becomes of the first, a refused program, an error, a timeout or a lost machine, a run scores only once. That needs one
 # machine at a time: GitHub lets two of them leave an artifact of the same name. A machine that fails does not end the run, as it may be one that
-# nobody needs. The last job alone says whether there is a score, and leaves it as the artifact `score`.
+# nobody needs. The last job alone says whether there is a score, and leaves it as the artifact `score`. Until then the log only says that the
+# scoring is over, and not how it went, as the run can still be cancelled.
 on: workflow_dispatch
 
 permissions: {}
@@ -25,7 +26,7 @@ jobs:
   draw:
     if: github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 40
     continue-on-error: true
     strategy:
       max-parallel: 1
@@ -91,7 +92,8 @@ jobs:
         if: steps.machine.outputs.scores
         run: |
           best=(); if [ -e "$RUNNER_TEMP/best" ]; then best=(--best "$RUNNER_TEMP/best" --branch "$BRANCH"); fi
-          "$RUNNER_TEMP/python/bin/python" "$SPEED"/score.py --candidate "$RUNNER_TEMP/candidate" "${best[@]}" --reference "$RUNNER_TEMP/reference" --out "$RUNNER_TEMP/score.json"
+          "$RUNNER_TEMP/python/bin/python" "$SPEED"/score.py --candidate "$RUNNER_TEMP/candidate" "${best[@]}" --reference "$RUNNER_TEMP/reference" --out "$RUNNER_TEMP/score.json" > /dev/null || [ -e "$RUNNER_TEMP/score.json" ]
+          echo "measured. The last job, verdict, says what came of it"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.machine.outputs.scores }}
         with:
@@ -116,8 +118,9 @@ jobs:
           [ -e taken ] || no ", and that says nothing about the program: no machine with the processor that counts took this run. Send it again"
           cat taken
           [ -e score.json ] || no ". It broke off before the end. The log of $(head -n 1 taken) says why"
-          jq .verdict score.json
-          jq -e .valid score.json > /dev/null || no " that counts. The line above says why, and the artifact result has all of it"
+          jq -c '.runs[]' score.json
+          jq 'del(.runs)' score.json
+          jq -e .valid score.json > /dev/null || no " that counts: $(jq .verdict score.json)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: score

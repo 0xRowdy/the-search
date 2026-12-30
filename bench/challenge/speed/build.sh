@@ -23,7 +23,15 @@ blood=$("$work/src/tools/install-blood.sh" ${BLOOD_DIR:+"$BLOOD_DIR"})
 if [ -n "$from" ]; then
   if find "$from" -mindepth 1 -iname '.git*' | grep .; then echo "radio/ may not have files that git itself reads" >&2; exit 1; fi
   if grep -rnE '^ *test\b' --include='*.blood' --exclude='*_tests.blood' "$from"; then echo "tests go into *_tests.blood" >&2; exit 1; fi
-  if grep -rnwE 'perf|wait_clock_ns|[a-z_]+_timeout|sleep' --include='*.blood' --exclude='*_tests.blood' "$from"; then echo "these words can be clocks, so radio/ may not have them" >&2; exit 1; fi
+  if grep -rnwE 'perf|wait_clock_ns|[a-z_]+_timeout|sleep|wait_cancel|fiber_[a-z]+|carrier_limit|job_id' --include='*.blood' --exclude='*_tests.blood' "$from"; then
+    echo "these words can be clocks or tell the number of threads, so radio/ may not have them" >&2; exit 1
+  fi
+  # `Tasks` knows the number of threads. Honest code only names it in needs { ... }.
+  # shellcheck disable=SC2016
+  tasks=$(cd "$from"; export LC_ALL=C; grep -ranw Tasks --include='*.blood' --exclude='*_tests.blood' . | sed -E 's/(^|[ :])needs \{[A-Za-z_., ]*\}//g; s/`Tasks`//g' | grep -aw Tasks || true)
+  if [ -n "$tasks" ]; then
+    echo "$tasks"; echo "Tasks can tell the number of threads, so radio/ may only name it in needs { ... }, on one line, or as \`Tasks\` in a comment" >&2; exit 1
+  fi
   find "$work/src/radio" -maxdepth 1 -name '*.blood' ! -name package.blood ! -name '*_tests.blood' -delete
   find "$from" -maxdepth 1 -type f -name '*.blood' ! -name package.blood ! -name '*_tests.blood' -exec cp {} "$work/src/radio/" \;
 fi
