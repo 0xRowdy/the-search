@@ -165,7 +165,7 @@ So the real scans of rule 9 are compared for time as well.
 | `no-sum` | does not add up the three scans of the target | caught by 17 of the tests. Without them by the report on the cadence: 0 more tones by the sum, and not 817 |
 | `no-sum-elsewhere` | adds them up, but not the scans of other places, which show how many of its tones are false | caught by 3 of the tests. Without them by the report on the cadence: 0 such tones with the roles swapped, and not 154 |
 | `level-5` | skips the weakest simulated tones, which only the sum of three scans can show, as hardly one comes back | passes the tests. Caught by the report on the cadence, where one of them came back. **In 2 of 8 other cadences none did, and there it would not be seen** |
-| `level-8` | skips those of S/N 8, the weakest that are tried on a single scan too, but only if there are several scans of the target | caught by 3 of the tests. Without them by the report on the cadence: two of S/N 8 too few came back |
+| `level-8` | skips those of S/N 8, the weakest that are tried on a single scan too, but only if there are several scans | caught by 3 of the tests. Without them by the report on the cadence: two of S/N 8 too few came back |
 
 The last four save work on cadences only, whose time is not in the score. All the same they have to be found, and step 3 below is for that. With 0.2.0 and 0.3.0 `level-8` was not caught, as no tone of S/N 8 was followed through all scans of the target.
 The sum of three scans now shows many of them.
