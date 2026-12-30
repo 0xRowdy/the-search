@@ -2,24 +2,20 @@
 
     python3 -I count_radio_sets.py ANSWERS
 
-Asks the archive's index for all HDF5 files of Green Bank, one question at a time, and keeps the answers in the folder ANSWERS: 28 questions, about 5 MB to load and 45 MB on disk. What is there
-already is not asked again. An answer holds 10,000 files at most and not in order of time, so a stretch of time with a full answer is halved. Prints for each band how many sets hold
-the whole band in one file, and how many observations are in pieces, one file for each computer of the recorder."""
-import collections, json, os, re, subprocess, sys
+Reads the answers of the archive's index from the folder ANSWERS, and asks nobody for anything. How we got ours, and why nobody should repeat that without asking Breakthrough
+Listen first, is in the note under "How to get these numbers again". Each answer is a JSON file with the files under "data": the address, the size and the middle of the band of each.
+Prints for each band how many sets hold the whole band in one file, and how many observations are in pieces, one file for each computer of the recorder."""
+import collections, glob, json, re, sys
 
-ASK = "http://seti.berkeley.edu/opendata/api/query-files?target=&telescopes=GBT&file-types=HDF5&pos-ra=0&pos-dec=0&pos-rad=360&time-start=%s&time-end=%s"
-FULL, GAP = 10000, 1800  # rows in an answer; seconds from the start of one scan to that of the next
-DAYS = [57000, *range(57400, 60001, 100), 62000]  # MJD. There is nothing before 57404 and nothing after 59903
+FULL, GAP = 10000, 1800  # files in an answer at most; seconds from the start of one scan to that of the next
 
-def files(folder, start, end):
-    path = f"{folder}/GBT-{start}-{end}.json"
-    if not os.path.exists(path):
-        subprocess.run(["curl", "-q", "-sS", "--fail", "--compressed", "--max-time", "300", "-o", path + ".part", ASK % (start, end)], check=True)
-        os.rename(path + ".part", path)
-    rows = json.load(open(path)).get("data", [])
-    if len(rows) < FULL: return rows
-    middle = round((start + end) / 2, 3)
-    return files(folder, start, middle) + files(folder, middle, end)
+def files(folder):
+    paths = sorted(glob.glob(folder + "/*.json"))
+    if not paths: sys.exit("no answers in " + folder)
+    for path in paths:
+        rows = json.load(open(path))["data"]
+        if len(rows) >= FULL: sys.exit(path + " is full, so files are missing from it")
+        yield from rows
 
 def band(mhz): return "L" if mhz < 2000 else "S" if mhz < 3000 else "C" if mhz < 8000 else "X" if mhz < 12500 else "other"
 
@@ -37,7 +33,7 @@ def complete(scans):
     return found
 
 scans = collections.defaultdict(dict)
-for row in [f for start, end in zip(DAYS, DAYS[1:]) for f in files(sys.argv[1], start, end)]:
+for row in files(sys.argv[1]):
     name = re.match(r"(.*?)_?guppi_(\d+)_(\d+)_(.+?)_(\d{4})[._].*0000\.h5$", row["url"].rsplit("/", 1)[1])
     if not name: continue
     computer = "" if name[1].startswith("spliced") else name[1]

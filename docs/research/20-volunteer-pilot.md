@@ -35,7 +35,7 @@ four **[m]**. A single connection gave 3 to 13 MB/s **[m]**. We did not try for 
 
 ### What is counted, and what is not
 
-We read the archive's [index](https://seti.berkeley.edu/opendata) in slices of time, because one answer holds 10,000 rows at most, and they are not in order. A **complete set** is one star, somewhere else, the same star, somewhere else, the same star, somewhere else, with less than half an hour
+We read the archive's index in slices of time, because one answer holds 10,000 rows at most, and they are not in order ([how, and why nobody should simply repeat it](#how-to-get-these-numbers-again)). A **complete set** is one star, somewhere else, the same star, somewhere else, the same star, somewhere else, with less than half an hour
 between two scans. Files that are listed twice count once. "Star" is whatever the observers pointed at three times: a few are galaxies or test sources. All from the fine files (`0000`) of Green Bank **[m]**:
 
 | Band | Whole band in one file | In pieces, one file for each computer of the recorder |
@@ -84,7 +84,7 @@ with a computer like our old one, running day and night, it would be one and a q
   8,229. **Graphics cards did 86% of the computing** ([Korpela et al. 2025](https://arxiv.org/abs/2506.14718), table 4) **[s]**. Our six scans in L band are 3.7 million such pieces, in both polarisations and with an overlap of 20 s as there **[e]**. That gives the numbers in the table. A newer computer, a graphics card and a simpler search would each make it faster. We have measured none of
   them.
 - **What there is:** "in most cases the raw voltage data files were deleted once those products were generated" ([the project's own history](https://arxiv.org/abs/2610.07482)) **[s]**. But not in all. The [reviewer](https://github.com/0xRowdy/the-search/pull/218#issuecomment-8218954510) counted 42,297 raw files of Green Bank in the index, 560 TB, most of them of one source of
-  radio bursts, and at least 101 TB of Parkes. We read the index up to MJD 57990: 24,031 files, 251 TB, with **28 complete sets of stars, 34 TB [m]**. 26 have scans of five minutes, in 0.3 to 1.3 TB. Two are of TRAPPIST-1, with scans of about one minute. The reviewer found a third one of it later.
+  radio bursts, and at least 101 TB of Parkes. We read the index up to MJD 57990, before it stopped answering: 24,031 files, 251 TB, with **28 complete sets of stars, 34 TB [m]**. 26 have scans of five minutes, in 0.3 to 1.3 TB. Two are of TRAPPIST-1, with scans of about one minute. The reviewer found a third one of it later.
   Six raw scans of Voyager 1 are listed too, so there is something to test a program on. We asked for none of these files.
 - **What is missing** is a program and a permission, not data.
 
@@ -302,11 +302,14 @@ Roman, 16 detectors done twice, is 65 GB. Nobody will notice.
 Radio is another matter. A hundred volunteers with one set a week would take 16 MB/s all day from a university's server, and 32 if each set is searched twice. That is most of what one of our computers got when it was alone. It needs a yes. Until Breakthrough Listen names a number, all volunteers
 together should stay below 10 MB/s, a quarter of what one computer got.
 
+**An index is a small service, and one has to reckon with a single user overloading it.** On 2026-12-30 one computer of ours asked the archive's index 16 questions about raw recordings, from our side one at a time. Three answers took almost two and a half minutes each. We broke four questions off, the longest after 2 minutes
+and 37 seconds. After the twelfth answer the index answered nothing more, not even its web page **[m]**. The files themselves are on another server, which went on answering. Whether we were the cause we do not know. **So a volunteer's program never asks the index.** The job names every file, and the program makes the address from the name, always for the same server.
+
 ## Can a radio job be a piece of the band?
 
 Yes, but it costs more time than one would think, and it moves the judging to somebody else.
 
-- **Pieces can be fetched.** The archive answers a request for 16 ranges at once. We fetched one stretch of 3 MHz of one scan, 51 MB in 15.6 s, and got the bytes that are in the whole file **[m]**. The addresses of the ranges should be in the job: to find them
+- **Pieces can be fetched.** The archive answers a request for 16 ranges at once. We fetched one stretch of 3 MHz of one scan, 51 MB in 15.6 s, and got the bytes that are in the whole file **[m]**. The positions of the ranges should be in the job: to find them
   takes 101 reads all over the file.
 - **Tones are the same.** All 8 tones that the search of the whole band lists from 1620 to 1623 MHz are in the report of the piece, with the same frequency, drift and S/N **[m]**. Two pieces that overlap, of 12 and of 24 MHz, have the same 6 tones where both
   have data. At the edges tones are lost or change in the last 0.2 MHz, so a job needs one coarse channel
@@ -344,7 +347,7 @@ The steps for the pictures are in the ADR. These wait until they are needed. Eac
 **For radio, if Breakthrough Listen says yes**
 
 1. A job stops if a list of satellite orbits is missing.
-2. A search of a stretch of the band, with the ranges and their SHA-256 in the job. It can measure completeness in every place.
+2. A search of a stretch of the band. The job names each file, the ranges in it and their SHA-256, so that nobody has to ask the archive's index. It can measure completeness in every place.
 3. The checks that need the whole band run once more over all pieces of a star.
 4. A check that explains more of the tones that only three scans added up show, about 2,000 for each set. Otherwise more searches only make a longer list.
 
@@ -362,11 +365,10 @@ BOINC makes sense from then on, not before.
 
 ## How to get these numbers again
 
-**The sets**, with [a short script](../../tools/check/count_radio_sets.py). It asks the archive's index 28 questions, one after the other, and keeps the answers:
+**The sets.** [A short script](../../tools/check/count_radio_sets.py) counts them from a folder with the answers of the archive's index. It asks nobody for anything.
 
-    mkdir answers && python3 -I tools/check/count_radio_sets.py answers
-
-It does not ask for raw recordings. Whoever does should take slices of a few days and let each question end: MJD 57991 alone has more than 10,000 files, and the server became very slow while we asked for them.
+**Please do not ask the index for such answers again without asking Breakthrough Listen first.** We got ours on 2026-12-30 with 17 questions for the HDF5 files of Green Bank, each for a slice of time, one after the other. They took 5 minutes. Then we asked about raw recordings in the same way. After 12 answers
+the index stopped answering, its web page too ([more](#what-would-the-archives-notice)). The answers are 36 MB and not in this repository. **So a reader cannot repeat the count today**, and has to take the table from us and from the reviewer, who read the index with another script.
 
 **The same report on two computers**, from the released program. The six scans are those that `verify` fetches:
 
