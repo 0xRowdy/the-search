@@ -139,6 +139,7 @@ faint dips nobody has an answer. A **judged picture** is a small one: at least f
 We tried on the published reports of detectors 1 and 2 what the program can decide by itself **[m]**:
 
 - **"Only a part of the dip is there."** The program knows when the observations begin and end. There are two stretches, of 6.9 and 21.0 hours. Of the 330 open dips 71 are cut off by the beginning or the end, or by the first or last measurement of the star, and 259 are whole. Of these, 253 lie in the 21 hours. The report marks the others ([note 14](14-roman-dips.md#light-curves-in-the-report)).
+- **"There are two dips."** 24 of the 253 have three faint measurements in a row somewhere else in the 21 hours too. None of our choices fits them, so nobody is asked about them. 229 are left.
 - **"The points jump."** Such stars exist: of the 20 stars that vary most, ten jump from one exposure to the next. But none of the ten has a dip in the lists. The search asks for many faint points in a row, and with the exposures in random order it found none in either detector ([note 14](14-roman-dips.md#what-the-search-found)). A choice that never fits only
   confuses.
 
@@ -150,19 +151,58 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 
 | | What it is | How it is chosen or made |
 |---|---|---|
-| **A.** One dip with one bottom, the same on both sides | 8 real eclipses of pairs that OGLE lists as `NC`, not touching | 41 whole dips are at such pairs and have no second dip in the 21 hours. Nine of them are of AB 20.0 to 20.9 and lose 7 to 20% at the faintest **[m]**. The open dips have AB 21.4 and lose 17%, in the middle case |
+| **A.** One dip with one bottom, the same on both sides | 8 real eclipses of pairs that OGLE lists as `NC`, not touching | 32 whole dips are at such pairs and are the only one in the 21 hours. 11 of them are of AB 20.0 to 21.0 and lose 7 to 31% at the faintest, as 86 in 100 of the open dips do **[m]**. The open dips have AB 21.4 and lose 17%, in the middle case |
 | | 7 SIMULATED | a dip that falls and comes back at the same pace |
-| **B.** Up and down all the time | 15 SIMULATED | the real light of a star that OGLE lists as pulsating. There are 96 in the two fields. By themselves they are too easy: AB 19 to 20, and they swing by 30 to 42% **[m]**. So the swing is shrunk to the depth of an open dip, and noise is added to that of its brightness. The error bars grow with it |
+| **B.** Up and down all the time | 15 SIMULATED | the swing of a real RR Lyrae star from OGLE's list. There are 102 in the two fields. 87 of them pass three times or more through their middle in the 21 hours, without jumping **[m]**. By themselves they are too easy: AB 19.3 to 19.8, and they swing by 24% in the middle case, up to 49%. So the swing is made as large as an open dip is deep, and multiplied into the light of an ordinary star of its brightness |
 | **C.** One dip of another shape | 15 SIMULATED | five that fall in a fifth of their length and come back in four fifths, five the other way round, and five with two equal bottoms |
 
-- **All SIMULATED dips, in A and in C, have one recipe.** The script picks an open dip by chance and takes its depth, length and brightness. Then it takes an ordinary star of that brightness without a dip, one that scatters as much as most, and multiplies the dip into its real light. Without this one could tell C by a light that is too quiet, or a dip that is too shallow.
+- **All SIMULATED dips, in A and in C, have one recipe.** The script picks an open dip by chance and takes its time, depth, length and brightness. Then it takes an ordinary star of that brightness without a dip, and multiplies the dip into its real light. Without this one could tell C by a dip that is too shallow.
+- **A light that is too quiet would give it away as well.** Stars with open dips are less steady than ordinary ones: they wobble more within hours. So the slow wobble, the fast scatter and the error bars of the ordinary star are each stretched to those of the star with the open dip, and it gets the same gaps. Where the dip takes light away, noise is
+  added to that of stars as faint as that.
 - **"One bottom" matters.** Two equal bottoms are the same on both sides. The [reviewer](https://github.com/0xRowdy/the-search/pull/218#issuecomment-8219826731) made 840 SIMULATED dips like these: the mirror image differed clearly in about 92% of the lopsided ones and in 6% of the double ones.
 - **The second panel is made in the same way for every picture:** the lowest part of the light and its surroundings, and in grey the same mirrored about its middle. In B it shows one of several low parts, so the first panel decides.
 - **The report holds the light curves for that:** those of the dips, of the pulsating stars and of 200 ordinary stars for each detector ([note 14](14-roman-dips.md#light-curves-in-the-report)). Up to version 0.5.0 it held the 10 steadiest and the 10 that vary most.
-- **Everything SIMULATED is made by one script from a fixed seed**, so that anybody gets the same pictures. The list of what each picture was is published when the round is over. Its SHA-256 is published before, so that we cannot change it.
-- **Nothing gives the answer away.** The files have numbers for names, given by chance after mixing, and are shown in random order. Zooniverse gets no other data with them.
+- **One script chooses and makes everything from one seed**, [`pictures.py`](../../tools/pilot/pictures.py). Whoever has the seed and the light curves of the report can find out what each picture is. So the seed, the list and these light curves are published when the round is over, and then anybody can make the same pictures. [Before that we publish what proves that we changed nothing](#what-is-fixed-before-the-round).
+- **Nothing gives the answer away.** The files have numbers for names, given by chance after mixing, and are shown in random order. Zooniverse gets no other data with them. The files hold no text and no time, and all have the same date. The reports of results-5 say when each open dip was, how long and how deep. That does not help either: a SIMULATED dip has these from an open dip.
 - **Each picture says "Some pictures here are SIMULATED. This may be one."**, the real ones too. Zooniverse hosts the pictures of every project publicly ([its rules](https://help.zooniverse.org/getting-started/lab-policies/)), and somebody may pass one on without the page around it.
 - **Nobody hears during the round whether they were right.** Zooniverse can tell them at once, but then the answer must be in the data that the page loads, and anybody can read it there. So six other pictures explain the choices beforehand, two for each, with their answers.
+
+### Can one tell a SIMULATED dip by anything but its shape?
+
+[`alike.py`](../../tools/pilot/alike.py) compares them with the open dips. For this we made twelve trial sets with other seeds, because one set has only 22 SIMULATED dips in A and C **[m]**:
+
+| | Open dips | SIMULATED | How often the SIMULATED one has more | P |
+|---|---:|---:|---:|---:|
+| Measurements | 145 | 145 | 47 in 100 | 0.073 |
+| Longest gap (hours) | 0.2951 | 0.2951 | 53 in 100 | 0.03 |
+| Error far from the dip (%) | 0.7974 | 0.817 | 53 in 100 | 0.11 |
+| Error in the dip, against the others | 0.9556 | 0.9559 | 51 in 100 | 0.77 |
+| Scatter far from the dip (%) | 1.16 | 1.203 | 53 in 100 | 0.13 |
+| Scatter against the error | 1.406 | 1.379 | 49 in 100 | 0.65 |
+| Steps between neighbours far from it (%) | 1.075 | 1.134 | 55 in 100 | 0.023 |
+| Steps in the dip, against those | 1.284 | 1.423 | 56 in 100 | 0.0059 |
+| Highest point (% above usual) | 3.475 | 3.436 | 50 in 100 | 1 |
+| Points 5 errors off, far from the dip | 0 | 0 | 48 in 100 | 0.2 |
+| Largest loss (%) | 14.76 | 14.96 | 51 in 100 | 0.63 |
+| Length (hours) | 3.205 | 3.053 | 45 in 100 | 0.023 |
+| Size of the file (bytes) | 86,060 | 85,050 | 44 in 100 | 0.0054 |
+
+50 in 100 is no difference. The P values (Mann-Whitney) look smaller than they are, because the same 229 open dips come back in several sets. The script prints six more numbers, and none differs more.
+
+- **All numbers together do not help either.** A program learned the best sum of them from eleven sets and was tried on the twelfth. With everything but the dip itself it was right in 51 of 100 pairs of a SIMULATED and an open dip, where guessing gives 50. With the dip it was right in 54.
+- **What is left:** the SIMULATED dips are a bit shorter, and lie a bit less smoothly. That is the shape: C has steep sides and two bottoms, and open dips mostly do not.
+- **The eight real eclipses are brighter than most open dips**, AB 20 to 21, because OGLE does not know fainter ones. So their error bars are smaller. We cannot change that.
+- **This compares numbers.** Two agents who do not know the list look at the pictures before anybody else does.
+
+### What is fixed before the round
+
+| | SHA-256 |
+|---|---|
+| The two reports, from the version that has the light curves, 2026-12-30 | `4541ce58d3b27b0891f52bc188c8344894c60e7b2875258b727492259cfc3251` and `754a9e71eb061212e8ba04f8dca0d64b5f9adb936f7718da558ca3559a547028` |
+| `secret.txt` with the seed, written down before the pictures were made | `fc03459679c8791752e1607c5be60847c7b42d4b72f699a5f7c95f28e7b2f307` |
+| `key.json`, what each picture is, with the SHA-256 of each picture | not made yet |
+
+Both files hold 32 random bytes that serve for nothing else. Without these somebody could try seeds, or lists, until the SHA-256 fits.
 
 ### When is a picture settled?
 
