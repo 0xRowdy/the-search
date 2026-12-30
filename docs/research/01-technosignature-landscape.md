@@ -431,6 +431,9 @@ base path `http://seti.berkeley.edu/opendata/api/` (404 on its own) with `list-t
 `query-files` needs `target` (substring match), returns at most 500 rows with `url`, `size`, `md5sum` and `cadence_url`, and wants booleans as `True`, not `true`.
 It covers GBT, Parkes and APF. It gives MD5, so record our own SHA-256 after the first download.
 
+**Ask it one small question at a time, and never in bulk.** Its answers can take very long. Keep them, so that nobody has to ask twice.
+It did not answer on 2026-12-30.
+
 ### Terms
 
 I found **no stated data licence**. The portal shows only a copyright line and the obvious terms pages are 404. Cite
