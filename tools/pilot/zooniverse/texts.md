@@ -45,7 +45,7 @@ Our program finds dips, but it cannot tell their shapes. Whoever writes a progra
 
 The Search is an open project that looks for signs of life in public telescope data. Nobody has found any so far, and we have not either. A strange dip would not be a sign of life. Most strange things in the sky turn out to have an ordinary reason, and so we have to know the ordinary things well.
 
-Everything is public: [the program, the data and what we found](https://github.com/0xRowdy/the-search).
+Everything is public: [the program, the data and what we found](https://github.com/0xRowdy/the-search). **Please do not look for the pictures there while the round is running.** Then your answer would say what stands in our lists, and we want to know what you see.
 
 ## What happens with your answers
 
@@ -69,7 +69,7 @@ We tell nobody during the round, because then you would look at the next picture
 
 ## I am not sure. What now?
 
-Choose what fits best. If nothing does, choose "I cannot tell". That helps too: it tells us that the picture or our question is not good enough.
+If you would have to guess between two choices, choose "I cannot tell". That helps too: it tells us that the picture or our question is not good enough.
 
 ## Can I find something new?
 
@@ -99,7 +99,9 @@ Main text:
 ```
 **What does the light of this star do?**
 
-Left: all 21 hours. Right: the lowest part (blue), and its mirror image (grey). If blue and grey lie on each other, both sides are the same. If they lie apart, the dip is lopsided.
+**First look left, at all 21 hours.** Does the light go up and down all the time, or is there one dip?
+
+**Only if there is one dip, look right.** Blue is its lowest part, grey the mirror image. If they lie on each other, both sides are the same. If they lie apart, the dip is lopsided.
 ```
 
 The four choices, in this order, letter by letter. The script that counts the votes looks for exactly these.
@@ -123,17 +125,21 @@ I cannot tell
 Help text:
 
 ```
-**Look at the left side first.** Does the light stay the same most of the time, and drop once? Or does it go up and down all the time? If it does, choose **B**.
+**First look left.** Does the light go up and down all the time? Then choose **B**, and do not look right.
 
-**If there is one dip, look at the right side.**
+Is there one clear dip? The light may also rise and fall slowly beside it. That is still one dip.
+
+**Only if there is one dip, look right.**
 
 - Blue and grey lie on each other, and there is one bottom, pointed or flat: **A**.
 - One side is steeper than the other, so blue and grey lie apart: **C**.
 - There are two bottoms with a hill between them: **C**. Then blue and grey can lie on each other too.
 
-**The points never lie on a perfect line.** The bars show how uncertain each one is. A single point far away means nothing.
+**A hill counts** if several points in a row form it, and if it is clearly higher than the bars are long.
 
-**You cannot say?** Choose **I cannot tell**.
+**The points never lie on a perfect line.** The bars show how uncertain each one is. Stray points, gaps and few points are normal. Judge the points that are there. A small arrow at the edge is a stray point far outside of the picture.
+
+**Would you have to guess between two choices?** Then choose **I cannot tell**.
 
 The tutorial shows two examples of each.
 ```
@@ -159,17 +165,17 @@ Step 2, picture `A1.png`:
 ```
 **A. One dip with one bottom, the same on both sides**
 
-This is a real star. Its light stays the same, drops once and comes back.
+This one is SIMULATED. **First look left:** the light stays the same, drops once and comes back. So there is one dip.
 
-On the right the grey points are the mirror image of the blue ones. They lie on each other, so both sides are the same. The bottom can be pointed or flat.
+**Then look right.** The grey points are the mirror image of the blue ones. They lie on each other, so both sides are the same. The bottom can be pointed or flat.
 ```
 
 Step 3, picture `A2.png`:
 
 ```
-**A again, with a pointed bottom**
+**A again, while the light drifts**
 
-This one is SIMULATED. The points never lie on a perfect line. Look at all of them together, and not at a single one.
+This is a real star. Its light also rises and falls slowly, but there is one clear dip. So look right: both sides are the same.
 ```
 
 Step 4, picture `B1.png`:
@@ -179,7 +185,7 @@ Step 4, picture `B1.png`:
 
 This is a real star. There is no stretch in which its light stays the same.
 
-For B only the left side matters. The right one shows just one of the low parts.
+For B only the left side matters. Do not look right: there you see just one of the low parts.
 ```
 
 Step 5, picture `B2.png`:
@@ -198,8 +204,6 @@ Step 6, picture `C1.png`:
 This one is SIMULATED. The light drops fast and comes back slowly. On the right blue and grey lie apart.
 
 It can also be the other way round.
-
-We made both examples of C, because we know no real one that is certain. That says nothing about how often C occurs.
 ```
 
 Step 7, picture `C2.png`:
@@ -207,7 +211,7 @@ Step 7, picture `C2.png`:
 ```
 **C. One dip of another shape: with two bottoms**
 
-This one is SIMULATED. There is a hill in the middle of the dip. Here blue and grey lie on each other, but it is not A, because it has two bottoms.
+This one is SIMULATED. Several points in a row form a hill in the middle of the dip, much higher than the bars are long. Here blue and grey lie on each other, but it is not A, because it has two bottoms.
 ```
 
 Step 8, no picture:
@@ -215,7 +219,7 @@ Step 8, no picture:
 ```
 # Now you
 
-Choose what fits best. If nothing fits, choose "I cannot tell". Then click "Done", not "Done & Talk".
+First left, and right only if there is one dip. If you would have to guess between two choices, choose "I cannot tell". Then click "Done", not "Done & Talk".
 
 **Are you logged in?** We can only count answers from people with an account.
 

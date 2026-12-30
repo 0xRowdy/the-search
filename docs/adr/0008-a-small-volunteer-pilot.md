@@ -44,13 +44,14 @@ real scans, and downloads by volunteers. The owner sends it. Only radio waits fo
 | **C.** One dip of another shape: lopsided, or with two bottoms | SIMULATED dips |
 | I cannot tell | |
 
-- **45 test pictures, whose answer we know, and 75 open dips**, picked by chance from the 195 in the 21-hour run that are seen whole and are the only dip there. [What "whole" means](../research/20-volunteer-pilot.md#what-people-are-not-asked) holds for the real eclipses and the SIMULATED dips as well.
+- **45 test pictures, whose answer we know, and 75 open dips**, picked by chance from the 184 in the 21-hour run that are seen whole and are the only dip there. [What "whole" means](../research/20-volunteer-pilot.md#what-people-are-not-asked) holds for the real eclipses and the SIMULATED dips as well.
 - **All SIMULATED dips have one recipe:** in the light of an ordinary star, as deep, long and faint as an open dip, and as noisy as its star. So only the shape tells A from C.
 - **The choice is made by one seed. It stays private until the round is over**, as does the list of what each picture is. Before that we publish only the SHA-256 of both.
 - **Not asked:** whether only a part of the dip is there. The program says that by itself, for 71 of the 330 open dips. And whether the points jump: no such star got into its list.
-- **Six more pictures explain the choices.** Nobody hears whether they were right until the round is over, and the names of the pictures give nothing away.
-- **We do not publish the light curves of step 1 before the round is over.** Whoever has them can find out which pictures are SIMULATED. If a release of results comes first, it waits or leaves them out. But anybody can make them with our program, from public data. We cannot prevent that, so it is a matter of trust, and we ask people not to.
+- **Six more pictures explain the choices**, and each says whether it is Real or SIMULATED. Nobody hears whether they were right until the round is over, and the names of the pictures give nothing away.
+- **We do not publish the light curves of step 1 before the round is over.** Whoever has them can find out which pictures are SIMULATED. If a release of results comes first, it waits or leaves them out. But anybody can make them with our program, from public data. And the list of dips in results-5, public already, is enough to tell most real dips from the SIMULATED ones. We cannot prevent that, so it is a matter of trust, and we ask people not to.
 - **Five people see each picture. It is settled if at least four choose the same of A, B and C.**
+- **Our C's are clear ones.** So passing does not say that people see a weakly lopsided dip. It may be settled as A. [How lopsided ours are, and what it would take to measure this](../research/20-volunteer-pilot.md#what-the-first-judges-told-us).
 
 **What happens to the votes**
 
@@ -70,7 +71,7 @@ Five votes for each picture take 600 looks if five people do everything. With mo
 | at least 45 of the 75 open dips are settled | Else the question does not fit real dips |
 | the owner needed at most two hours a week | |
 
-**We stop** if fewer than half of the votes are in after two weeks. We publish the numbers in any case. If one choice fails, we change it and show new pictures. If all works, the other 120 dips follow.
+**We stop** if fewer than half of the votes are in after two weeks. We publish the numbers in any case. If one choice fails, we change it and show new pictures. If all works, the other 109 dips follow.
 
 ## The second step: searches at home
 
