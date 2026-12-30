@@ -101,11 +101,11 @@ are heard only when the telescope points beside the star. Those cannot come from
 - **We looked at all 500 listed ones in the raw scans, and nearly all are interference**: short bursts, crowds of
   satellites' and phones' signals, stripes and combs of lines that are there beside the star too. 28 are echoes. Of the
   500, the program explains 93, 12 are no stronger than noise, and 395 are not fully checked.
-- **Seven are faint, lone lines that we found only in the scans of the star, and we do not know who sends them:**
-  1151.983011 MHz (Ross 128), 1385.110114, 1439.952967 and 1913.988527 MHz (Barnard's star), and 1124.999813,
-  1499.984493 and 1681.333049 MHz (Lalande 21185). They have S/N 8.1 to 18.0 in the sum, and none drifts by more than
-  0.07 Hz/s. Two of them lie just below 1125 and 1500 MHz, where all six scans have a very strong line. How many such
-  lines come up with the roles swapped we have not looked at.
+- **Six are faint, lone lines that we found only in the scans of the star, and we do not know who sends them:**
+  1151.983011 MHz (Ross 128), 1385.110114, 1439.952967 and 1913.988527 MHz (Barnard's star), and 1124.999813 and
+  1499.984493 MHz (Lalande 21185). They have S/N 8.3 to 18.0 in the sum, and none drifts by more than 0.07 Hz/s. Two
+  of them lie just below 1125 and 1500 MHz, where all six scans have a very strong line. How many such lines come up
+  with the roles swapped we have not looked at.
 - **What we did not look at:** the other 9,810 tones that seem to be only at the star. Another 4,832 cross signals that
   are also there beside the star, and are not listed. For 3,027 of those we cannot say whether anything of their own is
   there.
