@@ -1,4 +1,4 @@
-"""Tests of the harness, in a quarter of a minute.   THE_SEARCH=<the program> python3 test_speed.py     (on a Mac: NO_SANDBOX=1)
+"""Tests of the harness, in 20 seconds.   THE_SEARCH=<the program> python3 test_speed.py     (on a Mac: NO_SANDBOX=1)
 
 `Reports` runs the real program on small scans: two coarse channels with four tones. `Runs` has shell scripts in place of programs, and `Rules`
 only says what programs did. `Best` and `Build` have scratch repositories, and `Build` a compiler that only copies. `Processor` has made-up computers.
@@ -200,6 +200,8 @@ class Rules(unittest.TestCase):
             self.assertEqual(sorted(order), sorted(score.TURNS))
             orders.add(tuple(order))
         self.assertEqual(len(orders), 3)
+        self.judge(36, candidate=lambda *a: {})
+        self.assertEqual(sorted(m[2] for m in self.made[:-1]), sorted(3 * score.TURNS))
         self.assertEqual(set(score.TURNS), set(range(make_scans.TURNS)))
 
     def test_the_release_searches_a_scan_only_after_the_others(self):
@@ -208,13 +210,28 @@ class Rules(unittest.TestCase):
 
     def test_a_wrong_report_costs_the_score_whichever_it_is(self):
         """On a scan alone or on the cadence, and also when a scan is only searched again, with 5 and 6 threads."""
-        for wrong in (lambda t, n, i: n == 1 and t == 4, lambda t, n, i: n == 6, lambda t, n, i: t == 5 and i == 1, lambda t, n, i: t == 6 and i == 2):
+        for wrong in (lambda t, n, i: n == 1 and t == 4, lambda t, n, i: n == 6, lambda t, n, i: t == 5 and i == 0, lambda t, n, i: t == 6 and i == 1):
             for says in ("other", None):
                 r = self.judge(3, candidate=lambda *a: {"says": says} if wrong(*a) else {})
                 self.assertEqual((r["score"], r["valid"], r["best_wrong"]), (None, False, []))
                 self.assertIn("NO SCORE", r["verdict"])
-        self.judge(candidate=lambda *a: {})
-        self.assertEqual([x[1:] for x in self.ran if x[0] == "candidate"], [(4, 1), (5, 1), (6, 1), (4, 6)])
+        for i in range(36):
+            self.assertFalse(self.judge(36, candidate=lambda t, n, k: {"says": "other"} if k == i else {})["valid"], i)
+
+    def test_every_single_scan_is_searched_in_the_same_way_and_every_one_counts(self):
+        """So a program cannot tell a search that matters from one that does not."""
+        r = self.judge(36, candidate=lambda *a: {}, best=lambda *a: {})
+        for name in ("candidate", "best", "reference"):
+            self.assertEqual([x[1:] for x in self.ran if x[0] == name and x[1] == 4], [(4, 1)] * 36 + [(4, 6)] * (name != "best"))
+        self.assertEqual([len(x) for x in r["runs"]], [5] * 36)             # the seed, the turn and three clocks
+        for i in range(36):                                                 # one slower scan is left out, but two are not
+            self.assertGreater(self.judge(36, candidate=lambda t, n, k: {"ms": 2000} if k in (i, (i + 1) % 36) else {})["score"], 1)
+
+    def test_a_report_that_depends_on_the_number_of_threads_costs_the_score(self):
+        """The release gets 4 threads. Six scans are searched by the candidate with 5 threads too, and six others with 6."""
+        for one in (5, 6):
+            self.assertFalse(self.judge(36, candidate=lambda t, n, i: {"says": "other"} if t == one else {})["valid"])
+            self.assertEqual(sum(x == ("candidate", one, 1) for x in self.ran), 6)
 
     def test_a_new_best_has_to_be_clearly_faster_than_the_best(self):
         """However much faster than the release it is."""
@@ -396,12 +413,12 @@ esac
         self.env["NO_TESTS"] = "1"
         self.assertIn("radio/a.blood: wrong", self.build(a__blood="wrong")[0])
 
-    def test_words_that_can_be_clocks_are_refused(self):
-        for word in ("std.perf.now_ns()", "use std.perf", "sleep(1)", "wait_clock_ns()", "x.lock_timeout(1)"):
+    def test_words_that_can_be_clocks_or_count_threads_are_refused(self):
+        for word in ("std.perf.now_ns()", "use std.perf", "sleep(1)", "wait_clock_ns()", "x.lock_timeout(1)", "fiber_now()", "Tasks.width()", "T.carrier_limit()"):
             program, said = self.build(a__blood="let x = 1\n" + word)
             self.assertIsNone(program, word)
             self.assertIn("clocks", said)
-        self.assertIsNotNone(self.build(a__blood="a perfect timeout, asleep", a_tests__blood="std.perf")[0])
+        self.assertIsNotNone(self.build(a__blood="a perfect timeout, asleep, s.width, width(s)", a_tests__blood="std.perf")[0])
 
     def test_files_that_git_itself_reads_are_refused(self):
         for name in (".gitattributes", "more/.gitattributes", ".gitignore"):

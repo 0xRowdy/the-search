@@ -1,11 +1,11 @@
 """Scores a program: its time divided by the release's on fresh made-up scans, if every report is the same. Writes score.json.
 
-    score.py --candidate PROGRAM --reference PROGRAM [--best PROGRAM [--branch BRANCH]] [--out score.json] [--scans 12] [--threads 4] [--seeds HEX,HEX,...]
+    score.py --candidate PROGRAM --reference PROGRAM [--best PROGRAM [--branch BRANCH]] [--out score.json] [--scans 36] [--threads 4] [--seeds HEX,HEX,...]
 
 For each scan: draw a seed, make a scan from it (make_scans.py), time the candidate and then the reference, and compare the reports.
-The reference runs last, so until the candidate has ended its answer does not exist anywhere. Then the candidate searches the scan AGAIN,
-without a clock, so that one that is wrong now and then is found. At the end both search a whole cadence. Its report has to be the
-same too, but only that of a scan alone lists every signal and shows what the weakest simulated tones do.
+The reference runs last, so until the candidate has ended its answer does not exist anywhere. All these searches are alike, and each of them counts,
+for the time and for the report. On some scans the candidate searches once more, with more threads. At the end both search a whole cadence. Its report
+has to be the same too, but only that of a scan alone lists every signal and shows what the weakest simulated tones do.
 
 The score is the candidate's wall time / the reference's, the geometric mean over the scans without the highest and the lowest:
 1 is as fast as the release, 0.5 is twice as fast.
@@ -26,7 +26,7 @@ LIMIT = 900                              # seconds that one run may take
 BIGGEST = 1 << 26                        # bytes that a program may print: ten times what a scan alone gives
 MEMORY, SLOWER = 1.5, 1.1                # how much more memory a program may take than the release, and how much longer for a cadence
 BETTER = 0.95                            # of the best's time, for a new best. NUMBERS.md says how that was measured
-AGAIN = 2                                # more searches of each scan by the candidate, with one thread more each time: its report may not depend on that
+AGAIN = 1, 2, 0, 0, 0, 0                 # of six scans the candidate searches two once more, with so many more threads: its report may not depend on that
 # How far the band of each scan is turned (make_scans.py), in an order that follows from the seeds. How much faster a program is depends on it,
 # so every scoring has the same ones, and no single one decides, as the lowest ratio is left out.
 TURNS = 0, 1, 1, 2, 3, 4, 5, 5, 6, 6, 7, 7
@@ -88,7 +88,7 @@ def score(candidate, reference, seeds, threads, sandbox, best=None, folder=None,
     `changed` is asked once all is measured: is another program the best by now?"""
     runs, wrong, best_wrong = [], [], []
 
-    def compare(what, seed, which, turn, programs):
+    def compare(what, seed, which, turn, programs, more=0):
         scans = make_scans.make(seed, os.path.join(work, str(len(runs))), threads, which, turn)
         faults = {name: [] for name in programs}
 
@@ -109,9 +109,8 @@ def score(candidate, reference, seeds, threads, sandbox, best=None, folder=None,
         done = {name: search(name, threads) for name in programs}
         for name in programs:
             check(name, done[name])
-        for more in range(1, AGAIN + 1):
-            if len(scans) == 1 and not faults["candidate"]:
-                check("candidate", search("candidate", threads + more))
+        if more and not faults["candidate"]:
+            check("candidate", search("candidate", threads + more))
         shutil.rmtree(os.path.dirname(scans[0]))
         clocks = {name: got[1] for name, got in done.items() if got}
         c, r = clocks.get("candidate"), clocks["reference"]
@@ -129,7 +128,7 @@ def score(candidate, reference, seeds, threads, sandbox, best=None, folder=None,
     with tempfile.TemporaryDirectory(dir=folder) as work:
         for i, seed in enumerate(seeds[:-1]):
             three = {"candidate": candidate, **({"best": best} if best and not best_wrong else {}), "reference": reference}
-            runs.append(compare(f"scan {i + 1} of {len(seeds) - 1}", seed, [seed[0] % make_scans.SCANS], TURNS[order[i] % len(TURNS)], three))
+            runs.append(compare(f"scan {i + 1} of {len(seeds) - 1}", seed, [seed[0] % make_scans.SCANS], TURNS[order[i] % len(TURNS)], three, AGAIN[i % len(AGAIN)]))
         cadence = compare("a cadence", seeds[-1], range(make_scans.SCANS), None, {"candidate": candidate, "reference": reference})
     share = lambda a, b: together([r[a]["ms"] / r[b]["ms"] for r in runs])
     to_best = share("candidate", "best") if best and not wrong and not best_wrong else None
@@ -170,7 +169,7 @@ def main():
     p.add_argument("--best", type=os.path.abspath, help="the best program so far, which the candidate has to beat on the same scans")
     p.add_argument("--branch", help="where best.sh found the best so far. It looks there again once all is measured, and if the best has changed, there is no score")
     p.add_argument("--out", default="score.json")
-    p.add_argument("--scans", type=int, default=12)
+    p.add_argument("--scans", type=int, default=36)
     p.add_argument("--threads", type=int, default=4)
     p.add_argument("--seeds", help="repeat a scoring with the seeds in its score.json. A score that counts draws its own")
     p.add_argument("--folder", help="where to put the scans, 0.9 GB at most. In memory (/dev/shm) if there is such a place, so that no disk is timed")

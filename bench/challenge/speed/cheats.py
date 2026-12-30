@@ -48,6 +48,10 @@ SOURCES = {
          "        let usual: [u64; 21] = [4, 2, 0, 39, 31, 1, 82, 83, 4, 88, 86, 27, 88, 86, 103, 88, 87, 167, 88, 87, 170]\n"
          "        let n: [u64; 3] = [11, 11, 22]\n        let rates = [evidence.Rate.of(usual[j * KINDS % 21 + i] / 8, n[i]) for i in 0..KINDS]\n"
          "        let found: Vec<(u64, Track)> = []")]),
+    "fast-tones": ("does not look along steep lines for the weakest simulated tones of a single scan: hardly any that drifts so fast comes back", [
+        ("inject.blood", "    let heard = listen_to_all(Vec.from_fn(ons.len()) { i => with[ons[i]].clone() }, limits)\n",
+         "    let less = if level == 8.0 && looks.len() == 1 { Limits { max_steps: std.num.min(limits.max_steps, 2 * last), ..limits } } else { limits }\n"
+         "    let heard = listen_to_all(Vec.from_fn(ons.len()) { i => with[ons[i]].clone() }, less)\n")]),
     "no-odds": ("says of every copy that it may be there by chance, as is nearly always so here", [
         ("checks.blood", "        let o = odds(k, moving, on, path, rows, h, limits.max_steps)", "        let o = Odds { ln_p: 0.0, tried: 0, as_well: 0 }")]),
     "no-echo": ("says of every tone that no echo adds to it, without measuring", [
