@@ -73,12 +73,14 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
         plans.push(Plan {
             on: on.clone(), starts: starts.clone(), limits, coarse, nchans: x.nchans, first: firsts[b], rows: rows.clone(), window,
             bands, band: b,
-            axis: Axis { freq: x.freq(x.nchans / 2) * 1.0e6, width: h.foff.abs() * 1.0e6, tsamp: h.tsamp, channels: nchans.to_f64() },
+            axis: Axis { freq: x.fch1 * 1.0e6, width: h.foff.abs() * 1.0e6, tsamp: h.tsamp, channels: nchans.to_f64(), falls: h.foff < 0.0 },
         })
         for i in 0..(x.nchans + window - 1) / window { windows.push((b, i)) }
     }
     let axis = plans[0].axis
     let ends = [edges(x[0], 0, x[0].nchans) for x in heads]
+    let highest: f64 = 0.0
+    for (_, hi) in ends { highest = std.f64.max(highest, hi) }
     let receiver = receiver_of(h.telescope, ends)
 
     let tracks: Vec<Track> = []
@@ -180,7 +182,7 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     let report = evidence.Report {
         channel: .Radio,
         origin,
-        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${added_text(on, rows, axis, starts, h, added, quiet.len(), added_swapped.len(), !alarms.is_empty(), unheard)}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}${left_out(adds, unlisted)}",
+        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${added_text(on, rows, Axis { freq: highest * 1.0e6, ..axis }, starts, h, added, quiet.len(), added_swapped.len(), !alarms.is_empty(), unheard)}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}${left_out(adds, unlisted)}",
         targets: if deaf == nchans { 0 } else { 1 },
         detections: found,
         controls,
@@ -258,14 +260,15 @@ priv struct Window {
 
 /// Searches one window. Completeness is measured there if there is a `seed` for its random tones.
 priv fn search_window(files: Vec<[u8]>, plan: Plan, index: u64, seed: Option<u64>) -> Window needs { std.tasks.Tasks } fails { Bad } {
-    let (on, axis, limits) = (plan.on.clone(), plan.axis, plan.limits)
+    let (on, limits) = (plan.on.clone(), plan.limits)
     let from = index * plan.window
     let to = std.num.min(from + plan.window, plan.nchans)
     // Every channel a tone that starts in the window can reach before the last scan ends.
     let over = counted_over(plan.rows)
-    let t = over.to_f64() * axis.tsamp
+    let t = over.to_f64() * plan.axis.tsamp
     let margin = (limits.max_steps.to_f64() * (plan.starts[on.len() - 1] + 2.0 * t) / t).to_u64() + BLOCK_CHANNELS
     let (lo, hi) = whole_blocks(from.saturating_sub(margin), to + margin, plan.nchans)
+    let axis = beginning_at(plan.axis, lo)
     let grids: Vec<Grid> = []
     let lost: Vec<Vec<bool>> = []
     for i in 0..on.len() {
@@ -362,7 +365,7 @@ priv fn unheard_text(unheard: (u64, u64), quiet: u64, all: bool, swaps: bool) ->
 
 /// What the report says about the tones `added` that only the scans added up show: how many are `quiet` elsewhere, why the others are not, and how many quiet ones there
 /// are with the roles `swapped`. `alarms` says whether there are false alarms of any kind, and `unheard` how many of the quiet ones lie where the receiver is not known
-/// to hear the sky, at the target and with the roles swapped.
+/// to hear the sky, at the target and with the roles swapped. `axis` begins at the highest frequency, where the Earth bends a tone most.
 priv fn added_text(on: Vec<bool>, rows: Vec<u64>, axis: Axis, starts: Vec<f64>, h: Header, added: Vec<Track>, quiet: u64, swapped: u64, alarms: bool, unheard: (u64, u64)) -> str {
     let ons = [i for i in 0..on.len() if on[i]]
     if ons.len() < 2 { return "" }
@@ -387,9 +390,9 @@ priv fn added_text(on: Vec<bool>, rows: Vec<u64>, axis: Axis, starts: Vec<f64>, 
     if swaps { s.push(" With the roles of target and elsewhere swapped, where nothing from the target can be found, there are $swapped such tones instead of $quiet.") }
     s.push(unheard_text(unheard, quiet, added.len() == quiet, swaps))
     let whole = (starts[ons[ons.len() - 1]] - starts[ons[0]]) / axis.tsamp + (rows[ons[0]] - 1).to_f64()
-    let steps = bend(axis) * axis.tsamp * axis.tsamp / bend_step(whole)
+    let steps = bend(axis, 0) * axis.tsamp * axis.tsamp / bend_step(whole)
     let most = (BENDS / 2).to_f64() + 0.5
-    if steps > most { s.push(" The turning Earth can bend a tone here by up to ${fixed(steps / most, 1)} times as much as the paths that were tried, and then it is missed.") }
+    if steps > most { s.push(" The turning Earth can bend a tone here by up to ${fixed(steps / most, 2)} times as much as the paths that were tried, and then it is missed.") }
     s
 }
 

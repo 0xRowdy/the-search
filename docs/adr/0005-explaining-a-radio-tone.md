@@ -401,7 +401,7 @@ Consequences:
   the lost data at the tone's own frequency. An independent reviewer simulated six scans of 107 spectra and a copy as strong as its
   tone, S/N 20. With twice the noise elsewhere in the copy's band, 29 of 40 tones got `FollowUp`; with a copy half as strong
   elsewhere, 24 of 40.
-- The drift of a tone may change only as fast as the turning Earth changes it. A transmitter on a fast orbit
+- The drift of a tone may change only as fast as the turning Earth changes it at that frequency ([0004](0004-radio-noise-is-local.md)). A transmitter on a fast orbit
   of its own would be missed, and the report says so.
 - Injected tones leak into neighbouring channels and beat against the noise, as real ones do. In
   Voyager 1's cadence a slow one needs an S/N of about 15 in each of the three scans to be found nine times

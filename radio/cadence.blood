@@ -13,7 +13,7 @@ pub struct Look {
 /// What turns channels and spectra into hertz and seconds.
 @derive(Copy)
 pub struct Axis {
-    /// Middle of the band, Hz.
+    /// Frequency of the first channel in memory, Hz.
     pub freq: f64
     /// Channel width, Hz, without its sign.
     pub width: f64
@@ -21,7 +21,15 @@ pub struct Axis {
     pub tsamp: f64
     /// Channels in the whole search, not only in memory: more places for noise to look like a tone.
     pub channels: f64
+    /// Whether the frequency falls from channel to channel, as in Green Bank's files.
+    pub falls: bool = false
 }
+
+/// The axis of a piece that begins at this channel.
+priv fn beginning_at(axis: Axis, chan: u64) -> Axis { Axis { freq: axis.at(chan), ..axis } }
+
+/// The frequency of a channel in memory, Hz.
+priv fn Axis.at(axis: Axis, chan: u64) -> f64 { axis.freq + (if axis.falls { -axis.width } else { axis.width }) * chan.to_f64() }
 
 /// A tone followed through every scan aimed at the target.
 @derive(Eq, Show)
@@ -111,7 +119,7 @@ priv fn ln_fisher(sum: f64, n: u64) -> f64 {
     std.f64.ln(series) - sum
 }
 
-/// Earth's rotation, rad/s, and equatorial radius, m (IERS Conventions 2010, table 1.1), and the
+/// Earth's rotation, rad/s, and equatorial radius, m (IERS Conventions 2010, tables 1.2 and 1.1), and the
 /// speed of light, m/s.
 const SPIN: f64 = 7.292115e-5
 const RADIUS: f64 = 6378136.6
@@ -123,17 +131,18 @@ priv fn span(axis: Axis, s: Spectra) -> f64 { s.last().to_f64() * axis.tsamp }
 /// Seconds from the first spectrum of a scan to its last.
 priv fn lasted(axis: Axis, s: Spectra) -> f64 { (s.rows - 1).to_f64() * axis.tsamp }
 
-/// The most that the turning Earth changes a drift, in channels per second each second.
-priv fn bend(axis: Axis) -> f64 { SPIN * SPIN * SPIN * RADIUS / LIGHT * axis.freq / axis.width }
+/// The most that the turning Earth changes the drift of a tone in this channel, in channels per second each second. It grows with the frequency, and a file can go from 1.0 to
+/// 1.9 GHz, so its middle does not do for all of it (docs/adr/0004).
+priv fn bend(axis: Axis, chan: u64) -> f64 { SPIN * SPIN * SPIN * RADIUS / LIGHT * axis.at(chan) / axis.width }
 
-/// How far a tone seen in the scan `a` may stray, in channels, from a straight line continued for `dt` seconds
+/// How far a tone seen in the scan `a` in the channel `chan` may stray, in channels, from a straight line continued for `dt` seconds
 /// into the scan `b`, and how many steps its drift may seem to change.
 ///
 /// The turning Earth changes a drift by at most SPIN^3 * RADIUS * f / c each second. The drift itself is only
 /// known to within a channel, or its own width, over the length of the scan it was measured in: the shorter the
 /// scan, the less is known.
-priv fn slack(axis: Axis, a: Spectra, b: Spectra, dt: f64, wide: u64) -> (f64, f64) {
-    let bend = bend(axis)
+priv fn slack(axis: Axis, chan: u64, a: Spectra, b: Spectra, dt: f64, wide: u64) -> (f64, f64) {
+    let bend = bend(axis, chan)
     let unsure = 1.0 + wide.to_f64()
     let seen = lasted(axis, a)
     let shorter = (std.num.min(a.rows, b.rows) - 1).to_f64() * axis.tsamp
@@ -184,9 +193,9 @@ pub fn follow(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limits) ->
             for k in 1..ons.len() {
                 let a = on[k - 1]
                 let dt = looks[ons[k]].start - looks[ons[k - 1]].start
-                let (_, turn) = slack(axis, looks[ons[k - 1]].s, looks[ons[k]].s, dt, breadth(a))
+                let (_, turn) = slack(axis, a.line.chan, looks[ons[k - 1]].s, looks[ons[k]].s, dt, breadth(a))
                 // The turning Earth changes the drift. On the way, the mean drift differs from that at either end by half as much.
-                unsure += 0.5 * bend(axis) * dt
+                unsure += 0.5 * bend(axis, first.line.chan) * dt
                 // From edge to edge the place of a broad signal is known as well as that of a thin one.
                 let near = 1.0 + a.line.wide.to_f64()
                 let far = near + unsure * dt
@@ -198,7 +207,7 @@ pub fn follow(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limits) ->
                 let least = std.f64.max(drift - unsure, (next.low.to_f64() - a.high.to_f64() - near) / dt)
                 let most = std.f64.min(drift + unsure, (next.high.to_f64() - a.low.to_f64() + near) / dt)
                 drift = 0.5 * (least + most)
-                unsure = 0.5 * (most - least) + 0.5 * bend(axis) * dt
+                unsure = 0.5 * (most - least) + 0.5 * bend(axis, first.line.chan) * dt
             }
             if on.len() < ons.len() { continue }
             tracks.push(judge(on, looks, seen, ons, offs, axis, choices, limits.min_snr))
@@ -254,7 +263,7 @@ priv fn whole_of(g: Signal) -> Hit { Hit { chan: if g.line.steps < 0 { g.high } 
 /// Whether a signal of the scan `from` is also in the scan `to`, where its own drift takes it.
 priv fn is_also_in(g: Signal, from: Look, to: Look, seen: Found, axis: Axis) -> bool {
     let dt = to.start - from.start
-    let (far, turn) = slack(axis, from.s, to.s, dt.abs(), breadth(g))
+    let (far, turn) = slack(axis, g.line.chan, from.s, to.s, dt.abs(), breadth(g))
     nearest(seen.signals, g, g.line.steps.to_f64() * dt / span(axis, to.s), far, turn, .None).is_some()
 }
 
@@ -371,7 +380,7 @@ priv fn listen(on: Vec<Signal>, looks: Vec<Look>, ons: Vec<u64>, off: Look, seen
     let g = on[k]
     let from = looks[ons[k]]
     let dt = off.start - from.start
-    let (far, turn) = slack(axis, from.s, off.s, dt.abs(), breadth(g))
+    let (far, turn) = slack(axis, g.line.chan, from.s, off.s, dt.abs(), breadth(g))
     if nearest(seen.signals, g, g.line.steps.to_f64() * dt / t, far, turn, .None) is .Some(x) { return Heard { snr: x.line.snr, ln_p: .Some(std.f64.NEG_INFINITY) } }
     let (all, line) = loudest_on(g, from.s, dt, off, [], axis)
     let .Some(p) = all.ln_p else { return all }
@@ -386,7 +395,7 @@ priv fn listen(on: Vec<Signal>, looks: Vec<Look>, ons: Vec<u64>, off: Look, seen
 priv fn loudest_on(g: Signal, from: Spectra, dt: f64, off: Look, lines: Vec<Hit>, axis: Axis) -> (Heard, Hit) {
     let a = g.line
     let rate = a.steps.to_f64() / span(axis, off.s)
-    let (far, turn) = slack(axis, from, off.s, dt.abs(), a.wide)
+    let (far, turn) = slack(axis, a.chan, from, off.s, dt.abs(), a.wide)
     // A falling line is as wide as a rising one, but counted from its other side.
     let low = if a.steps < 0 { a.chan.to_f64() - (a.wide - 1).to_f64() } else { a.chan.to_f64() }
     let line = loudest(low + rate * dt, a.wide, a.steps.to_f64(), off, lines, far, turn)
@@ -394,7 +403,7 @@ priv fn loudest_on(g: Signal, from: Spectra, dt: f64, off: Look, lines: Vec<Hit>
     // Many weak lines side by side add up, so listen to the signal's whole width too. Any line through it is
     // steeper or flatter than the signal, so its drift is less certain than the line's.
     let wide = std.num.min(breadth(g), BROAD)
-    let (more_far, more_turn) = slack(axis, from, off.s, dt.abs(), wide)
+    let (more_far, more_turn) = slack(axis, a.chan, from, off.s, dt.abs(), wide)
     let edge = std.f64.max(std.f64.min(low, g.low.to_f64()), low - (wide / 2).to_f64())
     let block = loudest(edge + rate * dt, wide, a.steps.to_f64(), off, lines, more_far, more_turn)
     let .Some(p) = line.0.ln_p else { return block }

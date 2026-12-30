@@ -101,6 +101,36 @@ in the Iridium one 499 of 1,120 and not 501.
 A companion that drifts another way than the bright line is only found if it shows before that line is taken out. A telescope that adds more than 40 times
 the formula to its lines would have its skirts counted as lines. And the completeness in a report is that of single tones, which the report says.
 
+**How far a track may bend is worked out where the tone is.** The turning Earth changes the drift of a tone of frequency f by at most SPIN³ · RADIUS · f / c each second, with
+SPIN = 7.292115 × 10⁻⁵ rad/s and RADIUS = 6,378,136.6 m ([IERS Conventions 2010](https://www.iers.org/fileadmin/SharedDocs/Publikationen/EN/IERS/Publications/tn/TechnNote36/tn36_015.pdf), tables 1.2 and 1.1): that is 8.25 × 10⁻¹⁵ f. So over a time t a tone can leave a straight line by half
+of that times t². Until [issue 210](https://github.com/0xRowdy/the-search/issues/210), f was the middle of the file. In a file of all of L band that allowed too much at the lower end and too little at the
+upper one, and a cut could give another answer than the whole:
+
+| Frequency of the tone, MHz | From a straight line after 30 minutes, channels of 2.84 Hz | With the middle of 1,475 MHz for all |
+|---:|---:|---:|
+| 1,026 | 4.8 | 7.0 |
+| 1,475 | 7.0 | 7.0 |
+| 1,926 | 9.1 | 7.0 |
+
+Now f is the frequency of the tone, wherever the file begins and ends. `tools/check/bent_tones.py`, which shares no code with the program, makes SIMULATED tones that bend as much as the Earth can bend them. Followed through all scans of the target, of 387 each,
+with the middle for all and now:
+
+| SIMULATED tones of S/N 40 | 1,026 MHz | 1,475 MHz | 1,926 MHz |
+|---|---:|---:|---:|
+| Scans of 5 minutes, as far apart as those of Wolf 359 | 385 → 385 | 384 → 384 | 382 → 387 |
+| Scans of 30 minutes | 253 → 248 | 211 → 211 | 0 → 193 |
+
+At 1,926 MHz the old limit lost every such tone in long scans. At 1,026 MHz it allowed more than the Earth can do, and without that five are followed less. In short scans the drift is known only roughly. That leaves more room than the bend itself, and little changes. Four coarse channels in the real scans of each of three stars, searched as part of the whole file and as
+a cut of their own, without SIMULATED tones:
+
+| | Followed, whole and cut, before | Now | Only in the sum, before | Now |
+|---|---:|---:|---:|---:|
+| Wolf 359, 1170 to 1182 MHz | 5513, 5512 | 5512, 5512 | 1430, 1433 | 1433, 1433 |
+| Ross 128, 1525 to 1537 MHz | 12489, 12528 | 12528, 12529 | 197, 197 | 197, 197 |
+| Lalande 21185, 1692 to 1704 MHz | 9, 9 | 9, 9 | 4, 4 | 4, 4 |
+
+Now whole and cut have the same tones with the same S/N, but for the last 0.03 MHz of the cut of Ross 128, where the channels beyond its end are missing: one more is followed there, and two of the sum are others.
+
 **S/N helps to choose how a track goes on, but rules nothing out.** A signal may be off in place and in drift, each by 1 at the most, and the one with the smallest sum was taken. Beside a tone that stands
 still, a faint line can win that by a hair ([issue 185](https://github.com/0xRowdy/the-search/issues/185)). Now 0.3 times the natural logarithm of how much louder or fainter it is than expected is added, so 3 times as loud, or a third,
 counts 0.33. If the track so chosen does not reach the last scan, it is made once more from the beginning with place and drift alone. So every signal of the
@@ -176,8 +206,8 @@ changes one of them from one channel to the next. Between them:
 
 ¹ Over blocks from 32 places. The noise in the lines themselves keeps the factor above 1.
 
-² The cut has 5 more. How far a drift may bend is worked out for the middle of a file, 1475 MHz for the whole and 1533 MHz for the cut. With one
-number for both, the lists are the same.
+² The cut had 5 more. How far a drift may bend was worked out for the middle of a file then, 1475 MHz for the whole and 1533 MHz for the cut. With one
+number for both, the lists were the same. Now it is worked out where the tone is (see above).
 
 **What it costs.** Two cuts of the scans of Ross 128, measured by the [review of #145](https://github.com/0xRowdy/the-search/pull/145#issuecomment-8175943751) on three
 cores of a shared machine. The quiet one was run three times and the crowded one twice, and these are the middle values:
