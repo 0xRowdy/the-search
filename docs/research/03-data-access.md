@@ -21,7 +21,7 @@ Anything marked **UNVERIFIED** was not confirmed by a live request or an officia
 | DESI Legacy Surveys DR11 | **Yes** | Sky viewer `https://www.legacysurvey.org/viewer/ls-dr11/cat.fits?ralo=…&rahi=…&declo=…&dechi=…` | FITS table | About 90 KB and 0.6 s for a small box. Without sources it answers with a line of text and status 200. No terms for copies found |
 | SPHEREx | **Yes** | IRSA SIA2; `nasa-irsa-spherex` bucket | Metadata CSV; images FITS only | No API found for extracted spectra |
 | TESS | **Yes** | `https://data.lsdb.io/hats/tess/tess_lightcurve/`; `stpubdata` bucket, `tess/public/tid/` | Parquet snapshot; newest sectors FITS | Parquet copy dates from 2026-01-27 |
-| Breakthrough Listen | **Yes** | `http://seti.berkeley.edu/opendata/api/` | Metadata JSON; data HDF5, filterbank, raw | Files up to about 16 GB; southern declinations can be wrong |
+| Breakthrough Listen | **Yes** | `http://seti.berkeley.edu/opendata/api/` | Metadata JSON; data HDF5, filterbank, raw | **[One small question at a time](#breakthrough-listen), never in bulk.** Files up to about 16 GB; southern declinations can be wrong |
 | SIMBAD, VizieR, XMatch (CDS) | **Partly** | Mirrors at CfA and IDIA | TSV, XML | **CDS Strasbourg is offline after a cybersecurity incident** |
 | Interstellar objects | **Yes** | MPC and JPL APIs | JSON | MPC needs a GET request with a JSON body |
 
@@ -491,6 +491,9 @@ tess/public/tid/s0070/0000/0002/7889/2590/tess2023263165758-s0070-00000002788925
 ### Breakthrough Listen
 
 - **API:** `http://seti.berkeley.edu/opendata/api/` with `list-targets` (12,087 names), `list-telescopes` (GBT, Parkes, APF), `list-file-types` and `query-files`. Plain HTTP. At most 500 files per query.
+- **Ask it one small question at a time, and never in bulk.** Its answers can take very long. Keep them, so that nobody has to ask twice. On
+  2026-12-30 it stopped answering at 11:26 UTC, after some 270 questions from us. Whether that was the cause, we do not know ([note
+  20](20-volunteer-pilot.md#what-would-the-archives-notice)).
 - **By position:** all of `target=` (empty), `pos-ra`, `pos-dec` and `pos-rad`, in degrees.
 
 ```

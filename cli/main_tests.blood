@@ -58,8 +58,9 @@ test "wrong arguments: the first line says which, the second where the commands 
         (["radio", "a.h5", "--from"], "--from takes the address of one web folder"),
         (["--from", "https://example.org"], "there is no command, only options"), (["--json"], "there is no command, only options"),
         // An option that a command does not use is refused, or its report would be called real though the user said it is simulated.
-        (["sky", "--simulated"], "--simulated goes with radio and its files"), (["roman", "--simulated", "1018"], "--simulated goes with radio and its files"),
-        (["air", "a.txt", "--simulated"], "--simulated goes with radio and its files"),
+        (["sky", "--simulated"], "--simulated goes with radio or air and the files to search"), (["roman", "--simulated", "1018"], "--simulated goes with radio or air and the files to search"),
+        // Without a file it searches published spectra, which are real.
+        (["air", "--simulated"], "--simulated goes with radio or air and the files to search"),
         (["sky", "--from", "https://example.org"], "--from goes with radio and its files"), (["heat", "10", "--from", "x"], "--from goes with radio and its files"),
         (["heat", "10", "--live"], "--live goes with verify"), (["roman", "1018", "--live"], "--live goes with verify"),
     ]
@@ -178,6 +179,29 @@ test "radio: the distance given with --parsecs reaches the report, wherever it s
             let out = std.sys.Fs.read_text("out")?
             assert out.contains(" the power (EIRP) that a transmitter at 3.37 parsecs, the distance given, needs for it.") && out.contains(", S/N 20 in the longest scan (1.9e10 W at the star): ")
         }
+    }
+}
+
+test "radio: a report about files of which nobody said that they are simulated says so, and that the program cannot tell" {
+    let nobody = "Nobody said that these data are simulated, so they are called real. The program cannot tell."
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.Fs.write("a.fil", small_scan())?
+        for simulated in [false, true] {
+            // What is asked: the text, and then the JSON, which also makes the page.
+            let args: Vec<str> = if simulated { ["radio", "a.fil", "--simulated"] } else { ["radio", "a.fil"] }
+            assert guarded(args) == 0
+            let told = std.sys.Fs.read_text("out")?
+            assert told.contains(", SIMULATED data\n") == simulated && told.contains(", real data\n") != simulated && told.contains(nobody) != simulated
+            std.sys.Fs.remove("out")?
+            args.push("--json")
+            assert guarded(args) == 0
+            let saved: Judged = std.json.decode(std.sys.Fs.read_text("out")?)?
+            assert (saved.report.origin is .Simulated) == simulated && saved.report.searched.ends_with(nobody) != simulated
+            assert page.html([saved.report.clone()]).contains(nobody) != simulated
+            std.sys.Fs.remove("out")?
+        }
+        // `verify` searches files that it knows by their SHA-256, and goes this way.
+        assert !cadence([small_scan().view_of()], [evidence.Source { url: "file:a.fil", sha256: "", bytes: 0 }], .Real)?.searched.contains("Nobody said")
     }
 }
 

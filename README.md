@@ -81,7 +81,8 @@ that are heard only when the telescope points beside the star. Those cannot come
 
 None of them can get to "a person should look" before the star is observed again. We looked at the 500 that the reports
 list. [Nearly all are interference](docs/results.md#tones-that-only-three-scans-added-up-show), and of six faint lines we
-do not know who sends them.
+do not know who sends them. With the roles swapped, where the star cannot be the sender, two to four such lines come up.
+So that there are six is no sign of a sender at the star.
 
 The ten detections in air are five gases on three planets and one doubtful bump. Some gases count more than once.
 
@@ -152,4 +153,7 @@ night](https://github.com/0xRowdy/the-search/actions/workflows/search.yml).
 sky reports and any page made from them, may not be used commercially** ([CC BY-NC 3.0
 IGO](https://creativecommons.org/licenses/by-nc/3.0/igo/)), apart from the values of the radio survey LoTSS DR3 in
 them, which are under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). Euclid's data in
-[note 17](docs/research/17-stars-that-dim-for-minutes.md#the-data) may not be used commercially either.
+[note 17](docs/research/17-stars-that-dim-for-minutes.md#the-data) may not be used commercially either. The satellite
+orbits that come with the program are the US Space Command's, from [Space-Track.org](https://www.space-track.org), through
+CelesTrak and the Internet Archive. Whoever passes them on has to [name the
+source](docs/research/07-satellites-overhead.md#may-we-pass-the-lists-on).

@@ -123,6 +123,30 @@ needs a quiet band near by, which not every file has. What it cannot see is burs
 Where channels are too wide to tell a line from a burst, the check is `NotRun` too.
 [Research note 07](../research/07-satellites-overhead.md) has the measurements and what the check gets wrong.
 
+**An open tone among Iridium's bursts says that it lies there.** A tone is open if neither chance nor a check explains it, and one check could not run (status `Unvetted`). In this band the search finds a few short bursts on one
+steep path and takes them for a tone. Which paths it finds hangs on small changes of the noise ([issue 159](https://github.com/0xRowdy/the-search/issues/159)):
+
+- *Another way to measure the noise.* From version 0.2.0 to 0.3.0, in the scans of four stars, 3 of 17 open tones there stayed, 14 went and 11 came. From version 0.3.0 to 0.4.1 it was the other way round: 11 of 14 stayed, 3 went (echoes, as we know now) and 1 came.
+- *A little more noise.* With independent noise added to every sample, so that the noise is 1% stronger, three times. This was done with the scans of Barnard's star from 1.1 to 1.9 GHz and with no others. Of the 5 open tones 1, 3 and 2 stayed, and 0, 2 and 2 new ones came. Of the tones there that only the sum shows
+  and that are quiet elsewhere, half stayed (347 of 693 in the three runs), and of those at other places 203 of 240.
+- *Steep.* All that each scan shows drift by 94% or more of the most that is searched, 4.12 Hz/s. A steep line covers more of a short burst.
+
+So the report counts the open tones in this band apart, from 1617.775 to 1626.5 MHz, and each of them says that it lies there. If it drifts by nine tenths of the most that is searched, or more, it says that too. Nothing else changes: it
+stays in the list, and no check has another answer. Where a tone lies explains nothing, because a star could send there as well. The remark hangs on the place and not on the tone, so a steady tone in this band would get it too.
+It says that fast ones there say little, and not that slow ones do: nothing shows that. Slow is up to one channel in a spectrum, 0.16 Hz/s. Of the 231 tones in the band that only the sum shows and that are quiet elsewhere one is slow, and it stayed in all three
+runs with more noise ([the review of pull request 229](https://github.com/0xRowdy/the-search/pull/229#issuecomment-8227294014)).
+
+*What the search cannot see there.* Completeness is measured at about eight places, and mostly none of them is in this band. So it is measured at one more, in the middle of it. The report gives that beside the others and leaves it out of its
+completeness, which stays what it was. If this place is one of the eight anyway, it counts, and the report says so. Simulated tones of S/N 30 that came back, whether or not the list had room for them:
+
+| Scans of | Up to 1 channel in a spectrum: here | At the 8 other places | Faster: here | At the 8 other places |
+|---|---:|---:|---:|---:|
+| Ross 128 | 77 of 80 (96%) | 591 of 640 (92%) | 41 of 80 (51%) | 577 of 640 (90%) |
+| Barnard's star, 1.1 to 1.9 GHz | 82 of 83 (99%) | 628 of 664 (95%) | 55 of 82 (67%) | 605 of 656 (92%) |
+
+In the scans of these two stars, slow tones are found among the bursts as well as anywhere, and fast ones much less often. The open tones there are all fast. Other scans were not measured for this table, but each new report gives its own numbers. A report also counts a tone as missed if its list has no room for it: for Barnard's star it says 30% of the fast ones here,
+against 83% at the other places.
+
 **A GPS satellite explains a tone only by the other lines of its code.** The civil code of each satellite repeats every millisecond, so its power is
 in lines 1 kHz apart, some strong and some weak, in an order that is its own. From 10 to 12 satellites were up in each scan we looked at, so a
 steady tone from anywhere may lie on a line of one of them. That the satellite is there explains nothing yet. A tone is explained if, in every scan
@@ -301,12 +325,12 @@ reasons for each choice:
 - *`Survived` is weak.* None seen still allows as many as 3 to be expected (95% limit: Particle Data Group, Statistics, Poisson
   limits), and the report says so. To show that a band is quiet to 1 in 100 takes some 300 cadences without a false alarm. If the check were
   `NotRun` until then, nothing could ever reach `FollowUp`, and that would tell a reader nothing about any one tone.
-- *A scan that hears less.* A false alarm has to be found by itself in each scan elsewhere. If one as loud as the tone would be too weak for that,
-  the check is `NotRun`. Weaker ones can be missed, and the report says from which S/N on they count. We do not ask for scans that hear equally well: in the
+- *A scan that hears less.* A false alarm has to be found by itself in each scan elsewhere. If one as loud as the tone would be missed in the weakest of them more than once in 300 times, the check is `NotRun`. That is the limit
+  that `lookalikes` has for a copy: in three scans that hear equally well it is S/N 11.13 in each, and then 99 in 100 are counted (`tools/check/copy_missed.py`). Up to version 0.4.1 it was enough that one *should* have S/N 8. Of
+  those as loud as a tone of S/N 9 only 57 in 100 are counted ([issue 170](https://github.com/0xRowdy/the-search/issues/170)). Weaker ones can be missed, and the report says from which S/N on nearly all count. We do not ask for scans that hear equally well: in the
   cadence of Voyager 1 the levels differ by a factor of two, and that cannot be told from more noise.
 - *Tones that only three scans added up show* ([0007](0007-three-scans-added-up.md)). They are compared with every false alarm in the band: those that each scan elsewhere shows by itself, and those that three scans elsewhere show
-  only together. Tones found scan by scan are compared with the first kind alone, as before. Nearly all tones of the sum are close to the threshold, where noise hides many false alarms as loud, so the check is `NotRun` unless one as loud would be missed by chance less than once in 300
-  times. A tone found scan by scan has the same gap, but seldom ([issue 170](https://github.com/0xRowdy/the-search/issues/170)).
+  only together. Tones found scan by scan are compared with the first kind alone, as before. Nearly all tones of the sum are close to the threshold, where noise hides many false alarms as loud, so few of them can get `Survived`.
 - *Only `off-source` is asked.* A false alarm that another check would explain counts too, which errs on the side of caution. A tone counts on
   neither side if the scans that should be silent have no data there, or another signal crosses it.
 - *Tones that belong together.* Lines of one broad signal count one by one, so the numbers can be compared with the tones in
