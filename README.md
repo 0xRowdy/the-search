@@ -79,7 +79,8 @@ that are heard only when the telescope points beside the star. Those cannot come
 
 None of them can get to "a person should look" before the star is observed again. We looked at the 500 that the reports
 list. [Nearly all are interference](docs/results.md#tones-that-only-three-scans-added-up-show), and of six faint lines we
-do not know who sends them. About as many such lines come up where the star cannot be the sender.
+do not know who sends them. With the roles swapped, where the star cannot be the sender, two to four such lines come up.
+So that there are six is no sign of a sender at the star.
 
 The ten detections in air are five gases on three planets and one doubtful bump. Some gases count more than once.
 

@@ -5,9 +5,10 @@ search with the roles of the scans swapped lists. It looks into the scans themse
     python3 -I tools/check/lone_lines.py measure REPORT FOLDER OUT [swapped]    2 to 20 minutes with one core for 100 tones
     python3 -I tools/check/lone_lines.py count OUT [OUT...]                     a second
 
-REPORT is what `the-search radio --json` says about the six scans in FOLDER. `swapped`: it is the report of a search in which scans 2, 4 and 6 are those of the
-target. The program does not offer that. Two lines in `survey_measuring` (radio/survey.blood) make a build that does: `let on = [!x for x in on]` as the first, and,
-to save time, 0 for `SAMPLED` where it is called, which leaves out the simulated tones. The two numbers of tones in its report must be those of the usual report, exchanged.
+REPORT is what `the-search radio --json` says about the six scans in FOLDER. These must have the archive's names, `..._0009.gpuspec.0000.h5`: the number says which was
+first. `swapped`: it is the report of a search in which scans 2, 4 and 6 are those of the target. The program does not offer that. Two lines in `survey_measuring`
+(radio/survey.blood) make a build that does: `let on = [!x for x in on]` as the first, and, to save time, 0 for `SAMPLED` where it is called, which leaves out the
+simulated tones. The two numbers of tones in its report must be those of the usual report, exchanged.
 
 Below, "its scans" are the three that were added up, and "the others" the three between them.
 `measure` lays the best path through its scans near the frequency and the drift of the report, a little steeper or flatter, straight or bent, and writes down for each tone:
@@ -24,7 +25,8 @@ Below, "its scans" are the three that were added up, and "the others" the three 
 `count` gives each tone the first name that fits, in the order of `RULES`. What gets none counts as a faint, lone line. It ends with the counts for other limits (`OTHER`).
 
 The limits were chosen before any tone of a swapped search was looked at, by somebody who knew those at the star. What is left still needs an eye: the program
-does not see that lines wander together (1424.790929 MHz of Lalande 21185), or that a line is in the other scans too but off the path (1183.293584 MHz of Barnard's star)."""
+does not see that lines wander together (1424.790929 MHz of Lalande 21185), or that a line is in the other scans too but off the path (1183.293584 MHz of Barnard's star),
+or that a tone lies among many faint lines whose pattern it is not on (1442.833254 MHz of Ross 128)."""
 import glob, json, re, sys
 
 SIDE, REACH = 1000, 1500                # channels to each side that a path is measured against, and more for its drift

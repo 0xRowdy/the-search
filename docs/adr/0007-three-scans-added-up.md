@@ -233,8 +233,7 @@ and 0 with the roles swapped. The 45 and the 144 are both in the one from 1546.4
 - We looked at one from each of these ten places in the spectra. One lies on something broad that wanders through all six scans (1183.29 MHz), one on
   bursts that are in all six (1626.72), and one on two bursts of a single spectrum, in the second and the third scan of the target (1373.88). Seven are narrow, move by 0.021 Hz/s at most, and are too faint to be seen by eye.
 - Between 1435 and 1518 MHz there are 24, and 6 with the roles swapped. All 24 are nearly still, and 15 of them look like one case, so the difference is smaller than it seems. We read nothing into it.
-- In the five searches of results-5 (0.4.1) we compared the 500 listed tones with the 500 that a search with the roles swapped lists by the same rule. About as many faint, lone lines come up on either side ([results](../results.md#tones-that-only-three-scans-added-up-show)). So
-  a faint line of the sum that is quiet elsewhere and has nothing around it is no sign of the target either.
+- In the five searches of results-5 (0.4.1) six of the 500 listed tones are faint, lone lines. Of the 500 that a search with the roles swapped lists by the same rule two are, and two more less surely ([results](../results.md#tones-that-only-three-scans-added-up-show)). Chance alone easily makes such a difference. So a faint line of the sum that is quiet elsewhere and has nothing around it is by itself no sign of the target.
 
 **The loudest hundred**, which the first version listed, all lie in the four bands. We looked at 40 of them in the spectra, the 20 loudest and 20 drawn from the rest:
 
