@@ -1,6 +1,6 @@
 """How many ordinary cases are as strong as what the search found? The counts of docs/research/18 and docs/adr/0006.
 
-    python3 -I ordinary_cases.py REPORTS              REPORTS holds the 25 JSON files of the release results-3
+    python3 -I ordinary_cases.py REPORTS              REPORTS holds the 25 JSON files of the release results-3 or a later one
     python3 -I ordinary_cases.py fetch FILE           red sources of AllWISE in 24 fields of the sky, from IRSA. A few minutes
     python3 -I ordinary_cases.py galaxies FILE        how many of those stand out as much as a star, by brightness alone and by brightness and colour
     python3 -I ordinary_cases.py bright FILE          how many stars are bright enough for a perfect swarm. FILE is gaia-random-1.csv of the release data-heat-1
