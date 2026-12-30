@@ -302,8 +302,8 @@ Of all the slow ones 66.3% came back and now 66.2%, of the faster ones 33.4% and
 **Why more tones of Lalande 21185 are left with the roles swapped.** Of the 35 now, 18 lie from 1206.3 to 1208.0 MHz, in a band of navigation
 satellites. Of the 22 before it is 4. They are lines of one signal: all lie on one grid of 50 Hz, off by 1.0 Hz (rms), and none of 400 sets of random
 places comes near that. Without this signal it is 18 and now 17. The signal is not only elsewhere. In the first and third scan of the star it
-has lines with the same drift. But its lines lie on each other's tracks, so it cannot be told what is on one of them, and the count of swapped tones takes such a
-tone for one that is not heard on the star.
+has lines with the same drift. But its lines lie on each other's tracks, so it cannot be told what is on one of them, and up to version 0.4.1 the count of swapped tones took such a
+tone for one that is not heard on the star. Now it is counted apart ([0005](0005-explaining-a-radio-tone.md)).
 
 How many are counted hangs on the place of the blocks more than on anything else. We searched 1200 to 1212, 1524 to 1572 and 1616 to 1628 MHz
 again with version 0.2.0 and its blocks begun 0, 128, 512 and 640 channels earlier, in builds that also print these tones. The ranges are
