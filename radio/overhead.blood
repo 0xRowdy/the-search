@@ -144,7 +144,7 @@ priv fn with_satellites(move r: evidence.Report, tracks: Vec<Track>, bands: Vec<
             let mhz = heads[0].freq(tracks[i].on[0].line.chan)
             if mhz < f.lo || mhz >= f.hi { continue }
             if r.detections[i].checks.any({ c => c.outcome is .Explained }) {
-                r.detections[i] = answered(r.detections[i], .NotRun("another check explains the tone, so nobody asked which of them were overhead"), "")
+                r.detections[i] = answered(r.detections[i], .NotRun { why: "another check explains the tone, so nobody asked which of them were overhead" }, "")
             } else { open.push(i) }
         }
         if open.is_empty() { continue }
@@ -326,23 +326,23 @@ priv fn Sky.explains(sky: Sky, k: Track, band: BandFiles, gains: Option<Vec<Vec<
     needs { std.tasks.Tasks }
     fails { Bad }
 {
-    if sky.why != "" { return (.NotRun(sky.why.clone()), "") }
+    if sky.why != "" { return (.NotRun { why: sky.why.clone() }, "") }
     if sky.fleet.system == .Gps { return line_of_gps(sky, k, band, last)? }
     if sky.fleet.system != .Iridium {
-        return (.NotRun("we do not know at which frequencies the ${sky.fleet.who} sent, and that they were up fits any tone here"), sky.seen.clone())
+        return (.NotRun { why: "we do not know at which frequencies the ${sky.fleet.who} sent, and that they were up fits any tone here" }, sky.seen.clone())
     }
     let width = band.heads[0].foff.abs() * 1.0e6
     if bin_of(width) < LEAST_BIN {
-        return (.NotRun("channels ${fixed(width, 1)} Hz wide are too wide to tell a narrow line from a burst"), sky.seen.clone())
+        return (.NotRun { why: "channels ${fixed(width, 1)} Hz wide are too wide to tell a narrow line from a burst" }, sky.seen.clone())
     }
     let .Some(gain) = gains else {
-        return (.NotRun("the files hold nothing from ${fixed(QUIET_MHZ.0, 1)} to ${fixed(QUIET_MHZ.1, 1)} MHz, where hardly anybody sends. So nobody can tell how the receiver's gain drifted, and what is noise and what are bursts"), sky.seen.clone())
+        return (.NotRun { why: "the files hold nothing from ${fixed(QUIET_MHZ.0, 1)} to ${fixed(QUIET_MHZ.1, 1)} MHz, where hardly anybody sends. So nobody can tell how the receiver's gain drifted, and what is noise and what are bursts" }, sky.seen.clone())
     }
     let places: Vec<Surrounds> = []
     for i in 0..band.files.len() {
         let line = Hit { chan: k.on[i].line.chan - band.first, ..k.on[i].line }
         let .Some(p) = look_at(band.files[i], band.heads[i], line, gain[i], last)? else {
-            return (.NotRun("the tone is too near the edge of the band to see the shape of a burst around it"), sky.seen.clone())
+            return (.NotRun { why: "the tone is too near the edge of the band to see the shape of a burst around it" }, sky.seen.clone())
         }
         places.push(p)
     }
@@ -357,14 +357,14 @@ priv fn Sky.explains(sky: Sky, k: Track, band: BandFiles, gains: Option<Vec<Vec<
             let why = if nothing_left(part, min_snr) && part.narrow >= LEFT_OVER { "in scan ${i + 1} of the target the tone lies in bursts of satellites that were up, but it is a line too narrow for them: S/N ${fixed(part.narrow, 1)} above the power 17 to 40 Hz beside it, where a burst is about as strong. Something else may have sent it at the same moments" }
                 else if nothing_left(part, min_snr) { "in scan ${i + 1} of the target the $rest are too few to tell whether the tone is steady" }
                 else { "in scan ${i + 1} of the target the power on its line has S/N ${fixed(part.whole, 1)}, and in the $rest it has ${fixed(part.above, 1)}, of which ${fixed(part.beside, 1)} in a narrow line" }
-            return (.NotRun(why), sky.seen.clone())
+            return (.NotRun { why }, sky.seen.clone())
         }
         for w in part.who { let _ = who.insert(sky.names[w].clone()) }
     }
     // What is left was weighed against the lowest level there is. That may be bursts too, and then more is left.
     let need = std.num.max((of + AGREE.0 - 1) / AGREE.0, AGREE.1)
     if alike < need {
-        return (.NotRun("only $alike of the $of spectra of the target agree on the level of the noise around the tone, and it takes $need. In the others bursts may fill the whole band there. So nobody can tell how much is left without the satellites that were up"), sky.seen.clone())
+        return (.NotRun { why: "only $alike of the $of spectra of the target agree on the level of the noise around the tone, and it takes $need. In the others bursts may fill the whole band there. So nobody can tell how much is left without the satellites that were up" }, sky.seen.clone())
     }
     let chance: u64 = 0
     for w in sky.wrong {
@@ -373,7 +373,7 @@ priv fn Sky.explains(sky: Sky, k: Track, band: BandFiles, gains: Option<Vec<Vec<
         if all { chance += 1 }
     }
     let times = "satellites at ${sky.wrong.len()} wrong times, of which $chance do as well"
-    if chance > BY_CHANCE { return (.NotRun("the satellites that were up account for it, but that says little: $times"), sky.seen.clone()) }
+    if chance > BY_CHANCE { return (.NotRun { why: "the satellites that were up account for it, but that says little: $times" }, sky.seen.clone()) }
     let names = [n.clone() for n in who.items_view()]
     names.sort()
     let detail = "No scan of the target would have shown it without the spectra where it lies in a burst 35 kHz wide, centred to within ${fixed(TOLERANCE_HZ, 0)} Hz of where the motion of a satellite that was up puts one of its channels: ${std.text.join(names, ", ")}. There it does not stand out from what lies 17 to 40 Hz beside it. Compared with $times. ${sky.seen}"

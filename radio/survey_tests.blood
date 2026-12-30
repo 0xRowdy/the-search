@@ -83,7 +83,7 @@ priv fn measured(files: Vec<std.bytes.Bytes>, limits: Limits = EASY) -> evidence
 
 priv fn outcome(d: evidence.Detection, name: str) -> evidence.Outcome {
     for c in d.checks { if c.name == name { return c.outcome.clone() } }
-    .NotRun("no such check")
+    .NotRun { why: "no such check" }
 }
 
 test "a tone only in the scans of the target is reported, but not as survived: the band is too narrow to look for copies" {
@@ -98,7 +98,7 @@ test "a tone only in the scans of the target is reported, but not as survived: t
         assert outcome(d, "seen-every-time") == .Survived
         assert outcome(d, "off-source") == .Survived
         assert outcome(d, "known-transmitters") == .Survived
-        assert outcome(d, "lookalikes") is .NotRun(_)
+        assert outcome(d, "lookalikes") is .NotRun { .. }
         assert r.status(d) == .Unvetted
         // 1420 MHz + 30000 channels of 2.7939677 Hz, drifting 9 channels in 273.8 s.
         let parts = d.summary.split(", S/N ")
@@ -169,7 +169,7 @@ test "a tone too faint for each scan is found in three of them added up, and lis
         let snr = std.num.parse_f64(parts[1].split(",")[0])?
         assert snr > 0.72 * 14.72 - 3.0 && snr < 14.72
         // Nothing says that it was there each time.
-        assert outcome(d, "seen-every-time") is .NotRun(why) && why.starts_with("only the scans of the target added up show it, and that does not say that each of them has it: S/N ") && why.ends_with(" along its path")
+        assert outcome(d, "seen-every-time") is .NotRun { why, .. } && why.starts_with("only the scans of the target added up show it, and that does not say that each of them has it: S/N ") && why.ends_with(" along its path")
         assert r.status(d) == .Unvetted
         assert r.searched.contains(" Three scans of the target added up along the path of a tone show 1 more that no scan has to show by itself.")
         assert r.searched.contains(" With the roles of target and elsewhere swapped, where nothing from the target can be found, there are 0 such tones instead of 1.")
@@ -215,7 +215,7 @@ test "a report of several windows gives each tone of the sum its own frequency, 
         // Below 1427 MHz three are heard only elsewhere, one of them in each scan. The controls count that one by itself.
         assert [c.passed for c in r.controls] == [1u64, 0, 3, 0]
         for i in 0..4 { assert r.detections[i].checks[5].detail.contains(if i < 3 { " pointed at the target: 3. Only when it pointed elsewhere: 1." } else { " pointed at the target: 1. Only when it pointed elsewhere: 3." }) }
-        assert r.detections[3].checks[5].outcome is .NotRun(why) && why.contains("comes and goes with the telescope too")
+        assert r.detections[3].checks[5].outcome is .NotRun { why, .. } && why.contains("comes and goes with the telescope too")
         assert r.searched.contains(" The others are listed: first those from bands where the fewest tones are, or may be, heard only when the telescope pointed elsewhere,")
         // The one that each scan shows keeps every tone below 1427 MHz from passing, half of the band. The three others are in the other half, and those of the sum are compared with them too.
         assert r.searched.contains(" In 50.0% of the band no tone can pass ") && r.searched.contains(" For tones that only three scans added up show, such parts are 100.0% of the band.")
@@ -368,7 +368,7 @@ test "what one scan cannot test is said, not assumed" {
     provide { std.tasks.PoolTasks } {
         let r = surveyed([recording(1420.0, 0.0, [(30_000.0, 9.0, 60.0)], 1)], .Simulated)?
         assert r.detections.len() == 1 && r.controls.is_empty()
-        for name in ["seen-every-time", "off-source", "lookalikes"] { assert outcome(r.detections[0], name) is .NotRun(_) }
+        for name in ["seen-every-time", "off-source", "lookalikes"] { assert outcome(r.detections[0], name) is .NotRun { .. } }
         assert r.origin == .Simulated && r.detections[0].origin == .Simulated
         assert r.status(r.detections[0]) == .Unvetted
     }
@@ -459,7 +459,7 @@ test "a scan of another place with dropped data on the track was not listened to
         let deaf = spoiled(recording(1420.0, 320.0, [], 2), hole, 0.0)?
         let r = surveyed([recording(1420.0, 0.0, tone, 1), deaf, recording(1420.0, 640.0, tone, 3), recording(1420.0, 960.0, [], 4)], .Real)?
         assert r.detections.len() == 1
-        assert outcome(r.detections[0], "off-source") is .NotRun(_)
+        assert outcome(r.detections[0], "off-source") is .NotRun { .. }
         assert r.status(r.detections[0]) == .Unvetted
     }
 }
@@ -472,7 +472,7 @@ test "a track at the edge of dropped data is not heard beside itself" {
         let hole = Vec.from_fn(2048) { i => 28_672 + i }
         let deaf = spoiled(recording(1420.0, 320.0, [], 2), hole, 0.0)?
         let r = surveyed([recording(1420.0, 0.0, tone, 1), deaf, recording(1420.0, 640.0, tone, 3), recording(1420.0, 960.0, [], 4), recording(1420.0, 1280.0, tone, 5)], .Real)?
-        assert r.detections.len() == 1 && outcome(r.detections[0], "off-source") is .NotRun(_)
+        assert r.detections.len() == 1 && outcome(r.detections[0], "off-source") is .NotRun { .. }
     }
 }
 
@@ -499,7 +499,7 @@ test "a scan of another place that lost a quarter of its spectra was not listene
             let r = surveyed(files, .Real)?
             assert r.detections.len() == 1
             assert (outcome(r.detections[0], "off-source") is .Survived) == heard
-            assert (outcome(r.detections[0], "off-source") is .NotRun(_)) == !heard
+            assert (outcome(r.detections[0], "off-source") is .NotRun { .. }) == !heard
             assert r.searched.contains("100.0% of the band had no usable data in a scan of another place, so less") == !heard
             // The star was searched all the same.
             assert r.targets == 1 && !r.searched.contains("was not searched")
@@ -517,7 +517,7 @@ priv fn assert_width_looked_in(whole: bool, mhz: str) needs { std.tasks.Tasks } 
     files[3] = if whole { cut_short(files[3].clone(), 4)? } else { holed(files[3].clone(), 8, 40_960, 65_536)? }
     let r = surveyed(files, .Real)?
     assert r.detections.len() == 1
-    assert outcome(r.detections[0], "lookalikes") == .NotRun("only $mhz MHz of the band has usable data in every scan")
+    assert outcome(r.detections[0], "lookalikes") == .NotRun { why: "only $mhz MHz of the band has usable data in every scan" }
     assert r.detections[0].checks[4].detail.contains("Of the band $mhz MHz has usable data in every scan.")
 }
 
@@ -544,7 +544,7 @@ test "spectra lost in a part of the band are noticed at its edge too" {
             let r = surveyed(files, .Real)?
             assert r.detections.len() == 1
             assert (outcome(r.detections[0], "off-source") is .Survived) == heard
-            assert (outcome(r.detections[0], "off-source") is .NotRun(_)) == !heard
+            assert (outcome(r.detections[0], "off-source") is .NotRun { .. }) == !heard
             // 17 blocks of 1024 channels are touched, of 64. 3 of 16 spectra in half of the scans: 2.5%.
             assert r.searched.contains(" 2.5% of the samples in the rest were left out,") == heard
             assert r.searched.contains(" 26.6% of the band had no usable data in a scan of another place,") == !heard
@@ -564,7 +564,7 @@ test "a hole only as wide as the track is not a quiet place" {
         }
         let r = surveyed(files, .Real)?
         assert r.detections.len() == 1
-        assert outcome(r.detections[0], "off-source") is .NotRun(_)
+        assert outcome(r.detections[0], "off-source") is .NotRun { .. }
     }
 }
 
@@ -582,7 +582,7 @@ test "copies cannot be ruled out in a band that was mostly lost" {
             let r = surveyed(files, .Real)?
             assert r.detections.len() == 1
             let d = r.detections[0]
-            assert (outcome(d, "lookalikes") is .Survived) == whole && (outcome(d, "lookalikes") is .NotRun(_)) == !whole
+            assert (outcome(d, "lookalikes") is .Survived) == whole && (outcome(d, "lookalikes") is .NotRun { .. }) == !whole
             assert (r.status(d) == .FollowUp) == whole
         }
     }
@@ -949,7 +949,7 @@ test "a copy in another band explains a tone, and each is reported at its own fr
         // Alone, the upper band has nothing that explains it.
         let alone = surveyed(upper, .Real)?
         assert alone.detections.len() == 1 && alone.detections[0].summary == b.summary
-        assert outcome(alone.detections[0], "lookalikes") is .NotRun(_)
+        assert outcome(alone.detections[0], "lookalikes") is .NotRun { .. }
     }
 }
 
@@ -1032,7 +1032,7 @@ test "interference in every scan is not called silent where scans elsewhere are 
         let untested: u64 = 0
         for d in r.detections {
             assert outcome(d, "off-source") != .Survived
-            if outcome(d, "off-source") is .NotRun(_) { untested += 1 }
+            if outcome(d, "off-source") is .NotRun { .. } { untested += 1 }
         }
         assert untested >= 2
     }
@@ -1067,7 +1067,7 @@ test "a tone is compared with the interference in its own band, and only there" 
             assert details(d, "false-alarms-nearby").starts_with("In what was searched from 1400.0 to 1427.0 MHz, tones heard only when the telescope pointed at the target: 1. Only when it pointed elsewhere: 0. None seen still allows as many as 3 to be expected, and more of a kind that depends on where the telescope points, so this does not show that the band is quiet.")
         }
         for d in r.detections.slice(2, 4) {
-            assert outcome(d, "false-alarms-nearby") == .NotRun("interference in this band comes and goes with the telescope too, so this tone may be chance")
+            assert outcome(d, "false-alarms-nearby") == .NotRun { why: "interference in this band comes and goes with the telescope too, so this tone may be chance" }
             assert details(d, "false-alarms-nearby") == "In what was searched from 1435.0 to 1518.0 MHz, tones heard only when the telescope pointed at the target: 2. Only when it pointed elsewhere: 1."
         }
     }
@@ -1092,9 +1092,9 @@ test "interference nobody could hear on the target, or elsewhere, is counted by 
             assert r.controls[0].what.ends_with(", and in no scan of the target") && r.controls[1].what.contains(", of which nobody can tell whether they are there at the target too, ")
             assert r.searched.contains("; 2 followed through all of them. Heard in no scan elsewhere: 1. Of 1 more nobody can tell, because in a scan elsewhere data are missing on their track or another signal crosses it.")
             assert r.searched.contains(" In 100.0% of the band no tone can pass false-alarms-nearby, however loud it is: from 1410.0 to 1421.7 MHz, because ${if fourth { "interference there comes" } else { "nobody can tell" }} ")
-            assert outcome(r.detections[0], "off-source") is .NotRun(_) && outcome(r.detections[1], "off-source") is .Survived
+            assert outcome(r.detections[0], "off-source") is .NotRun { .. } && outcome(r.detections[1], "off-source") is .Survived
             for d in r.detections {
-                assert outcome(d, "false-alarms-nearby") is .NotRun(x) && x.starts_with(why)
+                assert outcome(d, "false-alarms-nearby") is .NotRun { why: x, .. } && x.starts_with(why)
                 assert details(d, "false-alarms-nearby").ends_with(" pointed at the target: 1. Only when it pointed elsewhere: $only. Nobody can tell whether 1 more that are there when it pointed elsewhere are there at the target too.")
             }
         }
@@ -1115,7 +1115,7 @@ test "a tone of the sum is told apart from interference nobody could hear on the
             assert [c.passed for c in r.controls] == controls
             assert r.detections.len() == 2 && r.detections.all { d => d.summary.starts_with("Only in three scans added up: ") }
             for d in r.detections {
-                assert outcome(d, "false-alarms-nearby") is .NotRun(why) && why.starts_with("in this band a tone is there when the telescope pointed elsewhere, and nobody can tell whether it was gone at the target.")
+                assert outcome(d, "false-alarms-nearby") is .NotRun { why, .. } && why.starts_with("in this band a tone is there when the telescope pointed elsewhere, and nobody can tell whether it was gone at the target.")
                 assert details(d, "false-alarms-nearby").ends_with(" pointed at the target: 1. Only when it pointed elsewhere: 0. Nobody can tell whether 1 more that are there when it pointed elsewhere are there at the target too.")
             }
             assert r.searched.contains(" there are ${controls[3]} such tones instead of 2. Nobody can tell whether ${controls[3]} of the ${controls[3]} elsewhere and 1 of the 2 at the target are there on the other side too, because in a scan there data are missing on their track or another signal crosses it.")

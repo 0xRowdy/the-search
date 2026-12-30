@@ -195,14 +195,14 @@ priv fn told_of(m: Made, files: Vec<std.bytes.Bytes>, lists: Vec<Orbits>) -> (ev
         if d.summary.starts_with("Only in three scans added up") { continue }
         for c in d.checks { if c.name == "known-transmitters" { said.push(c.clone()) } }
     }
-    if said.len() != 1 { return (r.clone(), evidence.Check { name: "", outcome: .NotRun("${said.len()} detections"), detail: "" }) }
+    if said.len() != 1 { return (r.clone(), evidence.Check { name: "", outcome: .NotRun { why: "${said.len()} detections" }, detail: "" }) }
     (r, said[0].clone())
 }
 
 /// Why the check did not run, or how it came out.
 priv fn why(m: Made, lists: Vec<Orbits>) -> str needs { std.tasks.Tasks } fails { Bad } {
     let (_, c) = told(m, lists)?
-    match c.outcome { .NotRun { why } => why.clone(), .Explained => "explained", .Survived => "survived" }
+    match c.outcome { .NotRun { why, .. } => why.clone(), .Explained => "explained", .Survived => "survived" }
 }
 
 test "what is only there in bursts on a satellite's channels is explained by it" {
@@ -223,7 +223,7 @@ test "a narrow line that is on only during a satellite's bursts is not explained
     provide { std.tasks.PoolTasks } {
         let (r, c) = told(Made { hump: 0.0, thin: 10.0 }, [list(IRIDIUM_98)])?
         assert r.status(r.detections[0]) == .Unvetted
-        let w = match c.outcome { .NotRun { why } => why.clone(), _ => "" }
+        let w = match c.outcome { .NotRun { why, .. } => why.clone(), _ => "" }
         assert w.starts_with("in scan 1 of the target the tone lies in bursts of satellites that were up, but it is a line too narrow for them: S/N ")
         // By hand, in units of the noise: S/N 10 in 3 of 16 spectra is 40 * 0.133 = 5.31 in one channel of each, or 2.66 over the
         // two that the search adds up. The burst is 1.5 strong, but 15.2 kHz from its centre only 0.18. So the line strays by
@@ -386,7 +386,7 @@ test "a line is followed at its own slope when a scan of another place is longer
                 continue
             }
             match c.outcome {
-                .NotRun { why } => { assert why.starts_with("in scan 1 of the target the power on its line has S/N") && why.contains("in the 13 of 16 spectra") }
+                .NotRun { why, .. } => { assert why.starts_with("in scan 1 of the target the power on its line has S/N") && why.contains("in the 13 of 16 spectra") }
                 _ => { assert false }
             }
         }
@@ -407,7 +407,7 @@ test "a tone that another check explains says so, and not that a list is missing
         // The same line when the telescope points elsewhere.
         let (r, c) = told(Made { lit: [[], [], []], steady: 40.0, on: [true, false, true] }, [list(IRIDIUM_98)])?
         assert r.status(r.detections[0]) == .Rejected
-        assert c.outcome == .NotRun("another check explains the tone, so nobody asked which of them were overhead")
+        assert c.outcome == .NotRun { why: "another check explains the tone, so nobody asked which of them were overhead" }
         assert r.detections[0].sources.len() == 6
     }
 }
@@ -415,7 +415,7 @@ test "a tone that another check explains says so, and not that a list is missing
 test "without a list nothing is said about satellites" {
     provide { std.tasks.PoolTasks } {
         let (r, c) = told(Made {}, [])?
-        assert c.outcome == .NotRun("no list of which of them were overhead at the time")
+        assert c.outcome == .NotRun { why: "no list of which of them were overhead at the time" }
         assert r.sources.len() == 6 && r.terms.len() == 1 && !r.searched.contains("explain a steady tone by mistake")
         // But that an open tone lies in Iridium's band needs no list.
         assert r.searched.contains(" 1 of them among the short bursts of Iridium satellites, ") && c.detail.ends_with(" MHz, where Iridium satellites send in short bursts. That does not explain it. Which of the tones that drift fast are open there changes with small changes of the noise, so one of those says little.")
@@ -439,7 +439,7 @@ test "the report names a list that could not be fetched, and says what completen
         assert r.searched.contains(" Satellites may be missing, because a list of their orbits could not be fetched: a lost list.")
         assert r.searched.contains(" no tone reaches FollowUp. Satellites may be missing,") && r.searched.contains(" Nor does completeness tell how often satellites explain a steady tone by mistake. Where Iridium's bursts hide the level of the noise a tone stays open, whoever sent it: on ")
         let (none, open) = told(Made {}, [gone])?
-        assert open.outcome == .NotRun("no list of the Iridium satellites from within 20 days, but these could not be fetched: a lost list")
+        assert open.outcome == .NotRun { why: "no list of the Iridium satellites from within 20 days, but these could not be fetched: a lost list" }
         assert none.sources.len() == 6 && none.terms.len() == 1 && none.searched.contains("a lost list")
         let (all, _) = told(Made {}, [list(IRIDIUM_98)])?
         assert !all.searched.contains("could not be fetched")
@@ -450,7 +450,7 @@ test "a tone in Iridium's band is not held against a list of geostationary satel
     provide { std.tasks.PoolTasks } {
         let gone = Orbits { what: "a lost list of others", system: .Geostationary, got: .None }
         let (r, c) = told(Made {}, [gone])?
-        assert c.outcome == .NotRun("no list of the Iridium satellites from within 20 days") && r.searched.contains("a lost list of others")
+        assert c.outcome == .NotRun { why: "no list of the Iridium satellites from within 20 days" } && r.searched.contains("a lost list of others")
         // The three scans in two bands, and not the list, which the report still names.
         let (other, _) = told(Made {}, [list(GOES_13)])?
         assert other.detections[0].sources.len() == 6 && other.sources.len() == 7
@@ -667,7 +667,7 @@ test "the gain is measured in whichever band reaches there, if it holds 8192 cha
                 files.push(made(m, i))
             }
             let (_, c) = told_of(m, files, [list(IRIDIUM_98)])?
-            assert (match c.outcome { .NotRun { why } => why.clone(), .Explained => "explained", .Survived => "survived" }).starts_with(said)
+            assert (match c.outcome { .NotRun { why, .. } => why.clone(), .Explained => "explained", .Survived => "survived" }).starts_with(said)
         }
     }
 }
@@ -801,7 +801,7 @@ test "with channels too wide to tell a line from a burst the check does not run"
 test "satellites whose frequencies we do not know are named, and explain nothing" {
     provide { std.tasks.PoolTasks } {
         let (r, c) = told(Made { mhz: 1685.0 }, [list(GOES_13), list(IRIDIUM_98)])?
-        assert c.outcome is .NotRun(_)
+        assert c.outcome is .NotRun { .. }
         // Three scans and the one list that this tone was held against, of the two in the report.
         assert r.detections[0].sources.len() == 4 && r.sources.len() == 5
         assert r.status(r.detections[0]) == .Unvetted
@@ -809,20 +809,20 @@ test "satellites whose frequencies we do not know are named, and explain nothing
         assert c.detail.contains("Orbits from a list, 5 days before the scans. In scan 1 of the target 1 were up, the nearest GOES 13, 45 degrees high and 9 from where it pointed.")
         // Nobody here is known to send at 1650 MHz.
         let (_, other) = told(Made { mhz: 1650.0 }, [list(GOES_13), list(IRIDIUM_98)])?
-        assert other.outcome == .NotRun("others may transmit at this frequency, and there is no list of who did")
+        assert other.outcome == .NotRun { why: "others may transmit at this frequency, and there is no list of who did" }
     }
 }
 
 test "open tones among Iridium's bursts are counted apart and say so, and nothing else about them changes" {
     let tones: [(f64, f64, bool, evidence.Outcome); 8] = [
         // At nine tenths of the 392 steps that are searched, and just below.
-        (1622.0, 353.0, false, .NotRun("x")), (1622.0, -352.0, false, .NotRun("x")),
+        (1622.0, 353.0, false, .NotRun { why: "x" }), (1622.0, -352.0, false, .NotRun { why: "x" }),
         // On both sides of the band: 1617.775 to 1626.5 MHz (ECC Report 171, section 4.2).
-        (1617.7, 380.0, false, .NotRun("x")), (1617.8, 0.0, false, .NotRun("x")), (1626.6, 380.0, false, .NotRun("x")),
+        (1617.7, 380.0, false, .NotRun { why: "x" }), (1617.8, 0.0, false, .NotRun { why: "x" }), (1626.6, 380.0, false, .NotRun { why: "x" }),
         // Another check explains this one, and only the sum shows the next.
-        (1622.0, 380.0, false, .Explained), (1626.4, -380.0, true, .NotRun("x")),
+        (1622.0, 380.0, false, .Explained), (1626.4, -380.0, true, .NotRun { why: "x" }),
         // Chance alone explains the last one, so it is `Noise` and not open.
-        (1622.0, 380.0, true, .NotRun("x")),
+        (1622.0, 380.0, true, .NotRun { why: "x" }),
     ]
     let h = band(1600.0)
     let tracks: Vec<Track> = []
@@ -832,7 +832,7 @@ test "open tones among Iridium's bursts are counted apart and say so, and nothin
         k.on[0].line.chan = std.f64.round((mhz - 1600.0) / h.foff).to_u64()
         k.added = added
         tracks.push(k)
-        let checks: Vec<evidence.Check> = [evidence.Check { name: "known-transmitters", outcome: .NotRun("y"), detail: "In the band." }, evidence.Check { name: "off-source", outcome: outcome.clone(), detail: "" }]
+        let checks: Vec<evidence.Check> = [evidence.Check { name: "known-transmitters", outcome: .NotRun { why: "y" }, detail: "In the band." }, evidence.Check { name: "off-source", outcome: outcome.clone(), detail: "" }]
         made.push(evidence.Detection { id: "", channel: .Radio, origin: .Simulated, target: evidence.Target { name: "SIMULATED", ra: .None, dec: .None }, summary: "", ln_p_local: .Some(if made.len() == 7 { 0.0 } else { -400.0 }), trials: 1.0, checks, refute: "z", sources: [source()] })
     }
     let before = evidence.Report { channel: .Radio, origin: .Simulated, searched: "", targets: 1, detections: made.clone(), controls: [], recovered: [], terms: [], sources: [source()] }
@@ -844,7 +844,7 @@ test "open tones among Iridium's bursts are counted apart and say so, and nothin
         let said = r.detections[i].checks[0].detail.clone()
         assert said.starts_with(there) == (i < 2 || i == 3 || i == 6) && said.contains(steep) == (i == 0 || i == 6)
         if !said.starts_with(there) { assert said == "In the band." }
-        assert r.status(r.detections[i]) == before.status(made[i]) && r.detections[i].checks[0].outcome == .NotRun("y") && r.detections[i].checks[1] == made[i].checks[1]
+        assert r.status(r.detections[i]) == before.status(made[i]) && r.detections[i].checks[0].outcome == .NotRun { why: "y" } && r.detections[i].checks[1] == made[i].checks[1]
     }
     // 353 and 392 steps of 0.0105 Hz/s.
     assert r.detections[0].checks[0].detail.contains("$steep, 3.71 of 4.12 Hz/s. A steep line covers more of a short burst. That does not explain it. Which of the tones that drift fast are open there changes with small changes of the noise, so one of those says little.")
