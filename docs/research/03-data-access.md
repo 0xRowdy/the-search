@@ -491,8 +491,9 @@ tess/public/tid/s0070/0000/0002/7889/2590/tess2023263165758-s0070-00000002788925
 ### Breakthrough Listen
 
 - **API:** `http://seti.berkeley.edu/opendata/api/` with `list-targets` (12,087 names), `list-telescopes` (GBT, Parkes, APF), `list-file-types` and `query-files`. Plain HTTP. At most 500 files per query.
-- **Ask it one small question at a time, and never in bulk.** Its answers can take very long. Keep them, so that nobody has to ask twice. It did not
-  answer on 2026-12-30.
+- **Ask it one small question at a time, and never in bulk.** Its answers can take very long. Keep them, so that nobody has to ask twice. On
+  2026-12-30 it stopped answering at 11:26 UTC, after some 270 questions from us. Whether that was the cause, we do not know ([note
+  20](20-volunteer-pilot.md#what-would-the-archives-notice)).
 - **By position:** all of `target=` (empty), `pos-ra`, `pos-dec` and `pos-rad`, in degrees.
 
 ```

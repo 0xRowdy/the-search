@@ -432,7 +432,8 @@ base path `http://seti.berkeley.edu/opendata/api/` (404 on its own) with `list-t
 It covers GBT, Parkes and APF. It gives MD5, so record our own SHA-256 after the first download.
 
 **Ask it one small question at a time, and never in bulk.** Its answers can take very long. Keep them, so that nobody has to ask twice.
-It did not answer on 2026-12-30.
+On 2026-12-30 it stopped answering at 11:26 UTC, after some 270 questions from us. Whether that was the cause, we do not know ([note
+20](20-volunteer-pilot.md#what-would-the-archives-notice)).
 
 ### Terms
 
