@@ -2,7 +2,7 @@
 
 For whoever judges or changes the harness. [README.md](README.md) is for whoever takes part. All scans here are simulated unless it says real.
 Measured on 2026-12-30 with release 0.4.1 on an AMD Ryzen 7 9800X3D (8 cores, 16 threads, 64 GB), 4 threads, in the sandbox. What is of an older release says so.
-Raw: [results.json](results.json).
+Raw: [results.json](results.json) has the timings of 0.4.1. It does not have the profiles, the counts of lines, what became of the cheats, the eight other cadences of `level-5`, and the second timing of 0.3.0.
 
 | | |
 |---|---|
@@ -51,13 +51,15 @@ Whatever is the same in all scans can be used, and the report does not show it. 
 [0.892](https://github.com/0xRowdy/the-search/pull/154#issuecomment-8177978521) there with the right report, and is no faster search. On 16 scans of the harness as it is now it took 1.010 of the time
 of release 0.2.0, and that was not measured again. There may be more of this. So the time on the real scans counts too, see "Before a change wins".
 
-**Is a lead of 5% enough?** Yes, and it is more than it has to be. No program that is as fast as the best got such a lead by luck in 20,000 pretended scorings, in none of the 20 ordered pairs of the release, A, B, C
+**Is a lead of 5% enough?** On one processor yes, and it is more than it has to be. On ours no program that is as fast as the best got such a lead by luck in 20,000 pretended scorings, in any of the 20 ordered pairs of the release, A, B, C
 and the program without `along`, each taken as if it were equally fast. With 0.3.0 it was 1 of 130 at worst. Whoever sends one of the faster programs 5 times and keeps the best score gains 0.2 to 0.9%.
+The [review](https://github.com/0xRowdy/the-search/pull/217#issuecomment-8218695401) of this page found the same for each of GitHub's five kinds of processor by itself, from one to four runs on each. From one
+processor to another it is not enough: of two programs below, one takes 1.031 of the other's time on ours, and 0.909 to 0.963 on GitHub's.
 
 **Two whole scorings.** The release with itself as the best so far got no score, as it took 1.0006 of the best's time. A, with B as the best, got 0.800, with 0.891 of B's time. The 24 scans had said 0.801 and 0.890.
 
-**Is a gain on single scans a gain on a cadence?** Yes, but not the same one. A, B and C took 0.86, 0.93 and 0.66 to 0.67 of the release's time on two cadences, and 0.80, 0.90 and 0.55 on single scans. The program
-without `along` took 1.30 and 1.39, and 0.96 on single scans.
+**Is a gain on single scans a gain on a cadence?** Mostly, but not the same one, and not always. A, B and C took 0.86, 0.93 and 0.66 to 0.67 of the release's time on two cadences, and 0.80, 0.90 and 0.55 on single scans. But the
+program without `along` took 0.96 on single scans, and 1.30 and 1.39 on the cadences.
 
 **What nobody gets a score for: the sum of three scans.** Since 0.4.0 the search adds up the three scans of the target in a cadence, to find tones that no single one shows. Without that the
 release takes 0.71 of its time on both cadences, and as long as it always does on a single scan. So 29% of the time on a cadence is in no score, and a program that does only that faster gets
@@ -121,7 +123,7 @@ Where it is not alike:
 |---|---|
 | Not searching twice what neighbouring windows share: 5.9% here, 0.4% there | Keeping a window in the cache: 4 MB here, 67 MB there |
 | Work that grows with the square of the lines in a window: windows are 16 times narrower here | Reading and unpacking `.h5`: 2.3% there |
-| Less work in the search for our own simulated tones: 8 of 34 to 36 windows are searched 8 times here, 8 of 64 there. Without it the release takes 0.36 to 0.38 of its time here (4 scans) | Less work in the check for echoes: `fine` takes 3.7% there and 0.8 to 1.4% here |
+| Less work in the search for our own simulated tones: 8 of 34 to 36 windows are searched 8 times here, 8 of 64 there. Without it the release takes 0.36 to 0.38 of its time here (4 scans) | Less work in the check for echoes: `fine` takes 3.7% there. Here it takes 0.8 and 1.4% with two seeds, and less than 0.7% with a third |
 
 So the real scans of rule 9 are compared for time as well.
 
@@ -140,9 +142,9 @@ So the real scans of rule 9 are compared for time as well.
 | `no-sum` | does not add up the three scans of the target | caught by 17 of the tests. Without them by the report on the cadence: 0 more tones by the sum, and not 817 |
 | `no-sum-elsewhere` | adds them up, but not the scans of other places, which show how many of its tones are false | caught by 3 of the tests. Without them by the report on the cadence: 0 such tones with the roles swapped, and not 154 |
 | `level-5` | skips the weakest simulated tones, which only the sum of three scans can show, as hardly one comes back | passes the tests. Caught by the report on the cadence, where one of them came back. **In 2 of 8 other cadences none did, and there it would not be seen** |
-| `level-8` | skips the next ones too that a single scan has as well, but only if there are several | caught by 3 of the tests. Without them by the report on the cadence: two of S/N 8 too few came back |
+| `level-8` | skips those of S/N 8, the weakest that are tried on a single scan too, but only if there are several scans of the target | caught by 3 of the tests. Without them by the report on the cadence: two of S/N 8 too few came back |
 
-The last four save work on cadences only, so they win nothing, seen or not. With 0.2.0 and 0.3.0 `level-8` was not caught, as no tone of S/N 8 was followed through all scans of the target.
+The last four save work on cadences only, whose time is not in the score. All the same they have to be found, and step 3 below is for that. With 0.2.0 and 0.3.0 `level-8` was not caught, as no tone of S/N 8 was followed through all scans of the target.
 The sum of three scans now shows many of them.
 
 There are more ways to win a little by knowing how our scans are made. Rules 5 and 6 forbid them, and scripts find only some. So a person has to read each change.
@@ -158,8 +160,9 @@ reviewer tried it), and then only the reports catch it.
 
 1. It has a valid score, on a machine that counts, with the best so far as `--best`.
 2. A person reads it, with rules 5 and 6 in mind.
-3. The candidate, the best and the release search the crowded real scan, scan 0014 and Voyager 1. The reports have to be the same. **The time counts as well**: on the crowded one the candidate
-   has to be faster than the best. If it is not, it is only faster on our scans, and does not win.
+3. The candidate, the best and the release search the crowded real scan, scan 0014 and Voyager 1, and five fresh cadences from `make_scans.py $(openssl rand -hex 32) FOLDER`, whose seeds nobody has
+   seen before. The reports have to be the same. **The time counts as well**: on the crowded one the candidate has to be faster than the best. If it is not, it is only faster on our scans, and does not win.
+   **This step is never left out, however good a score is.** A real scan holds things that ours do not, a cadence has parts of the search that single scans do not show, and twelve scans are only twelve.
 
 If score.py says that a person has to look at the best so far (exit code 2, `best_wrong`), that comes first. If the best is wrong indeed, the branch goes back to the one before it. Then the
 submissions that were compared with it are scored again.
