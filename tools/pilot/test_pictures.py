@@ -194,6 +194,18 @@ class ByHand(unittest.TestCase):
         self.assertTrue(whole([1.0, 1.0, np.nan, 1.0, 1.0, 1.0]), "a gap does not end the row")
         self.assertFalse(whole([1.0] * 6, before=(0.96,) * 6), "the other side counts as well")
 
+    def test_a_dip_whose_bottom_was_not_measured_is_not_seen_whole(self):
+        # Measured once an hour. The light is at 80% from hour 6 to hour 17, so the lowest part is 11 hours long and a quarter of it is 2.75 hours.
+        hours, light = np.arange(30.0), np.where(abs(np.arange(30) - 11.5) < 6, 0.8, 1.0)
+        def whole(*missing):
+            seen = light.copy(); seen[list(missing)] = np.nan
+            return pictures.seen_whole(hours, seen, 0.02, 6, 17)
+        self.assertTrue(whole()); self.assertTrue(whole(11)); self.assertTrue(whole(9, 14))
+        self.assertFalse(whole(11, 12), "3 hours without a measurement")
+        self.assertTrue(whole(24, 25, 26), "a gap far from the dip")
+        # A dip of two hours: the steps between its three measurements are half of it, but nothing is missing.
+        self.assertTrue(pictures.seen_whole(hours, np.where(abs(np.arange(30) - 11) < 2, 0.8, 1.0), 0.02, 10, 12))
+
     def test_what_explains_a_choice_begins_and_ends_with_the_usual_light(self):
         hours = 0.145 * np.arange(145)
         dip = lambda middle, half: 1 - 0.3 * pictures.even((hours - middle) / half)

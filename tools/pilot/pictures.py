@@ -108,10 +108,17 @@ def usual(light, peers):
 
 
 def seen_whole(hours, light, peers, start, end):
-    """Whether the light is the usual one some time before the dip from `start` to `end`, and some time after it. If not, one side is missing, and the dip
-    looks lopsided only for that (docs/research/20-volunteer-pilot.md)."""
+    """Whether the light is the usual one some time before the dip from `start` to `end`, and some time after it, and no long gap is in its lowest part. If not,
+    a side or the bottom is missing, and no answer is right (docs/research/20-volunteer-pilot.md)."""
     there = np.isfinite(light)
-    return all(usual(light[there & side], peers).any() for side in (hours < start - 1e-6, hours > end + 1e-6))
+    return not gap(hours[there], light[there]) and all(usual(light[there & side], peers).any() for side in (hours < start - 1e-6, hours > end + 1e-6))
+
+
+def gap(hours, light):
+    """Whether measurements are missing for more than a quarter of the lowest part. The hill between two bottoms could hide there."""
+    middle, half, _ = lowest_part(hours, light)
+    waits = np.diff(hours[abs(hours - middle) <= half + 1e-6])
+    return len(waits) == 0 or waits.max() > max(half / 2, 1.5 * np.median(np.diff(hours)))
 
 
 def explains(hours, light, peers):
