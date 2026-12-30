@@ -6,6 +6,8 @@ namespace radio
 
 /// The telescope whose coarse channels are known (see `Header.coarse`), by SIGPROC's `telescope_id`.
 const GREEN_BANK: u64 = 6
+/// MHz from one border to the next. A whole number of these is the middle of a coarse channel, and borders are half-way between.
+const COARSE_MHZ: f64 = 2.9296875
 /// MHz from a border beyond which no echo is loud enough to matter: at 0.4 MHz less than 7e-6 of a loud line comes through, and at 0.38 MHz 5e-5
 /// (tools/check/echoes.py, `loud`, on the first scan of GJ 447).
 const ECHO_MHZ: f64 = 0.4
@@ -16,6 +18,8 @@ const ECHO_SIDE: i64 = 1024
 const SMOOTH: u64 = 20
 /// Parts of these channels that are compared, to see how far the strength differs between them.
 const PARTS: u64 = 32
+/// Near loud transmitters an echo is up to so many times as strong as the filter gives (review of pull request 204).
+const OVER_FILTER: f64 = 4.5
 
 /// What an echo adds to a tone, as S/N. All of it is a sum over three scans for a tone that only their sum shows.
 @derive(Copy)
@@ -23,17 +27,38 @@ priv struct Echo {
     /// What the tone was found with, and what is on its path. The two differ where other signals cross it, or if the tone is simulated.
     found: f64
     there: f64
-    /// What the echo adds: by the best measurement, and the least and the most that its error allows, each wrong once in 100 times. In
-    /// Iridium's band it is more often (docs/adr/0005).
+    /// What the echo adds: by the best measurement, the least that its error allows, and the most that this or the filter allows. The error is that of
+    /// once in 100 times. Beside loud transmitters it is too small more often (docs/adr/0005).
     adds: f64 = 0.0
     least: f64 = 0.0
     most: f64 = 0.0
 }
 
-/// Without the echo nobody would have found the tone, and most of what was found is echo.
-priv fn Echo.explains(e: Echo, min_snr: f64) -> bool {
-    let all = std.f64.max(e.found, e.there)
-    all - e.least < min_snr && 2.0 * e.least >= all
+/// All that is there, if the two differ.
+priv fn Echo.all(e: Echo) -> f64 { std.f64.max(e.found, e.there) }
+
+/// Whether at least half of it is echo. If less is, a real tone just above the limit would be explained by a little help.
+priv fn Echo.is_mostly(e: Echo) -> bool { 2.0 * e.least >= e.all() }
+
+/// Whether nobody would have found the tone without the echo. `.None` if that is not known well enough. `sum` is all scans together, for a tone that only
+/// their sum shows. What is left of it has to be there each time too, or the search would not have listed it.
+priv fn needs_echo(scans: Vec<Echo>, sum: Option<Echo>, min_snr: f64) -> Option<bool> {
+    let each: Vec<Echo> = if sum is .Some(x) { let one: Vec<Echo> = [x]; one } else { scans.clone() }
+    let needed = each.any { e => e.is_mostly() && e.all() - e.least < min_snr }
+    let not_needed = each.all { e => e.found - e.most >= min_snr }
+    if sum.is_some() {
+        let left = [if e.is_mostly() { std.f64.min(e.found, e.all() - e.least) } else { e.found } for e in scans]
+        needed = needed || is_each_time([e.found for e in scans]) && !is_each_time(left)
+        not_needed = not_needed && is_each_time([e.found - e.most for e in scans])
+    }
+    if needed { .Some(true) } else if not_needed { .Some(false) } else { .None }
+}
+
+/// Whether the file shows where the borders are: it is from Green Bank, holds whole coarse channels, and begins where one does.
+priv fn has_borders(h: Header) -> bool {
+    let coarse = h.coarse()
+    let first = h.fch1 / COARSE_MHZ - 0.5
+    h.telescope == GREEN_BANK && coarse <= h.nchans && (first - std.f64.round(first)).abs() * coarse.to_f64() < 1.0
 }
 
 /// Asks of each tone whether it is the echo of something louder one coarse channel away. Bands, `last` and `min_snr` as for `with_satellites`.
@@ -60,12 +85,13 @@ priv fn echo_or_not(k: Track, band: BandFiles, last: u64, min_snr: f64) -> (evid
 {
     let h = band.heads[0]
     let coarse = h.coarse()
-    if h.telescope != GREEN_BANK || coarse > h.nchans {
+    if !has_borders(h) {
         return (.NotRun("the file does not say where the borders of the recorder's coarse channels are, so nobody can tell where an echo would come from"), "")
     }
     let scans: Vec<Echo> = []
     let nearest = std.f64.INFINITY
-    let from: f64 = 0.0
+    let from_above = false
+    let from: Vec<str> = []
     for i in 0..band.files.len() {
         let line = Hit { chan: k.on[i].line.chan - band.first, ..k.on[i].line }
         let at = line.chan % coarse
@@ -77,18 +103,20 @@ priv fn echo_or_not(k: Track, band: BandFiles, last: u64, min_snr: f64) -> (evid
             return (.NotRun("an echo would come from beyond the end of the file"), "")
         }
         let source = if up { line.chan + coarse } else { line.chan - coarse }
-        if from == 0.0 { from = h.freq(source) }
-        let .Some(e) = echo_in(band.files[i], h, line, source, last)? else {
-            return (.NotRun("in scan ${i + 1} of the target data are missing near the tone or one coarse channel away, or the tone crosses the border of a coarse channel"), "")
+        // One place, unless the tone is on the other side of the border in another scan.
+        if from.is_empty() || up != from_above { from.push("${fixed(h.freq(source), 6)} MHz"); from_above = up }
+        match echo_in(band.files[i], h, line, source, last)? {
+            .Ok(e) => scans.push(e)
+            .Err(why) => return (.NotRun("in scan ${i + 1} of the target $why"), "")
         }
-        scans.push(e)
     }
-    if from == 0.0 { return (.Survived, "The nearest border of a coarse channel is ${fixed(nearest, 2)} MHz away. No echo is heard more than ${fixed(ECHO_MHZ, 1)} MHz from one.") }
-    let each: Vec<Echo> = if k.added { let one: Vec<Echo> = [all_scans(k, scans)]; one } else { scans.clone() }
-    let detail = "${fixed(nearest * 1000.0, 0)} kHz from the border of a coarse channel the recorder lets through some of what lies one coarse channel away, at ${fixed(from, 6)} MHz. By what else comes through beside the tone, that adds S/N ${std.text.join(["${fixed(e.adds, 1)} (${fixed(e.least, 1)} to ${fixed(e.most, 1)})" for e in scans], ", ")} in the scans of the target, of ${std.text.join([fixed(std.f64.max(e.found, e.there), 1) for e in scans], ", ")}."
-    if each.any({ e => e.explains(min_snr) }) { return (.Explained, "$detail Without that nobody would have found it.") }
-    if each.all({ e => e.found - e.most >= min_snr }) { return (.Survived, "$detail Without that it would still have been found.") }
-    (.NotRun("what comes through from one coarse channel away is not known well enough to say whether the tone would have been found without it"), detail)
+    if from.is_empty() { return (.Survived, "The nearest border of a coarse channel is ${fixed(nearest, 2)} MHz away. No echo is heard more than ${fixed(ECHO_MHZ, 1)} MHz from one.") }
+    let detail = "${fixed(nearest * 1000.0, 0)} kHz from the border of a coarse channel the recorder lets through some of what lies one coarse channel away, at ${std.text.join(from, " and ")}. By what else comes through beside the tone, that adds S/N ${std.text.join(["${fixed(e.adds, 1)} (${fixed(e.least, 1)} to ${fixed(e.most, 1)})" for e in scans], ", ")} in the scans of the target, of ${std.text.join([fixed(e.all(), 1) for e in scans], ", ")}."
+    match needs_echo(scans, if k.added { .Some(all_scans(k, scans)) } else { .None }, min_snr) {
+        .Some(true) => (.Explained, "$detail Without that nobody would have found it.")
+        .Some(false) => (.Survived, "$detail Without that it would still have been found.")
+        .None => (.NotRun("what comes through from one coarse channel away is not known well enough to say whether the tone would have been found without it"), detail)
+    }
 }
 
 /// The three scans of the target added up. The S/N of the sum is that of the search, which leaves out what other signals cross.
@@ -99,8 +127,8 @@ priv fn all_scans(k: Track, e: Vec<Echo>) -> Echo {
 /// They are equally long (see `follow_added`).
 priv fn sum_of(each: Vec<f64>) -> f64 { added([(x, 1.0, 1) for x in each]).0 }
 
-/// What the echo of channel `source` adds to a line in one scan. `None` if data are missing or the line crosses a border.
-priv fn echo_in(f: File, h: Header, line: Hit, source: u64, last: u64) -> Option<Echo>
+/// What the echo of channel `source` adds to a line in one scan, or why nobody can tell.
+priv fn echo_in(f: File, h: Header, line: Hit, source: u64, last: u64) -> Result<Echo, str>
     needs { std.tasks.Tasks }
     fails { Bad }
 {
@@ -108,11 +136,11 @@ priv fn echo_in(f: File, h: Header, line: Hit, source: u64, last: u64) -> Option
     let border = (line.chan / coarse * coarse).to_i64()
     let (a, b) = (span_at(line, 0, last), span_at(line, h.nsamples - 1, last))
     let (lo, hi) = (std.num.min(a.0, b.0), std.num.max(a.1, b.1))
-    if lo < border || hi >= border + coarse.to_i64() { return .None }
+    if lo < border || hi >= border + coarse.to_i64() { return .Err("the tone crosses the border of a coarse channel") }
     let from = std.num.max(lo - ECHO_SIDE, border).to_u64()
     let to = std.num.min(hi + 1 + ECHO_SIDE, border + coarse.to_i64()).to_u64()
-    let .Some((own, noise)) = unbroken(f, h, from, to)? else { return .None }
-    let .Some((other, level)) = unbroken(f, h, from + source - line.chan, to + source - line.chan)? else { return .None }
+    let .Some((own, noise)) = unbroken(f, h, from, to)? else { return .Err("data are missing near the tone") }
+    let .Some((other, level)) = unbroken(f, h, from + source - line.chan, to + source - line.chan)? else { return .Err("data are missing one coarse channel away") }
     let (s, x) = (Spectra { rows: own.rows, width: own.width, power: own.power, over: last }, Spectra { rows: own.rows, width: own.width, power: other.power, over: last })
     let here = Hit { chan: line.chan - from, ..line }
     let there = along(here, [], s, noise).snr
@@ -120,7 +148,9 @@ priv fn echo_in(f: File, h: Header, line: Hit, source: u64, last: u64) -> Option
     let (part, error) = comes_through(s, x, here, halo(Hit { snr: loudest, ..here }) + SMOOTH)
     // The source on the same path, in units of the noise at the tone.
     let snr = std.f64.max(along(here, [], x, Noise { mid: level.mid.clone(), ..noise }).snr, 0.0)
-    .Some(Echo { found: line.snr, there, adds: std.f64.max(part, 0.0) * snr, least: std.f64.max(part - ONCE_IN_100 * error, 0.0) * snr, most: at_most(part + ONCE_IN_100 * error) * snr })
+    let at = line.chan % coarse
+    let most = std.f64.max(at_most(part + ONCE_IN_100 * error), std.f64.min(OVER_FILTER * filter_gives(std.num.min(at, coarse - at).to_f64() * h.foff.abs()), 1.0))
+    .Ok(Echo { found: line.snr, there, adds: std.f64.max(part, 0.0) * snr, least: std.f64.max(part - ONCE_IN_100 * error, 0.0) * snr, most: most * snr })
 }
 
 /// Channels `from..to` and their noise. `None` if anything is missing there.
@@ -174,4 +204,18 @@ priv fn fine(s: Spectra, row: u64) -> Vec<f64> {
 priv fn at_most(r: f64) -> f64 {
     let q = if r <= 0.0 { 0.0 } else if r >= 0.25 { 1.0 } else { ((1.0 - 2.0 * r) - std.f64.sqrt(1.0 - 4.0 * r)) / (2.0 * r) }
     std.f64.max(r, 0.0) * (1.0 + q) * (1.0 + q)
+}
+
+/// The share of its power that a line so many MHz from a border has one coarse channel away, by a filter of 12 taps with a Hamming window. Nobody has published
+/// the recorder's: this one fits echoes away from loud transmitters (tools/check/echoes.py, `leak`). So it only widens what an echo can be.
+priv fn filter_gives(mhz: f64) -> f64 { gain(0.5 + mhz / COARSE_MHZ) / gain(0.5 - mhz / COARSE_MHZ) }
+
+/// The power that this filter lets through, `x` coarse channels from the middle of one.
+priv fn gain(x: f64) -> f64 {
+    let sum = 0.0f64
+    for i in 0..12 * 64 {
+        let t = std.f64.PI * ((i.to_f64() + 0.5) / 64.0 - 6.0)
+        sum += std.f64.sin(t) / t * (0.54 + 0.46 * std.f64.cos(t / 6.0)) * std.f64.cos(2.0 * x * t)
+    }
+    sum * sum
 }

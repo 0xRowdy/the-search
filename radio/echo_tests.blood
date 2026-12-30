@@ -10,9 +10,15 @@ const FOLDS_MHZ: f64 = 0.0003576278686523438
 const SENDS: u64 = 16_684
 const ECHOED: u64 = 8492
 
-/// Six scans of three coarse channels, and what is in those of the target.
+/// Where a coarse channel begins: 580 and a half times 187.5 / 64 MHz.
+const BORDER: f64 = 1700.68359375
+
+/// Six scans, and what is in those of the target.
 priv struct Folded {
     telescope: u32 = 6
+    /// The first channel, MHz, and how many coarse channels there are.
+    begins: f64 = BORDER
+    pieces: u64 = 3
     /// From one channel to the next, MHz.
     step: f64 = FOLDS_MHZ
     /// Where the transmitter sends: above the lower border of the third coarse channel. Its echo is in the second.
@@ -31,7 +37,7 @@ priv struct Folded {
 
 priv fn folded(m: Folded, i: u64) -> std.bytes.Bytes {
     let rng = std.rand.seeded(700 + i)
-    let n = 3 * FOLDS
+    let n = m.pieces * FOLDS
     let v: Vec<f64> = []
     for _ in 0..16 * n { v.push(1000.0 + 30.0 * rng.normal()) }
     for t in 0..16 {
@@ -46,13 +52,13 @@ priv fn folded(m: Folded, i: u64) -> std.bytes.Bytes {
         if i % 2 == 0 { v[t * n + m.echo + along] += m.tone[i / 2] * 120.0 / 16.0 }
         if m.lost && i == 2 && t == 5 { for c in 0..1200 { v[t * n + m.sends + c - 600] = 0.0 } }
     }
-    written(1700.0, m.step, 320.0 * i.to_f64(), n, [x.to_f32() for x in v], m.telescope)
+    written(m.begins, m.step, 320.0 * i.to_f64(), n, [x.to_f32() for x in v], m.telescope)
 }
 
 /// What the check says of the tone in the place of the echo, or in another.
 priv fn asked_echo(m: Folded, at: Option<u64> = .None) -> evidence.Check needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } {
     let r = surveyed([folded(m, i) for i in 0..6], .Real)?
-    let mhz = 1700.0 + (at ?? m.echo).to_f64() * m.step
+    let mhz = m.begins + (at ?? m.echo).to_f64() * m.step
     let there = [d.clone() for d in r.detections if ((std.num.parse_f64(d.summary.split("tone at ")[1].split(" MHz")[0]) ?? 0.0) - mhz).abs() < 5.5 * m.step]
     assert there.len() == 1
     let said = there[0].checks.filter { c => c.name == "echo-in-the-recorder" }
@@ -60,18 +66,23 @@ priv fn asked_echo(m: Folded, at: Option<u64> = .None) -> evidence.Check needs {
     said[0].clone()
 }
 
+priv fn why_open(m: Folded) -> str needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } { if asked_echo(m)?.outcome is .NotRun(x) { x } else { "" } }
+
 const NONE: [f64; 3] = [0.0, 0.0, 0.0]
 
 test "a tone that is only the echo of a transmitter one coarse channel away is explained, at either border" {
     provide { std.tasks.PoolTasks } {
         let up = asked_echo(Folded {})?
         assert up.outcome == .Explained
-        // The transmitter is at 1700 MHz + 16684 / 8192 * 187.5 / 64 MHz.
-        assert up.detail.contains("107 kHz from the border") && up.detail.contains(" 1705.966663 MHz")
+        // The transmitter is at 1700.68359375 MHz + 16684 / 8192 * 187.5 / 64 MHz.
+        assert up.detail.contains("107 kHz from the border") && up.detail.contains(" 1706.650257 MHz")
         let down = asked_echo(Folded { sends: FOLDS - 300, echo: 2 * FOLDS - 300 })?
         assert down.outcome == .Explained
-        // 7892 / 8192 of a coarse channel above 1700 MHz.
-        assert down.detail.contains(" 1702.822399 MHz")
+        // 7892 / 8192 of a coarse channel above 1700.68359375 MHz.
+        assert down.detail.contains(" 1703.505993 MHz")
+        // A tone that begins 10 channels below a border and is 4 above it in the second scan: 8182 and 24,580 channels from the first.
+        let both = asked_echo(Folded { pieces: 4, sends: FOLDS - 10, echo: 2 * FOLDS - 10, line: NONE, tone: [60.0, 60.0, 60.0] })?
+        assert both.detail.contains(" at 1703.6097") && both.detail.contains(" MHz and 1709.4740")
     }
 }
 
@@ -79,7 +90,7 @@ test "a tone is explained if it needs an echo in one scan, and not if it would h
     provide { std.tasks.PoolTasks } {
         let once: [f64; 3] = [0.0, 300.0, 0.0]
         assert asked_echo(Folded { line: once, tone: [60.0, 0.0, 60.0] })?.outcome == .Explained
-        assert asked_echo(Folded { line: once, tone: [60.0, 60.0, 60.0] })?.outcome == .Survived
+        assert asked_echo(Folded { line: [0.0, 60.0, 0.0], tone: [60.0, 60.0, 60.0] })?.outcome == .Survived
         assert asked_echo(Folded { line: NONE, tone: [60.0, 60.0, 60.0] })?.outcome == .Survived
     }
 }
@@ -89,8 +100,24 @@ test "a tone that only the sum shows is explained if the sum needs the echo, and
         // Found above S/N 10. Three times S/N 9 are 15.6 together.
         assert asked_echo(Folded { line: [90.0, 90.0, 90.0] })?.outcome == .Explained
         assert asked_echo(Folded { line: NONE, tone: [9.0, 9.0, 9.0] })?.outcome == .Survived
-        // 9, 5 and 9 are 13.3 together.
-        assert asked_echo(Folded { line: [0.0, 40.0, 0.0], tone: [9.0, 5.0, 9.0] })?.outcome == .Survived
+        assert asked_echo(Folded { line: [0.0, 4.0, 0.0], tone: [9.0, 9.0, 9.0] })?.outcome == .Survived
+        // 9, 5 and 9 are 13.3 together, and each has more than a quarter of the loudest.
+        assert asked_echo(Folded { line: [0.0, 40.0, 0.0], tone: [9.0, 5.0, 9.0] })?.outcome is .NotRun(_)
+    }
+}
+
+test "a tone of the sum that is an echo in one scan is explained, because without that it is not there each time" {
+    provide { std.tasks.PoolTasks } {
+        // 16 twice are 18.5 together, which is enough by itself. But the search lists no tone that one of the scans does not have.
+        assert asked_echo(Folded { line: [0.0, 0.0, 65.0], tone: [16.0, 16.0, 0.0] })?.outcome == .Explained
+        assert asked_echo(Folded { line: [0.0, 65.0, 0.0], tone: [16.0, 0.0, 16.0] })?.outcome == .Explained
+    }
+}
+
+test "nobody says that no echo is there beside a loud line, even if none is measured" {
+    provide { std.tasks.PoolTasks } {
+        // The filter gives 0.14 of 300, and up to 4.5 times that has been seen.
+        assert asked_echo(Folded { part: 0.0, tone: [60.0, 60.0, 60.0] })?.outcome is .NotRun(_)
     }
 }
 
@@ -113,10 +140,98 @@ test "where no echo is heard a tone survives, however loud the line one coarse c
 test "nobody can tell where an echo would come from if the borders are not known, and what lies there may be lost or outside the file" {
     provide { std.tasks.PoolTasks } {
         assert asked_echo(Folded { telescope: 4 })?.outcome is .NotRun(_)
+        // Whole coarse channels, but the first begins in the middle of one, or at a third of it.
+        for part in [2.0f64, 3.0] { assert asked_echo(Folded { begins: BORDER + 187.5 / 64.0 / part })?.outcome is .NotRun(_) }
         // 8110.9 channels in 187.5 / 64 MHz.
         assert asked_echo(Folded { step: 0.0003612 })?.outcome is .NotRun(_)
-        assert asked_echo(Folded { lost: true })?.outcome is .NotRun(_)
+        assert why_open(Folded { lost: true })?.ends_with("scan 2 of the target data are missing one coarse channel away")
+        // It begins 3 channels below a border and moves 6 in each scan.
+        assert why_open(Folded { sends: FOLDS - 3, echo: 2 * FOLDS - 3, line: NONE, tone: [60.0, 60.0, 60.0] })?.ends_with("scan 1 of the target the tone crosses the border of a coarse channel")
         // The transmitter's own line: what could be folded in there lies above the file.
         assert asked_echo(Folded {}, .Some(SENDS))?.outcome is .NotRun(_)
     }
+}
+
+/// The same in each of three scans.
+priv fn thrice(e: Echo) -> Vec<Echo> { [e, e, e] }
+
+test "only the least that an echo can be explains a tone, and only the most clears it" {
+    // S/N 20 each time, and the limit is 8.
+    assert needs_echo(thrice(Echo { found: 20.0, there: 20.0, adds: 15.0, least: 13.0, most: 18.0 }), .None, 8.0) == .Some(true)
+    assert needs_echo(thrice(Echo { found: 20.0, there: 20.0, adds: 5.0, least: 3.0, most: 11.0 }), .None, 8.0) == .Some(false)
+    // The best values say one thing, but the error allows the other.
+    assert needs_echo(thrice(Echo { found: 20.0, there: 20.0, adds: 15.0, least: 11.0, most: 18.0 }), .None, 8.0) == .None
+    let unsure = Echo { found: 20.0, there: 20.0, adds: 5.0, least: 3.0, most: 14.0 }
+    assert needs_echo(thrice(unsure), .None, 8.0) == .None
+    // One scan that is not known is enough to leave it open.
+    let none = Echo { found: 20.0, there: 20.0 }
+    for scans in [[unsure, none, none], [none, unsure, none], [none, none, unsure]] { assert needs_echo([scans[0], scans[1], scans[2]], .None, 8.0) == .None }
+    // Just above the limit, with a little help.
+    assert needs_echo(thrice(Echo { found: 9.0, there: 9.0, adds: 2.0, least: 2.0, most: 2.0 }), .None, 8.0) == .None
+}
+
+test "what is left of a tone of the sum has to be there each time" {
+    // 1624.392404 MHz towards Ross 128, S/N 20.5 in the sum: the echo adds 11.6 (10.6 to 17.4) of the 11.7 in the first scan (review of pull request 206).
+    // The third scan is loud because something else crosses the tone.
+    let real = [Echo { found: 11.7, there: 11.7, adds: 11.6, least: 10.6, most: 17.4 }, Echo { found: 13.7, there: 13.7 }, Echo { found: 10.1, there: 59.7 }]
+    let sum = Echo { found: 20.5, there: 49.1, adds: 6.7, least: 6.1, most: 10.0 }
+    assert needs_echo([real[0], real[1], real[2]], .Some(sum), 8.0) == .Some(true)
+    // Without 1.0 the third scan has less than a quarter of the loudest, but most of it is no echo.
+    let weak = [Echo { found: 9.0, there: 9.0 }, Echo { found: 9.0, there: 9.0 }, Echo { found: 3.0, there: 3.0, adds: 1.0, least: 1.0, most: 1.0 }]
+    assert needs_echo([weak[0], weak[1], weak[2]], .Some(Echo { found: 12.1, there: 12.1, adds: 0.6, least: 0.6, most: 0.6 }), 8.0) == .None
+    // No echo explains that a scan had too little before.
+    let faint = [Echo { found: 9.0, there: 9.0 }, Echo { found: 9.0, there: 9.0 }, Echo { found: 2.0, there: 2.0 }]
+    assert needs_echo([faint[0], faint[1], faint[2]], .Some(Echo { found: 11.5, there: 11.5 }), 8.0) == .None
+    // The echo of something else that crosses the tone: the search left out what is louder there, so the tone never had more than 10.
+    let crossed = [Echo { found: 10.0, there: 60.0, adds: 40.0, least: 31.0, most: 50.0 }, Echo { found: 7.0, there: 7.0 }, Echo { found: 7.0, there: 7.0 }]
+    assert needs_echo([crossed[0], crossed[1], crossed[2]], .Some(Echo { found: 13.9, there: 42.7, adds: 23.1, least: 17.9, most: 28.9 }), 8.0) == .None
+}
+
+/// How large the error of the strength is said to be, against how far 200 measurements are from what was put in. The source has fine structure
+/// everywhere, or only in one channel.
+priv fn said_against_seen(everywhere: bool) -> f64 {
+    let width: u64 = 1344
+    let line = Hit { chan: 660, steps: 6, wide: 1, snr: 0.0 }
+    let rng = std.rand.seeded(41)
+    let (seen, said) = (0.0f64, 0.0f64)
+    for _ in 0..200 {
+        // Everywhere: 0.05 of it comes through in some parts and 0.15 in others, by chance, and there is no noise. In one channel: 0.1 of it, beside noise.
+        let parts: Vec<f64> = Vec.from_fn(PARTS) { _ => if !everywhere { 0.1 } else if rng.below(2) == 0 { 0.05 } else { 0.15 } }
+        let source: Vec<f64> = Vec.from_fn(16 * width) { i => if everywhere { 20.0 * rng.normal() } else if i % width == 300 { 40.0 } else { 0.0 } }
+        let tone: Vec<f64> = Vec.from_fn(16 * width) { i => parts[i % width * PARTS / width] * source[i] + if everywhere { 0.0 } else { rng.normal() } }
+        let (part, error) = comes_through(Spectra { rows: 16, width, power: [x.to_f32() for x in tone], over: 15 }, Spectra { rows: 16, width, power: [x.to_f32() for x in source], over: 15 }, line, 30)
+        seen += (part - 0.1) * (part - 0.1)
+        said += error * error
+    }
+    std.f64.sqrt(said / seen)
+}
+
+test "the error of the strength is as large as the strength is wrong, if it differs from place to place and if there is noise" {
+    for everywhere in [true, false] {
+        let ratio = said_against_seen(everywhere)
+        assert ratio > 0.8 && ratio < 1.5
+    }
+}
+
+test "of what noise has in common with its own echo the most that can come through follows" {
+    // If q of the power comes through, the sum has 1 + q of it, and what two such places have in common is q / (1 + q)^2 of the source's.
+    for q in [0.01f64, 0.1, 0.5, 0.9] { assert (at_most(q / ((1.0 + q) * (1.0 + q))) - q).abs() < 1.0e-9 }
+    // All of it at most. More than a quarter in common is no noise.
+    assert (at_most(0.25) - 1.0).abs() < 1.0e-9 && at_most(0.4) >= 0.4 && at_most(-0.1) == 0.0
+}
+
+test "the filter gives what tools/check/echoes.py has" {
+    for (mhz, share) in [(0.0f64, 1.0f64), (0.025, 0.641788), (0.107288, 0.142858), (0.2, 0.0211250), (0.4, 6.64208e-6)] { assert (filter_gives(mhz) / share - 1.0).abs() < 1.0e-5 }
+}
+
+test "the files we have begin at a border, and one cut in the middle of a coarse channel does not" {
+    let file = read_header(folded(Folded {}, 1))?
+    // The first channel, the step from one to the next, how many, and the telescope.
+    for (fch1, foff, nchans, telescope, known) in [
+        (1926.26953125f64, -2.835503418452676e-6f64, 318_230_528u64, 6u64, true), // the scans of Ross 128
+        (8421.386717353016, -2.7939677238464355e-6, 1_048_576, 6, true), // Voyager 1, half a channel off
+        (1542.48046875, -2.835503418452676e-6, 2_066_432, 6, true), // two coarse channels of the first
+        (1543.9453125, -2.835503418452676e-6, 2_066_432, 6, false), // as many, cut as in the review of pull request 206
+        (1926.26953125, -2.835503418452676e-6, 318_230_528, 4, false),
+    ] { assert has_borders(Header { fch1, foff, nchans, telescope, ..file.clone() }) == known }
 }
