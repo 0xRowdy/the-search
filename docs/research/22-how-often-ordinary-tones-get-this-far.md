@@ -4,16 +4,20 @@
 strong as this one in a release. For radio the count is to come from the archive of [Price et al. 2020](https://arxiv.org/abs/1906.07750), every hit of 2,089 searches of other stars
 ([doi:10.5281/zenodo.7600403](https://doi.org/10.5281/zenodo.7600403), CC BY 4.0).
 
-**In short:**
+**In short:** a count can be given, but too few tones would pass to build it into the program ([what we do with it](#what-we-do-with-it)). How it comes out hangs on how rule 7 below is read, so both readings stand here. For a release of five searches, 95% upper limits:
 
-- **Yes, a count can be given, but only for loud and slow tones, and only in about half of the band.** In 328 of 900 MHz of L band and 609 of 1,001 MHz of S band hardly anybody is heard. There, a release
-  of five searches has at most **0.134** searches with an ordinary tone that is heard only at the star and as strong as **S/N 15** *on the scale of the list*. The limit of ADR 0006 is 0.2. Weaker tones, and tones in the rest of the band, get no count below it.
-- **S/N 15 there is about 64 of ours, in each scan** (51 to 139 in nine of ten places), if the tone hardly drifts. One that drifts by 1 Hz/s has to be twice as strong again.
-- **That leaves few tones.** Of 500 SIMULATED ones as we hide them, S/N 70, about 2 would reach "a person should look", and 0 do now. This number is put together from two programs, and 22 of the 23 tones behind it are from one search. At S/N 150
-  it would be about one in three of those that drift by less than 0.16 Hz/s, and one in 60 of the faster ones.
-- **No tone of results-5 gets there.** None of the 13 open ones that each scan shows lies in a quiet MHz. Of the 500 that only the sum shows five do, with S/N 13.0 at most in all three scans together.
-- **It holds only if searches are counted and not tones.** Ordinary tones come in groups: 95 tones in 10 searches. The ADR counts tones, and one by one the number is 2.1, far too high. To count searches is a change of the ADR that the owner has to agree to, on
-  the condition that all such tones of one search are shown to a person as *one* lead.
+| Rule 7 is asked | A MHz is quiet if so many scans elsewhere have a hit, at most | Quiet MHz in L and S band | The count is below 0.2 from S/N ¹ | It is then | Of 500 SIMULATED tones of S/N 70 that reach ² |
+|---|---:|---:|---:|---:|---:|
+| with rule 8 as written | 3% | 328 of 900, 609 of 1,001 | 15 ³ | 0.134 | 2 |
+| with rule 8 as strict as we use it now | 10% | 454, 778 | 26.4 | 0.188 | 0 |
+
+¹ On the scale of the list. S/N 15 there is about 64 of ours in each scan (51 to 139 in nine of ten places in the 3% MHz), if the tone hardly drifts. One that drifts by 1 Hz/s has to be twice as strong again. ² Put together from two programs. 22 of the 23 tones behind the 2 are from one search. ³ 14.3, but we do not go to
+the edge.
+
+- **Only loud and slow tones** get a count below the limit of ADR 0006, which is 0.2.
+- **No tone of results-5 gets there** by either reading. The 13 open ones that each scan shows all lie in a crowded MHz. Of the open ones that only the sum shows, 5 lie in a quiet MHz at 3% and 23 at 10%, with S/N 13.0 of ours at most in all three scans together.
+- **It holds only if searches are counted and not tones.** Ordinary tones come in groups: from S/N 15 on 95 tones in 10 searches in the 3% MHz. The ADR counts tones, and one by one the number is 2.1, far too high. To count searches would be a change of the ADR that the owner has to agree to.
+- **It holds only for small releases**: up to 7 searches by the first reading and 5 by the second. From 14 searches on this list can never give less than 0.2.
 
 Nothing here says that any tone comes from a star. No tone changes its status by this note, and the program is as it was.
 
@@ -82,16 +86,29 @@ So rule 7 takes 3%. Only 23 of these 937 MHz lie where nobody may transmit. `ord
 
 ### The count
 
-On odd days, in the quiet MHz, for four searches in L band and one in S band. "S/N" is that in the weakest scan of the star, on the scale of the list. Only searches with the star in the lower half of all heights are counted.
+On odd days, for four searches in L band and one in S band, in the MHz in which at most 3% of the scans elsewhere have a hit. "S/N" is that in the weakest scan of the star, on the scale of the list. Only searches with the star in the lower half of all heights are counted.
 
-| S/N from | L band: tones, searches with one, days of these, of 238 searches | S band, of 255 | **Count for a release, at most** | By the rule as written | As first counted | Tones counted one by one |
+| S/N from | L band: tones, searches with one, days of these, of 238 searches | S band, of 255 | Count for a release, at most | Rule 8 as written | As first counted | Tones counted one by one |
 |---:|---:|---:|---:|---:|---:|---:|
 | 10 | 45, 6, 5 | 58, 8, 7 | 0.300 | 0.191 | 0.263 | 2.23 |
 | 12.3 | 36, 4, 3 | 35, 4, 4 | 0.237 | 0.126 | 0.191 | 2.12 |
-| **15** | 20, 1, 1 | 27, 4, 4 | **0.134** | 0.080 | 0.156 | 2.14 |
+| 15 | 20, 1, 1 | 27, 4, 4 | 0.134 | 0.080 | 0.156 | 2.14 |
 | 20 | 13, 1, 1 | 7, 2, 2 | 0.122 | 0.060 | 0.135 | 1.32 |
 | 50 | 1, 1, 1 | 1, 1, 1 | 0.115 | 0.057 | 0.108 | 0.12 |
 | 100 | 0, 0, 0 | 0, 0, 0 | 0.076 | 0.038 | 0.067 | 0.08 |
+
+The same where at most 10% have one:
+
+| S/N from | L band: tones, searches with one, days of these, of 238 searches | S band, of 255 | Count for a release, at most |
+|---:|---:|---:|---:|
+| 15 | 31, 8, 7 | 224, 12, 10 | 0.364 |
+| 20 | 18, 4, 4 | 62, 7, 6 | 0.232 |
+| 26.4 | 10, 3, 3 | 7, 4, 4 | 0.188 |
+| 30 | 7, 2, 2 | 7, 4, 4 | 0.162 |
+| 50 | 1, 1, 1 | 4, 3, 3 | 0.128 |
+| 70 | 0, 0, 0 | 0, 0, 0 | 0.076 |
+
+For the 3%:
 
 - **With the halves exchanged it is much the same.** The odd days choose 3% too, with 316 and 594 of the same MHz. The even days then count 0.122 from S/N 15 on.
 - **A second program gives the same**, written by the reviewer from the text of the rule alone: 0.191 as first counted, 0.126 as written, both from S/N 12.3 on, and 0.127 where we have 0.134. It finds three searches more, and one search lies exactly on the middle height.
@@ -101,7 +118,7 @@ On odd days, in the quiet MHz, for four searches in L band and one in S band. "S
 
 **These tones hardly move.** All 95 from S/N 15 on, of all days, move by at most 11 channels, some 30 Hz, from the first scan of the star to the third, more than 20 minutes later. That is so for those that a straight, thin track finds: a wandering one at 2123.3575 MHz moves by 56.
 
-**The count grows with the release.** From S/N 15 on one more search adds 0.023 in L band and 0.040 in S band. In this mix 7 searches give 0.187 and 8 give 0.214. Even with no such tone at all, a list of this size cannot give less than 0.2 for more than 13 searches, or 27 if all days were used.
+**The count grows with the release.** From S/N 15 on one more search adds 0.023 in L band and 0.040 in S band. In this mix 7 searches give 0.187 and 8 give 0.214. By the other reading, from S/N 26.4 on, 5 searches give 0.188 and 6 give 0.226. Even with no such tone at all, a list of this size cannot give less than 0.2 for more than 13 searches, or 27 if all days were used.
 
 ### What we changed after the list was opened
 
@@ -110,9 +127,9 @@ On odd days, in the quiet MHz, for four searches in L band and one in S band. "S
    Mended, the count from S/N 12.3 on goes from 0.191 to **0.126**. That is the rule as written.
 3. **Rule 8 is stricter now.** As written it takes the worse half only where the two differ by more than chance. But from S/N 12 on so few searches have a tone that the test could hardly notice a difference: with 11 of them it would miss a factor of 3 in 24 of 25 cases. A test without power must not decide. From S/N 10 on it is plain: 25 of the 27 searches with such a tone had the
    star in the lower half, below 56 degrees. By day the halves do not differ. So the lower half counts at every S/N, in both bands. From S/N 12.3 on that makes 0.237 of 0.126, and from S/N 15 on 0.134 of 0.080.
-4. **Rule 7 still asks with rule 8 as written.** With the stricter rule 8 no limit gives less than 0.2 from S/N 10 on: 1% gives 0.207 and 3% gives 0.233. Then the second half of rule 7 would take 10%, which is 454 and 778 MHz, and there the count of the odd days is below 0.2 only from S/N 26.4 on. We stay
-   with 3%, because it was chosen without the days that are counted, and by the rule as it stood.
-5. **We say S/N 15.** The count is below 0.2 from 14.3 on, but we do not go to the edge of the limit.
+4. **So rule 7 can be read in two ways.** Asked with rule 8 as it was written, it takes 3%. Asked with the stricter one, no limit gives less than 0.2 from S/N 10 on: 1% gives 0.207 and 3% gives 0.233. Then its second half takes 10%, and there the count of the odd days is below 0.2 only from S/N 26.4 on. For the 3% speaks that
+   the rule as it stood chose it, without the days that are counted. For the 10% speaks that a rule once changed should hold everywhere. Nothing should rest on that choice, so both numbers are given.
+5. **For the 3% we say S/N 15.** The count is below 0.2 from 14.3 on, but we do not go to the edge of the limit.
 
 ## Their S/N and ours
 
@@ -154,18 +171,20 @@ From S/N 15 on, a quiet tone only at the star is in this many bands of the FCC's
 | Searches and bands with a tone only elsewhere too | 3 of 1,581 (0.19%) | 4 of 859 (0.47%) |
 | Without | 3 of 10,443 (0.03%) | 3 of 12,947 (0.02%) |
 
-**Which tones would get there:** steady ones that drift by less than about 0.16 Hz/s, in the 937 quiet MHz, not in the middle of a coarse channel, with nothing louder beside them, and with an S/N of ours of about 100 or more in each scan. All others stay where they are.
+**Which tones would get there** if 3% is quiet: steady ones that drift by less than about 0.16 Hz/s, in these 937 MHz, not in the middle of a coarse channel, with nothing louder beside them, and with an S/N of ours of about 100 or more in each scan. All others stay where they are.
 
 **How few that is.** The report of results-5 ran its checks on 500 SIMULATED tones of S/N 70, and `known-transmitters` and `lookalikes` held all of them. In a search of the same places, with a changed copy of the program, 6,687 such tones came back. We put
 each into the real scans again and measured it by their rule. That is two programs, and nobody has seen one tone go the whole way.
 
-| In the weakest scan, by their rule | Tones that pass `off-source`, in a quiet MHz | Of 500 | Of these from Barnard's star in L band |
+| In the weakest scan, by their rule | Tones that pass `off-source`, in a quiet MHz (3%) | Of 500 | Of these from Barnard's star in L band |
 |---:|---:|---:|---:|
 | S/N 10 | 839 | 63 | 153 |
 | 12.3 | 167 | 12 | 136 |
-| **15** | **23** | **2** | **22** |
+| 15 | 23 | 2 | 22 |
 
-Then we hid 1,500 more at random places in the whole band of the five searches, with the drifts that our completeness test uses. This many % of them would have S/N 15 by their rule in a quiet MHz:
+By the other reading, with 10% and S/N 26.4, it is none of the 6,687.
+
+Then we hid 1,500 more at random places in the whole band of the five searches, with the drifts that our completeness test uses. This many % of them would have S/N 15 by their rule in a quiet MHz (3%):
 
 | Our S/N, if all power fell into one channel | 70 | 100 | 150 | 200 | 300 | 1000 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -176,14 +195,32 @@ Then we hid 1,500 more at random places in the whole band of the five searches, 
 
 This table does not ask whether our search finds them and whether they pass the other checks. At S/N 70, `false-alarms-nearby` was open for 89 of the 500, and all others together held at most 10, seven of them `off-source`.
 
-## What we propose
+## What we do with it
 
-1. **Give the count, measured by their rule**, from S/N 15 on, for tones in the 937 quiet MHz, from files of the Green Bank Telescope in L and S band. It is a table of S/N and searches, for each band, so that it can be worked out for any release of up to 7 searches.
-2. **Change one line of ADR 0006.** For a tone "as strong" should be the S/N *in the weakest scan of the target, as Price et al. measure it*, and not "in the longest scan, measured in our way". The list holds a tone only if all three scans show it, so only the weakest scan
-   tells whether it is complete.
-3. **Say what one case is.** The ADR counts tones: "for five searches a release, at most about 70 such tones may be among them". Its reason for the limit counts leads: "about one false lead per release is worth a person's time". We count searches. That is the more lenient reading and a change of the ADR, so it needs the
-   owner's yes, and the condition that **all such tones of one search are shown as one lead**, with how many there are. The worst search here would bring 32 at once, and a count of 0.134 beside each would be false. If one case is one tone, the count is below 0.2 only from about S/N 45 on, and radio needs a new observation for nearly everything.
-4. **For everything else radio needs a new observation**: weaker tones, nearly all that drift by more than 0.16 Hz/s, and all in crowded bands. All tones that results-5 leaves open are among these.
+**We do not build it.** ADR 0006 wants the types for it only if the count comes out low enough to matter. It does not matter enough yet:
+
+1. About 2 of 500 SIMULATED tones as we hide them would reach "a person should look" by the one reading, none by the other, and none of our open ones.
+2. It holds only for releases of up to 7 searches, or 5 by the other reading, and we want to search many more. From 14 searches on this list can never give less than 0.2.
+3. It would take three pull requests and some 900 lines, while a person can still look at every open tone of five searches by hand.
+4. From which S/N on it holds depends on how rule 7 is read.
+
+**What a person can do today** with one loud tone that every scan of the star shows and `off-source` clears. This is advice and not a check, and the tone stays `Unvetted`:
+
+- Look whether its MHz is among those that `ordinary_tones.py count` prints, for 3% and for 10%, and whether our own control heard a tone in that band of the FCC's table. If it did, stop here.
+- Measure it by their rule: `two_scales.py one MHZ DRIFT` with the three scans of the star. It says too if the list could not have such a tone.
+- Look up the weakest S/N in the tables of the count, by both readings, and say it like this: "Among five such searches at most 0.134 are expected to have an ordinary tone as strong as this in a MHz as quiet. That does not say where this one comes from."
+- See how many such tones the same search has. A crowd of them speaks for a bad night.
+
+**What would change our mind:** a tone in a new release that would get there; a list of many more searches; or a limit that does not grow with the number of searches in a release.
+
+**If somebody builds it then:**
+
+- *Where to measure.* In a step like `with_echoes` (`radio/echo.blood`), which goes back to the files for each listed tone. `legacy_noise` and `Method.TurboSeti` are their noise and their search. The weakest of the three scans counts, and not "the longest scan, measured in our way", as ADR 0006 has it.
+- *What a table in the program holds.* For each band the quiet MHz, and for each S/N the searches with a tone, their days and all searches, so that the count follows for any release: for each band the limit for the days, times searches for each day, times the searches of the release, divided by all searches.
+- *The three checks* give the same count, because it is one kind of case. It is not added up.
+- *One report is one lead.* All such tones of one search are shown to a person as one lead, with how many there are, and totals count leads. The worst search here would bring 32 at once, and a small count beside each would be false.
+- *A larger release.* The program has to be told how many searches the whole release has. In this mix it closes again from 8 on at S/N 15, and from 14 searches on at any S/N.
+- *Known answers.* A SIMULATED tone at 1800 MHz, which `known-transmitters` alone holds back today, gets to the top. One in a crowded MHz, in the middle of a coarse channel, at S/N 14 or in a release of 8 does not. No status of results-5 changes.
 
 ## What was not done
 
@@ -203,6 +240,7 @@ This table does not ask whether our search finds them and whether they pass the 
     python3 -I tools/check/two_scales.py again FOLDER 12 SCAN.h5... > again.json
     python3 -I tools/check/two_scales.py hide FOLDER 300 1 SCAN1.h5 SCAN3.h5 SCAN5.h5 > hide.json
     python3 -I tools/check/two_scales.py table again.json hide.json
+    python3 -I tools/check/two_scales.py one MHZ DRIFT SCAN1.h5 SCAN3.h5 SCAN5.h5
 
 The list is `sband2019.tar.gz` of [doi:10.5281/zenodo.7600403](https://doi.org/10.5281/zenodo.7600403), by Danny C. Price, CC BY 4.0: 2,667,735,955 bytes, SHA-256 `6a7b1754356b922ee5927999483e7e1b953572fb1a137722382c18190f288486`. We changed the sign and the size of its
 drifts, as [note 12](12-what-others-found-in-the-same-scans.md) tells. The addresses of the scans are in the reports of [results-5](https://github.com/0xRowdy/the-search/releases/tag/results-5). Seeds of `hide`: 1 and 2 for Barnard's star in L and S band, 3 for Ross 128, 4 for Wolf 359, 5 for Lalande 21185.

@@ -4,6 +4,8 @@
     python3 -I two_scales.py hide FOLDER N SEED SCAN1 SCAN3 SCAN5  hides N SIMULATED tones in the three scans of the star, as our completeness test does, and searches by their rule.
                                                                    Each prints a line of JSON
     python3 -I two_scales.py table FILE...                         the tables of the note from what `again` and `hide` printed
+    python3 -I two_scales.py one MHZ DRIFT SCAN1 SCAN3 SCAN5       which S/N a tone of a report has by their rule in the three scans of the star, and whether the list could have it. MHZ is where
+                                                                   it is when the first scan begins, DRIFT is in Hz/s
 
     pip install numpy==2.5.5 h5py==3.16.0 hdf5plugin==7.1.0
 
@@ -143,6 +145,24 @@ def hide(folder, n, seed, *paths):
     print(json.dumps({"kind": "hide", "scan": os.path.basename(paths[0]), "tones": [[t["kind"], int(one.mhz(t["c"], t["a"])) in cells, t["seen"] and [round(min(v), 2) for v in t["seen"]]] for t in tones]}))
 
 
+def one(mhz, drift, *paths):
+    weakest, first = math.inf, None
+    for path in paths:
+        f = File(path)
+        first = f.start if first is None else first
+        c, a = divmod(round((float(mhz) + float(drift) * (f.start - first) * 1e-6 - f.first) / f.step), f.wide)
+        x = f.coarse(c)
+        mid, spread = theirs(x.sum(0, dtype="f8"))
+        lo, hi = max(0, a - 1500), min(f.wide, a + 1500)
+        best, _ = loudest(x[:, lo:hi], f.last)
+        s, near = (best - mid) / spread, np.arange(lo, hi) - a
+        here, beside = float(s[np.abs(near) <= 30].max()), float(s[(np.abs(near) > 30) & (np.abs(near) <= HIDDEN)].max())
+        lost = [why for why, so in (("weaker than S/N 10", here < 10), ("beside something louder", beside > here), ("in the middle of a coarse channel", abs(a - f.wide // 2) <= 3)) if so]
+        print(f"{os.path.basename(path)}: S/N {here:.1f} by their rule; the loudest within {HIDDEN} channels beside it {beside:.1f}; {a - f.wide // 2} channels from the middle of its coarse channel", *lost, sep="; not in the list: " if lost else "")
+        weakest = min(weakest, -math.inf if lost else here)
+    print(f"The list would have it with S/N {weakest:.1f} in the weakest scan" if weakest > 0 else "The list says nothing about such a tone")
+
+
 def table(*paths):
     lines = [json.loads(line) for p in paths for line in open(p)]
     q = lambda v, d=1: " ".join(str(round(float(x), d)) for x in np.quantile(v, [.05, .5, .95]))
@@ -162,4 +182,4 @@ def table(*paths):
             print(f"  {name:16} of {len(those):4}, in quiet MHz {100 * sum(x[1] for x in those) / len(those):.0f}%:", *(f"S/N {level}: {100 * sum(bool(x[1] and x[2] and x[2][i] >= bar) for x in those) / len(those):.1f}" for i, level in enumerate(LEVELS)))
 
 
-if __name__ == "__main__": {"again": again, "hide": hide, "table": table}[sys.argv[1]](*sys.argv[2:])
+if __name__ == "__main__": {"again": again, "hide": hide, "one": one, "table": table}[sys.argv[1]](*sys.argv[2:])

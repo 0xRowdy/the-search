@@ -343,6 +343,11 @@ def rule_7(t, which, half, way):
     return None
 
 
+def below(t, cells, which, way):
+    """The S/N from which on the count is below 0.2"""
+    return next(bar / 10 for bar in range(100, 1000) if all(upper(t, cells, x / 10, which, way)[0] < .2 for x in range(bar, bar + 100, 5)))
+
+
 def count(folder):
     with open(os.path.join(folder, "tones.json")) as f: t = json.load(f)
     even, odd, every = (lambda s: s["day"] % 2 == 0), (lambda s: s["day"] % 2 == 1), (lambda s: True)
@@ -358,12 +363,15 @@ def count(folder):
     chosen = rule_7(t, even, "even", "mended")  # rule 7 and rule 8 as written
     cells, back = ({b: quiet(t, b, chosen, half) for b in SETS} for half in ("even", "odd"))
     with open(os.path.join(folder, "quiet.json"), "w") as f: json.dump({b: sorted(c) for b, c in cells.items()}, f)
+    for limit in (chosen, rule_7(t, even, "even", "now")):  # rule 7 with rule 8 as written, and with the stricter one
+        those = {b: quiet(t, b, limit) for b in SETS}
+        print(f"\nat most {100 * limit:g}%: the count of the odd days with the lower half is below 0.2 from S/N", below(t, those, odd, "now"), "on")
+        for b, c in those.items(): print(b, stretches(c))
     print(f"\nfrom here on at most {100 * chosen:g}%:")
-    for b, c in cells.items(): print(b, stretches(c))
     for way in WAYS:
         for key in ("day", "height"):
             for bar in (10, 15): print(f"{way}, S/N {bar}, halves by {key}:", *(f"{b} {n}, chance {p:.4f};" for b in SETS for n, p, _ in [uneven(t, cells, b, bar, key, way)]))
-        print(f"{way}: from which S/N on the odd days give less than 0.2:", next(bar / 10 for bar in range(100, 1000) if all(upper(t, cells, x / 10, odd, way)[0] < .2 for x in range(bar, bar + 100, 5))))
+        print(f"{way}: from which S/N on the odd days give less than 0.2:", below(t, cells, odd, way))
         for bar in (10, 12.3, 15, 20, 50, 100):
             low = [halves(t, b, "height")[" low height"] if way == "now" else every for b in SETS]
             alone = [[(all_, tones, len({t["searches"][x[0]]["day"] for x in tones})) for b, l in zip(SETS, low) for all_, _, tones in [with_one(t, cells, b, bar, lambda s: which(s) and l(s), way=way)]] for which in (odd, every)]
