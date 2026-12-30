@@ -1000,7 +1000,7 @@ Stage A looks at a band, Stage B at a gas in a fit. "Gone" means that ln B for t
 | Binning | The gas is gone when every two neighbours are one point | A: only one binning published |
 | Star | The gas is gone when the star may have spots and bright patches | B: in every other case. They glow like black bodies here, and real ones have bands. The review of pull request 13 put patches 200 to 300 K hotter, from PHOENIX star spectra, on a star of 3100 K whose planet has no air: H2CO came out at up to 14.9 |
 | Cloud or haze | The gas is gone when haze is allowed | never |
-| Detector offset | Never in Stage B, because every fit frees all offsets and a gas is found all the same | A: one detector. B: never |
+| Detector offset | Never in Stage B: the fit that finds a gas frees the offset of each detector. An error that changes within a detector is not tested | A: one detector. A and B: nobody said which detectors made the spectrum |
 | Another gas | A gas, or two together, fits within 1 in ln B in its place | One fits within the line of a find, or the literature names a stand-in that the library lacks (CS2 for CH3F and CH3Cl) |
 | Source without life, one per known route | The rule in section 3.4 says so | Planet type or data are outside the rule |
 

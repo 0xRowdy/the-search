@@ -32,17 +32,57 @@ test "each check of a gas says what its fits mean" {
         ("Doubted spectrum", [], "missing"),
     ]
     for (name, fits, want) in table {
-        let checks = gas_checks("CO2", 20.0, fits.map { b => (name.clone(), "way", b) }, [], 9.0)
+        let checks = gas_checks("CO2", 20.0, fits.map { b => (name.clone(), "way", b) }, [], 9.0, "")
         assert told(checks, name) == want
     }
     // Bright patches of real star spectra gave H2CO at 14.9 on a planet without air, so no gas survives a model without them.
     for gas in ["H2O", "CO", "H2CO", "CO2", "CH4", "SO2"] {
-        assert told(gas_checks(gas, 20.0, [("Star", "way", 99.0)], [], 9.0), "Star").starts_with("not run: patches on this model's star glow like black bodies")
-        // Offsets are in every fit: see "a step between two detectors is no gas".
-        assert told(gas_checks(gas, 20.0, [], [], 9.0), "Detector offset") == "survived"
+        assert told(gas_checks(gas, 20.0, [("Star", "way", 99.0)], [], 9.0, ""), "Star").starts_with("not run: patches on this model's star glow like black bodies")
+        // Offsets are in every fit: see "every fit of the search keeps two detectors apart".
+        assert told(gas_checks(gas, 20.0, [], [], 9.0, ""), "Detector offset") == "survived"
     }
-    assert told(gas_checks("CO2", 4.0, [], [], 9.0), "Flat line") == "explained"
-    assert told(gas_checks("CO2", 5.0, [], [], 9.0), "Flat line") == "survived"
+    assert told(gas_checks("CO2", 4.0, [], [], 9.0, ""), "Flat line") == "explained"
+    assert told(gas_checks("CO2", 5.0, [], [], 9.0, ""), "Flat line") == "survived"
+}
+
+test "every fit of the search keeps two detectors apart" {
+    let lib = toy()?
+    let seam = bin_edge(102)
+    let flats: Vec<f64> = []
+    for step in [0.0f64, 5000.0] {
+        // SIMULATED: gas A in two transits. Beyond the edge between two detectors all points are `step` ppm higher.
+        let two: Vec<Version> = []
+        for (name, seed) in [("1", 3u64), ("2", 4)] {
+            let bins = seen_with(200.0, 0.0, seed).map { b => Bin { depth: b.depth + if b.wave > seam { step } else { 0.0 }, ..b } }
+            two.push(Version { detectors: .MeetAt { wave: seam }, ..version(name, name, bins) })
+        }
+        let l = looking(two, lib)[0].clone()
+        l.used = [0]
+        l.whole = Evidence { ln_z: 0.0, err: 0.3, best: [0.5, 0.5, 0.5], best_ln_l: 0.0, tried: 1 }
+        assert l.data.len() == 4 && job(l, [0]).data == l.data
+        for t in twists_of([l.clone()], 0, 0, Evidence { best: [0.5, 0.5], ..l.whole.clone() }, lib) {
+            assert t.data.len() == if t.check == "Another transit" { 2 } else { 4 }
+        }
+        flats.push(shown(l, lib, 9.0).ln_b_flat)
+    }
+    assert_near(flats[0], flats[1], 1.0e-3)
+}
+
+test "an offset is not ruled out where nobody said which detectors made a spectrum" {
+    let lib = toy()?
+    let v = seen_with(200.0, 0.0, 1)
+    let table: Vec<(Detectors, Detectors, str)> = [
+        (.One, .MeetAt { wave: bin_edge(102) }, "survived"),
+        (.One, .Unknown, "not run: nobody said which detectors made b"),
+        (.Unknown, .Unknown, "not run: nobody said which detectors made a and b"),
+    ]
+    for (first, second, want) in table {
+        let l = looking([Version { detectors: first, ..version("a", "1", v) }, Version { detectors: second, ..version("b", "2", v) }], lib)[0].clone()
+        l.used = [0]
+        l.whole = telling([job(l, [0])], lib, [])[0].clone()
+        let d = judge([l], [(0u64, 0u64)], lib, 24, 9.0) { jobs => telling(jobs, lib, []) }
+        assert told(d[0].checks, "Detector offset") == want
+    }
 }
 
 test "a check says when the gas would not have been found, or a spectrum disagrees" {
@@ -52,7 +92,7 @@ test "a check says when the gas would not have been found, or a spectrum disagre
         ("Another transit", [9.0, 6.0, -20.0], "way: ln B 9.0; way: ln B 6.0; way: ln B -20.0, so it fits better without the gas."),
     ]
     for (name, fits, want) in table {
-        let checks = gas_checks("CO2", 20.0, fits.map { b => (name.clone(), "way", b) }, [], 9.0)
+        let checks = gas_checks("CO2", 20.0, fits.map { b => (name.clone(), "way", b) }, [], 9.0, "")
         assert checks.filter { c => c.name == name }[0].detail == want
         assert told(checks, name) == "survived"
     }
@@ -104,8 +144,8 @@ test "a gas that another could stand in for is not told apart" {
         ("CH3F", [("CO", -20.0)], "not run: CS2 can look the same below 4 µm (arXiv:2504.13039) and is not in the library"),
         ("CH3Cl", [("CH3F", 0.0)], "explained"),
     ]
-    for (gas, rivals, want) in table { assert told(gas_checks(gas, 20.0, [], rivals, 9.0), "Another gas") == want }
-    let tied = gas_checks("DMS", 20.0, [], [("CO", 0.5), ("C2H6", -0.2), ("O3", -20.0)], 9.0)
+    for (gas, rivals, want) in table { assert told(gas_checks(gas, 20.0, [], rivals, 9.0, ""), "Another gas") == want }
+    let tied = gas_checks("DMS", 20.0, [], [("CO", 0.5), ("C2H6", -0.2), ("O3", -20.0)], 9.0, "")
     assert tied[tied.len() - 1].detail == "These could stand in its place, by the change in ln B: CO (+0.5), C2H6 (-0.2)."
 }
 
