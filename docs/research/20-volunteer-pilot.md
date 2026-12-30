@@ -130,7 +130,7 @@ faint dips nobody has an answer. A **judged picture** is a small one: at least f
 
 **What to expect from it:**
 
-- **It is little:** 75 judged pictures at most. We looked at 50 open dips once, and each was a V, a U or a part of one ([note 14](14-roman-dips.md#what-the-search-found)). So nearly all will probably be "one dip, the same on both sides", as an ordinary pair of stars makes it. The owner and the people who judge should know that before.
+- **It is little:** 75 judged pictures at most. We looked at 50 open dips once, and each was a V, a U or a part of one ([note 14](14-roman-dips.md#what-the-search-found)). So nearly all will probably be "one dip, the same on both sides", as an ordinary pair of stars makes it. The owner should know that before. The people who judge hear only that each dip most likely has an ordinary reason. More would push them towards A.
 - **It saves no time.** One person sees all 330 open dips in under three hours, at 30 s each **[e]**. Five votes for each picture cost five times that. What they give is a number for how far such a look can be trusted, on real and faint light. One person's look has no such number.
 - **The light curves are published as numbers, with the votes.** Nobody can test a check on a picture. Half of them are published, and half are kept back, so that a check can be tested on some that its author has not seen.
 
@@ -233,8 +233,8 @@ What follows from this, if each person is right with a chance of `p`, and wrong 
 
 ### How many people does it take?
 
-120 pictures with five votes each are 600 looks. At 30 s for each **[e]** that is five hours for all together. In Planet Hunters a person looked at 68 light curves on average, and half of them at 5 or fewer ([Schwamb et al. 2012](https://arxiv.org/abs/1205.6769)) **[s]**. So it
-takes about nine people like those, or five who do all 120 in an hour each. We would ask 6 to 10 people, one by one, and that is why the pilot is so small. All 330 open dips would be 14 hours, and all dips of the 16 other detectors, by the same rule, about 110 hours more.
+120 pictures with five votes each are 600 looks, if five people do everything. With 6 to 20 people it is about 710, because pictures come by chance and most get a sixth vote before the last one has its fifth **[e]**. At 30 s for each **[e]** that is six hours for all together. In Planet Hunters a person looked at 68 light curves on average, and half of them at 5 or fewer ([Schwamb et al. 2012](https://arxiv.org/abs/1205.6769)) **[s]**. So it
+takes about ten people like those, or six who do all 120 in an hour each. We would ask 6 to 10 people, one by one, and that is why the pilot is so small. All 330 open dips would be 14 hours, and all dips of the 16 other detectors, by the same rule, about 110 hours more.
 
 ## Eyes: how others measure judging
 
@@ -245,8 +245,8 @@ takes about nine people like those, or five who do all 120 in an hour each. We w
 
 **[Zooniverse](https://help.zooniverse.org/getting-started/lab-policies/) can be used by anybody, free.** A "public" project that is not on its list needs no review, shows a banner that says so, and may hold 10,000 pictures for each user. It
 stops showing a picture after a number of votes. Its [feedback](https://help.zooniverse.org/next-steps/feedback/) keeps the right answer in the picture's data. We have not made an account, so we have tried none of this.
-From its [program](https://github.com/zooniverse/panoptes) we know three more things, read on 2026-12-30. A picture stops being shown after votes without an account too, so we set that number to six, and the first five votes with an account count. Only a project that is "live" counts votes. And what somebody saw
-while we tried the project out does not count again, so those who try it do not vote. The texts and the steps are in [`tools/pilot/zooniverse`](../../tools/pilot/zooniverse/steps.md).
+From its [program](https://github.com/zooniverse/panoptes) we know three more things, read on 2026-12-30. A picture stops being shown after votes without an account too, so we set that number to six, and the first five votes with an account count. Only in a project that is "live" are pictures finished, but then the votes of the trial
+count towards the six as well. So the round gets a fresh copy of the workflow. Those who tried the project out have seen some of the pictures, so they do not vote. The texts and the steps are in [`tools/pilot/zooniverse`](../../tools/pilot/zooniverse/steps.md).
 
 ## Is a report the same everywhere?
 

@@ -21,9 +21,11 @@ Our program found stars that lose a part of their light for a few hours. It used
 
 **You look at one picture and answer one question.** You need no training. Do as many as you like.
 
-**Most pictures will probably show ordinary pairs of stars**, where one passes in front of the other. This is a small first round with 120 pictures. It tests us and our question, not you.
+**Each dip most likely has an ordinary reason**, so do not expect anything spectacular. A, B and C all occur. This is a small first round with 120 pictures. It tests us and our question, not you.
 
 **Some pictures are SIMULATED.** We made them, so we know the answer. They show how far we can trust the answers about the others. When the round is over, we tell you which ones they were.
+
+AI agents help us to write our programs, and they wrote these texts. The answers that we count come from people.
 
 **Please log in before you begin.** We can only count answers from people with an account.
 ```
@@ -33,9 +35,9 @@ Our program found stars that lose a part of their light for a few hours. It used
 ```
 ## What we want to find out
 
-A star can lose light for a few hours for many reasons. Nearly always there is a second star that passes in front of it. That makes one dip with one bottom, the same on both sides.
+A star can lose light for a few hours for many reasons. A second star can pass in front of it, or the star itself swells and shrinks. The shape of the dip helps to tell which.
 
-A few dips may have another shape. Our program cannot tell. To teach it, we need real, faint dips whose shape people agree on. Hardly any list has them.
+Our program finds dips, but it cannot tell their shapes. Whoever writes a program that can has to test it on real, faint dips whose shape people agree on. Hardly any list has them.
 
 **That is what your answers give.** Five people look at each picture. If at least four of them say the same, we call it a judged picture. Whoever writes a program that tells the shapes apart can then test it on these pictures.
 
@@ -49,13 +51,13 @@ Everything is public: [the program, the data and what we found](https://github.c
 
 - Our program's results do not change because of a vote. What you say goes into a test for new programs.
 - We publish how often people were right about the pictures whose answer we know, also if it goes badly.
-- We publish the light of the judged pictures as numbers, with the answers. **We publish no names, and nothing about who said what.**
+- We publish the light of half of the judged pictures as numbers, with the answers. The other half we keep back, to test new programs on pictures that their authors have not seen. **We publish no names, and nothing about who said what.** Zooniverse gives us the login name with each answer. We need it only to count each person once.
 
 ## Where the pictures come from
 
 The Roman Space Telescope looked at a part of the Large Magellanic Cloud, a small galaxy next to ours, 145 times in 21 hours. Each picture shows how bright one star was each time.
 
-*This work is based in part on observations made with the NASA Nancy Grace Roman Space Telescope. Roman is supported by NASA's Science Mission Directorate. The data were obtained from the Mikulski Archive for Space Telescopes at the Space Telescope Science Institute, which is operated by the Association of Universities for Research in Astronomy, Inc., under NASA contract NAS5-26555 for Roman. These observations are associated with the Commissioning Program, PID 1018. Which stars were known before comes from the OGLE Collection of Variable Stars.*
+*This work is based in part on observations made with the NASA Nancy Grace Roman Space Telescope. Roman is supported by NASA's Science Mission Directorate. The data were obtained from the Mikulski Archive for Space Telescopes at the Space Telescope Science Institute, which is operated by the Association of Universities for Research in Astronomy, Inc., under NASA contract NAS5-26555 for Roman. These observations are associated with the Commissioning Program, PID 1018. Which stars were known before comes from the OGLE Collection of Variable Stars (pairs of stars: Glowacki et al. 2024, Acta Astronomica 74, 241; RR Lyrae stars: Soszyński et al. 2016, Acta Astronomica 66, 131, and 2019, 69, 87).*
 ```
 
 ## 5. FAQ
@@ -71,7 +73,7 @@ Choose what fits best. If nothing does, choose "I cannot tell". That helps too: 
 
 ## Can I find something new?
 
-Do not expect it. If people agree that a dip has an unusual shape, one of us looks at it more closely. That is all it means.
+Do not expect it. If people agree that a dip is lopsided or has two bottoms, one of us looks at it more closely. That is all it means.
 
 ## Why is the scale different in each picture?
 
@@ -84,6 +86,10 @@ We guess half a minute for each picture. There are 120, but nobody has to do the
 ## Why should I not talk about single pictures?
 
 If you know what others said, five answers are no longer five. Please wait until the round is over.
+
+## What does AI do here?
+
+The Search is developed with the help of AI agents. They wrote the program that found the dips, the scripts that draw the pictures and count the answers, and these texts. The answers that we count come from people. We use them to test programs. We also publish them, so others may use them to teach a program.
 ```
 
 ## 6. The question
@@ -93,7 +99,7 @@ Main text:
 ```
 **What does the light of this star do?**
 
-Left: all 21 hours. Right: the lowest part (blue), and its mirror image (grey). If blue and grey lie on each other, both sides are the same.
+Left: all 21 hours. Right: the lowest part (blue), and its mirror image (grey). If blue and grey lie on each other, both sides are the same. If they lie apart, the dip is lopsided.
 ```
 
 The four choices, in this order, letter by letter. The script that counts the votes looks for exactly these.
@@ -117,11 +123,11 @@ I cannot tell
 Help text:
 
 ```
-**Look at the left side first.** Does the light stay the same nearly all the time, and drop once? Or does it go up and down all the time? If it does, choose **B**.
+**Look at the left side first.** Does the light stay the same most of the time, and drop once? Or does it go up and down all the time? If it does, choose **B**.
 
 **If there is one dip, look at the right side.**
 
-- Blue and grey lie on each other, and there is one bottom: **A**.
+- Blue and grey lie on each other, and there is one bottom, pointed or flat: **A**.
 - One side is steeper than the other, so blue and grey lie apart: **C**.
 - There are two bottoms with a hill between them: **C**. Then blue and grey can lie on each other too.
 
@@ -143,7 +149,7 @@ Step 1, no picture:
 
 You will see how bright one star was during 21 hours. **Tell us what its light does.**
 
-Most pictures will probably show ordinary pairs of stars. Some are SIMULATED. This round tests us and our question, not you.
+The choices A, B and C all occur. Some pictures are SIMULATED. This round tests us and our question, not you.
 
 Here are two examples of each choice.
 ```
@@ -153,17 +159,17 @@ Step 2, picture `A1.png`:
 ```
 **A. One dip with one bottom, the same on both sides**
 
-This is a real pair of stars. One passes in front of the other. On the far left the light seems to come back from the dip before. That little bit does not matter.
+This is a real star. Its light stays the same, drops once and comes back.
 
-On the right the grey points are the mirror image of the blue ones. They lie on each other, so both sides are the same.
+On the right the grey points are the mirror image of the blue ones. They lie on each other, so both sides are the same. The bottom can be pointed or flat.
 ```
 
 Step 3, picture `A2.png`:
 
 ```
-**A again, on a fainter star**
+**A again, with a pointed bottom**
 
-This one is SIMULATED. The points scatter more, because the star is faint. It is still one dip with one bottom.
+This one is SIMULATED. The points never lie on a perfect line. Look at all of them together, and not at a single one.
 ```
 
 Step 4, picture `B1.png`:
@@ -171,17 +177,17 @@ Step 4, picture `B1.png`:
 ```
 **B. It goes up and down all the time**
 
-This is a real star that swells and shrinks. There is no stretch in which the light stays the same.
+This is a real star. There is no stretch in which its light stays the same.
 
-For B only the left side matters.
+For B only the left side matters. The right one shows just one of the low parts.
 ```
 
 Step 5, picture `B2.png`:
 
 ```
-**B again, weaker**
+**B again, on a fainter star**
 
-This one is SIMULATED: the light of a real star of this kind, made weaker and fainter.
+This one is SIMULATED: we let a faint star go up and down as a brighter one does.
 ```
 
 Step 6, picture `C1.png`:
@@ -192,6 +198,8 @@ Step 6, picture `C1.png`:
 This one is SIMULATED. The light drops fast and comes back slowly. On the right blue and grey lie apart.
 
 It can also be the other way round.
+
+We made both examples of C, because we know no real one that is certain. That says nothing about how often C occurs.
 ```
 
 Step 7, picture `C2.png`:
@@ -207,7 +215,7 @@ Step 8, no picture:
 ```
 # Now you
 
-Choose what fits best. If nothing fits, choose "I cannot tell".
+Choose what fits best. If nothing fits, choose "I cannot tell". Then click "Done", not "Done & Talk".
 
 **Are you logged in?** We can only count answers from people with an account.
 
@@ -223,7 +231,7 @@ Would you like to help me with something about stars? It takes as long as you wa
 
 You see how bright a star was during 21 hours, and you say what its light does: one dip, up and down all the time, or something else. You need to know nothing about astronomy.
 
-Most pictures will probably show ordinary pairs of stars. So do not expect anything spectacular. It is a first test, of us and of our question, not of you. Some pictures are SIMULATED, so that we can see how well it works.
+Each dip most likely has an ordinary reason, so do not expect anything spectacular. It is a first test, of us and of our question, not of you. Some pictures are SIMULATED, so that we can see how well it works.
 
 You need an account at zooniverse.org. That is free, and you give them an email address. Please log in before you begin, or your answers do not count. We publish the answers without names.
 
@@ -241,8 +249,10 @@ Under About, Results. The numbers come from `result.md`, which `count.py` writes
 
 [number] people gave [number] answers.
 
-- Of the 45 pictures whose answer we knew, [number] got the right answer from at least four of five people.
+- Of the 45 pictures whose answer we knew (37 SIMULATED, 8 real), [number] got the right answer from at least four of five people.
 - Of the 75 open dips, [number] now have an answer that at least four of five people gave.
 
 [What each picture was, and all numbers](link)
+
+This publication uses data generated via the Zooniverse.org platform, development of which is funded by generous support, including from the National Science Foundation, NASA, the Institute of Museum and Library Services, UKRI, a Global Impact Award from Google, and the Alfred P. Sloan Foundation.
 ```

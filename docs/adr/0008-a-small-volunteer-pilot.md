@@ -33,7 +33,7 @@ real scans, and downloads by volunteers. The owner sends it. Only radio waits fo
 
 **A picture** shows the light of one star over 21 hours, with error bars, and beside it the lowest part with its mirror image in grey. Under it stands: "Some pictures here are SIMULATED. This may be one."
 
-**What we tell people first:** most pictures will probably show ordinary pairs of stars, and the pilot tests us and the question, not them.
+**What we tell people first:** each dip most likely has an ordinary reason, A, B and C all occur, and the pilot tests us and the question, not them.
 
 **One question: what does the light do?**
 
@@ -61,7 +61,7 @@ real scans, and downloads by volunteers. The owner sends it. Only radio waits fo
 
 ## When it has worked, and when we stop
 
-600 looks take about five hours for all together: an hour each for five people who do everything, or nine people like those of Planet Hunters, with 68 pictures on average.
+Five votes for each picture take 600 looks if five people do everything. With more people it is about 710, because pictures come by chance and most get a sixth vote. That is six hours for all together: an hour each for six people, or ten people like those of Planet Hunters, with 68 pictures on average.
 
 | It has worked if, four weeks after the start, | Why this number |
 |---|---|
