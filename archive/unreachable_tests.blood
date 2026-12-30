@@ -6,7 +6,8 @@ const NO_CURL: str = "no curl"
 service Asked { fn times(words: str) -> u64 }
 
 /// Stands in for curl, in made-up time. The file `says` holds what curl prints as errors, or nothing if the server answers with "abc", and
-/// the file `status` the status it writes. If `says` is NO_CURL, it cannot be started.
+/// the file `status` the status it writes. If `says` is NO_CURL, it cannot be started. If the file `at_last` is there, what it says is about its first
+/// try, and the next one is answered with the status in that file.
 layer Curl(): std.sys.Process, Asked needs { std.sys.Fs, std.sys.Clock } {
     let asked: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
@@ -14,9 +15,10 @@ layer Curl(): std.sys.Process, Asked needs { std.sys.Fs, std.sys.Clock } {
         std.sys.Clock.sleep(std.time.seconds(5))
         let stderr = std.sys.Fs.read_text("says") ?? ""
         if stderr == NO_CURL { fail std.sys.IoError { path: "curl", kind: .NotFound } }
-        if !stderr.is_empty() { return std.sys.Output { status: .Code(28), stdout: std.sys.Fs.read_text("status") ?? "", stderr } }
+        let at_last = std.sys.Fs.read_text("at_last") ?? ""
+        if !stderr.is_empty() && at_last.is_empty() { return std.sys.Output { status: .Code(28), stdout: std.sys.Fs.read_text("status") ?? "", stderr } }
         for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], "abc")? } }
-        std.sys.Output { status: .Code(0), stdout: "200", stderr: "" }
+        std.sys.Output { status: .Code(0), stdout: if at_last.is_empty() { "200" } else { at_last }, stderr }
     }
     fn times(words: str) -> u64 { std.sync.Shared.with_mutex<Vec<str>, u64>(asked) { v => v.count { a => a.contains(words) } } }
     fn pid() -> u32 { 7 }
@@ -246,10 +248,35 @@ test "a question counts as unanswered only if no other was answered meanwhile, a
 
 test "an archive that says it is busy and then falls silent is asked three questions too" {
     provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Test, SkipUnreachable("", 0) } {
-        std.sys.write_text("status", "000\n\n")?
+        // With its last try it sent the status and a part of the file.
+        std.sys.write_text("status", "206\nbytes 0-9/10\n\"a\"")?
         std.sys.write_text("says", "curl: (22) The requested URL returned error: 503\n$NO_ANSWER")?
         for i in 0..20 { assert timed_out(asking("https://a.example/$i")) == (i < 3) }
         assert Asked.times("a.example") == 3
+    }
+}
+
+// So end curl 8.7.1 and 8.23.0 if one try stands still and the next is answered: with 0, the status of the answer, and the line about the first try.
+test "a question that is answered at a later try is no silence, and shows that an archive is back" {
+    // The last two bring nothing of use, but a server that is silent does not send them.
+    for (status, why) in [("200", ""), ("204", "unexpected HTTP status 204"), ("300", "unexpected HTTP status 300")] {
+        for patience in [0u64, 10] {
+            provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Test, SkipUnreachable("", patience) } {
+                std.sys.write_text("says", NO_ANSWER)?
+                std.sys.write_text("at_last", status)?
+                for i in 0..5 { assert asking("https://a.example/$i") == why }
+                assert Asked.times("a.example") == 5 && (std.sys.Fs.read_text("out") ?? "") == ""
+            }
+        }
+        provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Test, SkipUnreachable("", 0) } {
+            std.sys.write_text("status", "000\n\n")?
+            std.sys.write_text("says", NO_ANSWER)?
+            for i in 0..4 { assert left_alone(asking("https://a.example/$i")) == (i == 3) }
+            // Three times the five seconds that curl takes here.
+            std.sys.Clock.TestControl.advance(std.time.seconds(15))
+            std.sys.write_text("at_last", status)?
+            for i in 4..6 { assert asking("https://a.example/$i") == why }
+        }
     }
 }
 
