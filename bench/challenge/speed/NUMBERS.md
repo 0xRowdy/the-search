@@ -121,8 +121,8 @@ So a new best on one processor need not be one on another. Four runs on the same
   Such a run ends after 5 minutes. After a scoring the rest of the 30 are drawn too, and the next run waits for that, up to 4 minutes.
 - **The release against itself** got [1.0000](https://github.com/0xRowdy/the-search/actions/runs/52735423975), [1.0018](https://github.com/0xRowdy/the-search/actions/runs/52735824712) and [1.0000](https://github.com/0xRowdy/the-search/actions/runs/52735829183) there, and 0.9992 in the first table. With itself as the best so far
   it got [no score](https://github.com/0xRowdy/the-search/actions/runs/52735819973), as it took 0.9998 of the best's time. A scan took 7.4 to 7.5 s, and a scoring 8 minutes, or 9.5 with a best.
-- **A run scores only once.** Before it builds anything, the machine leaves the mark `taken`, and whoever finds that does not score. Tried on GitHub: a program that does not compile, one that is refused, a timeout
-  and a re-run. None led to a second scoring. The mark is needed: a timeout does not stop the draws, and 29 more machines came after it.
+- **A run scores only once.** Before it builds anything, the machine leaves the mark `taken`, and whoever finds that does not score. Tried on GitHub: a program that does not compile, one that is refused, a timeout,
+  a runner that is killed, and a re-run. None led to a second scoring. The mark is needed: a timeout does not stop the draws, and 29 more machines came after it.
 
 ## Does it stand for the real scan?
 
