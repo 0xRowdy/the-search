@@ -544,14 +544,31 @@ priv fn no_alarms(order: str) -> evidence.Outcome {
 }
 
 test "false alarms are not ruled out where a scan elsewhere could not have shown one as loud as the tone" {
-    // The tone has S/N 52 / sqrt(3) = 30.0 in each scan of the target. With twice the noise in one scan elsewhere it has 15 there:
-    // enough for a threshold of 10, and then only what has S/N 20 on the target is found there, but not for one of 16.
+    // The tone has S/N 52 / sqrt(3) = 30.0 in each scan of the target. With twice the noise in one scan elsewhere it has 15 there: enough for a threshold of 10, but not
+    // for one of 16. To be found there 299 times in 300, one needs 10 + 2.713 * sqrt(1 + (15 / 52)^2) = 12.82, which is 25.7 on the target. As loud everywhere it needs
+    // 10 + 2.713 * sqrt(1 + 1 / 3) = 13.13.
     for (last, min_snr, enough) in [(30.0f64, 10.0f64, true), (15.0, 10.0, true), (15.0, 16.0, false), (std.f64.NAN, 10.0, false)] {
         let k = Track { off: [quiet(), quiet(), Heard { expected: last, ..quiet() }], ..track(9.0) }
         let c = false_alarms_nearby(k, 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [], min_snr)
         assert (c.outcome is .Survived) == enough && (c.outcome is .NotRun(_)) == !enough
-        if enough { assert c.detail.ends_with(if last == 15.0 { "S/N 20.0 or more in a scan of the target." } else { "S/N 10.0 or more in a scan of the target." }) }
+        if enough { assert c.detail.ends_with(if last == 15.0 { "S/N 25.7 or more in a scan of the target, and fewer of weaker ones." } else { "S/N 13.1 or more in a scan of the target, and fewer of weaker ones." }) }
     }
+}
+
+/// The check of a tone of S/N `each` in every scan of the target, with no interference near it. The scans elsewhere are as good, but in the last it would have `share` of that.
+priv fn as_loud(each: f64, share: f64 = 1.0) -> evidence.Outcome {
+    let k = Track { off: [Heard { expected: each, ..quiet() }, Heard { expected: each, ..quiet() }, Heard { expected: share * each, ..quiet() }], snr: each * std.f64.sqrt(3.0), ..track(9.0) }
+    false_alarms_nearby(k, 1420.0, std.slice.to_vec(TURNS), even(), [1420.0], [], 8.0).outcome
+}
+
+test "false alarms are not ruled out near a tone so weak that many as loud would be missed" {
+    // Each of the three scans elsewhere has to show one above S/N 8. Of those as loud as a tone of S/N 11.13 in each scan 99 in 100 are counted, of those as loud as one
+    // of 9 only 57 (tools/check/copy_missed.py).
+    for each in [11.2f64, 12.0, 30.0] { assert as_loud(each) == .Survived }
+    for each in [8.0f64, 9.0, 11.1] { assert as_loud(each) is .NotRun(_) }
+    // One that has 0.4 of it in one scan needs 8 + 2.713 * sqrt(1 + 0.4^2 / 3) = 10.78 there: 26.96 on the target.
+    assert as_loud(26.9, 0.4) is .NotRun(_) && as_loud(27.0, 0.4) == .Survived
+    assert as_loud(9.0) == .NotRun("a false alarm as loud as this tone would have S/N 9.0 in one of the scans elsewhere, and needs 11.1 to be counted")
 }
 
 test "false alarms of three scans added up are asked for in the three elsewhere added up" {
