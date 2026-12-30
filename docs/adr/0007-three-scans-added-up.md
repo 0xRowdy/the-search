@@ -126,11 +126,11 @@ roles swapped it seldom shows: from 1300 to 1350 MHz there are 382 quiet tones a
 | the same with room, so they count as found | 363 → 427 of 1,272 | 423 → 423 of 1,224 | 401 → 416 of 1,280 |
 | SIMULATED tones of all nine strengths without room | 798 → 490 | 534 → 510 | 548 → 483 |
 
-"Now" is worked out beside the program, from every quiet tone, false alarm and SIMULATED tone that a build of 0.4.0 printed. The old order, worked out the same way, gives the 100 tones and the numbers in each of the three reports of 0.4.0. The list for Wolf 359 still says little about this star: of the tones
-where the receiver hears, only 3 lie outside of the bands of satellites in our table. The other 97 places go to 1610 to 1626.5 and 1670 to 1710 MHz.
+"Now" is worked out beside the program, from every quiet tone, false alarm and SIMULATED tone that a build of 0.4.0 printed. The old order, worked out the same way, gives the 100 tones and the numbers in each of the three reports of 0.4.0. The list for Wolf 359 still says little about this star: of the quiet
+tones where the receiver hears, only 3 lie outside of the bands of satellites in our table. The other 97 places go to 1610 to 1626.5 and 1670 to 1710 MHz.
 
-**They still count as false alarms, for the whole of their band.** A filter or the end of what a receiver hears can lie in the middle of a band. To leave out the false alarms on the far side could only let more tones pass `false-alarms-nearby`, and nobody knows how they got into the receiver, so nobody can say
-that they do not get in on the near side too. The price is that they push down the tones of the same band that are heard. That gained or cost little in these three stars. For Wolf 359 and Ross 128 the list and what has room would be the same without them. For Lalande 21185, 217 of the 326 false alarms from
+**They still count as false alarms, for the whole of their band.** A filter or the end of what a receiver hears can lie in the middle of a band. To leave out the false alarms on the far side could only let more tones pass `false-alarms-nearby`. The price is
+that they push down the tones of the same band that are heard. In these three stars that cost nothing: for Wolf 359 and Ross 128 the list and what has room would be the same without them. For Lalande 21185, 217 of the 326 false alarms from
 1164 to 1300 MHz lie behind the filter: without them 30 tones of that band would take the places of 30 from 1518 to 1559 MHz, and 534 SIMULATED tones would have no room, not 510.
 
 **Found means listed.** A SIMULATED tone that only the sum shows counts as found if it would also get into that list. The report says how many more came back that the list has no room for, by strength. So its numbers are lower than the search deserves in a crowded band, and right for what a reader gets to see.
