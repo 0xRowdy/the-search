@@ -104,16 +104,16 @@ const ROMAN_MISSING: Vec<(f64, f64, u64, roman.Missing)> = [
 /// 2 come out doubled. Three times as many exposures find 39. Two fewer than 36 are allowed.
 ///
 /// Then says why the stars of `ROMAN_MISSING` have no point where they have none.
-priv fn roman_answers() -> Vec<Known>
+///
+/// With `live` the archive is asked about every file again, for its end. If that names the same size and tag, it is the same file (RFC 9110,
+/// section 8.8.3), so what was read of it before need not be read again: that would be 200 MB for the same bytes. The answers say so.
+priv fn roman_answers(live: bool) -> Vec<Known>
     needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, RomanFailure }
 {
-    let files: Vec<archive.Remote> = []
-    for visit in lmc_visits() {
-        files.push(archive.fetch_end(CACHE, roman.catalogue_url(1018, visit, 1, 1, "f146"), ROMAN_END, true)?.0.clone())
-    }
+    let (files, asked) = known_files(lmc_visits(), live)?
     let run = roman_join(files, "F146")?
-    let told = roman_reasons(mut run)?
+    let told = roman_reasons(mut run, live)?
     let f = run.field
     let min_points = f.frames.len() / 2
     let levels = f.levels(min_points)
@@ -125,7 +125,7 @@ priv fn roman_answers() -> Vec<Known>
         if roman.period(at, flux, 0.2, 1.0) is .Some(p) && (p.days / days - 1.0).abs() < 0.01 { good += 1 }
     }
     let sha = digest_of(run.sources)
-    let detail = "\n    $good of ${OGLE_RR_LYRAE.len()} published periods found again within 1%"
+    let detail = "\n    $good of ${OGLE_RR_LYRAE.len()} published periods found again within 1%$asked"
     if sha != LMC_SHA { detail.push("\n    the archive has changed these files since 2026-12-28; their digest is now $sha") }
     [
         Known { name: "RR Lyrae stars in the Large Magellanic Cloud (Roman, 2026)", ok: good >= 34, detail }
@@ -133,12 +133,33 @@ priv fn roman_answers() -> Vec<Known>
             name: "Stars without a measurement in one exposure (Roman, 2026)", ok: told == ROMAN_MISSING.len()
             detail: "\n    $told of ${ROMAN_MISSING.len()} told apart: seen and not measured (2), not covered, and not listed with its pixel given to a neighbour, to a row that may be its own, and to no row"
         }
-        eclipse_answer(mut run)?
+        eclipse_answer(mut run, live)?
     ]
 }
 
+/// The catalogues of some visits, and what `live` did: how many the archive was asked about, and how many are still the files of which there are
+/// copies. Without `live` there is nothing to say.
+priv fn known_files(visits: Vec<str>, live: bool) -> (Vec<archive.Remote>, str)
+    needs { std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError }
+{
+    let files: Vec<archive.Remote> = []
+    let same: u64 = 0
+    for visit in visits {
+        let url = roman.catalogue_url(1018, visit, 1, 1, "f146")
+        let before = archive.last_end(CACHE, url, ROMAN_END)?
+        let (of, _) = archive.fetch_end(CACHE, url, ROMAN_END, !live)?
+        if before == .Some(of.clone()) { same += 1 }
+        files.push(of.clone())
+    }
+    if !live { return (files, "") }
+    let told = "\n    the archive was asked again for the end of ${files.len()} catalogues. $same of them have the size and tag of before"
+    if same > 0 { told.push(", and what else $CACHE/ had of these was not fetched again") }
+    (files, told)
+}
+
 /// How many of the stars of `ROMAN_MISSING` have no point for the reason given there.
-priv fn roman_reasons(mut run: RomanRun) -> u64
+priv fn roman_reasons(mut run: RomanRun, live: bool) -> u64
     needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { RomanFailure }
 {
@@ -150,7 +171,7 @@ priv fn roman_reasons(mut run: RomanRun) -> u64
     }
     let wanted = [w.clone() for w in run.field.unexplained([c for (c, _, _) in stars], levels) if stars.any { s => s.1 == w.0 }]
     // A file that could not be read is no wrong answer.
-    let troubles = roman_closer(mut run, wanted, true)
+    let troubles = roman_closer(mut run, wanted, !live)
     if !troubles.is_empty() { fail RomanFailure { what: "cannot say why stars are missing in an exposure: ${troubles[0]}" } }
     let told: u64 = 0
     for (c, frame, why) in stars { if run.field.missing(c, levels).contains((frame, why)) { told += 1 } }

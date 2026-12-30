@@ -1,17 +1,52 @@
 namespace cli
 
-test "a list that cannot be fetched is still named, and none is asked for far from its date" {
-    provide { std.sys.MemFs } {
-        provide { KeepOutput, Brokers("down", 0) } {
-            let lists = orbits_near(57532.04)
-            assert lists.len() == 4 && !(lists.any { l => l.got is .Some(_) })
-            assert lists[0].what == "CelesTrak's list of Iridium satellites of 2016 May 7"
-            for l in lists { assert l.system == (if l.what.contains("Iridium") { radio.System.Iridium } else if l.what.contains("GPS") { radio.System.Gps } else { radio.System.Geostationary }) }
-            assert orbits_near(57600.0).is_empty()
-            // The other cadences searched so far: GJ 699 on 2016 March 10 and October 28, and GJ 411 on June 3.
-            for (mjd, when) in [(57457.7f64, "March 10"), (57689.0, "November 7"), (57542.98, "May 29")] {
-                assert orbits_near(mjd).any { l => l.system == .Gps && l.what == "CelesTrak's list of GPS satellites of 2016 $when" }
-            }
-        }
+test "the lists that come with the program are the files that the Internet Archive has, and none is used far from its date" {
+    // SHA-256 and size of each file, from `shasum -a 256` and `ls -l` on 2026-12-30, of what curl got at the address on 2026-12-29. A third of its lines are names.
+    let files: Vec<(str, u64, u64, str)> = [
+        ("Iridium satellites of 2016 May 7", 15_456, 92, "2633c811f28e023ef025fa4153b53add6b00e4a2287bc918d8221151c5582613"),
+        ("Iridium satellites of 2016 June 8", 15_456, 92, "ebf7e9edf77fede42a41a7a7a6463c55362dada48cdbb4abc54b4cf5dc0c95c6"),
+        ("geostationary satellites of 2016 May 19", 71_400, 425, "44b84c830feec47dfcd3063a94dece5b29680a8aaa8e81cc582f0dc63ee0758c"),
+        ("GPS satellites of 2016 March 10", 5_376, 32, "eb811fdc30637c28d6a457db4cbbddb7ae59a167c60767832daa8d211818205a"),
+        ("GPS satellites of 2016 May 29", 5_376, 32, "f8c517ffb5ba74ba3df1811d3471792e89471f929e0c0245b12dcf6e59a7ebb3"),
+        ("GPS satellites of 2016 November 7", 5_208, 31, "e3f88e3009b36e5019b05cce16f7bc7edb87500c15928572e4de6be8305dedb4"),
+    ]
+    let kept = kept_lists()
+    assert kept.len() == files.len()
+    for i in 0..files.len() {
+        let (what, bytes, satellites_in_it, sha) = files[i]
+        assert kept[i].what == "CelesTrak's list of $what" && kept[i].url.starts_with("https://web.archive.org/web/2016")
+        let (text, source) = orbit_list(kept[i])
+        assert text.len() == bytes && hex_of(std.crypto.sha256(text)) == sha
+        assert source == evidence.Source { url: kept[i].url.clone(), sha256: sha.clone(), bytes }
+        assert satellites.read_list(text)?.len() == satellites_in_it
+    }
+    let lists = orbits_near(57532.04)
+    assert lists.len() == 4 && lists[0].what == "CelesTrak's list of Iridium satellites of 2016 May 7"
+    for l in lists { assert l.system == (if l.what.contains("Iridium") { radio.System.Iridium } else if l.what.contains("GPS") { radio.System.Gps } else { radio.System.Geostationary }) }
+    assert orbits_near(57600.0).is_empty()
+    // The other cadences searched so far: GJ 699 on 2016 March 10 and October 28, and GJ 411 on June 3.
+    for (mjd, when) in [(57457.7f64, "March 10"), (57689.0, "November 7"), (57542.98, "May 29")] {
+        assert orbits_near(mjd).any { l => l.system == .Gps && l.what == "CelesTrak's list of GPS satellites of 2016 $when" }
+    }
+}
+
+priv fn hex_of(digest: [u8; 32]) -> str {
+    let s = ""
+    std.enc.push_hex(mut s, digest, 32)
+    s
+}
+
+test "a radio search has its lists of orbits also without a network, and names each as its source" {
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        // SIMULATED noise, dated 2016 May 24.
+        std.sys.Fs.write("a.fil", small_scan("SIMULATED", (57532.04 - 59000.0) * 86400.0))?
+        assert guarded(["radio", "a.fil", "--simulated", "--json"]) == 0
+        let saved: Judged = std.json.decode(std.sys.Fs.read_text("out")?)?
+        assert !saved.report.searched.contains("could not be fetched")
+        let from = [s.url.split("/")[4].clone() for s in saved.report.sources if s.url.contains("web.archive.org")]
+        assert from == ["20160507190630id_", "20160608015935id_", "20160519123223id_", "20160529155151id_"]
+        assert saved.report.terms.contains("Orbits: US Space Command, from Space-Track.org, which lets anyone pass them on if the source is named, through CelesTrak and the Internet Archive.")
+        // Nothing of it was put into the folder for downloads, because nothing was downloaded.
+        assert !std.sys.Fs.exists(CACHE)?
     }
 }
