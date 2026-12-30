@@ -297,7 +297,7 @@ layer FakeStsci(move answers: Vec<(str, Vec<u8>)>): std.sys.Process needs { std.
         }
         let ends = range.split("-")
         let last = std.num.parse_u64(ends[1]) ?? 0
-        let from = std.num.parse_u64(ends[0]) ?? (body.len() - last)
+        let from = std.num.parse_u64(ends[0]) ?? (body.len() - std.num.min(last, body.len()))
         let past = if ends[0].is_empty() { body.len() } else { last + 1 }
         std.sys.Fs.write(to, std.slice.to_vec(body[from..past]))?
         std.sys.Output { status: .Code(0), stdout: "206\nbytes $from-${past - 1}/${body.len()}\n\"v1\"", stderr: "" }
@@ -428,6 +428,29 @@ test "roman: whether STScI advises against the exposures is asked, and said if i
     assert roman_advised(.Some(795)).outcome is .Survived
     for (known, says) in [(Option<u64>.None, "could not be read"), (.Some(0), "none of the exposures is on")] {
         assert roman_advised(known).outcome is .NotRun(why) && why.contains(says)
+    }
+}
+
+test "roman: verify asks the archive again with --live, and says what it still took from copies" {
+    // SYNTHETIC: one small catalogue stands for all 48, so none of the known answers comes out. What is asked is the same.
+    let web: Vec<(str, Vec<u8>)> = provide { std.sys.Host } {
+        let file = std.sys.Fs.read("roman/testdata/synthetic_catalogue.parquet")?
+        let visits = lmc_visits()
+        for v in more_lmc_visits() { visits.push(v.clone()) }
+        [(roman.catalogue_url(1018, v, 1, 1, "f146"), file.clone()) for v in visits]
+    }
+    provide { std.sys.MemFs, KeepOutput, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        // All of it is in data/ after the first time, and then the archive can be away. That has to show if it is to be asked.
+        let runs: Vec<(Vec<(str, Vec<u8>)>, bool, bool)> = [(web.clone(), false, true), ([], false, true), ([], true, false), (web, true, true)]
+        for (there, live, ok) in runs {
+            let args: Vec<str> = if live { ["verify", "roman", "--live"] } else { ["verify", "roman"] }
+            provide { FakeStsci(there.clone()) } { assert guarded(args) == 1 }
+            let out = std.sys.Fs.read_text("out")?
+            assert out.contains("published periods found again within 1%") == ok && out.contains("the-search: cannot fetch https://") != ok
+            assert out.contains("\n    the archive was asked again for the end of each of the 36 catalogues. ") == (live && ok)
+            assert out.contains("\n    the archive was asked again for the end of each of the 12 catalogues. ") == (live && ok)
+            std.sys.Fs.remove("out")?
+        }
     }
 }
 

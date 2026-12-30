@@ -57,6 +57,36 @@ test "a spectrum that reaches no band of a gas is not a search" {
     }
 }
 
+test "a spectrum said to be simulated is called that wherever it is told, and nothing found in it counts" {
+    // Simulated: flat, but 600 ppm higher from 4.2 to 4.4 micrometres, where CO2 absorbs. That is 20 times the error of each point.
+    let csv = "#central_wavelength(um),rp^2/rs^2,rp^2/rs^2 err\n"
+    for i in 0..60 {
+        let wave = 2.6 + 0.05 * i.to_f64()
+        csv.push("$wave,${if wave > 4.19 && wave < 4.41 { "0.0022" } else { "0.0016" }},0.00003\n")
+    }
+    provide { std.sys.MemFs, KeepOutput, FakeCurl([]), std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        std.sys.write_text("made-up.csv", csv)?
+        assert guarded(["air", "made-up.csv", "--simulated"]) == 0
+        let told = std.sys.Fs.read_text("out")?
+        assert told.starts_with("SIMULATED data. ") && told.contains(", SIMULATED data\n") && told.contains("\n  SIMULATED. unknown planet blocks ") && !told.contains("real data")
+        // It is not one of the published spectra that `air` searches by itself.
+        assert told.contains("A spectrum from a file, searched for bumps where") && !told.contains("Published JWST") && !told.contains("the published error bars")
+        std.sys.Fs.remove("out")?
+        assert guarded(["air", "--simulated", "made-up.csv", "--json"]) == 0
+        let saved: AirOutput = std.json.decode(std.sys.Fs.read_text("out")?)?
+        assert saved.report.origin is .Simulated && saved.statuses.len() == 1 && saved.statuses[0] != .FollowUp
+        assert saved.report.detections[0].origin is .Simulated && saved.report.detections[0].id.contains("CO2")
+        // Not even if every check that could not run had passed, which is all that held back the same bump in real data.
+        let open = evidence.Detection { checks: [evidence.Check { name: "any", outcome: .Survived, detail: "" }], ..saved.report.detections[0].clone() }
+        assert saved.report.status(open) is .Unvetted
+        assert evidence.Report { origin: .Real, ..saved.report.clone() }.status(evidence.Detection { origin: .Real, ..open }) is .FollowUp
+        assert page.html([saved.report]).contains("Simulated data. Nothing below was seen in the sky.")
+        // Without the option it is what the user says it is: real.
+        std.sys.Fs.remove("out")?
+        assert guarded(["air", "made-up.csv"]) == 0 && std.sys.Fs.read_text("out")?.contains(", real data\n") && !std.sys.Fs.read_text("out")?.contains("SIMULATED")
+    }
+}
+
 test "the table of spectra prints its warnings and both chances" {
     let flat = air.Flat { mean: 2800.0, chi2: 76.0, dof: 27, ln_p: -13.5 }
     let m = air.Measured {
