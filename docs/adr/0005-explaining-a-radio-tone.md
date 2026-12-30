@@ -126,16 +126,18 @@ Where channels are too wide to tell a line from a burst, the check is `NotRun` t
 **An open tone among Iridium's bursts says that it lies there.** A tone is open if neither chance nor a check explains it, and one check could not run (status `Unvetted`). In this band the search finds a few short bursts on one
 steep path and takes them for a tone. Which paths it finds hangs on small changes of the noise ([issue 159](https://github.com/0xRowdy/the-search/issues/159)):
 
-- *Another way to measure the noise.* From version 0.2.0 to 0.3.0, in the scans of four stars, 3 of 17 open tones there stayed, 14 went and 11 came.
+- *Another way to measure the noise.* From version 0.2.0 to 0.3.0, in the scans of four stars, 3 of 17 open tones there stayed, 14 went and 11 came. From version 0.3.0 to 0.4.1 it was the other way round: 11 of 14 stayed, 3 went (echoes, as we know now) and 1 came.
 - *A little more noise.* With independent noise added to every sample, so that the noise is 1% stronger, three times. This was done with the scans of Barnard's star from 1.1 to 1.9 GHz and with no others. Of the 5 open tones 1, 3 and 2 stayed, and 0, 2 and 2 new ones came. Of the tones there that only the sum shows
   and that are quiet elsewhere, half stayed (347 of 693 in the three runs), and of those at other places 203 of 240.
-- *Steep.* All of them drift by 94% or more of the most that is searched, 4.12 Hz/s. A steep line covers more of a short burst.
+- *Steep.* All that each scan shows drift by 94% or more of the most that is searched, 4.12 Hz/s. A steep line covers more of a short burst.
 
 So the report counts the open tones in this band apart, from 1617.775 to 1626.5 MHz, and each of them says that it lies there. If it drifts by nine tenths of the most that is searched, or more, it says that too. Nothing else changes: it
 stays in the list, and no check has another answer. Where a tone lies explains nothing, because a star could send there as well. The remark hangs on the place and not on the tone, so a steady tone in this band would get it too.
+It says that fast ones there say little, and not that slow ones do: nothing shows that. Slow is up to one channel in a spectrum, 0.16 Hz/s. Of the 231 tones in the band that only the sum shows and that are quiet elsewhere one is slow, and it stayed in all three
+runs with more noise ([the review of pull request 229](https://github.com/0xRowdy/the-search/pull/229#issuecomment-8227294014)).
 
 *What the search cannot see there.* Completeness is measured at about eight places, and mostly none of them is in this band. So it is measured at one more, in the middle of it. The report gives that beside the others and leaves it out of its
-completeness, which stays what it was. Simulated tones of S/N 30 that came back, whether or not the list had room for them:
+completeness, which stays what it was. If this place is one of the eight anyway, it counts, and the report says so. Simulated tones of S/N 30 that came back, whether or not the list had room for them:
 
 | Scans of | Up to 1 channel in a spectrum: here | At the 8 other places | Faster: here | At the 8 other places |
 |---|---:|---:|---:|---:|
