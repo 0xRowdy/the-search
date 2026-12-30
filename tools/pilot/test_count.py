@@ -126,6 +126,19 @@ class Votes(unittest.TestCase):
         self.assertIn("Not counted: 1 broken (an answer that is none of the four), 1 broken (cannot be read).", said.getvalue())
         self.assertEqual(named.getvalue(), "Row 3 is left out: an answer that is none of the four.\nRow 4 is left out: cannot be read.\n")
 
+    def test_a_file_that_is_cut_off_stops_the_count(self):
+        # Else the votes behind the cut would be missing, and only one row would be named.
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(f"{d}/export.csv"); Export().vote(1, "001", "A").vote(2, "001", "A").vote(3, "001", "A").save(path)
+            whole = path.read_text(encoding="utf-8"); start = whole.index("1002,")
+            for end in range(start + 6, whole.index("1003,") - 30, 20):
+                path.write_text(whole[:end], encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, "a part of it is missing"): c.main([str(path), "77", START])
+
+    def test_a_broken_row_of_the_trial_stops_nothing(self):
+        e = Export().vote(1, "001", "A", day=15).vote(1, "001", "B"); e.rows[0]["subject_data"] = "{}"
+        self.assertEqual(e.read()[:2], ({"001": ["B"]}, {"before the round began": 1}))
+
     def test_who_sent_a_broken_answer_can_still_vote(self):
         self.assertEqual(Export().vote(1, "001", "A", text="?").vote(1, "001", "B").read()[0], {"001": ["B"]})
 

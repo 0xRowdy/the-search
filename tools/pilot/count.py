@@ -11,7 +11,7 @@ WORKFLOW is the number of the workflow that was copied for the round, and START 
 What came before was a trial, and what comes more than four weeks after it is too late.
 A vote counts if it has an account and is the first of that person for that picture, the trial included. The first five for a picture count, and it is settled if four of
 them choose the same of A, B and C. Nothing that this script writes holds a name, a number of a person or a time of a vote.
-A row that is broken does not count. The script says which rows these are, and the result says how many and why."""
+A row that is broken does not count. The script says which rows these are, and the result says how many and why. A file that is cut off stops it."""
 import contextlib, csv, json, os, random, statistics, sys
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -160,7 +160,10 @@ def main(args):
     if len(args) not in (3, 6): sys.exit(__doc__)
     csv.field_size_limit(10 ** 7)       # Python stops at 131,072 characters, and anybody can send more
     with open(args[0], newline="", encoding="utf-8") as f:
-        votes, left_out, seconds, people = read(csv.DictReader(f), args[1], args[2], lambda row, why: print(f"Row {row} is left out: {why}.", file=sys.stderr))
+        rows = list(csv.DictReader(f))
+    # What is behind the cut would be missing, and only one broken row would be named.
+    if rows and None in rows[-1].values(): sys.exit("The file ends in the middle of a row, so a part of it is missing. Get it again.")
+    votes, left_out, seconds, people = read(rows, args[1], args[2], lambda row, why: print(f"Row {row} is left out: {why}.", file=sys.stderr))
     if len(args) == 3: return print(progress(votes, left_out, people))
     key, light = load(args[3]), load(args[4])
     text, end, pictures = result(votes, key, seconds, people, left_out)
