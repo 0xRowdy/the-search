@@ -66,6 +66,12 @@ each spectrum where hardly anybody sends.
 
 **Response**: how much a receiver makes of the noise at one place in the band. It is the same in all scans.
 
+**Coarse channel**: one of the pieces, 187.5 / 64 MHz wide, that Green Bank's recorder first cuts the band into. A file for tones holds about a million fine channels
+of each. _Avoid_: band, window.
+
+**Echo**: what lies just beyond a **border**, the edge between two coarse channels, heard once more exactly one coarse channel away, because the recorder's filter is not sharp there. What
+it is an echo of is its **source** (docs/adr/0005). Not a **copy**, which has to move as the tone does and may be anywhere.
+
 **Wrong time**: a control for satellites. They are moved to where they were some minutes before or after a scan. What fits as
 well then says nothing.
 
