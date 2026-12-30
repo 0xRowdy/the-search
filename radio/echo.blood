@@ -6,8 +6,14 @@ namespace radio
 
 /// The telescope whose coarse channels are known (see `Header.coarse`), by SIGPROC's `telescope_id`.
 const GREEN_BANK: u64 = 6
-/// MHz from one border to the next. A whole number of these is the middle of a coarse channel, and borders are half-way between.
+/// MHz from one border to the next.
 const COARSE_MHZ: f64 = 2.9296875
+/// Coarse channels that are asked where their middle is, and channels to each side that the line there is held against.
+const LOOKED_AT: u64 = 16
+const BY_MIDDLE: u64 = 64
+/// The least S/N of that line. In three L-band scans and two in S band one spectrum alone has 142 or more in all 946 coarse channels looked at, and 5 or less
+/// beside it (tools/check/borders.py, `middle`). In one kept with 2 bits it has 28 or more (second look at pull request 206).
+const MIDDLE_SNR: f64 = 20.0
 /// MHz from a border beyond which no echo is loud enough to matter: at 0.4 MHz less than 7e-6 of a loud line comes through, and at 0.38 MHz 5e-5
 /// (tools/check/echoes.py, `loud`, on the first scan of GJ 447).
 const ECHO_MHZ: f64 = 0.4
@@ -18,7 +24,7 @@ const ECHO_SIDE: i64 = 1024
 const SMOOTH: u64 = 20
 /// Parts of these channels that are compared, to see how far the strength differs between them.
 const PARTS: u64 = 32
-/// Near loud transmitters an echo is up to so many times as strong as the filter gives (review of pull request 204).
+/// Near loud transmitters in L band an echo is up to so many times as strong as the filter gives (review of pull request 204).
 const OVER_FILTER: f64 = 4.5
 
 /// What an echo adds to a tone, as S/N. All of it is a sum over three scans for a tone that only their sum shows.
@@ -47,18 +53,39 @@ priv fn needs_echo(scans: Vec<Echo>, sum: Option<Echo>, min_snr: f64) -> Option<
     let needed = each.any { e => e.is_mostly() && e.all() - e.least < min_snr }
     let not_needed = each.all { e => e.found - e.most >= min_snr }
     if sum.is_some() {
-        let left = [if e.is_mostly() { std.f64.min(e.found, e.all() - e.least) } else { e.found } for e in scans]
-        needed = needed || is_each_time([e.found for e in scans]) && !is_each_time(left)
+        let without = [std.f64.min(e.found, e.all() - e.least) for e in scans]
+        // Only what is mostly echo counts against the tone. But a scan that is loud by an echo is not what the others are held against.
+        let left = [if scans[i].is_mostly() { without[i] } else { scans[i].found } for i in 0..scans.len()]
+        needed = needed || is_each_time([e.found for e in scans]) && !is_each_time(left) && !is_each_time(without)
         not_needed = not_needed && is_each_time([e.found - e.most for e in scans])
     }
     if needed { .Some(true) } else if not_needed { .Some(false) } else { .None }
 }
 
-/// Whether the file shows where the borders are: it is from Green Bank, holds whole coarse channels, and begins where one does.
-priv fn has_borders(h: Header) -> bool {
+/// Whether the file shows where the borders are: it is from Green Bank, holds whole coarse channels, and has the recorder's own line in the middle of them.
+///
+/// The recorder leaves that line in one channel of each. In a file that begins elsewhere it is not in the middle. Nor is it there if somebody took it out.
+/// It takes three. One may be what the file was cut around, and a loud line and its echo can lie in the middles of two.
+priv fn shows_borders(f: File, h: Header) -> bool
+    needs { std.tasks.Tasks }
+    fails { Bad }
+{
     let coarse = h.coarse()
-    let first = h.fch1 / COARSE_MHZ - 0.5
-    h.telescope == GREEN_BANK && coarse <= h.nchans && (first - std.f64.round(first)).abs() * coarse.to_f64() < 1.0
+    if h.telescope != GREEN_BANK || 3 * coarse > h.nchans || coarse < 4 * BY_MIDDLE { return false }
+    let whole = h.nchans / coarse
+    let looked = std.num.min(whole, LOOKED_AT)
+    let seen: u64 = 0
+    for i in 0..looked {
+        let from = i * whole / looked * coarse + coarse / 2 - BY_MIDDLE
+        let g = f.read(from, from + 2 * BY_MIDDLE + 1)?
+        let sums = total_power(Spectra { rows: g.rows, width: g.width, power: g.power })
+        let others = [sums[c] for c in 0..sums.len() if c != BY_MIDDLE]
+        std.slice.sort_f32(mut others)
+        let (mid, sigma) = mid_and_spread(others, mut 0)
+        if sums[BY_MIDDLE] > others[others.len() - 1] && sums[BY_MIDDLE].to_f64() - mid > MIDDLE_SNR * sigma { seen += 1 }
+    }
+    // Some may be lost, or hold something louder.
+    4 * seen >= 3 * looked
 }
 
 /// Asks of each tone whether it is the echo of something louder one coarse channel away. Bands, `last` and `min_snr` as for `with_satellites`.
@@ -85,7 +112,7 @@ priv fn echo_or_not(k: Track, band: BandFiles, last: u64, min_snr: f64) -> (evid
 {
     let h = band.heads[0]
     let coarse = h.coarse()
-    if !has_borders(h) {
+    if !band.borders {
         return (.NotRun("the file does not say where the borders of the recorder's coarse channels are, so nobody can tell where an echo would come from"), "")
     }
     let scans: Vec<Echo> = []

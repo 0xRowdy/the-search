@@ -10,20 +10,25 @@ const FOLDS_MHZ: f64 = 0.0003576278686523438
 const SENDS: u64 = 16_684
 const ECHOED: u64 = 8492
 
-/// Where a coarse channel begins: 580 and a half times 187.5 / 64 MHz.
-const BORDER: f64 = 1700.68359375
+const FIRST_MHZ: f64 = 1700.68359375
 
 /// Six scans, and what is in those of the target.
 priv struct Folded {
     telescope: u32 = 6
     /// The first channel, MHz, and how many coarse channels there are.
-    begins: f64 = BORDER
+    begins: f64 = FIRST_MHZ
     pieces: u64 = 3
+    /// The channel of a coarse channel where the recorder leaves its own line (a little of it in the next), and in how many coarse channels it does, from the
+    /// first.
+    middle: u64 = 4096
+    lines: u64 = 3
     /// From one channel to the next, MHz.
     step: f64 = FOLDS_MHZ
     /// Where the transmitter sends: above the lower border of the third coarse channel. Its echo is in the second.
     sends: u64 = SENDS
     echo: u64 = ECHOED
+    /// How many channels all of this moves in a scan.
+    steps: f64 = 6.0
     /// S/N of its steady line in each scan of the target. For 600 channels to each side its power is anything from 0 to `beside`, in units of the noise of one sample.
     line: [f64; 3] = [300.0, 300.0, 300.0]
     beside: f64 = 10.0
@@ -41,8 +46,8 @@ priv fn folded(m: Folded, i: u64) -> std.bytes.Bytes {
     let v: Vec<f64> = []
     for _ in 0..16 * n { v.push(1000.0 + 30.0 * rng.normal()) }
     for t in 0..16 {
-        // Six channels in a scan. An S/N of 1 is a standard deviation of the sum of 16 samples.
-        let along = std.f64.round(6.0 * (320.0 * i.to_f64() / (15.0 * 18.253611) + t.to_f64() / 15.0)).to_u64()
+        // An S/N of 1 is a standard deviation of the sum of 16 samples.
+        let along = std.f64.round(m.steps * (320.0 * i.to_f64() / (15.0 * 18.253611) + t.to_f64() / 15.0)).to_u64()
         if i % 2 == 0 {
             for c in 0..1200 { v[t * n + m.sends + c - 600] += 30.0 * m.beside * rng.unit() }
             v[t * n + m.sends + along] += m.line[i / 2] * 120.0 / 16.0
@@ -50,6 +55,7 @@ priv fn folded(m: Folded, i: u64) -> std.bytes.Bytes {
         // The noise that comes with the transmitter is folded in with it.
         for c in 0..FOLDS { v[t * n + c + m.echo / FOLDS * FOLDS] += m.part * (v[t * n + c + m.sends / FOLDS * FOLDS] - 1000.0) }
         if i % 2 == 0 { v[t * n + m.echo + along] += m.tone[i / 2] * 120.0 / 16.0 }
+        for k in 0..m.lines { v[t * n + k * FOLDS + m.middle] = 1.0e6; v[t * n + k * FOLDS + m.middle + 1] = 1.0e4 }
         if m.lost && i == 2 && t == 5 { for c in 0..1200 { v[t * n + m.sends + c - 600] = 0.0 } }
     }
     written(m.begins, m.step, 320.0 * i.to_f64(), n, [x.to_f32() for x in v], m.telescope)
@@ -81,7 +87,7 @@ test "a tone that is only the echo of a transmitter one coarse channel away is e
         // 7892 / 8192 of a coarse channel above 1700.68359375 MHz.
         assert down.detail.contains(" 1703.505993 MHz")
         // A tone that begins 10 channels below a border and is 4 above it in the second scan: 8182 and 24,580 channels from the first.
-        let both = asked_echo(Folded { pieces: 4, sends: FOLDS - 10, echo: 2 * FOLDS - 10, line: NONE, tone: [60.0, 60.0, 60.0] })?
+        let both = asked_echo(Folded { pieces: 4, lines: 4, sends: FOLDS - 10, echo: 2 * FOLDS - 10, line: NONE, tone: [60.0, 60.0, 60.0] })?
         assert both.detail.contains(" at 1703.6097") && both.detail.contains(" MHz and 1709.4740")
     }
 }
@@ -116,8 +122,9 @@ test "a tone of the sum that is an echo in one scan is explained, because withou
 
 test "nobody says that no echo is there beside a loud line, even if none is measured" {
     provide { std.tasks.PoolTasks } {
-        // The filter gives 0.14 of 300, and up to 4.5 times that has been seen.
+        // The filter gives 0.14 of 300, and up to 4.5 times that has been seen. At both borders.
         assert asked_echo(Folded { part: 0.0, tone: [60.0, 60.0, 60.0] })?.outcome is .NotRun(_)
+        assert asked_echo(Folded { sends: FOLDS - 300, echo: 2 * FOLDS - 300, part: 0.0, tone: [60.0, 60.0, 60.0] })?.outcome is .NotRun(_)
     }
 }
 
@@ -126,6 +133,15 @@ test "an echo too weak to be measured beside a very loud line leaves the questio
         // An S/N of 30, whether it is echo or not.
         assert asked_echo(Folded { line: [7500.0, 7500.0, 7500.0], beside: 0.0, part: 0.004 })?.outcome is .NotRun(_)
         assert asked_echo(Folded { line: [7500.0, 7500.0, 7500.0], beside: 0.0, part: 0.0, tone: [30.0, 30.0, 30.0] })?.outcome is .NotRun(_)
+        // Nor does it help that the filter gives next to nothing 350 kHz from the border.
+        assert asked_echo(Folded { sends: 2 * FOLDS + 979, echo: FOLDS + 979, line: [7500.0, 7500.0, 7500.0], beside: 0.0, part: 0.004, tone: [30.0, 30.0, 30.0] })?.outcome is .NotRun(_)
+    }
+}
+
+test "an echo is never more than all of its source" {
+    provide { std.tasks.PoolTasks } {
+        // 10 to 25 kHz from the border the filter gives 0.6 to 0.9 of a line with S/N 30, and 4.5 times that would be more than the tone has.
+        assert asked_echo(Folded { sends: 2 * FOLDS + 28, echo: FOLDS + 28, line: [30.0, 30.0, 30.0], beside: 0.0, part: 0.0, tone: [60.0, 60.0, 60.0] })?.outcome == .Survived
     }
 }
 
@@ -140,8 +156,6 @@ test "where no echo is heard a tone survives, however loud the line one coarse c
 test "nobody can tell where an echo would come from if the borders are not known, and what lies there may be lost or outside the file" {
     provide { std.tasks.PoolTasks } {
         assert asked_echo(Folded { telescope: 4 })?.outcome is .NotRun(_)
-        // Whole coarse channels, but the first begins in the middle of one, or at a third of it.
-        for part in [2.0f64, 3.0] { assert asked_echo(Folded { begins: BORDER + 187.5 / 64.0 / part })?.outcome is .NotRun(_) }
         // 8110.9 channels in 187.5 / 64 MHz.
         assert asked_echo(Folded { step: 0.0003612 })?.outcome is .NotRun(_)
         assert why_open(Folded { lost: true })?.ends_with("scan 2 of the target data are missing one coarse channel away")
@@ -182,6 +196,10 @@ test "what is left of a tone of the sum has to be there each time" {
     // No echo explains that a scan had too little before.
     let faint = [Echo { found: 9.0, there: 9.0 }, Echo { found: 9.0, there: 9.0 }, Echo { found: 2.0, there: 2.0 }]
     assert needs_echo([faint[0], faint[1], faint[2]], .Some(Echo { found: 11.5, there: 11.5 }), 8.0) == .None
+    // SIMULATED tone beside 1551.270 MHz towards GJ 406 (second look at pull request 206, which gives what is there and the least; the rest is made up). The third
+    // scan has less than a quarter of the second only while the echo is left in that one.
+    let held = [Echo { found: 6.6, there: 6.6, adds: 0.8, least: 0.7, most: 3.0 }, Echo { found: 14.6, there: 14.6, adds: 7.5, least: 6.8, most: 30.0 }, Echo { found: 6.8, there: 6.8, adds: 4.2, least: 3.8, most: 17.0 }]
+    assert needs_echo([held[0], held[1], held[2]], .Some(Echo { found: 16.2, there: 16.2, adds: 7.2, least: 6.5, most: 28.9 }), 8.0) == .None
     // The echo of something else that crosses the tone: the search left out what is louder there, so the tone never had more than 10.
     let crossed = [Echo { found: 10.0, there: 60.0, adds: 40.0, least: 31.0, most: 50.0 }, Echo { found: 7.0, there: 7.0 }, Echo { found: 7.0, there: 7.0 }]
     assert needs_echo([crossed[0], crossed[1], crossed[2]], .Some(Echo { found: 13.9, there: 42.7, adds: 23.1, least: 17.9, most: 28.9 }), 8.0) == .None
@@ -224,14 +242,57 @@ test "the filter gives what tools/check/echoes.py has" {
     for (mhz, share) in [(0.0f64, 1.0f64), (0.025, 0.641788), (0.107288, 0.142858), (0.2, 0.0211250), (0.4, 6.64208e-6)] { assert (filter_gives(mhz) / share - 1.0).abs() < 1.0e-5 }
 }
 
-test "the files we have begin at a border, and one cut in the middle of a coarse channel does not" {
-    let file = read_header(folded(Folded {}, 1))?
-    // The first channel, the step from one to the next, how many, and the telescope.
-    for (fch1, foff, nchans, telescope, known) in [
-        (1926.26953125f64, -2.835503418452676e-6f64, 318_230_528u64, 6u64, true), // the scans of Ross 128
-        (8421.386717353016, -2.7939677238464355e-6, 1_048_576, 6, true), // Voyager 1, half a channel off
-        (1542.48046875, -2.835503418452676e-6, 2_066_432, 6, true), // two coarse channels of the first
-        (1543.9453125, -2.835503418452676e-6, 2_066_432, 6, false), // as many, cut as in the review of pull request 206
-        (1926.26953125, -2.835503418452676e-6, 318_230_528, 4, false),
-    ] { assert has_borders(Header { fch1, foff, nchans, telescope, ..file.clone() }) == known }
+/// What the check says if the recorder's own lines are elsewhere, or not in all coarse channels.
+priv fn asked_with_lines(middle: u64, lines: u64) -> evidence.Outcome needs { std.tasks.Tasks, std.test.Asserts } fails { Bad } { asked_echo(Folded { middle, lines })?.outcome }
+
+test "the borders are known by the recorder's own line in the middle of each coarse channel, in whatever band" {
+    provide { std.tasks.PoolTasks } {
+        // As in S band, where files begin 0.2 of a coarse channel elsewhere on the scale of L band: 2720.80078125 MHz (GJ 699, 57689_78091).
+        assert asked_echo(Folded { begins: 2720.80078125 })?.outcome == .Explained
+        // Cut 1 and 2 channels, a third and a half of a coarse channel after a border, all of them whole coarse channels wide.
+        for off in [1u64, 2, FOLDS / 3, FOLDS / 2] { assert asked_with_lines(FOLDS / 2 - off, 3)? is .NotRun(_) }
+        // Taken out, or left in one of three.
+        for lines in [0u64, 1] { assert asked_with_lines(FOLDS / 2, lines)? is .NotRun(_) }
+    }
+}
+
+test "a line and its echo in the middles of two coarse channels are not the recorder's own lines" {
+    provide { std.tasks.PoolTasks } {
+        // Cut around both, 3072 channels after a border, as in the review of pull request 209. In the first scan half of the 16 spectra have them in the middle.
+        let cut = Folded { pieces: 2, lines: 2, middle: 1024, sends: FOLDS + 4095, echo: 4095, steps: 2.0, line: [900.0, 900.0, 900.0] }
+        assert asked_echo(cut)?.outcome is .NotRun(_)
+    }
+}
+
+priv fn up_to(n: u64) -> Vec<u64> { Vec.from_fn(n) { k => k } }
+
+test "three quarters of the coarse channels have to show their middle clearly, and at least three" {
+    provide { std.tasks.PoolTasks } {
+        // 16 of 36 are looked at: numbers 0, 2, 4, 6, 9 and so on.
+        for (without, known) in [(up_to(0), true), (up_to(8), true), (up_to(10), false), (up_to(36), false), ([0, 4, 9], true)] {
+            let file = wider(1370.0, COARSE_2048, 0.0, [], 5, MANY, 6)
+            let h = read_header(file)?
+            let v = file.view_of().to_vec()
+            // As the search does it: the line gets what lies beside it. Or nothing is left there.
+            for t in 0..16 { for k in without {
+                let at = h.data_at + (t * MANY + k * 2048 + 1024) * 4
+                for j in 0..4 { v[at + j] = if k % 2 == 0 { v[at + j - 4] } else { 0 } }
+            } }
+            assert shows_borders(File.Fil { header: h.clone(), bytes: v }, h)? == known
+        }
+        // One coarse channel may be a cut around something loud, and two around that and its echo. With 128 channels in each there is no room to look.
+        for (n, width, known) in [(1u64, 2048u64, false), (2, 2048, false), (3, 2048, true), (3, 128, false)] {
+            let file = wider(1370.0, 187.5 / 64.0 / width.to_f64(), 0.0, [], 5, n * width, 6)
+            let h = read_header(file)?
+            assert shows_borders(File.Fil { header: h.clone(), bytes: file.view_of().to_vec() }, h)? == known
+        }
+        // S/N 10 in all middles is more than anything beside, but not what the recorder leaves. Nor does that count if something 60 channels away is louder.
+        for (line, beside) in [(75.0f64, 0.0f64), (1.0e6, 2.0e6)] {
+            let rng = std.rand.seeded(5)
+            let v: Vec<f32> = Vec.from_fn(16 * 6144) { i => (1000.0 + 30.0 * rng.normal() + if i % 2048 == 1024 { line } else if i % 2048 == 1084 { beside } else { 0.0 }).to_f32() }
+            let file = written(1370.0, COARSE_2048, 0.0, 6144, v, 6)
+            let h = read_header(file)?
+            assert !shows_borders(File.Fil { header: h.clone(), bytes: file.view_of().to_vec() }, h)?
+        }
+    }
 }
