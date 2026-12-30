@@ -204,9 +204,11 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 |---|---|
 | The two reports, from the version that has the light curves, 2026-12-30 | `0eab3157d898532bd619211f31a5a2cde005e7bc5439f1d9d1c4e0c23fa1b51b` and `4868be0726b661984bac39e399ec943fa045853e9eb9ebbfea823ede49e8b4ae` |
 | `secret.txt` with the seed, written down before the pictures were made | `81d5ffa255cbc82ef81449b884194476f5faf44a0bf3c257ccbdddd2f910802a` |
-| `key.json`, what each picture is, with the SHA-256 of each picture | comes when the pictures are made |
+| `key.json`, what each picture is, with the SHA-256 of each picture | `ed8861237e5d844a05804f929aa041a0613ceff9dd8121fa145c23bf5b6fe0e5` |
 
 Both files hold 32 random bytes that serve for nothing else. Without these somebody could try seeds, or lists, until the SHA-256 fits.
+
+The pictures were made twice, with the same bytes. In this one set none of the numbers above differs between the 75 open and the 22 SIMULATED dips: the smallest P is 0.19. Nobody has looked at the 120 pictures yet, only at the six that explain the choices.
 
 **This is the third set.** We threw the first away, because some of its dips had a side missing, and the second, because one of its examples had its bottom missing. Their seeds went with them. Of the 120 pictures in each, one had been looked at in the first set and none in the second.
 
