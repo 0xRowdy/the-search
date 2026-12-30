@@ -130,7 +130,7 @@ faint dips nobody has an answer. A **judged picture** is a small one: at least f
 
 **What to expect from it:**
 
-- **It is little:** 75 judged pictures at most. We looked at 50 open dips once, and each was a V, a U or a part of one ([note 14](14-roman-dips.md#what-the-search-found)). So nearly all will probably be "one dip, the same on both sides", as an ordinary pair of stars makes it. The owner and the people who judge should know that before.
+- **It is little:** 75 judged pictures at most. We looked at 50 open dips once, and each was a V, a U or a part of one ([note 14](14-roman-dips.md#what-the-search-found)). So nearly all will probably be "one dip, the same on both sides", as an ordinary pair of stars makes it. The owner should know that before. The people who judge hear only that each dip most likely has an ordinary reason. More would push them towards A.
 - **It saves no time.** One person sees all 330 open dips in under three hours, at 30 s each **[e]**. Five votes for each picture cost five times that. What they give is a number for how far such a look can be trusted, on real and faint light. One person's look has no such number.
 - **The light curves are published as numbers, with the votes.** Nobody can test a check on a picture. Half of them are published, and half are kept back, so that a check can be tested on some that its author has not seen.
 
@@ -138,8 +138,11 @@ faint dips nobody has an answer. A **judged picture** is a small one: at least f
 
 We tried on the published reports of detectors 1 and 2 what the program can decide by itself **[m]**:
 
-- **"Only a part of the dip is there."** The program knows when the observations begin and end. There are two stretches, of 6.9 and 21.0 hours. Of the 330 open dips 71 are cut off by the beginning or the end, or by the first or last measurement of the star, and 259 are whole. Of these, 253 lie in the 21 hours. The report marks the others ([note 14](14-roman-dips.md#light-curves-in-the-report)).
-- **"There are two dips."** 24 of the 253 have three faint measurements in a row somewhere else in the 21 hours too. None of our choices fits them, so nobody is asked about them. 229 are left.
+- **"Only a part of the dip is there."** The program knows when the observations begin and end. There are two stretches, of 6.9 and 21.0 hours. Of the 330 open dips 71 are cut off by the beginning or the end, or by the first or last measurement of the star. Of the other 259, 253 lie in the 21 hours. Not cut off does not mean whole: the star was measured on both sides, but maybe only on the slope. In 14 of the 253 the light never comes back, on one side, to within its usual scatter ([review](https://github.com/0xRowdy/the-search/pull/245#issuecomment-8236600283)). The report marks the others ([note 14](14-roman-dips.md#light-curves-in-the-report)).
+- **"One of its sides is missing."** Such a picture looks lopsided only because its end is not there, so no answer to it is right. **The rule: a dip is seen whole if before it and after it, in the same run, there are five measurements in a row whose median is at most one typical scatter below the star's usual light.** The typical scatter is that of stars as bright. A single measurement that is high by chance does not count, and neither does a side with fewer than five. The rule holds for the open dips, for the real eclipses and for the SIMULATED dips in the same way. We wrote it down before we counted how many it leaves, but then had to change one thing: it first took the larger of that scatter and the star's own, as the search does. A long dip makes the star's own scatter large, up to seven times, so two of the 14 that the reviewer had found came through. Now it leaves out 24 of the 253, and all 14 are among them.
+- **"Its bottom is missing."** Some stars were not measured for hours while they were faintest. Then nobody can say whether there is one bottom or two. **The rule: where at least a quarter of the largest loss is gone, no gap in the measurements is longer than a quarter of that stretch.** A longer gap could hide the whole hill between two bottoms as we make them. A gap means that at least one measurement is missing. This rule holds for all dips too. We wrote it down when we saw such a gap in one of the six pictures that explain the choices, and before we counted how many it leaves. It leaves out 17 of the 253.
+- **The six pictures that explain the choices have to show more.** The second panel lies within the 21 hours in all of them. In A and C the first five and the last five measurements are at the usual light, by the same rule, and a SIMULATED dip begins after the first five and ends before the last five.
+- **"There are two dips."** 24 of the 253 have three faint measurements in a row somewhere else in the 21 hours too. None of our choices fits them, so nobody is asked about them. **All rules together leave 195 of the 253**, because some dips break two of them.
 - **"The points jump."** Such stars exist: of the 20 stars that vary most, ten jump from one exposure to the next. But none of the ten has a dip in the lists. The search asks for many faint points in a row, and with the exposures in random order it found none in either detector ([note 14](14-roman-dips.md#what-the-search-found)). A choice that never fits only
   confuses.
 
@@ -151,7 +154,7 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 
 | | What it is | How it is chosen or made |
 |---|---|---|
-| **A.** One dip with one bottom, the same on both sides | 8 real eclipses of pairs that OGLE lists as `NC`, not touching | 32 whole dips are at such pairs and are the only one in the 21 hours. 11 of them are of AB 20.0 to 21.0 and lose 7 to 31% at the faintest, as 86 in 100 of the open dips do **[m]**. The open dips have AB 21.4 and lose 17%, in the middle case |
+| **A.** One dip with one bottom, the same on both sides | 8 real eclipses of pairs that OGLE lists as `NC`, not touching | 24 dips at such pairs are seen whole and are the only one in the 21 hours. We take those that lose 7 to 31% at the faintest, as 88 in 100 of the open dips do, and of these the ten faintest, AB 20.0 to 20.7 **[m]**. The open dips have AB 21.4 and lose 15%, in the middle case |
 | | 7 SIMULATED | a dip that falls and comes back at the same pace |
 | **B.** Up and down all the time | 15 SIMULATED | the swing of a real RR Lyrae star from OGLE's list. There are 102 in the two fields. 87 of them pass three times or more through their middle in the 21 hours, without jumping **[m]**. By themselves they are too easy: AB 19.3 to 19.8, and they swing by 24% in the middle case, up to 49%. So the swing is made as large as an open dip is deep, and multiplied into the light of an ordinary star of its brightness |
 | **C.** One dip of another shape | 15 SIMULATED | five that fall in a fifth of their length and come back in four fifths, five the other way round, and five with two equal bottoms |
@@ -173,38 +176,41 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 
 | | Open dips | SIMULATED | How often the SIMULATED one has more | P |
 |---|---:|---:|---:|---:|
-| Measurements | 145 | 145 | 47 in 100 | 0.073 |
-| Longest gap (hours) | 0.2951 | 0.2951 | 53 in 100 | 0.03 |
-| Error far from the dip (%) | 0.7974 | 0.817 | 53 in 100 | 0.11 |
-| Error in the dip, against the others | 0.9556 | 0.9559 | 51 in 100 | 0.77 |
-| Scatter far from the dip (%) | 1.16 | 1.203 | 53 in 100 | 0.13 |
-| Scatter against the error | 1.406 | 1.379 | 49 in 100 | 0.65 |
-| Steps between neighbours far from it (%) | 1.075 | 1.134 | 55 in 100 | 0.023 |
-| Steps in the dip, against those | 1.284 | 1.423 | 56 in 100 | 0.0059 |
-| Highest point (% above usual) | 3.475 | 3.436 | 50 in 100 | 1 |
-| Points 5 errors off, far from the dip | 0 | 0 | 48 in 100 | 0.2 |
-| Largest loss (%) | 14.76 | 14.96 | 51 in 100 | 0.63 |
-| Length (hours) | 3.205 | 3.053 | 45 in 100 | 0.023 |
-| Size of the file (bytes) | 86,060 | 85,050 | 44 in 100 | 0.0054 |
+| Measurements | 145 | 145 | 49 in 100 | 0.32 |
+| Longest gap (hours) | 0.2951 | 0.2951 | 51 in 100 | 0.66 |
+| Error far from the dip (%) | 0.7887 | 0.8376 | 56 in 100 | 0.004 |
+| Error in the dip, against the others | 0.9577 | 0.9618 | 55 in 100 | 0.0095 |
+| Scatter far from the dip (%) | 1.112 | 1.213 | 57 in 100 | 0.001 |
+| Scatter against the error | 1.392 | 1.417 | 51 in 100 | 0.58 |
+| Steps between neighbours far from it (%) | 1.064 | 1.135 | 56 in 100 | 0.0063 |
+| Steps in the dip, against those | 1.23 | 1.243 | 50 in 100 | 0.96 |
+| Highest point (% above usual) | 3.43 | 3.537 | 53 in 100 | 0.19 |
+| Points 5 errors off, far from the dip | 0 | 0 | 49 in 100 | 0.72 |
+| Largest loss (%) | 13.86 | 12.89 | 47 in 100 | 0.21 |
+| Length (hours) | 3.191 | 3.134 | 47 in 100 | 0.092 |
+| Size of the file (bytes) | 73,990 | 73,200 | 47 in 100 | 0.11 |
 
-50 in 100 is no difference. The P values (Mann-Whitney) look smaller than they are, because the same 229 open dips come back in several sets. The script prints six more numbers, and none differs more.
+50 in 100 is no difference. The P values (Mann-Whitney) look smaller than they are, because the same 195 open dips come back in several sets. The script prints six more numbers, and none differs more.
 
-- **All numbers together do not help either.** A program learned the best sum of them from eleven sets and was tried on the twelfth. With everything but the dip itself it was right in 51 of 100 pairs of a SIMULATED and an open dip, where guessing gives 50. With the dip it was right in 54.
-- **What is left:** the SIMULATED dips are a bit shorter, and lie a bit less smoothly. That is the shape: C has steep sides and two bottoms, and open dips mostly do not.
-- **The eight real eclipses are brighter than most open dips**, AB 20 to 21, because OGLE lists hardly any fainter ones there. So their error bars are smaller. We cannot change that.
+- **All numbers together do not help either.** A program learned the best sum of them from eleven sets and was tried on the twelfth. With everything but the dip itself it was right in 56 of 100 pairs of a SIMULATED and an open dip, where guessing gives 50, and 46 to 64 in the single sets. With the dip it was right in 55.
+- **The largest differences are chance.** In these sets the SIMULATED dips happen to copy fainter stars (AB 21.5 against 21.4), so they scatter more. We also compared about 190 SIMULATED dips each with the open dip that it copies: its error bars are 0.3% larger and it scatters 2% more, which chance does too. Only the steps in the dip are 6 to 11% larger. That is the shape: C has steep sides and two bottoms, and open dips mostly do not.
+- **The comparison found a mistake.** At first the SIMULATED dips came out 5% too narrow, in all shapes, because we had measured them in another way than the open ones. Now both are measured as the picture shows them, and in the middle case they are equally long and deep.
+- **The eight real eclipses are brighter than most open dips**, AB 20.0 to 20.7, because OGLE lists hardly any fainter ones there. So their error bars are smaller. We cannot change that.
 - **This compares numbers.** Two agents who do not know the list look at the pictures before anybody else does.
 
 ### What is fixed before the round
 
 | | SHA-256 |
 |---|---|
-| The two reports, from the version that has the light curves, 2026-12-30 | `4541ce58d3b27b0891f52bc188c8344894c60e7b2875258b727492259cfc3251` and `754a9e71eb061212e8ba04f8dca0d64b5f9adb936f7718da558ca3559a547028` |
-| `secret.txt` with the seed, written down before the pictures were made | `fc03459679c8791752e1607c5be60847c7b42d4b72f699a5f7c95f28e7b2f307` |
-| `key.json`, what each picture is, with the SHA-256 of each picture | `39a4b8ea3ca64f5ae4b80ace1b08ebf0b85b66c05d1a5710aa0c652504605022` |
+| The two reports, from the version that has the light curves, 2026-12-30 | `0eab3157d898532bd619211f31a5a2cde005e7bc5439f1d9d1c4e0c23fa1b51b` and `4868be0726b661984bac39e399ec943fa045853e9eb9ebbfea823ede49e8b4ae` |
+| `secret.txt` with the seed, written down before the pictures were made | `81d5ffa255cbc82ef81449b884194476f5faf44a0bf3c257ccbdddd2f910802a` |
+| `key.json`, what each picture is, with the SHA-256 of each picture | `ed8861237e5d844a05804f929aa041a0613ceff9dd8121fa145c23bf5b6fe0e5` |
 
 Both files hold 32 random bytes that serve for nothing else. Without these somebody could try seeds, or lists, until the SHA-256 fits.
 
 The pictures were made twice, with the same bytes. In this one set none of the numbers above differs between the 75 open and the 22 SIMULATED dips: the smallest P is 0.19. Nobody has looked at the 120 pictures yet, only at the six that explain the choices.
+
+**This is the third set.** We threw the first away, because some of its dips had a side missing, and the second, because one of its examples had its bottom missing. Their seeds went with them. Of the 120 pictures in each, one had been looked at in the first set and none in the second.
 
 ### When is a picture settled?
 
@@ -228,8 +234,8 @@ What follows from this, if each person is right with a chance of `p`, and wrong 
 
 ### How many people does it take?
 
-120 pictures with five votes each are 600 looks. At 30 s for each **[e]** that is five hours for all together. In Planet Hunters a person looked at 68 light curves on average, and half of them at 5 or fewer ([Schwamb et al. 2012](https://arxiv.org/abs/1205.6769)) **[s]**. So it
-takes about nine people like those, or five who do all 120 in an hour each. We would ask 6 to 10 people, one by one, and that is why the pilot is so small. All 330 open dips would be 14 hours, and all dips of the 16 other detectors, by the same rule, about 110 hours more.
+120 pictures with five votes each are 600 looks, if five people do everything. With 6 to 20 people it is about 710, because pictures come by chance and most get a sixth vote before the last one has its fifth **[e]**. At 30 s for each **[e]** that is six hours for all together. In Planet Hunters a person looked at 68 light curves on average, and half of them at 5 or fewer ([Schwamb et al. 2012](https://arxiv.org/abs/1205.6769)) **[s]**. So it
+takes about ten people like those, or six who do all 120 in an hour each. We would ask 6 to 10 people, one by one, and that is why the pilot is so small. All 330 open dips would be 14 hours, and all dips of the 16 other detectors, by the same rule, about 110 hours more.
 
 ## Eyes: how others measure judging
 
@@ -240,8 +246,8 @@ takes about nine people like those, or five who do all 120 in an hour each. We w
 
 **[Zooniverse](https://help.zooniverse.org/getting-started/lab-policies/) can be used by anybody, free.** A "public" project that is not on its list needs no review, shows a banner that says so, and may hold 10,000 pictures for each user. It
 stops showing a picture after a number of votes. Its [feedback](https://help.zooniverse.org/next-steps/feedback/) keeps the right answer in the picture's data. We have not made an account, so we have tried none of this.
-From its [program](https://github.com/zooniverse/panoptes) we know three more things, read on 2026-12-30. A picture stops being shown after votes without an account too, so we set that number to six, and the first five votes with an account count. Only a project that is "live" counts votes. And what somebody saw
-while we tried the project out does not count again, so those who try it do not vote. The texts and the steps are in [`tools/pilot/zooniverse`](../../tools/pilot/zooniverse/steps.md).
+From its [program](https://github.com/zooniverse/panoptes) we know three more things, read on 2026-12-30. A picture stops being shown after votes without an account too, so we set that number to six, and the first five votes with an account count. Only in a project that is "live" are pictures finished, but then the votes of the trial
+count towards the six as well. So the round gets a fresh copy of the workflow. Those who tried the project out have seen some of the pictures, so they do not vote. The texts and the steps are in [`tools/pilot/zooniverse`](../../tools/pilot/zooniverse/steps.md).
 
 ## Is a report the same everywhere?
 

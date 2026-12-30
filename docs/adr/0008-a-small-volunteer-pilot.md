@@ -33,7 +33,7 @@ real scans, and downloads by volunteers. The owner sends it. Only radio waits fo
 
 **A picture** shows the light of one star over 21 hours, with error bars, and beside it the lowest part with its mirror image in grey. Under it stands: "Some pictures here are SIMULATED. This may be one."
 
-**What we tell people first:** most pictures will probably show ordinary pairs of stars, and the pilot tests us and the question, not them.
+**What we tell people first:** each dip most likely has an ordinary reason, A, B and C all occur, and the pilot tests us and the question, not them.
 
 **One question: what does the light do?**
 
@@ -44,12 +44,12 @@ real scans, and downloads by volunteers. The owner sends it. Only radio waits fo
 | **C.** One dip of another shape: lopsided, or with two bottoms | SIMULATED dips |
 | I cannot tell | |
 
-- **45 test pictures, whose answer we know, and 75 open dips**, picked by chance from the 229 that lie whole within the 21 hours and are the only one there.
+- **45 test pictures, whose answer we know, and 75 open dips**, picked by chance from the 195 in the 21-hour run that are seen whole and are the only dip there. [What "whole" means](../research/20-volunteer-pilot.md#what-people-are-not-asked) holds for the real eclipses and the SIMULATED dips as well.
 - **All SIMULATED dips have one recipe:** in the light of an ordinary star, as deep, long and faint as an open dip, and as noisy as its star. So only the shape tells A from C.
 - **The choice is made by one seed. It stays private until the round is over**, as does the list of what each picture is. Before that we publish only the SHA-256 of both.
 - **Not asked:** whether only a part of the dip is there. The program says that by itself, for 71 of the 330 open dips. And whether the points jump: no such star got into its list.
 - **Six more pictures explain the choices.** Nobody hears whether they were right until the round is over, and the names of the pictures give nothing away.
-- **The light curves that step 1 puts into the report come out only after the round.** Whoever has them can find out which pictures are SIMULATED. If a release of results comes first, it waits or leaves them out.
+- **We do not publish the light curves of step 1 before the round is over.** Whoever has them can find out which pictures are SIMULATED. If a release of results comes first, it waits or leaves them out. But anybody can make them with our program, from public data. We cannot prevent that, so it is a matter of trust, and we ask people not to.
 - **Five people see each picture. It is settled if at least four choose the same of A, B and C.**
 
 **What happens to the votes**
@@ -61,7 +61,7 @@ real scans, and downloads by volunteers. The owner sends it. Only radio waits fo
 
 ## When it has worked, and when we stop
 
-600 looks take about five hours for all together: an hour each for five people who do everything, or nine people like those of Planet Hunters, with 68 pictures on average.
+Five votes for each picture take 600 looks if five people do everything. With more people it is about 710, because pictures come by chance and most get a sixth vote. That is six hours for all together: an hour each for six people, or ten people like those of Planet Hunters, with 68 pictures on average.
 
 | It has worked if, four weeks after the start, | Why this number |
 |---|---|
@@ -70,7 +70,7 @@ real scans, and downloads by volunteers. The owner sends it. Only radio waits fo
 | at least 45 of the 75 open dips are settled | Else the question does not fit real dips |
 | the owner needed at most two hours a week | |
 
-**We stop** if fewer than half of the votes are in after two weeks. We publish the numbers in any case. If one choice fails, we change it and show new pictures. If all works, the other 154 dips follow.
+**We stop** if fewer than half of the votes are in after two weeks. We publish the numbers in any case. If one choice fails, we change it and show new pictures. If all works, the other 120 dips follow.
 
 ## The second step: searches at home
 

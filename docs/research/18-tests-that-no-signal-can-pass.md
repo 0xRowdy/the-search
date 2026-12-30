@@ -3,7 +3,7 @@
 A detection gets the top status, `FollowUp` ("a person should look"), only if every check on it ran and none explained it. This note asks
 of every check in the five channels: is there any real input, with data the program can get today, that passes it? Measured on 2026-12-28 with
 the code of commit `1377081` and the reports of the release [results-3](https://github.com/0xRowdy/the-search/releases/tag/results-3). It
-changes nothing in the program. [ADR 0006](../adr/0006-a-check-that-needs-a-new-observation.md) proposes what to change. Both were corrected after a
+changes nothing in the program. [ADR 0006](../adr/0006-a-check-that-needs-a-new-observation.md) says what changes. Both were corrected after a
 [review](https://github.com/0xRowdy/the-search/pull/150#issuecomment-8172956113); [what was wrong](#what-the-first-version-had-wrong) is listed below.
 
 **In short:**
@@ -74,7 +74,7 @@ tell. Then it is not a fault of the check. It is the reason why a person should 
 
 All others can pass. In heat three more depend on whether a catalogue covers the star, and **a star may be too bright**: WISE saturates at magnitude 3.8 in W3. With half its light at 300 K a star has
 to have W4 between about 2.2 and 3.8 to be neither saturated nor one of too many galaxies as bright, at the limit of 0.2 that the [ADR](../adr/0006-a-check-that-needs-a-new-observation.md#the-limit)
-proposes. That is 12% of 2,705 random stars within 300 pc, by a rough estimate (8% are too bright, the rest too faint). At a limit of 1 it would be 5.0 and 23%.
+sets. That is 12% of 2,705 random stars within 300 pc, by a rough estimate (8% are too bright, the rest too faint). At a limit of 1 it would be 5.0 and 23%.
 
 **Radio also rejects without looking.** From 2290 to 2300, 8400 to 8450 and 31,800 to 32,300 MHz every tone is `Explained`, because spacecraft may send there. That is right for Voyager 1, but a
 tone from a star there would be thrown away. The table says "who may transmit, not who did", and `Explained` says more than that.

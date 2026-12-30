@@ -273,10 +273,11 @@ holds, under `stars` with `--json`, one value and its error for each exposure of
 |---|---:|---:|---|
 | the stars that dim | 215 | 223 | in the order of the detections, each with the first and last exposure in which it was faint |
 | pulsating stars that OGLE lists | 82 | 59 | with OGLE's name and type. 102 of the 141 are RR Lyrae stars |
-| ordinary stars | 200 | 200 | 20 for each half magnitude from AB 18 to 23, picked by chance from the half that scatters neither most nor least, without a dip and in no list |
+| ordinary stars | 200 | 200 | 20 for each half magnitude from AB 18 to 23, picked by chance from the half that scatters neither most nor least, searched and without a dip, and in no list |
 
 **A dip that is cut off is marked.** The report said so in words if a dip began or ended with its run. It now also says so if the star was not measured in its run before the
-dip, or after it, which holds for four more. With these, 71 of the 330 open dips are cut off. 253 of the others lie in the 21-hour run. Half of the 330 are at stars fainter than AB
+dip, or after it, which holds for four more. With these, 71 of the 330 open dips are cut off. 253 of the others lie in the 21-hour run. The mark says only that the star was not measured on one
+side. A dip without it can still lack its end: in 14 of the 253 the light never comes back, on one side, to within its usual scatter ([review](https://github.com/0xRowdy/the-search/pull/245#issuecomment-8236600283)). Half of the 330 are at stars fainter than AB
 21.4, and 95 in 100 at stars brighter than AB 22.3.
 
 **What it costs.** A star takes 4 KB, against 29 KB for one of the twenty, because what belongs to an exposure stands once for all. A report with 200 exposures grows from 5.7 to 7.6 MB

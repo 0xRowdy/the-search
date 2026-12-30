@@ -344,7 +344,7 @@ struct RomanPoint {
 const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Those that dim for hours are searched for by themselves, below. The scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. A star that gives no light in an exposure is not listed there, or its row has no usable measurement, so it shows here at most as a missing point. For each missing point of the stars shown, the report says what the exposure has at that place: the star, seen and not measured; a measurement less than 0.2 arcseconds off, which is nearly always the star itself; or nothing (not listed). An exposure that did not cover the place says nothing about the star. Not listed does not mean gone. STScI's pipeline gives each pixel with light to one row at most. If the star's pixel was given to a neighbour's row, most of the star's light usually went there too in programme 1018. If it was given to a row that is never seen beside the star, that can be a neighbour or the star itself, measured further off. If it was given to no row, the catalogue does not say why. In programme 1018 most such stars of AB 21 to 22 still have their light in the pixel. Brighter ones are missing in that way too, with light in the pixel or with a gap in the image. A star can also have moved by more than 0.2 arcseconds. Some changes come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole. In programme 1018 (filter F146, two runs 12 days apart) that leaves false steps of up to about 1%. Single stars change by more from the one run to the other, one in 13 by over 5%, and the telescope had turned by 13 degrees in between. In other programmes ice does more: in programme 1043, over about a month, one well measured star in ten differs by more than 2% through F146, 3% through F087 and 4% to 7% through F062."
 
 /// Stands beside the light curves of `RomanStars`.
-const ROMAN_STARS_NOTE: str = "Real measurements of single stars, one for each of the exposures of this report and in the same order, or null where the star has none. The report does not say why it has none. Flux and error are as STScI published them, in nanojansky. Divided by the level of the exposure they can be compared with each other. Dips: the stars of the detections of this report, in the same order, with the first and the last exposure in which each was faint. If the star was not measured before the dip or after it, the dip is cut off, and nobody knows how long or how deep it was. Pulsating: the stars that OGLE lists as pulsating and that have a light curve here. Ordinary: stars picked by chance in which the search found no dip, whose brightness scatters like that of the middle half of all stars as bright, and which are on no list of variable stars that was read. A dip too shallow or too short for the search can be in any of them."
+const ROMAN_STARS_NOTE: str = "Real measurements of single stars, one for each of the exposures of this report and in the same order, or null where the star has none. The report does not say why it has none. Flux and error are as STScI published them, in nanojansky. Divided by the level of the exposure they can be compared with each other. Dips: the stars of the detections of this report, in the same order, with the first and the last exposure in which each was faint. If the star was not measured before the dip or after it, the dip is cut off, and nobody knows how long or how deep it was. Pulsating: the stars that OGLE lists as pulsating and that have a light curve here. Ordinary: stars picked by chance that were measured often enough to be searched and in which the search found no dip, whose brightness scatters like that of the middle half of all stars as bright, and which are on no list of variable stars that was read. A dip too shallow or too short for the search can be in any of them."
 
 /// The text STScI asks for (roman-docs.stsci.edu, "Roman Acknowledgements and Citation Guidelines").
 priv fn roman_citation(programme: u64) -> str {
@@ -484,15 +484,16 @@ priv fn roman_report(run: RomanRun, ask: RomanAsk, recommended: Option<u64>) -> 
             .Err(why) => std.sys.Stdio.eprintln(harmless(flat("cannot read OGLE's lists of variable stars: $why")))
         }
     }
-    let (report, ceilings, dips) = run.field.dimming(levels, ranked, roman.Context {
+    let (report, ceilings, found) = run.field.dimming(levels, ranked, roman.Context {
         about: sky.About { searched: "Light curves of stars from ${run.field.frames.len()} exposures of programme ${ask.programme} of the Roman Space Telescope, detector ${ask.detector}, filter ${run.field.filter}, searched for stars that dim for hours.", terms, sources }
         parts: run.parts.clone(), variables: variables.clone(), advised: roman_advised(recommended)
     })
-    (report, ceilings, roman_stars(run.field, ranked, dips, variables))
+    (report, ceilings, roman_stars(run.field, ranked, found, variables))
 }
 
 /// The light curves of the stars that dim, and of others to hold them against. `variables` as in `roman.Context`.
-priv fn roman_stars(f: roman.Field, ranked: Vec<roman.Steadiness>, dips: Vec<roman.Event>, variables: Option<Vec<roman.Variable>>) -> RomanStars {
+priv fn roman_stars(f: roman.Field, ranked: Vec<roman.Steadiness>, found: roman.Found, variables: Option<Vec<roman.Variable>>) -> RomanStars {
+    let dips = found.dips.view_of()
     RomanStars {
         note: ROMAN_STARS_NOTE
         dips: Vec.from_fn(dips.len()) { i =>
@@ -501,7 +502,7 @@ priv fn roman_stars(f: roman.Field, ranked: Vec<roman.Steadiness>, dips: Vec<rom
             RomanDip { first_mjd_utc: f.frames[run[dip.from]].at, last_mjd_utc: f.frames[run[dip.to]].at, start_cut_off, end_cut_off, light: roman_light(f, dips[i].star) }
         }
         pulsating: if variables is .Some(v) { .Some([RomanPulsating { listed: what.clone(), light: roman_light(f, s) } for (s, what) in f.pulsating(ranked, v)]) } else { .None }
-        ordinary: [roman_light(f, s) for s in f.ordinary(ranked, dips, if variables is .Some(v) { v.clone() } else { [] })]
+        ordinary: [roman_light(f, s) for s in f.ordinary(ranked, found, if variables is .Some(v) { v.clone() } else { [] })]
     }
 }
 
