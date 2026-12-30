@@ -1,4 +1,4 @@
-"""Tests of the harness, in a quarter of a minute.   THE_SEARCH=<the program> python3 test_speed.py     (on a Mac: NO_SANDBOX=1)
+"""Tests of the harness, in 20 seconds.   THE_SEARCH=<the program> python3 test_speed.py     (on a Mac: NO_SANDBOX=1)
 
 `Reports` runs the real program on small scans: two coarse channels with four tones. `Runs` has shell scripts in place of programs, and `Rules`
 only says what programs did. `Best` and `Build` have scratch repositories, and `Build` a compiler that only copies. `Processor` has made-up computers.
@@ -65,7 +65,8 @@ class Reports(Small):
             self.assertEqual(hashlib.sha256(f.read()).hexdigest()[:16], "08edc9b2b7418438")
 
     def test_accepts_the_unchanged_program(self):
-        r = self.judge(scans=2)
+        with mock.patch.object(score, "SLOWER", 100):       # on a busy computer one of two equal searches can take much longer. The limit has a test of its own
+            r = self.judge(scans=2)
         self.assertEqual((r["valid"], r["wrong"]), (True, []))
         self.assertGreater(r["runs"][0]["candidate"]["cpu_s"], 0.05)       # of the program, and not only of the sandbox around it
 
@@ -200,6 +201,8 @@ class Rules(unittest.TestCase):
             self.assertEqual(sorted(order), sorted(score.TURNS))
             orders.add(tuple(order))
         self.assertEqual(len(orders), 3)
+        self.judge(36, candidate=lambda *a: {})
+        self.assertEqual(sorted(m[2] for m in self.made[:-1]), sorted(3 * score.TURNS))
         self.assertEqual(set(score.TURNS), set(range(make_scans.TURNS)))
 
     def test_the_release_searches_a_scan_only_after_the_others(self):
@@ -208,13 +211,37 @@ class Rules(unittest.TestCase):
 
     def test_a_wrong_report_costs_the_score_whichever_it_is(self):
         """On a scan alone or on the cadence, and also when a scan is only searched again, with 5 and 6 threads."""
-        for wrong in (lambda t, n, i: n == 1 and t == 4, lambda t, n, i: n == 6, lambda t, n, i: t == 5 and i == 1, lambda t, n, i: t == 6 and i == 2):
+        for wrong in (lambda t, n, i: n == 1 and t == 4, lambda t, n, i: n == 6, lambda t, n, i: t == 5 and i == 0, lambda t, n, i: t == 6 and i == 1):
             for says in ("other", None):
                 r = self.judge(3, candidate=lambda *a: {"says": says} if wrong(*a) else {})
                 self.assertEqual((r["score"], r["valid"], r["best_wrong"]), (None, False, []))
                 self.assertIn("NO SCORE", r["verdict"])
-        self.judge(candidate=lambda *a: {})
-        self.assertEqual([x[1:] for x in self.ran if x[0] == "candidate"], [(4, 1), (5, 1), (6, 1), (4, 6)])
+        for i in range(36):
+            self.assertFalse(self.judge(36, candidate=lambda t, n, k: {"says": "other"} if k == i else {})["valid"], i)
+
+    def test_a_scoring_has_36_scans_and_a_cadence_and_4_threads(self):
+        """If nothing else is asked for, as in the workflow. Each has a seed of its own, which is not known before."""
+        said = {"wrong": [], "best_wrong": [], "verdict": "a score", "runs": []}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(score, "score", return_value=said) as scored, contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(sys, "argv", ["", "--candidate", "a", "--reference", "b", "--out", os.path.join(d, "x")]):
+                score.main(), score.main()
+        (_, _, one, threads, sandbox, *_), (_, _, two, *_) = (c.args for c in scored.call_args_list)
+        self.assertEqual((len(one), len(two), len({*one, *two}), threads, sandbox), (37, 37, 74, 4, True))
+
+    def test_every_single_scan_is_searched_in_the_same_way_and_every_one_counts(self):
+        """So a program cannot tell a search that matters from one that does not."""
+        r = self.judge(36, candidate=lambda *a: {}, best=lambda *a: {})
+        for name in ("candidate", "best", "reference"):
+            self.assertEqual([x[1:] for x in self.ran if x[0] == name and x[1] == 4], [(4, 1)] * 36 + [(4, 6)] * (name != "best"))
+        self.assertEqual([len(x) for x in r["runs"]], [5] * 36)             # the seed, the turn and three clocks
+        for i in range(36):                                                 # one slower scan is left out, but two are not
+            self.assertGreater(self.judge(36, candidate=lambda t, n, k: {"ms": 2000} if k in (i, (i + 1) % 36) else {})["score"], 1)
+
+    def test_a_report_that_depends_on_the_number_of_threads_costs_the_score(self):
+        """The release gets 4 threads. Six scans are searched by the candidate with 5 threads too, and six others with 6."""
+        for one in (5, 6):
+            self.assertFalse(self.judge(36, candidate=lambda t, n, i: {"says": "other"} if t == one else {})["valid"])
+            self.assertEqual(sum(x == ("candidate", one, 1) for x in self.ran), 6)
 
     def test_a_new_best_has_to_be_clearly_faster_than_the_best(self):
         """However much faster than the release it is."""
@@ -251,7 +278,8 @@ class Rules(unittest.TestCase):
         """1.5 times the release's memory and 20 MiB, and for a cadence 1.1 times its time and half a second."""
         for did, valid in (({"mib": 170}, True), ({"mib": 171}, False)):
             self.assertEqual(self.judge(candidate=lambda *a: did)["valid"], valid)
-            self.assertEqual(self.judge(candidate=lambda t, n, i: did if n == 6 else {})["valid"], valid)
+            for one in (lambda t, n, i: n == 6, lambda t, n, i: t == 5, lambda t, n, i: t == 6):       # and with 5 or 6 threads, against the release with 4
+                self.assertEqual(self.judge(2, candidate=lambda *a: did if one(*a) else {})["valid"], valid)
         for ms, valid in ((1600, True), (1601, False)):
             self.assertEqual(self.judge(candidate=lambda t, n, i: {"ms": ms} if n == 6 else {})["valid"], valid)
         self.assertTrue(self.judge(candidate=lambda t, n, i: {"ms": 2000} if n == 1 else {})["valid"])
@@ -338,7 +366,7 @@ class Scratch(unittest.TestCase):
     def write(self, folder, name, text):
         path = os.path.join(folder, self.speed, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
+        with open(path, "w", errors="surrogateescape") as f:
             f.write(text)
         os.chmod(path, 0o755)
 
@@ -378,7 +406,7 @@ esac
         """The program from a radio/ with these files, or from the release's, and what build.sh says."""
         for name, text in files.items():
             self.write(self.origin, "radio/" + name.replace("__", "."), text)
-        p = subprocess.run([os.path.join(self.origin, self.speed, "build.sh"), self.out, *([self.radio] if files else [])], env=self.env, capture_output=True, text=True)
+        p = subprocess.run([os.path.join(self.origin, self.speed, "build.sh"), self.out, *([self.radio] if files else [])], env=self.env, capture_output=True, text=True, errors="replace")
         program = self.built()
         self.assertEqual(p.returncode == 0, program is not None, p.stderr)
         return program, p.stdout + p.stderr
@@ -396,12 +424,23 @@ esac
         self.env["NO_TESTS"] = "1"
         self.assertIn("radio/a.blood: wrong", self.build(a__blood="wrong")[0])
 
-    def test_words_that_can_be_clocks_are_refused(self):
-        for word in ("std.perf.now_ns()", "use std.perf", "sleep(1)", "wait_clock_ns()", "x.lock_timeout(1)"):
+    def test_words_that_can_be_clocks_or_count_threads_are_refused(self):
+        for word in ("std.perf.now_ns()", "use std.perf", "sleep(1)", "wait_clock_ns()", "x.lock_timeout(1)", "fiber_now()", "T.carrier_limit()", "std.tasks.job_id()", "f.wait_cancel(.Some(1))"):
             program, said = self.build(a__blood="let x = 1\n" + word)
             self.assertIsNone(program, word)
             self.assertIn("clocks", said)
-        self.assertIsNotNone(self.build(a__blood="a perfect timeout, asleep", a_tests__blood="std.perf")[0])
+        self.assertIsNotNone(self.build(a__blood="a perfect timeout, asleep, s.width, width(s), wait, cancel, job, id", a_tests__blood="std.perf")[0])
+
+    def test_tasks_is_only_named_where_it_is_needed(self):
+        """It knows the number of threads. The compiler of 0.0.24 takes the first eight of these spellings."""
+        for way in ("std.tasks.Tasks.width()", "std.tasks.Tasks.width\t()", "(std.tasks.Tasks.width)()", "std.tasks.Tasks\n    .width()", "std.tasks.r#Tasks.r#width()",
+                    "{ std.tasks.Tasks }.width()", "pub layer W: std.tasks.Tasks needs { std.tasks.Tasks } { .. }", "pub bundle B = { std.tasks.Tasks }",
+                    '(" needs {", (std.tasks.Tasks.width)(), "}")', "needs { std.tasks.Tasks } { Tasks.width() }", "\0 Tasks.width()", "\udcff Tasks.width()"):
+            program, said = self.build(a__blood="let x = 1\n" + way)
+            self.assertIsNone(program, way)
+            self.assertIn("number of threads", said)
+        honest = "fn f() needs { std.tasks.Tasks } {\n    needs { std.sys.Fs, std.tasks.Tasks }\nneeds { std.tasks.Tasks, std.log.Log }\n/// if the caller's `Tasks` is. s.width"
+        self.assertIsNotNone(self.build(a__blood=honest, a_tests__blood="provide { std.tasks.Tasks.Deterministic }")[0])
 
     def test_files_that_git_itself_reads_are_refused(self):
         for name in (".gitattributes", "more/.gitattributes", ".gitignore"):
