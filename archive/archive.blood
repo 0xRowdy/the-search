@@ -102,20 +102,17 @@ priv fn answer_index(cache: str, url: str) -> str { std.path.join(cache, "url-${
 
 /// Asks for the last `len` bytes of a file, or all of it if it is shorter, and so learns which file
 /// this is. `reuse` works as in `fetch_live`. A server without strong tags is refused, because parts
-/// of two versions of a file could be mixed without a sign.
+/// of two versions of a file could be mixed without a sign. So is one that now sends other bytes with the tag of before. `fetch_part` takes
+/// the same bytes from here, and does not ask for them again.
 pub fn fetch_end(cache: str, url: str, len: u64, reuse: bool) -> (Remote, Fetched)
     needs { std.sys.Fs, std.sys.Process }
     fails { Error, std.sys.IoError }
     requires len > 0
 {
-    let index = std.path.join(cache, "end-${hex(std.crypto.sha256("$len $url"))}")
+    let index = end_index(cache, url, len)
     let want: Option<str> = .None
     if reuse && std.sys.Fs.exists(index)? {
-        let (sha, noted) = recall(index, url, "$len $url")?
-        // The size, then the tag, which may have spaces in it.
-        let size = std.num.parse_u64(noted.split(" ")[0]) ?? 0
-        let of = Remote { url: url.clone(), size, tag: noted.strip_prefix("$size ") ?? "" }
-        if size == 0 || !is_strong(of.tag) { fail damaged(index, url) }
+        let (sha, of) = noted_end(index, url, len)?
         let at = of.size - std.num.min(len, of.size)
         if cached(cache, part_url(url, at, of.size - at), sha) is .Some(got) { return (of, got) }
         want = .Some(sha.clone())
@@ -125,8 +122,37 @@ pub fn fetch_end(cache: str, url: str, len: u64, reuse: bool) -> (Remote, Fetche
     let at = of.size - std.num.min(len, of.size)
     check_tag(of)?
     let file = check_part(got, of, at, of.size - at)?
+    let (part, key) = part_index(cache, of, at, of.size - at)
+    if std.sys.Fs.exists(part)? && recall(part, url, key)?.0 != file.source.sha256 {
+        fail Error.Transfer { url: url.clone(), detail: "the server sent other bytes than before for the same tag ${of.tag}, so the tag does not say which file this is" }
+    }
+    std.sys.Fs.write_atomic(part, "${file.source.sha256} $key")?
     std.sys.Fs.write_atomic(index, "${file.source.sha256} ${of.size} ${of.tag} $len $url")?
     (of, file)
+}
+
+/// Which file it was when `fetch_end` last asked for it, if it ever did. Asks nobody.
+pub fn last_end(cache: str, url: str, len: u64) -> Option<Remote> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let index = end_index(cache, url, len)
+    if std.sys.Fs.exists(index)? { .Some(noted_end(index, url, len)?.1.clone()) } else { .None }
+}
+
+priv fn end_index(cache: str, url: str, len: u64) -> str { std.path.join(cache, "end-${hex(std.crypto.sha256("$len $url"))}") }
+
+/// The digest of the end, and which file it is the end of.
+priv fn noted_end(index: str, url: str, len: u64) -> (str, Remote) needs { std.sys.Fs } fails { Error } {
+    let (sha, noted) = recall(index, url, "$len $url")?
+    // The size, then the tag, which may have spaces in it.
+    let size = std.num.parse_u64(noted.split(" ")[0]) ?? 0
+    let of = Remote { url: url.clone(), size, tag: noted.strip_prefix("$size ") ?? "" }
+    if size == 0 || !is_strong(of.tag) { fail damaged(index, url) }
+    (sha, of)
+}
+
+/// Where the digest of a part of this very file is noted, and under which name.
+priv fn part_index(cache: str, of: Remote, at: u64, len: u64) -> (str, str) {
+    let key = "${of.size} ${of.tag} ${part_url(of.url, at, len)}"
+    (std.path.join(cache, "part-${hex(std.crypto.sha256(key))}"), key)
 }
 
 /// Gets `len` bytes from byte `at` of a file that `fetch_end` has identified. Parts in `cache` are
@@ -138,8 +164,7 @@ pub fn fetch_part(cache: str, of: Remote, at: u64, len: u64) -> Fetched
 {
     check_tag(of)?
     let url = part_url(of.url, at, len)
-    let key = "${of.size} ${of.tag} $url"
-    let index = std.path.join(cache, "part-${hex(std.crypto.sha256(key))}")
+    let (index, key) = part_index(cache, of, at, len)
     let want: Option<str> = .None
     if std.sys.Fs.exists(index)? {
         let (sha, "") = recall(index, of.url, key)? else { fail damaged(index, of.url) }
