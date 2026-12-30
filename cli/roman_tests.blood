@@ -439,16 +439,28 @@ test "roman: verify asks the archive again with --live, and says what it still t
         for v in more_lmc_visits() { visits.push(v.clone()) }
         [(roman.catalogue_url(1018, v, 1, 1, "f146"), file.clone()) for v in visits]
     }
+    // One of the 36 is gone, and one of the 12. No star of the known answers is in this catalogue, so no segmentation map is asked for, and this test
+    // would not notice if `--live` took those from copies.
+    let last = roman.catalogue_url(1018, lmc_visits()[35], 1, 1, "f146")
+    let last_eclipses = roman.catalogue_url(1018, more_lmc_visits()[11], 1, 1, "f146")
+    let fewer = [w.clone() for w in web if w.0 != last]
+    let fewer_eclipses = [w.clone() for w in web if w.0 != last_eclipses]
+    assert fewer.len() == 47 && fewer_eclipses.len() == 47
+    // One is as long as before and has the same tag, but it is another file.
+    let other = web.clone()
+    let at = other[0].1.len() - 20
+    other[0].1[at] = if other[0].1[at] == 0 { 1 } else { 0 }
     provide { std.sys.MemFs, KeepOutput, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
         // All of it is in data/ after the first time, and then the archive can be away. That has to show if it is to be asked.
-        let runs: Vec<(Vec<(str, Vec<u8>)>, bool, bool)> = [(web.clone(), false, true), ([], false, true), ([], true, false), (web, true, true)]
+        let runs: Vec<(Vec<(str, Vec<u8>)>, bool, bool)> = [(web.clone(), false, true), ([], false, true), ([], true, false), (fewer, true, false), (fewer_eclipses, true, false), (other, true, false), (web.clone(), true, true)]
         for (there, live, ok) in runs {
             let args: Vec<str> = if live { ["verify", "roman", "--live"] } else { ["verify", "roman"] }
             provide { FakeStsci(there.clone()) } { assert guarded(args) == 1 }
             let out = std.sys.Fs.read_text("out")?
             assert out.contains("published periods found again within 1%") == ok && out.contains("the-search: cannot fetch https://") != ok
-            assert out.contains("\n    the archive was asked again for the end of each of the 36 catalogues. ") == (live && ok)
-            assert out.contains("\n    the archive was asked again for the end of each of the 12 catalogues. ") == (live && ok)
+            for n in [36u64, 12] {
+                assert out.contains("\n    the archive was asked again for the end of $n catalogues. $n of them have the size and tag of before, and what else data/ had of these was not fetched again") == (live && ok)
+            }
             std.sys.Fs.remove("out")?
         }
     }

@@ -359,6 +359,33 @@ test "a server that does not say which version it sends is not read in parts" {
     }
 }
 
+test "the end that was just fetched is the one that is used, and other bytes with the old tag are refused" {
+    provide { std.sys.MemFs } {
+        assert last_end("c", URL, 3)? is .None
+        provide { FakeServer("abcdefxyz", "\"v1\"") } {
+            let (of, end) = fetch_end("c", URL, 3, false)?
+            assert last_end("c", URL, 3)? == .Some(of.clone())
+            // Nobody is asked for the same bytes a second time.
+            provide { FakeCurl("", "") } { assert fetch_part("c", of, 6, 3)? == end }
+            // The same answer again is fine.
+            assert fetch_end("c", URL, 3, false)? == (of, end)
+        }
+        // Rubbish of the same size.
+        provide { FakeServer("abcdefxy?", "\"v1\"") } {
+            let said = try { let _ = fetch_end("c", URL, 3, false)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), _ => ? }
+            assert said == "the server sent other bytes than before for the same tag \"v1\", so the tag does not say which file this is"
+        }
+        // What was there before is as it was.
+        provide { FakeCurl("", "") } { assert fetch_end("c", URL, 3, true)?.1.source.sha256 == XYZ }
+        // With a new tag it is a new file, and its end is used.
+        provide { FakeServer("abcdefxy?", "\"v2\"") } {
+            let (of, end) = fetch_end("c", URL, 3, false)?
+            assert of.tag == "\"v2\"" && end.source.sha256 != XYZ && fetch_part("c", of, 6, 3)? == end
+            assert last_end("c", URL, 3)? == .Some(of)
+        }
+    }
+}
+
 test "a tag may hold spaces" {
     provide { std.sys.MemFs, FakeServer("abcdefxyz", "\"a b 3\"") } {
         let (of, end) = fetch_end("c", URL, 3, false)?

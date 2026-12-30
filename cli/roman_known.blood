@@ -111,10 +111,7 @@ priv fn roman_answers(live: bool) -> Vec<Known>
     needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, RomanFailure }
 {
-    let files: Vec<archive.Remote> = []
-    for visit in lmc_visits() {
-        files.push(archive.fetch_end(CACHE, roman.catalogue_url(1018, visit, 1, 1, "f146"), ROMAN_END, !live)?.0.clone())
-    }
+    let (files, asked) = known_files(lmc_visits(), live)?
     let run = roman_join(files, "F146")?
     let told = roman_reasons(mut run, live)?
     let f = run.field
@@ -128,7 +125,7 @@ priv fn roman_answers(live: bool) -> Vec<Known>
         if roman.period(at, flux, 0.2, 1.0) is .Some(p) && (p.days / days - 1.0).abs() < 0.01 { good += 1 }
     }
     let sha = digest_of(run.sources)
-    let detail = "\n    $good of ${OGLE_RR_LYRAE.len()} published periods found again within 1%${after_asking(files.len(), live)}"
+    let detail = "\n    $good of ${OGLE_RR_LYRAE.len()} published periods found again within 1%$asked"
     if sha != LMC_SHA { detail.push("\n    the archive has changed these files since 2026-12-28; their digest is now $sha") }
     [
         Known { name: "RR Lyrae stars in the Large Magellanic Cloud (Roman, 2026)", ok: good >= 34, detail }
@@ -140,9 +137,25 @@ priv fn roman_answers(live: bool) -> Vec<Known>
     ]
 }
 
-/// What `--live` did with so many files, or nothing without it.
-priv fn after_asking(files: u64, live: bool) -> str {
-    if live { "\n    the archive was asked again for the end of each of the $files catalogues. Of those with the size and tag they had before, the rest came from the copies in $CACHE/" } else { "" }
+/// The catalogues of some visits, and what `live` did: how many the archive was asked about, and how many are still the files of which there are
+/// copies. Without `live` there is nothing to say.
+priv fn known_files(visits: Vec<str>, live: bool) -> (Vec<archive.Remote>, str)
+    needs { std.sys.Fs, std.sys.Process }
+    fails { archive.Error, std.sys.IoError }
+{
+    let files: Vec<archive.Remote> = []
+    let same: u64 = 0
+    for visit in visits {
+        let url = roman.catalogue_url(1018, visit, 1, 1, "f146")
+        let before = archive.last_end(CACHE, url, ROMAN_END)?
+        let (of, _) = archive.fetch_end(CACHE, url, ROMAN_END, !live)?
+        if before == .Some(of.clone()) { same += 1 }
+        files.push(of.clone())
+    }
+    if !live { return (files, "") }
+    let told = "\n    the archive was asked again for the end of ${files.len()} catalogues. $same of them have the size and tag of before"
+    if same > 0 { told.push(", and what else $CACHE/ had of these was not fetched again") }
+    (files, told)
 }
 
 /// How many of the stars of `ROMAN_MISSING` have no point for the reason given there.
