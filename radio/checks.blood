@@ -210,23 +210,33 @@ priv fn passing(tracks: Vec<Track>, on: Vec<bool>, rows: Vec<u64>, h: Header) ->
     [h.freq(k.on[0].line.chan) for k in tracks if off_source(k, on, rows).outcome is .Survived]
 }
 
+/// The frequencies, MHz, of the others.
+priv fn not_passing(tracks: Vec<Track>, on: Vec<bool>, rows: Vec<u64>, h: Header) -> Vec<f64> {
+    [h.freq(k.on[0].line.chan) for k in tracks if !(off_source(k, on, rows).outcome is .Survived)]
+}
+
 /// Whether interference in the band around a tone passes `off_source` too. `here` are the tones that do, and `there` those that do
 /// with the roles of target and elsewhere swapped, which nothing from the target can (docs/adr/0005).
 ///
 /// Where one such tone has to be expected less than once in 100 times, as `evidence.NOISE_P` asks of noise, one is seen less than
 /// once in 100 times. So a single one is enough to say that this tone may be chance. It does not say that it is.
 ///
-/// For a tone that only the sum shows `here` and `there` are all that are quiet on the other side, whether each scan shows them or only their sum (`Nearby`).
-priv fn false_alarms_nearby(k: Track, mhz: f64, on: Vec<bool>, rows: Vec<u64>, here: Vec<f64>, there: Vec<f64>, min_snr: f64) -> evidence.Check {
+/// `untold` are the other tones found with the roles swapped, of which nobody can tell whether they are there at the target too. They may be such interference, so one is enough as well.
+///
+/// For a tone that only the sum shows all three hold tones of either kind, whether each scan shows them or only their sum (`Nearby`).
+priv fn false_alarms_nearby(k: Track, mhz: f64, on: Vec<bool>, rows: Vec<u64>, here: Vec<f64>, there: Vec<f64>, min_snr: f64, untold: Vec<f64> = []) -> evidence.Check {
     let name = "false-alarms-nearby"
     if !take_turns(on, rows) {
         return evidence.Check { name, outcome: .NotRun("the scans of the target and those elsewhere are not alike, so false alarms cannot be counted: that takes three or more of each, in turn and equally long"), detail: "" }
     }
     let (lo, hi) = band_around(mhz)
-    let (target, others) = (in_band_of(mhz, here), in_band_of(mhz, there))
-    let detail = "In what was searched from ${fixed(lo, 1)} to ${fixed(hi, 1)} MHz, tones ${if k.added { "that each of three scans shows, or only all together, " } else { "" }}heard only when the telescope pointed at the target: $target. Only when it pointed elsewhere: $others."
+    let (target, others, unknown) = (in_band_of(mhz, here), in_band_of(mhz, there), in_band_of(mhz, untold))
+    let detail = "In what was searched from ${fixed(lo, 1)} to ${fixed(hi, 1)} MHz, tones ${if k.added { "that each of three scans shows, or only all together, " } else { "" }}heard only when the telescope pointed at the target: $target. Only when it pointed elsewhere: $others.${if unknown > 0 { " Nobody can tell whether $unknown more that are there when it pointed elsewhere are there at the target too." } else { "" }}"
     if others > 0 {
         return evidence.Check { name, outcome: .NotRun("interference in this band comes and goes with the telescope too, so this tone may be chance"), detail }
+    }
+    if unknown > 0 {
+        return evidence.Check { name, outcome: .NotRun("in this band a tone is there when the telescope pointed elsewhere, and nobody can tell whether it was gone at the target. If it was, this tone may be chance"), detail }
     }
     // A false alarm has to be found as the tone was: by itself in each scan elsewhere, or in all of them together.
     let one = if k.added { k.snr } else { k.snr / std.f64.sqrt(k.on.len().to_f64()) }
@@ -252,6 +262,42 @@ priv fn in_band_of(mhz: f64, places: Vec<f64>) -> u64 {
     let (lo, hi) = band_around(mhz)
     places.count { f => f >= lo && f < hi }
 }
+
+/// The parts of the searched `bands`, MHz, where one of these `places` is a false alarm for every tone (`in_band_of`), but for those where one of `others` is.
+priv fn closed_by(bands: Vec<(f64, f64)>, places: Vec<f64>, others: Vec<f64>) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for (lo, hi) in bands {
+        let at = lo
+        while at < hi {
+            let (_, end) = band_around(at)
+            if in_band_of(at, places) > 0 && in_band_of(at, others) == 0 { out.push((at, std.f64.min(end, hi))) }
+            at = end
+        }
+    }
+    out
+}
+
+/// In which parts of the searched `bands` `false_alarms_nearby` cannot be `Survived` for any tone, and how much of them that is. `there` and `untold` are as in that check,
+/// and `of_sum` are all that keep a tone from passing which only the sum shows, if such tones were looked for.
+priv fn closed_text(bands: Vec<(f64, f64)>, on: Vec<bool>, rows: Vec<u64>, there: Vec<f64>, untold: Vec<f64>, of_sum: Option<Vec<f64>>) -> str {
+    if !take_turns(on, rows) { return " No tone can pass false-alarms-nearby in these scans, because that takes three or more of the target and as many elsewhere, in turn and equally long." }
+    let all = width_of(bands)
+    let (alarms, unknown) = (closed_by(bands, there, []), closed_by(bands, untold, there))
+    let whys: Vec<str> = []
+    if !alarms.is_empty() { whys.push("${stretches(alarms)}, because interference there comes and goes with the telescope") }
+    if !unknown.is_empty() { whys.push("${stretches(unknown)}, because nobody can tell whether interference there comes and goes with the telescope") }
+    let s = if whys.is_empty() { " No part of the band has interference that keeps every tone there from passing false-alarms-nearby: one can pass if it is loud enough and no scan elsewhere lost its data there." } else {
+        " In ${fixed(100.0 * (width_of(alarms) + width_of(unknown)) / all, 1)}% of the band no tone can pass false-alarms-nearby, however loud it is: ${std.text.join(whys, ", and ")}."
+    }
+    let sums = closed_by(bands, of_sum ?? [], [])
+    if of_sum.is_some() { s.push(" For tones that only three scans added up show, such parts are ${fixed(100.0 * width_of(sums) / all, 1)}% of the band.") }
+    if !whys.is_empty() || !sums.is_empty() { s.push(" These parts were searched like the rest, and tones there are listed by the same rules. But this search cannot tell those that cannot pass from interference that comes and goes with the telescope.") }
+    s
+}
+
+priv fn width_of(parts: Vec<(f64, f64)>) -> f64 { parts.fold(0.0, { sum, x => sum + x.1 - x.0 }) }
+
+priv fn stretches(parts: Vec<(f64, f64)>) -> str { "${std.text.join(["from ${fixed(lo, 1)} to ${fixed(hi, 1)}" for (lo, hi) in parts], ", ")} MHz" }
 
 /// Whether swapping the roles of target and elsewhere leaves a cadence as good as it was: then interference that does not care where
 /// the telescope points, and neither dies away nor builds up, is heard only in the one as often as only in the other.

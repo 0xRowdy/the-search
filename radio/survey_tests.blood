@@ -107,7 +107,7 @@ test "a tone only in the scans of the target is reported, but not as survived: t
         // fifth of a tone one channel wide is missed.
         let snr = std.num.parse_f64(parts[1])?
         assert snr > 0.8 * 103.9 && snr < 103.9 + 3.0
-        assert r.controls.len() == 1 && r.controls[0].passed == 0
+        assert r.controls.len() == 2 && r.controls[0].passed == 0
         // Nine strengths, the two weakest because three scans of the target can be added up.
         assert r.recovered.len() == 27
         // What it takes to count as found.
@@ -174,14 +174,14 @@ test "a tone too faint for each scan is found in three of them added up, and lis
         assert r.searched.contains(" Three scans of the target added up along the path of a tone show 1 more that no scan has to show by itself.")
         assert r.searched.contains(" With the roles of target and elsewhere swapped, where nothing from the target can be found, there are 0 such tones instead of 1.")
         assert !r.searched.contains("can bend a tone")
-        assert r.controls.len() == 2 && r.controls[1].passed == 0
+        assert r.controls.len() == 4 && r.controls[2].passed == 0
     }
 }
 
 test "what is as faint elsewhere is counted and not listed" {
     provide { std.tasks.PoolTasks } {
         let both = with_faint([FAINT_TONE], [FAINT_TONE])?
-        assert both.detections.len() == 1 && both.controls[1].passed == 0
+        assert both.detections.len() == 1 && both.controls[2].passed == 0
         assert both.searched.contains(" show 1 more that no scan has to show by itself. 1 of those were also there when the telescope pointed elsewhere.")
     }
 }
@@ -189,7 +189,7 @@ test "what is as faint elsewhere is counted and not listed" {
 test "what three scans added up show only elsewhere is a false alarm" {
     provide { std.tasks.PoolTasks } {
         let there = with_faint([], [FAINT_TONE])?
-        assert there.detections.len() == 1 && there.controls[0].passed == 0 && there.controls[1].passed == 1
+        assert there.detections.len() == 1 && there.controls[0].passed == 0 && there.controls[2].passed == 1
         assert there.searched.contains(" there are 1 such tones instead of 0.")
     }
 }
@@ -213,10 +213,14 @@ test "a report of several windows gives each tone of the sum its own frequency, 
         // The loudest first in the band above 1427 MHz, but the loudest of all comes last.
         assert got[0].1 > got[1].1 && got[1].1 > got[2].1 && got[3].1 > got[0].1
         // Below 1427 MHz three are heard only elsewhere, one of them in each scan. The controls count that one by itself.
-        assert r.controls[0].passed == 1 && r.controls[1].passed == 3
+        assert [c.passed for c in r.controls] == [1u64, 0, 3, 0]
         for i in 0..4 { assert r.detections[i].checks[5].detail.contains(if i < 3 { " pointed at the target: 3. Only when it pointed elsewhere: 1." } else { " pointed at the target: 1. Only when it pointed elsewhere: 3." }) }
         assert r.detections[3].checks[5].outcome is .NotRun(why) && why.contains("comes and goes with the telescope too")
-        assert r.searched.contains(" The others are listed: first those from bands where the fewest tones are heard only when the telescope pointed elsewhere,")
+        assert r.searched.contains(" The others are listed: first those from bands where the fewest tones are, or may be, heard only when the telescope pointed elsewhere,")
+        // The one that each scan shows keeps every tone below 1427 MHz from passing, half of the band. The three others are in the other half, and those of the sum are compared with them too.
+        assert r.searched.contains(" In 50.0% of the band no tone can pass ") && r.searched.contains(" For tones that only three scans added up show, such parts are 100.0% of the band.")
+        // Each scan can say it of all of them.
+        assert !r.searched.contains("obody can tell")
     }
 }
 
@@ -256,7 +260,7 @@ test "the report says if scans cannot be added up, and nothing of it if there is
     provide { std.tasks.PoolTasks } {
         let four = measured([recording(1420.0, 320.0 * i.to_f64(), [], 60 + i) for i in 0..4])?
         assert four.searched.contains(" The scans of the target were not added up, because that takes three of them, equally long. So a tone too faint for one of them was missed.")
-        assert four.controls.len() == 1 && four.recovered.len() == 21
+        assert four.controls.len() == 2 && four.recovered.len() == 21
         let one = measured([recording(1420.0, 0.0, [], 70)])?
         assert !one.searched.contains("added up") && one.controls.is_empty() && one.recovered.len() == 21
     }
@@ -1069,22 +1073,70 @@ test "a tone is compared with the interference in its own band, and only there" 
     }
 }
 
-test "interference nobody could hear on the target, or elsewhere, is not counted as heard only on one side" {
+test "interference nobody could hear on the target, or elsewhere, is counted by itself, and rules no false alarm out" {
     provide { std.tasks.PoolTasks } {
         // Four coarse channels of 16384, searched one by one. Two tones are in every scan. The scans of other places have no data
         // where the first is, and those of the target none where the second is, just below an edge. The third is only on target,
-        // and a fourth, in the first coarse channel, only elsewhere.
-        let files: Vec<std.bytes.Bytes> = []
-        for i in 0..6 {
-            let all: Vec<(f64, f64, f64)> = [(20_000.0, 9.0, 60.0), (49_100.0, -7.0, 60.0)]
-            all.push(if i % 2 == 0 { (60_000.0, 5.0, 60.0) } else { (8_000.0, 11.0, 60.0) })
-            let from: u64 = if i % 2 == 0 { 47_104 } else { 18_432 }
-            files.push(holed(wider(1410.0, 187.5 / 64.0 / 16384.0, 320.0 * i.to_f64(), all, 1 + i), 16, from, from + 3072)?)
+        // and a fourth, in the first coarse channel, only elsewhere. Then the same without the fourth.
+        for (fourth, why) in [(true, "interference in this band comes and goes with the telescope too, "), (false, "in this band a tone is there when the telescope pointed elsewhere, and nobody can tell whether it was gone at the target.")] {
+            let files: Vec<std.bytes.Bytes> = []
+            for i in 0..6 {
+                let all: Vec<(f64, f64, f64)> = [(20_000.0, 9.0, 60.0), (49_100.0, -7.0, 60.0)]
+                if i % 2 == 0 { all.push((60_000.0, 5.0, 60.0)) } else if fourth { all.push((8_000.0, 11.0, 60.0)) }
+                let from: u64 = if i % 2 == 0 { 47_104 } else { 18_432 }
+                files.push(holed(wider(1410.0, 187.5 / 64.0 / 16384.0, 320.0 * i.to_f64(), all, 1 + i), 16, from, from + 3072)?)
+            }
+            let r = surveyed(files, .Real, FEW)?
+            let only: u64 = if fourth { 1 } else { 0 }
+            assert r.detections.len() == 2 && [c.passed for c in r.controls] == [only, 1u64, 0, 0]
+            assert r.controls[0].what.ends_with(", and in no scan of the target") && r.controls[1].what.contains(", of which nobody can tell whether they are there at the target too, ")
+            assert r.searched.contains("; 2 followed through all of them. Heard in no scan elsewhere: 1. Of 1 more nobody can tell, because in a scan elsewhere data are missing on their track or another signal crosses it.")
+            assert r.searched.contains(" In 100.0% of the band no tone can pass false-alarms-nearby, however loud it is: from 1410.0 to 1421.7 MHz, because ${if fourth { "interference there comes" } else { "nobody can tell" }} ")
+            assert outcome(r.detections[0], "off-source") is .NotRun(_) && outcome(r.detections[1], "off-source") is .Survived
+            for d in r.detections {
+                assert outcome(d, "false-alarms-nearby") is .NotRun(x) && x.starts_with(why)
+                assert details(d, "false-alarms-nearby").ends_with(" pointed at the target: 1. Only when it pointed elsewhere: $only. Nobody can tell whether 1 more that are there when it pointed elsewhere are there at the target too.")
+            }
         }
-        let r = surveyed(files, .Real, FEW)?
-        assert r.detections.len() == 2 && r.controls[0].passed == 2
-        assert outcome(r.detections[0], "off-source") is .NotRun(_) && outcome(r.detections[1], "off-source") is .Survived
-        for d in r.detections { assert details(d, "false-alarms-nearby").ends_with(" pointed at the target: 1. Only when it pointed elsewhere: 1.") }
+    }
+}
+
+test "a tone of the sum is told apart from interference nobody could hear on the target, too" {
+    provide { std.tasks.PoolTasks } {
+        // As above, but the tones at the target are too faint for one scan, and the one elsewhere is loud enough or too faint as well.
+        for (loud, controls) in [(60.0f64, [0u64, 1, 0, 0]), (9.0, [0, 0, 0, 1])] {
+            let files: Vec<std.bytes.Bytes> = []
+            for i in 0..6 {
+                let all: Vec<(f64, f64, f64)> = if i % 2 == 0 { [(8_000.0, 9.0, 9.0), (20_000.0, 9.0, 9.0)] } else { [(49_100.0, -7.0, loud)] }
+                let from: u64 = if i % 2 == 0 { 47_104 } else { 18_432 }
+                files.push(holed(wider(1410.0, 187.5 / 64.0 / 16384.0, 320.0 * i.to_f64(), all, 1 + i), 16, from, from + 3072)?)
+            }
+            let r = surveyed(files, .Real)?
+            assert [c.passed for c in r.controls] == controls
+            assert r.detections.len() == 2 && r.detections.all { d => d.summary.starts_with("Only in three scans added up: ") }
+            for d in r.detections {
+                assert outcome(d, "false-alarms-nearby") is .NotRun(why) && why.starts_with("in this band a tone is there when the telescope pointed elsewhere, and nobody can tell whether it was gone at the target.")
+                assert details(d, "false-alarms-nearby").ends_with(" pointed at the target: 1. Only when it pointed elsewhere: 0. Nobody can tell whether 1 more that are there when it pointed elsewhere are there at the target too.")
+            }
+            assert r.searched.contains(" there are ${controls[3]} such tones instead of 2. Nobody can tell whether ${controls[3]} of the ${controls[3]} elsewhere and 1 of the 2 at the target are there on the other side too, because in a scan there data are missing on their track or another signal crosses it.")
+            assert r.searched.contains(if loud > 10.0 { " In 100.0% of the band no tone can pass " } else { " No part of the band has interference that keeps every tone there from passing " }) && r.searched.contains(" such parts are 100.0% of the band. These parts were searched like the rest,")
+        }
+    }
+}
+
+test "a tone that each scan shows is not compared with interference that only the sum shows" {
+    provide { std.tasks.PoolTasks } {
+        // The one elsewhere is too faint for one scan. Those of the target can say whether they have it, or lost their data there.
+        for lost in [false, true] {
+            let files: Vec<std.bytes.Bytes> = []
+            for i in 0..6 {
+                let f = wider(1410.0, 187.5 / 64.0 / 16384.0, 320.0 * i.to_f64(), if i % 2 == 0 { [(8_000.0, 9.0, 60.0)] } else { [(49_100.0, -7.0, 9.0)] }, 1 + i)
+                files.push(if lost && i % 2 == 0 { holed(f, 16, 47_104, 47_104 + 3072)? } else { move f })
+            }
+            let r = surveyed(files, .Real)?
+            assert [c.passed for c in r.controls] == (if lost { [0u64, 0, 0, 1] } else { [0u64, 0, 1, 0] })
+            assert r.detections.len() == 1 && outcome(r.detections[0], "false-alarms-nearby") is .Survived
+        }
     }
 }
 
@@ -1092,11 +1144,12 @@ test "in a protected band one tone that is only elsewhere keeps a tone from the 
     provide { std.tasks.PoolTasks } {
         // As in "copies cannot be ruled out in a band that was mostly lost": 105.5 MHz with a tone at 1412 MHz that passes every
         // check. One that is only elsewhere, and drifts the other way, is at 1399.9 MHz, and then at 1426.9.
-        for (chan, status) in [(20_902.0f64, evidence.Status.FollowUp), (39_776.0, evidence.Status.Unvetted)] {
+        // Of the 105.47 MHz that is 30 MHz up to the protected band, and the 27 MHz of it.
+        for (chan, status, closed) in [(20_902.0f64, evidence.Status.FollowUp, " In 28.4% of the band no tone can pass false-alarms-nearby, however loud it is: from 1370.0 to 1400.0 MHz, "), (39_776.0, evidence.Status.Unvetted, " In 25.6% of the band no tone can pass false-alarms-nearby, however loud it is: from 1400.0 to 1427.0 MHz, ")] {
             let files = [wider(1370.0, COARSE_2048, 320.0 * i.to_f64(), if i % 2 == 0 { [(29_360.0, 9.0, 60.0)] } else { [(chan, -12.0, 60.0)] }, 1 + i, MANY, 6) for i in 0..6]
             let r = surveyed(files, .Real, FEW)?
             assert r.detections.len() == 1 && r.controls[0].passed == 1
-            assert r.status(r.detections[0]) == status
+            assert r.status(r.detections[0]) == status && r.searched.contains(closed)
         }
     }
 }

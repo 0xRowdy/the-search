@@ -29,7 +29,8 @@ was found there. _Avoid_: candidate, habitable planet.
 false-alarm probability into a search-wide one, so it is never smaller than the number of targets.
 
 **Control**: the same search done where nothing real can be found, such as looking for what appears only
-when the telescope points *away* from the star. Whatever passes is a false alarm.
+when the telescope points *away* from the star. Whatever passes is a false alarm. Where nobody can tell whether something passes, the
+report counts it apart.
 
 **Cadence**: radio scans, some that point at the target and some away from it. A signal from the target is there
 each time the telescope points at it (**ON**) and never when it does not (**OFF**).

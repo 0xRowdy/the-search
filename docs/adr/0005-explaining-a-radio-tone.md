@@ -328,11 +328,18 @@ reasons for each choice:
 - *A scan that hears less.* A false alarm has to be found by itself in each scan elsewhere. If one as loud as the tone would be missed in the weakest of them more than once in 300 times, the check is `NotRun`. That is the limit
   that `lookalikes` has for a copy: in three scans that hear equally well it is S/N 11.13 in each, and then 99 in 100 are counted (`tools/check/copy_missed.py`). Up to version 0.4.1 it was enough that one *should* have S/N 8. Of
   those as loud as a tone of S/N 9 only 57 in 100 are counted ([issue 170](https://github.com/0xRowdy/the-search/issues/170)). Weaker ones can be missed, and the report says from which S/N on nearly all count. We do not ask for scans that hear equally well: in the
-  cadence of Voyager 1 the levels differ by a factor of two, and that cannot be told from more noise.
+  cadence of Voyager 1 the levels differ by a factor of two, and that cannot be told from more noise. What this limit costs stands below.
 - *Tones that only three scans added up show* ([0007](0007-three-scans-added-up.md)). They are compared with every false alarm in the band: those that each scan elsewhere shows by itself, and those that three scans elsewhere show
   only together. Tones found scan by scan are compared with the first kind alone, as before. Nearly all tones of the sum are close to the threshold, where noise hides many false alarms as loud, so few of them can get `Survived`.
-- *Only `off-source` is asked.* A false alarm that another check would explain counts too, which errs on the side of caution. A tone counts on
-  neither side if the scans that should be silent have no data there, or another signal crosses it.
+- *Only `off-source` is asked.* A false alarm that another check would explain counts too, which errs on the side of caution.
+- *One that nobody can judge is enough as well.* With the roles swapped, a tone can be there each time the telescope pointed elsewhere, while in a scan of the target data are missing on its track or
+  another signal crosses it. Then nobody can tell whether it was gone at the target. If it was, it is a false alarm. So one of them in the band gives `NotRun`, with a reason and a number of its own. Up to version 0.4.1
+  such a tone counted on neither side ([issue 158](https://github.com/0xRowdy/the-search/issues/158)), and we could not show that this lets no interference through. The number for the target leaves such tones out, and it decides nothing.
+  For tones of the sum it is the same: with the roles swapped 162 of the 817 for Barnard's star from 1.1 to 1.9 GHz are such tones, and 184 of the 908 at the star itself. The report gives these two numbers as well.
+- *The check and the control do not count quite alike.* For tones that each scan shows, the check also takes those that the scans of the target would show too faintly to be sure. The control does not, and nor does the check for tones of the sum, because nearly all of those are that faint. In results-5
+  there is none: all 31 that nobody can judge lack data or are crossed by another signal.
+- *The report says where no tone can pass.* One false alarm, or one tone that nobody can judge, keeps every tone in its band from passing, however loud it is. Such a band is searched like the rest, and tones there are listed by the same rules. But the search cannot tell them from interference that comes and goes
+  with the telescope. The report names these parts of the band, with the reason, and says how much of the band they are.
 - *Tones that belong together.* Lines of one broad signal count one by one, so the numbers can be compared with the tones in
   the report. The outcome does not depend on it, because one is enough.
 
@@ -354,8 +361,18 @@ real tone loses nothing by it outside the protected bands, because it cannot rea
   expected, 64, 160 and 223 cadences had a false tone on the target, and 55, 58 and 11 had one that still survived. Both counts were those put in for 64, 152 and
   197 of them. In the rest the search missed some of the lines.
 - *Simulated tones in the real scans of Ross 128.* In the protected band, 1400 to 1427 MHz, 161 of 240 with S/N 20 were followed and quiet elsewhere. There is
-  no false alarm in either role, and all 161 survive. Among the satellite phones, 1617.8 to 1626.4 MHz, it was 52 of 240, and with S/N 40 109 of 240. All of them
+  no false alarm in either role, and all 161 survived with the limit of then, S/N 8 in the weakest scan elsewhere. Among the satellite phones, 1617.8 to 1626.4 MHz, it was 52 of 240, and with S/N 40 109 of 240. All of them
   get `NotRun`, and none is rejected by the count.
+- *Such tones with the limit of now.* These are not the 240 of then but a new draw, put in with `tools/check/add_tones.py` from 1400.2 to 1426.8 MHz (seed 20). Half drift by less than 0.16 Hz/s, half by up to 3.9 Hz/s, which spreads
+  them over several channels. Again there is no false alarm in either role, and no tone that nobody can judge:
+
+  | S/N | Followed and quiet elsewhere, of 240 | `Survived` if S/N 8 were enough | `Survived` now | Of the slow half | Of the fast half |
+  |---:|---:|---:|---:|---:|---:|
+  | 15 | 119 | 119 | 51 | 51 of 115 | 0 of 4 |
+  | 20 | 134 | 133 | 119 | 116 of 116 | 3 of 18 |
+  | 30 | 170 | 168 | 141 | 116 of 116 | 25 of 54 |
+
+  This band is protected, so here a tone that loses `Survived` loses the chance of `FollowUp`. At S/N 20 that is 14 of 134, all of them fast. That fewer are followed than the 161 of then can come from the other tones or from the rules since then. We did not measure which.
 - *The real scans, 1024 to 1926 MHz.* From 1610 to 1626.5 MHz, the band of the satellite phones, 14 tones pass only on the target and 21 only
   elsewhere. That is 8 and 15 if lines closer than 1.5 kHz are one signal. All 14 get `NotRun`. One other tone passes, at 1555.5 MHz, with none elsewhere
   from 1518 to 1559 MHz. That is no more than chance allows, and satellites transmit there too, so it stays `Unvetted`. No status changes.
@@ -396,6 +413,49 @@ real tone loses nothing by it outside the protected bands, because it cannot rea
 - *What the count cannot see.* Interference that depends on where the telescope points, and comes in from the side. The target is one place, and the others are
   often three. A transmitter that never stops and is heard from one place in ten is heard only on the target 81 times as often as only
   elsewhere (0.1 × 0.9³ against 0.1³ × 0.9). So no false alarm elsewhere does not mean none on the target.
+
+**What the two stricter rules cost.** Fewer tones get `Survived` for `false-alarms-nearby` since false alarms as loud have to be counted nearly all (issue 170), and since one that nobody can judge is enough (issue 158).
+
+The first alone, in SIMULATED scans that all hear equally well, 344 tones of each strength in the longest scan with the drifts that completeness uses ([the review of pull request 222](https://github.com/0xRowdy/the-search/pull/222#issuecomment-8221744354)):
+
+| S/N | Followed and quiet elsewhere | `Survived` before | With the limit of now |
+|---:|---:|---:|---:|
+| 15 | 162 | 162 | 20 |
+| 20 | 194 | 194 | 169 |
+| 30 | 235 | 234 | 204 |
+
+Both, in the real scans of results-5, for the simulated tones of all strengths at the eight places where completeness is measured. Counted are those that came back scan by scan, from a build that prints each of them. The outcomes are worked out beside the program from what it prints:
+
+| Scans of | Came back | `Survived` in version 0.4.1 | With the limit of now | And one that nobody can judge is enough | Bands where only this lets no tone pass |
+|---|---:|---:|---:|---:|---|
+| Ross 128 | 4,394 | 3,486 (79%) | 2,658 (60%) | 2,658 (60%) | none |
+| Barnard's star, 1.1 to 1.9 GHz | 4,688 | 4,200 (90%) | 3,307 (71%) | 3,307 (71%) | none |
+| Barnard's star, 1.8 to 2.7 GHz | 4,648 | 3,464 (75%) | 2,709 (58%) | 2,709 (58%) | none |
+| Wolf 359 | 4,442 | 3,820 (86%) | 2,959 (67%) | 2,705 (61%) | 1164 to 1300 and 1518 to 1559 MHz |
+| Lalande 21185 | 4,337 | 3,361 (77%) | 2,655 (61%) | 2,196 (51%) | 960 to 1164 and 1559 to 1610 MHz |
+
+The limit costs weak tones most: at S/N 15 24 of 412 keep it for Ross 128, at S/N 20 424 of 518, at S/N 70 978 of 992. The second rule costs whole bands or nothing. In the bands of the table every tone gets `NotRun`, however loud it is. They are searched all the same.
+All that it costs for Wolf 359 is at one of the eight places, 1529.3 MHz, where 254 of 419 had `Survived` and none has it now: with the roles swapped three tones come up from 1518 to 1559 MHz, nobody can judge any of them, and so no tone in that whole band can pass.
+For Lalande 21185 it is two places: 1142.6 MHz, where 437 of 551 had it, and 1611.3 MHz, where it takes the last 22 of 549, those below 1610 MHz.
+No tone loses the chance of `FollowUp` by it there: others may send in all four bands, and `known-transmitters` clears a tone only in a protected one.
+
+Lalande 21185 was measured on the parts of its scans that the search reads at these places, not on whole scans checked again. Each part had the same SHA-256 where it came from and where it was searched. What was not copied cannot be unpacked,
+and the search ends with an error if it reads it, so a gap cannot pass as quiet sky. For Barnard's star from 1.1 to 1.9 GHz such parts gave the same answer as the whole scans, byte for byte. In all five searches the tones that came back, together with those for which the list had no room, add up to the completeness in results-5.
+
+False alarms that can be judged keep every tone in their band from passing too, and did so before. In how much of the band no tone can pass, however loud it is, from the scans of results-5 searched with the roles swapped:
+
+| Scans of | By false alarms | Only by tones that nobody can judge | Together |
+|---|---:|---:|---:|
+| Ross 128 | 1.8% | 0% | 1.8% |
+| Barnard's star, 1.1 to 1.9 GHz | 7.7% | 0% | 7.7% |
+| Barnard's star, 1.8 to 2.7 GHz | 14.6% | 0% | 14.6% |
+| Wolf 359 | 1.8% | 19.6% | 21.4% |
+| Lalande 21185 | 21.4% | 21.2% | 42.6% |
+
+For tones that only the sum shows such parts are much larger, because far more of them come up with the roles swapped: 90.3% for Barnard's star from 1.1 to 1.9 GHz. For the other scans that was not measured, but each new report says it.
+
+**A finer rule that we did not take.** It would count a tone that nobody can judge only if at least one scan of the target shows that it is quiet there. In the scans of results-5 tones could pass again from 1164 to 1300 MHz for Wolf 359, and from 1559 to 1610 MHz for
+Lalande 21185. In the two other bands still none could. Nobody has shown that this rule lets no interference through: where no scan of the target can say anything about a tone, it may have been gone in all of them.
 
 **Scans need not be alike.** The scans of Proxima Centauri with blc1 last 30 minutes and those of other places 5.
 Two other places come in a row, and each band is a file of its own ([Sheikh et al.
