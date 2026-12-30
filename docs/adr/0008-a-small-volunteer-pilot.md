@@ -103,4 +103,4 @@ Only the first two change the program, and what they add is in [note 14](../rese
 3. A script draws the pictures and makes the SIMULATED ones.
 4. Two of us judge the 45 test pictures. If we are not right in 10 of 15 for each choice, the question is wrong.
 5. The Zooniverse project, tried by two people who do not know the program. Then the pilot. [How to build it](../../tools/pilot/zooniverse/steps.md).
-6. The numbers, the published half of the judged pictures, and an issue that asks for checks.
+6. [A script](../../tools/pilot/count.py) counts the votes. The numbers, the published half of the judged pictures, and an issue that asks for checks.
