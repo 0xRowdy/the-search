@@ -49,15 +49,15 @@ have to be, if it knows the receiver.
 
 Real data, searched in December 2026. **[What these numbers mean, and what they do not](docs/results.md)** has the
 details: what chance alone gives, what would have been missed, and what was wrong in earlier versions. The [full
-reports](https://github.com/0xRowdy/the-search/releases/tag/results-4) list every check.
+reports](https://github.com/0xRowdy/the-search/releases/tag/results-5) list every check.
 
 | What it looks for | Searched | Found | Explained | Not fully checked | A person should look |
 |---|---|---:|---:|---:|---:|
-| Radio: tones a few hertz wide whose frequency drifts | the star Ross 128 (GJ 447), 1.0 to 1.9 GHz\* | 59,766 | 59,762 | 4 | 0 |
-| | Barnard's star (GJ 699), 1.1 to 1.9 GHz\* | 46,751 | 46,746 | 5 | 0 |
-| | Barnard's star, 1.8 to 2.7 GHz\* | 14,637 | 14,637 | 0 | 0 |
-| | Wolf 359 (GJ 406), 1.0 to 1.9 GHz\* | 53,261 | 53,257 | 4 | 0 |
-| | Lalande 21185 (GJ 411), 1.0 to 1.9 GHz\* | 54,255 | 54,253 | 2 | 0 |
+| Radio: tones a few hertz wide whose frequency drifts | the star Ross 128 (GJ 447), 1.0 to 1.9 GHz\* | 61,884 | 61,880 | 4 | 0 |
+| | Barnard's star (GJ 699), 1.1 to 1.9 GHz\* | 47,034 | 47,029 | 5 | 0 |
+| | Barnard's star, 1.8 to 2.7 GHz\* | 14,613 | 14,613 | 0 | 0 |
+| | Wolf 359 (GJ 406), 1.0 to 1.9 GHz\* | 54,330 | 54,327 | 3 | 0 |
+| | Lalande 21185 (GJ 411), 1.0 to 1.9 GHz\* | 54,496 | 54,495 | 1 | 0 |
 | Heat: starlight that comes back as heat | about 4.9 million stars within 300 parsecs (980 light-years), 326,455 of them seen well enough, in the surveys Gaia, 2MASS and WISE | 1,808 | 1,793 | 15 | 0 |
 | Air: gases on other planets | published James Webb spectra of 10 planets | 10 | 9 | 1 | 0 |
 | Sky: stars that dim or vanish | 3,276 stars for which Rubin sent an alert, in 35 days | 16 | 8 | 8 | 0 |
@@ -65,13 +65,29 @@ reports](https://github.com/0xRowdy/the-search/releases/tag/results-4) list ever
 
 \* The receiver is not known to hear all of it: 9 to 27% of each of these bands may say nothing about the star.
 
+The radio search also adds the three scans of the star up, and so hears tones that are too faint for one scan. **Many of
+those are false alarms**, so they are not in the table above. As a test the program swaps the roles, and looks for tones
+that are heard only when the telescope points beside the star. Those cannot come from the star:
+
+| Tones that only three scans added up show | Only at the star | Roles swapped |
+|---|---:|---:|
+| Ross 128 | 2,198 | 3,774 |
+| Barnard's star, 1.1 to 1.9 GHz | 908 | 817 |
+| Barnard's star, 1.8 to 2.7 GHz | 536 | 253 |
+| Wolf 359 | 3,063 | 2,614 |
+| Lalande 21185 | 3,605 | 2,365 |
+
+None of them can get to "a person should look" before the star is observed again. We looked at the 500 that the reports
+list. [Nearly all are interference](docs/results.md#tones-that-only-three-scans-added-up-show), and of six faint lines we
+do not know who sends them.
+
 The ten detections in air are five gases on three planets and one doubtful bump. Some gases count more than once.
 
 - **Explained** means that an ordinary cause fits, not that it is proven.
 - **Not fully checked** means that a check could not run. It does not mean that anything passed.
 - **The two tones that looked best**, in the scans of Lalande 21185, turned out to be [lines of a GPS
   satellite](docs/research/11-tones-from-gps.md) when we checked them by hand. The program now finds that by itself.
-- **None of the 15 open radio tones looks like a signal from its star.** 14 are no steady tones: they come and go
+- **None of the 13 open radio tones looks like a signal from its star.** 12 are no steady tones: they come and go
   within each scan, as the bursts of Iridium's satellites do, and lie where those send ([note
   7](docs/research/07-satellites-overhead.md#are-the-open-tones-steady)). The last one is also there when the
   telescope points beside the star.
