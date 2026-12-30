@@ -173,7 +173,7 @@ class ByHand(unittest.TestCase):
     def test_three_faint_measurements_in_a_row_are_a_second_dip(self):
         hours, light = np.arange(20.0), np.ones(20)
         light[1:6] = 0.8
-        second = lambda: pictures.second_dip(hours, light, 0.05, 0.05, 1, 5)
+        second = lambda: pictures.second_dip(hours, light, 0.05, 0.15, 1, 5)      # stars as bright scatter by 15%, so 20% is no weaker dip
         self.assertFalse(second())
         light[[12, 14]] = 0.8
         self.assertFalse(second())
@@ -191,7 +191,9 @@ class ByHand(unittest.TestCase):
         self.assertTrue(second(slice(26, 31), 0.93)); self.assertTrue(second(slice(0, 5), 0.93), "one that has begun before")
         self.assertFalse(second(slice(26, 31), 0.96), "too weak")
         self.assertFalse(second(slice(26, 28), 0.93), "two points are no dip")
-        self.assertFalse(second(slice(16, 22), 0.94), "the light has not come back in between")
+        self.assertFalse(second(slice(16, 22), 0.94), "the end of the dip")
+        slow = one.copy(); slow[16:22] = 0.96
+        self.assertFalse(second(slice(22, 28), 0.94, slow), "the light has not come back in between")
         self.assertFalse(second(slice(0, 40), one * (1 + 0.03 * np.sin(hours / 6))), "a drift of 3%")
         shallow = np.ones(40); shallow[10:16] = 0.95
         self.assertFalse(pictures.second_dip(hours, np.where((hours > 25) & (hours < 31), 0.985, shallow), 0.05, 0.01, 10, 15), "less than two times the scatter")
@@ -234,8 +236,9 @@ class ByHand(unittest.TestCase):
         self.assertEqual([round(x) for x in pictures.limits(hours, far, err)], [round(low), round(high)])
         far = light.copy(); far[int(np.argmin(light))] = 0.6      # in the dip nothing is hidden
         self.assertLess(pictures.limits(hours, far, err)[0], 60)
-        far = light.copy(); far[20:23] = 1.5                      # three in a row are not stray
-        self.assertGreater(pictures.limits(hours, far, err)[1], 150)
+        for row in (2, 3):                                        # two or three in a row are not stray
+            far = light.copy(); far[20:20 + row] = 1.5
+            self.assertGreater(pictures.limits(hours, far, err)[1], 150)
 
     def test_a_dip_is_seen_whole_if_the_usual_light_is_there_on_both_sides(self):
         # The scatter of stars as bright is 2%, so five in a row with a median of 98% or more are at the usual light (docs/research/20-volunteer-pilot.md).

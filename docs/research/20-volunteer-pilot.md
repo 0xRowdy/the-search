@@ -141,8 +141,9 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 - **"Only a part of the dip is there."** The program knows when the observations begin and end. There are two stretches, of 6.9 and 21.0 hours. Of the 330 open dips 71 are cut off by the beginning or the end, or by the first or last measurement of the star. Of the other 259, 253 lie in the 21 hours. Not cut off does not mean whole: the star was measured on both sides, but maybe only on the slope. In 14 of the 253 the light never comes back, on one side, to within its usual scatter ([review](https://github.com/0xRowdy/the-search/pull/245#issuecomment-8236600283)). The report marks the others ([note 14](14-roman-dips.md#light-curves-in-the-report)).
 - **"One of its sides is missing."** Such a picture looks lopsided only because its end is not there, so no answer to it is right. **The rule: a dip is seen whole if before it and after it, in the same run, there are five measurements in a row whose median is at most one typical scatter below the star's usual light.** The typical scatter is that of stars as bright. A single measurement that is high by chance does not count, and neither does a side with fewer than five. The rule holds for the open dips, for the real eclipses and for the SIMULATED dips in the same way. We wrote it down before we counted how many it leaves, but then had to change one thing: it first took the larger of that scatter and the star's own, as the search does. A long dip makes the star's own scatter large, up to seven times, so two of the 14 that the reviewer had found came through. Now it leaves out 24 of the 253, and all 14 are among them.
 - **"Its bottom is missing."** Some stars were not measured for hours while they were faintest. Then nobody can say whether there is one bottom or two. **The rule: where at least a quarter of the largest loss is gone, no gap in the measurements is longer than a quarter of that stretch.** A longer gap could hide the whole hill between two bottoms as we make them. A gap means that at least one measurement is missing. This rule holds for all dips too. We wrote it down when we saw such a gap in one of the six pictures that explain the choices, and before we counted how many it leaves. It leaves out 17 of the 253.
-- **The six pictures that explain the choices have to show more.** The second panel lies within the 21 hours in all of them. In A and C the first five and the last five measurements are at the usual light, by the same rule, and a SIMULATED dip begins after the first five and ends before the last five.
-- **"There are two dips."** None of our choices fits that, so nobody is asked about it. **The rule: there is a second dip if, on one side of the lowest part, the light comes back to the usual and is then low again, by more than a quarter of the largest loss and more than twice the scatter of stars as bright.** The median of five measurements counts, so that stray points are no dip. What the search itself would call a second dip is one too: three measurements in a row outside of the dip that are fainter than three times the scatter. That was the whole rule at first. But it uses the star's own scatter, which two dips make larger, so weaker second dips came through. The two agents who judged the third set saw it in two pictures. We wrote this rule down before we counted how many it leaves.
+- **The six pictures that explain the choices have to show more.** The second panel shows both sides whole in all of them. In a SIMULATED one the first five and the last five measurements are at the usual light, by the same rule, and the dip begins after the first five and ends before the last five.
+- **"There are two dips."** None of our choices fits that, so nobody is asked about it. **The rule: there is a second dip if, on one side of the lowest part, the light comes back to the usual and is then low again, by more than a quarter of the largest loss and more than twice the scatter of stars as bright.** The median of five measurements counts, so that stray points are no dip. What the search itself would call a second dip is one too: three measurements in a row outside of the dip that are fainter than three times the scatter. That was the whole rule at first. But it uses the star's own scatter, which two dips make larger, so weaker second dips came through, as the third set showed. We wrote this rule down before we counted how many it leaves. It leaves out 38 of the 253, and the old one 24.
+- **All rules together leave 184 of the 253** **[m]**.
 - **"The points jump."** Such stars exist: of the 20 stars that vary most, ten jump from one exposure to the next. But none of the ten has a dip in the lists. The search asks for many faint points in a row, and with the exposures in random order it found none in either detector ([note 14](14-roman-dips.md#what-the-search-found)). A choice that never fits only
   confuses.
 
@@ -154,7 +155,7 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 
 | | What it is | How it is chosen or made |
 |---|---|---|
-| **A.** One dip with one bottom, the same on both sides | 8 real eclipses of pairs that OGLE lists as `NC`, not touching | 24 dips at such pairs are seen whole and are the only one in the 21 hours. We take those that lose 7 to 31% at the faintest, as 88 in 100 of the open dips do, and of these the ten faintest, AB 20.0 to 20.7 **[m]**. The open dips have AB 21.4 and lose 15%, in the middle case |
+| **A.** One dip with one bottom, the same on both sides | 8 real eclipses of pairs that OGLE lists as `NC`, not touching | 23 dips at such pairs are seen whole and are the only one in the 21 hours. We take those that lose 7 to 31% at the faintest, as 88 in 100 of the open dips do, and of these the ten faintest, AB 20.0 to 20.7 **[m]**. The open dips have AB 21.4 and lose 15%, in the middle case |
 | | 7 SIMULATED | a dip that falls and comes back at the same pace |
 | **B.** Up and down all the time | 15 SIMULATED | the swing of a real RR Lyrae star from OGLE's list. There are 102 in the two fields. 87 of them pass three times or more through their middle in the 21 hours, without jumping **[m]**. By themselves they are too easy: AB 19.3 to 19.8, and they swing by 24% in the middle case, up to 49%. So the swing is made as large as an open dip is deep, and multiplied into the light of an ordinary star of its brightness |
 | **C.** One dip of another shape | 15 SIMULATED | five that fall in a fifth of their length and come back in four fifths, five the other way round, and five with two equal bottoms |
@@ -163,12 +164,15 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 - **A light that is too quiet would give it away as well.** Stars with open dips are less steady than ordinary ones: they wobble more within hours. So the slow wobble, the fast scatter and the error bars of the ordinary star are each stretched to those of the star with the open dip, and it gets the same gaps. Where the dip takes light away, noise is
   added to that of stars as faint as that.
 - **"One bottom" matters.** Two equal bottoms are the same on both sides. The [reviewer](https://github.com/0xRowdy/the-search/pull/218#issuecomment-8219826731) made 840 SIMULATED dips like these: the mirror image differed clearly in about 92% of the lopsided ones and in 6% of the double ones.
-- **The second panel is made in the same way for every picture:** the lowest part of the light and its surroundings, and in grey the same mirrored about its middle. In B it shows one of several low parts, so the first panel decides.
+- **The second panel is made in the same way for every picture:** a low part of the light with its surroundings, and in grey its mirror image. In B it shows one of several low parts, so the first panel decides.
+  - **The mirror line lies where the light and its mirror image fit best.** It is looked for around the middle of the low part, up to a quarter of its length to each side. Before, it was the middle itself, and one point more or less at an edge moved it. Then the grey points of an even dip lay beside the blue ones, as if it were lopsided. In SIMULATED even dips like ours the line now lies within 1% of the dip's length from the true middle, in the middle case, where it was 2%. Lopsided dips do not come closer to even ones by it: of 100 pairs of an even and a lopsided one, the lopsided one differs more from its mirror image in 97, and before in 94 **[m]**.
+  - **It shows only hours in which the star was measured.** Of several low parts it takes the lowest that has both sides, and else it is narrower.
+- **Stray points do not squeeze a picture.** The axis leaves out a point outside of the low part that lies more than five times the scatter from both its neighbours, on the same side. If such a point lies outside of the picture, a small arrow at the edge shows it.
 - **The report holds the light curves for that:** those of the dips, of the pulsating stars and of 200 ordinary stars for each detector ([note 14](14-roman-dips.md#light-curves-in-the-report)). Up to version 0.5.0 it held the 10 steadiest and the 10 that vary most.
 - **One script chooses and makes everything from one seed**, [`pictures.py`](../../tools/pilot/pictures.py). Whoever has the seed and the light curves of the report can find out what each picture is. So the seed, the list and these light curves are published when the round is over, and then anybody can make the same pictures. [Before that we publish what proves that we changed nothing](#what-is-fixed-before-the-round).
 - **Nothing gives the answer away.** The files have numbers for names, given by chance after mixing, and are shown in random order. Zooniverse gets no other data with them. The files hold no text and no time, and all have the same date. The reports of results-5 say when each open dip was, how long and how deep. That does not help either: a SIMULATED dip has these from an open dip.
 - **Each picture says "Some pictures here are SIMULATED. This may be one."**, the real ones too. Zooniverse hosts the pictures of every project publicly ([its rules](https://help.zooniverse.org/getting-started/lab-policies/)), and somebody may pass one on without the page around it.
-- **Nobody hears during the round whether they were right.** Zooniverse can tell them at once, but then the answer must be in the data that the page loads, and anybody can read it there. So six other pictures explain the choices beforehand, two for each, with their answers.
+- **Nobody hears during the round whether they were right.** Zooniverse can tell them at once, but then the answer must be in the data that the page loads, and anybody can read it there. So six other pictures explain the choices beforehand, two for each, with their answers. The first A is SIMULATED and steady. The second is a real eclipse of a brighter pair, whose light also drifts slowly beside the dip. Both of C are SIMULATED, because we know no real one that is certain.
 
 ### Can one tell a SIMULATED dip by anything but its shape?
 
@@ -176,27 +180,39 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 
 | | Open dips | SIMULATED | How often the SIMULATED one has more | P |
 |---|---:|---:|---:|---:|
-| Measurements | 145 | 145 | 49 in 100 | 0.32 |
-| Longest gap (hours) | 0.2951 | 0.2951 | 51 in 100 | 0.66 |
-| Error far from the dip (%) | 0.7887 | 0.8376 | 56 in 100 | 0.004 |
-| Error in the dip, against the others | 0.9577 | 0.9618 | 55 in 100 | 0.0095 |
-| Scatter far from the dip (%) | 1.112 | 1.213 | 57 in 100 | 0.001 |
-| Scatter against the error | 1.392 | 1.417 | 51 in 100 | 0.58 |
-| Steps between neighbours far from it (%) | 1.064 | 1.135 | 56 in 100 | 0.0063 |
-| Steps in the dip, against those | 1.23 | 1.243 | 50 in 100 | 0.96 |
-| Highest point (% above usual) | 3.43 | 3.537 | 53 in 100 | 0.19 |
-| Points 5 errors off, far from the dip | 0 | 0 | 49 in 100 | 0.72 |
-| Largest loss (%) | 13.86 | 12.89 | 47 in 100 | 0.21 |
-| Length (hours) | 3.191 | 3.134 | 47 in 100 | 0.092 |
-| Size of the file (bytes) | 73,990 | 73,200 | 47 in 100 | 0.11 |
+| Measurements | 145 | 145 | 49 in 100 | 0.40 |
+| Longest gap (hours) | 0.2951 | 0.2951 | 50 in 100 | 0.93 |
+| Error far from the dip (%) | 0.7934 | 0.8087 | 52 in 100 | 0.27 |
+| Error in the dip, against the others | 0.9557 | 0.9609 | 53 in 100 | 0.20 |
+| Scatter far from the dip (%) | 1.13 | 1.163 | 51 in 100 | 0.48 |
+| Scatter against the error | 1.39 | 1.376 | 48 in 100 | 0.40 |
+| Steps between neighbours far from it (%) | 1.072 | 1.115 | 53 in 100 | 0.18 |
+| Steps in the dip, against those | 1.228 | 1.287 | 53 in 100 | 0.085 |
+| Highest point (% above usual) | 3.438 | 3.256 | 46 in 100 | 0.074 |
+| Points 5 errors off, far from the dip | 0 | 0 | 49 in 100 | 0.41 |
+| Largest loss (%) | 14.51 | 13.42 | 48 in 100 | 0.35 |
+| Length (hours) | 3.277 | 3.186 | 47 in 100 | 0.21 |
+| Size of the file (bytes) | 85,470 | 84,670 | 48 in 100 | 0.37 |
 
-50 in 100 is no difference. The P values (Mann-Whitney) look smaller than they are, because the same 195 open dips come back in several sets. The script prints six more numbers, and none differs more.
+50 in 100 is no difference. The P values (Mann-Whitney) look smaller than they are, because the same 184 open dips come back in several sets. The script prints six more numbers, and none differs more.
 
-- **All numbers together do not help either.** A program learned the best sum of them from eleven sets and was tried on the twelfth. With everything but the dip itself it was right in 56 of 100 pairs of a SIMULATED and an open dip, where guessing gives 50, and 46 to 64 in the single sets. With the dip it was right in 55.
-- **The largest differences are chance.** In these sets the SIMULATED dips happen to copy fainter stars (AB 21.5 against 21.4), so they scatter more. We also compared about 190 SIMULATED dips each with the open dip that it copies: its error bars are 0.3% larger and it scatters 2% more, which chance does too. Only the steps in the dip are 6 to 11% larger. That is the shape: C has steep sides and two bottoms, and open dips mostly do not.
+- **All numbers together do not help either.** A program learned the best sum of them from eleven sets and was tried on the twelfth. With everything but the dip itself it was right in 53 of 100 pairs of a SIMULATED and an open dip, where guessing gives 50, and 43 to 64 in the single sets. With the dip it was right in 56.
+- **We also compared 173 SIMULATED dips each with the open dip that it copies**, once for A and once for C. Its error bars are 0.4% larger, and it scatters as much. Only the steps in the dip are 3% larger in A, which chance does too, and 11% in C. That is the shape: C has steep sides and two bottoms, and open dips mostly do not.
 - **The comparison found a mistake.** At first the SIMULATED dips came out 5% too narrow, in all shapes, because we had measured them in another way than the open ones. Now both are measured as the picture shows them, and in the middle case they are equally long and deep.
 - **The eight real eclipses are brighter than most open dips**, AB 20.0 to 20.7, because OGLE lists hardly any fainter ones there. So their error bars are smaller. We cannot change that.
-- **This compares numbers.** Two agents who do not know the list look at the pictures before anybody else does.
+- **This compares numbers.** Agents who do not know the list look at the pictures before anybody else does.
+
+### What the first judges told us
+
+Two agents without the list judged the 45 test pictures of the third set. **Both passed: 45 and 43 of 45 were right**, where 10 of 15 for each choice was asked. So the question works, for them. They also told us what had made them doubt. The mirror line, the narrower panel, the arrows and the rule about a weaker second dip come from that, and so do clearer words in the help. Because of these changes there is a new set, and two other agents judge it.
+
+**Passing says that people know a clearly lopsided dip, and not from which strength on.** The SIMULATED dips of C are clear ones. Five fall in a fifth of their length and come back in four fifths, and five the other way round, so one side is four times as long as the other. In the last five the hill between the two bottoms is half as high as the dip is deep. Both agents saw all 15. A weakly lopsided dip may be called A, and nobody would notice. How fast the difference shrinks can be measured for the numbers, though not for the eye **[m]**:
+
+| One side is as long as the other, times | 1 | 1.5 | 2 | 3 | 4 (ours) |
+|---|---:|---:|---:|---:|---:|
+| Differs more from its mirror image than 90 in 100 of the even ones do | 10 in 100 | 50 | 74 | 89 | 92 |
+
+Each column is about 173 SIMULATED dips, as deep, long and noisy as the open ones. To measure where people stop seeing it takes a later round with weaker ones: sides of 3, 2 and 1.5 to 1, and lower hills, with at least 15 pictures for each step. If half of these are seen, 15 pictures give that share to within 13 in 100 **[e]**. Until then "settled as A" means "not clearly lopsided", and no more.
 
 ### What is fixed before the round
 
