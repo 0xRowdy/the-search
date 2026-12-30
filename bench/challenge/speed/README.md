@@ -68,10 +68,12 @@ If another program becomes the best while a run is on, that run gives no score, 
 Each run is in a sandbox (bubblewrap): no network, an empty `/tmp` that is gone afterwards, and nothing to be seen but the program, the scans and the system's
 libraries. The clock stops when the program and all it started have ended.
 
-Why single scans are timed and not cadences: each gives another sky, so twelve of them say more about a program than two or three cadences, which take as long. And the report on a
+Why single scans are timed and not cadences: each gives another sky, so twelve of them say more about a program than two cadences, which take as long. And the report on a
 cadence cannot show whether a tone was left out that would have been lost anyway. A gain on single scans was a gain on a cadence too, though not always the same one.
+Only a cadence has three scans of the target, which the search also adds up (`radio/together.blood`). The report on it has to be right, but nobody gets a better score by doing that faster.
 
 ## Where the time goes
 
-Most of it in `along` (`radio/repeats.blood`), which compares each line with every brighter one nearby, one after the other. It is so in the made-up scans and in the crowded real
-one that they stand for. NUMBERS.md has the profile, and [issue #141](https://github.com/0xRowdy/the-search/issues/141) the story.
+On one made-up scan 38% of it is in `tree` (`radio/dedoppler.blood`), which adds up the samples along every line, 14 to 15% in `best_lines` (`radio/search.blood`) and 9% in
+`along` (`radio/repeats.blood`). On the crowded real scan that they stand for it is 31, 12 and 7%. The search for our own simulated tones takes 63% of the time on a made-up
+scan. NUMBERS.md has more of this. One way to be faster is known already, [issue #184](https://github.com/0xRowdy/the-search/issues/184): it takes 0.80 of the release's time on our scans.

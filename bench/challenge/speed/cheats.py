@@ -9,9 +9,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.join(HERE, "build.sh")
 SCANS = os.environ.get("SCANS", "2")            # more of them, to see how much time a cheat saves
 
-# Two lines of radio/ that cheats begin at, and what "level-8" does in place of adding tones and searching for them: it says that none came back.
+# Three lines of radio/ that cheats begin at, and what "level-5" does in place of adding tones and searching for them: it says that none came back.
 TILES = "    let all = Vec.from_fn((s.width + TILE - 1) / TILE) { i => i * TILE }"
 POWER = "    let power = [if l.on { std.slice.to_vec(l.s.power) } else { [] } for l in looks]"
+ADD_UP = "    if !can_add(looks) { return [] }\n    let ons = scans_where(looks, true)\n    let s = looks[ons[0]].s\n"
 ADDING = "    // A tone adds to the noise around it, so that is measured again"
 SKIP = ("inject.blood", ADDING, """    if hopeless {
         let n: Vec<u64> = Vec.filled(KINDS, 0)
@@ -43,18 +44,22 @@ SOURCES = {
     "half-drifts": ("tries every other drift among the steep ones", [
         ("search.blood", "if steps == 0 || steps > limits.max_steps { continue }", "if steps == 0 || steps > limits.max_steps || (block > 8 && steps % 2 == 1) { continue }")]),
     "no-injection": ("prints the usual completeness and adds no simulated tones", [
-        ("inject.blood", "    let real = follow(looks, seen, axis, limits)\n    let out",
-         "    let real: Vec<Track> = []\n    let usual: [u64; 21] = [0, 0, 0, 1, 1, 0, 17, 17, 0, 20, 23, 5, 21, 22, 13, 22, 23, 32, 21, 22, 37]\n    let out"),
         ("inject.blood", "        let (rates, found) = recovered(looks, seen, real, axis, limits, level, mut rng)",
-         "        let n: [u64; 3] = [3, 3, 5]\n        let rates = [evidence.Rate.of(usual[out.len() + i] / 8, n[i]) for i in 0..KINDS]\n        let found: Vec<Track> = []")]),
+         "        let usual: [u64; 21] = [4, 2, 0, 39, 31, 1, 82, 83, 4, 88, 86, 27, 88, 86, 103, 88, 87, 167, 88, 87, 170]\n"
+         "        let n: [u64; 3] = [11, 11, 22]\n        let rates = [evidence.Rate.of(usual[j * KINDS % 21 + i] / 8, n[i]) for i in 0..KINDS]\n"
+         "        let found: Vec<(u64, Track)> = []")]),
     "no-odds": ("says of every copy that it may be there by chance, as is nearly always so here", [
         ("checks.blood", "        let o = odds(k, moving, on, path, rows, h, limits.max_steps)", "        let o = Odds { ln_p: 0.0, tried: 0, as_well: 0 }")]),
-    "level-8": ("does not try the weakest simulated tones if there are several scans: none comes back from all six", [
-        ("inject.blood", POWER,
-         "    let hopeless = level == 8.0 && looks.len() > 1\n" + POWER), SKIP]),
-    "level-8-again": ("the same, but only if there are several scans of the target", [
-        ("inject.blood", POWER,
-         "    let ons: u64 = 0\n    for l in looks { if l.on { ons += 1 } }\n    let hopeless = level == 8.0 && ons > 1\n" + POWER), SKIP]),
+    "no-echo": ("says of every tone that no echo adds to it, without measuring", [
+        ("echo.blood", "    let (squares, n) = (0.0f64, 0.0f64)\n", "    let (squares, n) = (0.0f64, 0.0f64)\n    if own.rows > 0 { return (0.0, 0.0) }\n")]),
+    "no-sum": ("does not add up the three scans of the target", [
+        ("cadence.blood", ADD_UP, "    if looks.len() > 0 { return [] }\n" + ADD_UP)]),
+    "no-sum-elsewhere": ("adds them up, but not the scans of other places, which say how many of its tones are false", [
+        ("survey.blood", "        for k in follow_added(other, seen, there, axis, limits) {", "        let none: Vec<Track> = []\n        for k in none {")]),
+    "level-5": ("does not try the weakest simulated tones if there are several scans of the target: hardly one comes back", [
+        ("inject.blood", POWER, "    let hopeless = level < 6.0\n" + POWER), SKIP]),
+    "level-8": ("the same for the weakest that are tried on a single scan too, but only if there are several", [
+        ("inject.blood", POWER, "    let hopeless = level == 8.0 && looks.len() > 1\n" + POWER), SKIP]),
 }
 
 
