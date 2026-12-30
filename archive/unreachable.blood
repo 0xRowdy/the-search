@@ -55,7 +55,7 @@ priv enum Turn { Ask, Wait, Skip }
 /// and the others wait for up to `patience` minutes. After that, questions to it fail at once, and it is asked now and then
 /// whether it is back. An answer of any kind, an error too, shows that a host is there. One that takes the questions and leaves `IN_A_ROW` of them
 /// in a row without an answer counts as out of reach too. But that is said of one of its services only, because the others may well answer.
-/// `always` is a host with which this has nothing to do.
+/// `always` is a host with which this has nothing to do, and so is a question that is put only once: who asks so has a rule of its own for when to stop.
 ///
 /// What is known of the hosts is shared by all tasks. A search should have patience: it goes on without an answer, so what an
 /// outage of a minute costs it is lost. A command that ends without its answer should have none.
@@ -63,7 +63,7 @@ pub layer SkipUnreachable(move always: str, patience: u64): std.sys.Process need
     let hosts: std.sync.Shared<std.sync.Mutex<std.Map<str, Host>>> = std.sync.Shared.new_mutex<std.Map<str, Host>>(std.Map.new<str, Host>())
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         let host = if cmd.program == "curl" && !cmd.args.is_empty() { host_of(cmd.args[cmd.args.len() - 1]) } else { "" }
-        if host.is_empty() || host == always { return std.sys.Process.run_status(cmd)? }
+        if host.is_empty() || host == always || put_once(cmd) { return std.sys.Process.run_status(cmd)? }
         let url = cmd.args[cmd.args.len() - 1].clone()
         let service = service_of(url)
         let since: Option<u64> = .None
@@ -84,7 +84,7 @@ pub layer SkipUnreachable(move always: str, patience: u64): std.sys.Process need
                 .Ask => {}
             }
             let out = try std.sys.Process.run_status(cmd)
-            let late = if out is .Ok(o) && !put_once(cmd) { too_late(o) } else { "" }
+            let late = if out is .Ok(o) { too_late(o) } else { "" }
             let why = if !late.is_empty() { late } else if out is .Ok(o) { unreached(o) } else { NOT_STARTED }
             let ended = std.sys.Clock.now()
             let alone = std.sync.Shared.with_mutex<std.Map<str, Host>, bool>(hosts) { m =>
@@ -170,7 +170,7 @@ priv fn note(mut hosts: std.Map<str, Host>, host: str, why: str, began: u64, now
     hosts.insert(host.clone(), Host { away: .Some(away), next, given_up, ..h })
     // The first question can take longer than the patience, if the program was stopped meanwhile. Then nobody waits.
     let then = if !given_up { ". Waiting for it, for up to $patience minutes" } else if patience > 0 { ". $WITHOUT" } else { "" }
-    if h.away is .None { "${if timed_out(why) { "does not answer in time: $why. $SILENT_OR_SLOW" } else { "cannot be reached: $why" }}$then" } else if given_up && !h.given_up { STILL.clone() } else { "" }
+    if h.away is .None { "${if timed_out(why) { "does not answer in time: $why. $SILENT_OR_SLOW" } else { "cannot be reached, or this computer is offline: $why" }}$then" } else if given_up && !h.given_up { STILL.clone() } else { "" }
 }
 
 /// Whether a question was not put at all, from the `detail` of its `Error.Transfer`. The user has been told why.
@@ -194,14 +194,14 @@ priv fn service_of(url: str) -> str {
     "${path[0]}/${if path.len() > 2 { path[1].clone() } else { "" }}"
 }
 
-/// What curl said last, if it tried more than once and never got a connection; otherwise "". It says a line for each try, and
-/// writes the status 000 if no server answered at all, not even to point elsewhere. Of its exit codes, 6 is a name that nobody
-/// knows, 7 a connection refused, and 28 too long a wait. That may also be for the answer, of which `too_late` tells.
+/// What curl said last, if it got no connection with its last try, and no answer with those before; otherwise "". It says a line for each try, and
+/// writes the status 000 if no server answered the last one, not even to point elsewhere. Of its exit codes, 6 is a name that nobody
+/// knows, 7 no connection, and 28 too long a wait. That may also be for the answer, of which `too_late` tells.
 ///
-/// A question that is put only once does not count: who asks so has a rule of its own for when to stop.
+/// One line can be all: curl does not try again if there is no route to the server.
 priv fn unreached(out: std.sys.Output) -> str {
     let tries = tries_of(out)
-    if tries.len() < 2 || tries.any({ l => got_answer(l) || timed_out(l) }) || !out.stdout.starts_with("000") { return "" }
+    if tries.is_empty() || tries.any({ l => got_answer(l) }) || !out.stdout.starts_with("000") { return "" }
     tries[tries.len() - 1].clone()
 }
 
@@ -217,8 +217,8 @@ priv fn tries_of(out: std.sys.Output) -> Vec<str> { [l.trim().clone() for l in o
 /// Whether a try failed for another reason than that nobody was there or that it took too long.
 priv fn got_answer(said: str) -> bool { !(said.starts_with("curl: (6) ") || said.starts_with("curl: (7) ") || said.starts_with("curl: (28) ")) }
 
-/// Whether curl was told to send one request and no more.
+/// Whether curl sends one request and no more, as it does if it is not told to try again.
 priv fn put_once(cmd: std.sys.Command) -> bool {
     for i in 1..cmd.args.len() { if cmd.args[i - 1] == "--retry" { return cmd.args[i] == "0" } }
-    false
+    true
 }
