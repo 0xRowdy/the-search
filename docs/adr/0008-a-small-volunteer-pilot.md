@@ -1,0 +1,102 @@
+# 0008: Volunteers look at pictures first, and run searches later
+
+**Status: proposed**, 2026-12-30. Nothing of it is built, and nobody has been asked. Reasons, numbers and sources are in
+[note 20](../research/20-volunteer-pilot.md).
+
+People want to lend us computers. **Today's search needs a permission, a line to the archive, and eyes. A deeper search needs computers as well.**
+
+- **Today's search:** one desktop computer would search the 2,342 sets of radio scans in 13 days, but download them for 66 to 92.
+- **Most of the work comes after a search.** A Roman job takes two minutes and leaves about 165 dips to look at.
+- **A deeper search:** Today we measure in 8 places of the band what the search misses. In every place, searching takes as long as downloading. From there on lent computers help. All that is on our list
+  would take one computer two to four years.
+
+So the first pilot is about eyes.
+
+## What the owner decides now
+
+| | Our suggestion |
+|---|---|
+| 1. Pictures first and alone, and searches at home as a second step? | Yes. It helps most and needs the least from the program |
+| 2. Zooniverse for the pictures? Free. It needs an account, shows a banner that they have not reviewed us, and the pictures are public | Yes |
+| 3. May we publish the judged light curves as numbers, with the votes but without names? | Yes. Nobody can test a check on a picture |
+| 4. Whom do we ask? | 6 to 10 people, one by one. No announcement before the numbers are in |
+| 5. The letter to Breakthrough Listen, which the owner has. It asks about results and credit, made-up signals in real scans, and downloads by volunteers | Send it. The pictures do not wait for it. Radio does |
+
+**To decide later:** a repository for jobs, naming volunteers, how much a day radio may load, BOINC.
+
+## The first pilot: 120 pictures
+
+**What it is for.** The program finds dips but cannot say what they look like. Whoever writes a check for that needs real, faint dips to test it on, and hardly any catalogue has them.
+**So the judged pictures, 75 at most, become the last test for new checks, and anybody can write a check.**
+
+**A picture** shows the light of one star over 21 hours, with error bars, and beside it the lowest part with its mirror image in grey. Under it stands: "Some pictures here are SIMULATED. This may be one."
+
+**What we tell people first:** most pictures will probably show ordinary pairs of stars, and the pilot tests us and the question, not them.
+
+**One question: what does the light do?**
+
+| | 15 test pictures for each |
+|---|---|
+| **A.** One dip with one bottom, the same on both sides | 8 real eclipses that OGLE lists, and 7 SIMULATED dips |
+| **B.** It goes up and down all the time | SIMULATED: the light of real pulsating stars, made as weak and faint as the open dips |
+| **C.** One dip of another shape: lopsided, or with two bottoms | SIMULATED dips |
+| I cannot tell | |
+
+- **45 test pictures, whose answer we know, and 75 open dips**, picked by chance from the 256 that lie whole within the 21 hours.
+- **All SIMULATED dips have one recipe:** in the light of an ordinary star, as deep, long and faint as an open dip. So only the shape tells A from C.
+- **Not asked:** whether only a part of the dip is there. The program can say that by itself, for 68 of the 330 open dips. And whether the points jump: no such star got into its list.
+- **Six more pictures explain the choices.** Nobody hears whether they were right until the round is over, and the names of the pictures give nothing away.
+- **Five people see each picture. It is settled if at least four choose the same of A, B and C.**
+
+**What happens to the votes**
+
+1. We publish what was shown against what was said, choice by choice.
+2. A settled open dip is a judged picture. Half are published for whoever writes a check, half are kept back to test it.
+3. We look at each open dip that is settled as C or not settled.
+4. **No vote changes a report or the status of a dip.** Only a check can, once it has passed its tests.
+
+## When it has worked, and when we stop
+
+600 looks take about five hours for all together: an hour each for five people who do everything, or nine people like those of Planet Hunters, with 68 pictures on average.
+
+| It has worked if, four weeks after the start, | Why this number |
+|---|---|
+| every picture has five votes | |
+| **for each of A, B and C** at least 10 of the 15 test pictures are settled, and rightly | People who are right 85 times in 100 pass in 9 of 10 cases, those who are right 75 times in 1 of 8. Always saying A gets nothing in B and C |
+| at least 45 of the 75 open dips are settled | Else the question does not fit real dips |
+| the owner needed at most two hours a week | |
+
+**We stop** if fewer than half of the votes are in after two weeks. We publish the numbers in any case. If one choice fails, we change it and show new pictures. If all works, the other 181 dips follow.
+
+## The second step: searches at home
+
+**It tests** whether reports come out the same on computers that we have never seen, and whether our instructions are good. Not honesty.
+
+**It starts when** the pictures have worked, the program can do a job, and at least ten people want it. Until then a spare computer can run `the-search verify`.
+
+- **The work:** 16 detectors of Roman's programme 1018, 2 GB each, that we have not searched. Two people search each one, then we repeat it.
+- **Each of the 32 jobs is an issue. The first comment reserves it.** After three days without a result it is free again. Nobody gets the same detector twice.
+- **People hand in a fingerprint, one line of text, and no file.** [The note](../research/20-volunteer-pilot.md#the-fingerprint-byte-by-byte) says which bytes go into it.
+- **A job file holds only names of exposures, versions and checksums.** The program refuses anything else, and stops if something is missing or different. Today it goes on without some lists.
+- **No workflow, no secrets, no points.**
+
+**After that** come deeper radio searches, if Breakthrough Listen says yes. There lent computers count.
+
+## What we did not choose
+
+| | Why not |
+|---|---|
+| Radio first | No permission, 97 GB for each set, and about 2,000 faint tones in it that nobody can judge yet |
+| Searches at home first | Our own computers do these in an afternoon |
+| Votes as a check | They say what a dip looks like, not what it is |
+
+## Steps for the first pilot
+
+Only the first two change the program.
+
+1. `roman`: the report also holds the light curves of all dips, of the pulsating stars that OGLE lists, and of some ordinary stars.
+2. `roman`: a dip that the beginning or end of the observations cuts off is marked.
+3. A script draws the pictures and makes the SIMULATED ones.
+4. Two of us judge the 45 test pictures. If we are not right in 10 of 15 for each choice, the question is wrong.
+5. The Zooniverse project, tried by two people who do not know the program. Then the pilot.
+6. The numbers, the published half of the judged pictures, and an issue that asks for checks.
