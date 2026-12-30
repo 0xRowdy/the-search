@@ -7,9 +7,6 @@ const SMALL: u64 = 65_536
 const COARSE_2048: f64 = 0.001430511474609375
 const MANY: u64 = 73_728
 
-/// Where one of these coarse channels begins, less than 1.5 MHz from here: at a whole number and a half of their widths.
-priv fn border_near(mhz: f64) -> f64 { (std.f64.floor(mhz * 64.0 / 187.5) + 0.5) * 187.5 / 64.0 }
-
 const SHA: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 /// A `.fil` scan of `SMALL` channels upward from `mhz`, starting `after` seconds into the cadence, with
@@ -29,6 +26,11 @@ priv fn wider(mhz: f64, foff: f64, after: f64, tones: [(f64, f64, f64)], seed: u
             let c = std.f64.round(chan + steps * scans).to_u64()
             v[t * n + c] = v[t * n + c] + (level * 120.0 / 16.0).to_f32()
         }
+    }
+    // Green Bank's recorder leaves a line in the middle of each coarse channel.
+    let coarse = std.f64.round(187.5 / 64.0 / foff).to_u64()
+    if telescope == 6 {
+        for t in 0..16 { for k in 0..n / coarse { v[t * n + k * coarse + coarse / 2] = 1.0e6 } }
     }
     written(mhz, foff, after, n, v, telescope)
 }
@@ -538,12 +540,12 @@ test "a hole only as wide as the track is not a quiet place" {
 
 test "copies cannot be ruled out in a band that was mostly lost" {
     provide { std.tasks.PoolTasks } {
-        // 105.5 MHz in 36 coarse channels, with a tone at 1411.6 MHz, where nobody may transmit.
+        // 105.5 MHz in 36 coarse channels, with a tone at 1412 MHz, where nobody may transmit.
         let tone: Vec<(f64, f64, f64)> = [(29_360.0, 9.0, 60.0)]
         for whole in [true, false] {
             let files: Vec<std.bytes.Bytes> = []
             for i in 0..6 {
-                let file = wider(border_near(1370.0), COARSE_2048, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i, MANY, 6)
+                let file = wider(1370.0, COARSE_2048, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i, MANY, 6)
                 // Scans of other places keep 10 MHz around the tone.
                 files.push(if i % 2 == 0 || whole { file } else { holed(holed(file, 16, 0, 25_864)?, 16, 32_856, MANY)? })
             }
@@ -1020,10 +1022,10 @@ test "interference nobody could hear on the target, or elsewhere, is not counted
 
 test "in a protected band one tone that is only elsewhere keeps a tone from the target from FollowUp" {
     provide { std.tasks.PoolTasks } {
-        // As in "copies cannot be ruled out in a band that was mostly lost": 105.5 MHz with a tone at 1411.6 MHz that passes every
-        // check. One that is only elsewhere, and drifts the other way, is at 1399.5 MHz, and then at 1426.5.
+        // As in "copies cannot be ruled out in a band that was mostly lost": 105.5 MHz with a tone at 1412 MHz that passes every
+        // check. One that is only elsewhere, and drifts the other way, is at 1399.9 MHz, and then at 1426.9.
         for (chan, status) in [(20_902.0f64, evidence.Status.FollowUp), (39_776.0, evidence.Status.Unvetted)] {
-            let files = [wider(border_near(1370.0), COARSE_2048, 320.0 * i.to_f64(), if i % 2 == 0 { [(29_360.0, 9.0, 60.0)] } else { [(chan, -12.0, 60.0)] }, 1 + i, MANY, 6) for i in 0..6]
+            let files = [wider(1370.0, COARSE_2048, 320.0 * i.to_f64(), if i % 2 == 0 { [(29_360.0, 9.0, 60.0)] } else { [(chan, -12.0, 60.0)] }, 1 + i, MANY, 6) for i in 0..6]
             let r = surveyed(files, .Real, FEW)?
             assert r.detections.len() == 1 && r.controls[0].passed == 1
             assert r.status(r.detections[0]) == status
