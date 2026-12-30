@@ -301,12 +301,12 @@ reasons for each choice:
 - *`Survived` is weak.* None seen still allows as many as 3 to be expected (95% limit: Particle Data Group, Statistics, Poisson
   limits), and the report says so. To show that a band is quiet to 1 in 100 takes some 300 cadences without a false alarm. If the check were
   `NotRun` until then, nothing could ever reach `FollowUp`, and that would tell a reader nothing about any one tone.
-- *A scan that hears less.* A false alarm has to be found by itself in each scan elsewhere. If one as loud as the tone would be too weak for that,
-  the check is `NotRun`. Weaker ones can be missed, and the report says from which S/N on they count. We do not ask for scans that hear equally well: in the
+- *A scan that hears less.* A false alarm has to be found by itself in each scan elsewhere. If one as loud as the tone would be missed in the weakest of them more than once in 300 times, the check is `NotRun`. That is the limit
+  that `lookalikes` has for a copy: in three scans that hear equally well it is S/N 11.13 in each, and then 99 in 100 are counted (`tools/check/copy_missed.py`). Up to version 0.4.1 it was enough that one *should* have S/N 8. Of
+  those as loud as a tone of S/N 9 only 57 in 100 are counted ([issue 170](https://github.com/0xRowdy/the-search/issues/170)). Weaker ones can be missed, and the report says from which S/N on nearly all count. We do not ask for scans that hear equally well: in the
   cadence of Voyager 1 the levels differ by a factor of two, and that cannot be told from more noise.
 - *Tones that only three scans added up show* ([0007](0007-three-scans-added-up.md)). They are compared with every false alarm in the band: those that each scan elsewhere shows by itself, and those that three scans elsewhere show
-  only together. Tones found scan by scan are compared with the first kind alone, as before. Nearly all tones of the sum are close to the threshold, where noise hides many false alarms as loud, so the check is `NotRun` unless one as loud would be missed by chance less than once in 300
-  times. A tone found scan by scan has the same gap, but seldom ([issue 170](https://github.com/0xRowdy/the-search/issues/170)).
+  only together. Tones found scan by scan are compared with the first kind alone, as before. Nearly all tones of the sum are close to the threshold, where noise hides many false alarms as loud, so few of them can get `Survived`.
 - *Only `off-source` is asked.* A false alarm that another check would explain counts too, which errs on the side of caution. A tone counts on
   neither side if the scans that should be silent have no data there, or another signal crosses it.
 - *Tones that belong together.* Lines of one broad signal count one by one, so the numbers can be compared with the tones in
