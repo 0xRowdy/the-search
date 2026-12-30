@@ -7,17 +7,19 @@ SECRET is a file with three lines of 32 random bytes each: the seed, a salt for 
 
 The reports are those of `the-search roman 1018 --detector 1 --exposures 200 --json` and of detector 2. OUT must not exist. It gets
   upload/     001.png to 120.png and manifest.csv, for Zooniverse. Nothing in there says what a picture is
-  explain/    the six with answers
-  key.json    what each picture is, and what every SIMULATED one was made of. PRIVATE until the round is over
+  explain/    the six with answers. Each says in the picture whether it is Real or SIMULATED
+  key.json    what each picture is, what every SIMULATED one was made of, and the SHA-256 of its pixels. PRIVATE until the round is over
   light.json  the numbers in each picture. PRIVATE until then as well
 
 Whoever has SECRET and the reports can make the key. So it is PRIVATE too. Before the round only `shasum -a 256` of SECRET and of key.json is published.
+key.json comes out the same on macOS and on Linux with these versions. The PNG files do not, but their pixels do.
 SIMULATED pictures are real light of one star into which this script multiplies a dip, or the swing of another star."""
-import csv, hashlib, json, os, sys, warnings
+import csv, hashlib, json, os, re, sys, warnings
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from PIL import Image      # comes with matplotlib
 
 RUN_GAP = 0.25          # days. A longer wait ends a run of exposures, as in roman/dips.blood
 FAINT = 3.0             # a point is faint this many times the noise below the median, as sky.PEAK
@@ -30,6 +32,7 @@ HALF = 0.25             # the second panel holds where at least this share of th
 PANEL = 2.2             # and it reaches this many times as far to both sides
 CHOICES = {"A": "One dip with one bottom, the same on both sides", "B": "It goes up and down all the time", "C": "One dip of another shape: lopsided, or with two bottoms"}
 SAID = "Some pictures here are SIMULATED. This may be one."
+EXPLAINED = {"Real": "Real: the light of a star, as it was measured.", "SIMULATED": "SIMULATED: made by us, from the light of real stars."}
 
 INK, SOFT, GRID, BLUE, GREY = "#191919", "#666666", "#e4e4e4", "#257de0", "#9c9c9c"
 
@@ -253,7 +256,7 @@ class Maker:
 
     def host(s, donor):
         near = [o for o in s.ordinary if abs(o.ab - donor.ab) < ALIKE]
-        if not near: sys.exit(f"no ordinary star is left of AB {donor.ab:.1f}")
+        if not near: sys.exit(f"no ordinary star is left of AB {donor.ab:.1f}. Nothing was drawn. Take another seed")
         # Its own gaps come on top. So only the quarter with the fewest of them.
         near.sort(key=lambda o: np.sum(np.isfinite(donor.light) & ~np.isfinite(o.light)))
         o = near[int(s.random.integers(len(near) // 4 + 1))]
@@ -289,7 +292,7 @@ class Maker:
         if explain:
             there = o.hours[np.isfinite(light)]
             if not explains(o.hours, as_usual, donor.peers) or middle - half <= there[SIDE - 1] or middle + half >= there[-SIDE]: return None
-        return picture(o.hours, light, err, "SIMULATED", f"a dip in the light of {o.name}", shape=shape.__name__, like=donor.name, largest_loss=deep, lasts_hours=2 * half, middle_at_hour=middle, stretched=host.stretch.tolist())
+        return picture(o.hours, light, err, "SIMULATED", f"a dip in the light of {o.name}", shape=shape.__name__, like=donor.name, **made_of(deep, host, lasts_hours=2 * half, middle_at_hour=middle))
 
     def swung(s, pulsating, donors):
         """One for B whose second panel shows nothing but hours in which the star was measured."""
@@ -305,14 +308,24 @@ class Maker:
         # From the bottom to the top as much as the dip is deep. The best and the worst measurement are left out.
         shrunk = deep / (np.percentile(swing, 98) - np.percentile(swing, 2))
         light, err = s.fainter.dim(host, 1 + shrunk * (swing - 1))
-        return picture(o.hours, light, err, "SIMULATED", f"the swing of {pulsating.name}, times {shrunk:.2f}, in the light of {o.name}", shape="pulsating", like=donor.name, largest_loss=deep, stretched=host.stretch.tolist())
+        return picture(o.hours, light, err, "SIMULATED", f"the swing of {pulsating.name}, times {shrunk:.2f}, in the light of {o.name}", shape="pulsating", like=donor.name, **made_of(deep, host))
+
+
+def rounded(some, digits):
+    """The last digits of a number are not the same on every system."""
+    return [float(f"{x:.{digits}g}") for x in some]
+
+
+def made_of(deep, host, **more):
+    """The numbers of a SIMULATED picture that go into the key."""
+    return {**{k: rounded([x], 6)[0] for k, x in {"largest_loss": deep, **more}.items()}, "stretched": rounded(host.stretch, 6)}
 
 
 def picture(hours, light, err, origin, what, **more):
     """What a picture shows. Its `origin` is "Real" or "SIMULATED", as in the reports, and goes with the numbers into each file."""
     there = np.isfinite(light) & np.isfinite(err)
     level = np.median(light[there])
-    return {"origin": origin, "what": f"{origin}: {what}", **more, "light": {"origin": origin, "hours": hours[there].tolist(), "light": (light[there] / level).tolist(), "error": (err[there] / level).tolist()}}
+    return {"origin": origin, "what": f"{origin}: {what}", **more, "light": {"origin": origin, **{k: rounded(x, 9) for k, x in (("hours", hours[there]), ("light", light[there] / level), ("error", err[there] / level))}}}
 
 
 def real(s, what): return picture(s.hours, s.light, s.err, "Real", f"{what}: {s.name}")
@@ -383,7 +396,7 @@ def limits(hours, light, err):
     return 100 * (low - 0.04 * (high - low)), 100 * (high + 0.04 * (high - low))
 
 
-def draw(p, path):
+def draw(p, path, said=SAID):
     h, y, e = (np.array(p["light"][k]) for k in ("hours", "light", "error"))
     middle, reach = panel(h, y)
     low, high = limits(h, y, e)
@@ -406,7 +419,7 @@ def draw(p, path):
     for ax in (whole, part):
         ax.grid(color=GRID, lw=1); ax.set_axisbelow(True); ax.tick_params(length=0)
         ax.spines[["top", "right"]].set_visible(False)
-    fig.text(0.075, 0.028, SAID, color=INK, fontsize=15)
+    fig.text(0.075, 0.028, said, color=INK, fontsize=15)
     # No program, version or date in the file.
     fig.savefig(path, metadata={"Software": None})
     plt.close(fig)
@@ -416,8 +429,15 @@ def digest(path):
     with open(path, "rb") as f: return hashlib.sha256(f.read()).hexdigest()
 
 
+def pixels(path):
+    """The SHA-256 of a picture itself: red, green and blue of each pixel, row after row. The bytes of the file hang on how the system packs them."""
+    with Image.open(path) as image: return hashlib.sha256(image.convert("RGB").tobytes()).hexdigest()
+
+
 def main(secret, reports, out):
-    with open(secret) as f: seed, _, salt = f.read().split()
+    with open(secret) as f: lines = f.read().split()
+    if len(lines) != 3 or not all(re.fullmatch("[0-9a-f]{64}", x) for x in lines): sys.exit(f"{secret} has to hold three lines of 64 hexadecimal digits")
+    seed, _, salt = lines
     opened, pairs, pulsating, ordinary = read(reports)
     print(f"{len(opened)} open dips and {len(pairs)} at pairs of stars, whole and without a second one, {len(pulsating)} RR Lyrae stars that swing, {len(ordinary)} ordinary stars")
     # Pairs as shallow as most of the open dips, and of these the ten faintest. OGLE lists hardly any that are as faint as an open dip.
@@ -444,15 +464,15 @@ def main(secret, reports, out):
     all_ = [{"picture": f"{i + 1:03}", **all_[k]} for i, k in enumerate(order)]
     os.makedirs(f"{out}/upload"); os.makedirs(f"{out}/explain")
     for p in all_: draw(p, f"{out}/upload/{p['picture']}.png")
-    for name, _, p in explain: draw(p, f"{out}/explain/{name}.png")
+    for name, _, p in explain: draw(p, f"{out}/explain/{name}.png", EXPLAINED[p["origin"]])
     with open(f"{out}/upload/manifest.csv", "w", newline="") as f:
         w = csv.writer(f); w.writerow(["picture", "image"]); w.writerows([p["picture"], f"{p['picture']}.png"] for p in all_)
     for root, _, names in os.walk(out):
         for n in names: os.utime(os.path.join(root, n), (946684800, 946684800))
     drawn = [{"picture": name, "answer": a, "group": "explain", **p} for name, a, p in explain]
-    sums = {p["picture"]: digest(f"{out}/{'explain' if p['group'] == 'explain' else 'upload'}/{p['picture']}.png") for p in all_ + drawn}
+    sums = {p["picture"]: pixels(f"{out}/{'explain' if p['group'] == 'explain' else 'upload'}/{p['picture']}.png") for p in all_ + drawn}
     key = {"salt": salt, "reports": [digest(r) for r in reports], "numpy": np.__version__, "matplotlib": matplotlib.__version__, "choices": CHOICES,
-           "pictures": [{**{k: v for k, v in p.items() if k != "light"}, "sha256": sums[p["picture"]]} for p in all_ + drawn]}
+           "pictures": [{**{k: v for k, v in p.items() if k != "light"}, "sha256_of_pixels": sums[p["picture"]]} for p in all_ + drawn]}
     for name, what in (("key", key), ("light", {p["picture"]: p["light"] for p in all_ + drawn})):
         with open(f"{out}/{name}.json", "w") as f: json.dump(what, f, indent=1)
     for p in (secret, f"{out}/key.json"): print(f"SHA-256 of {os.path.basename(p)}:", digest(p))
