@@ -124,7 +124,7 @@ def explains(hours, light, peers):
 
 def panel_fits(hours, light):
     """Whether the second panel shows nothing but hours in which the star was measured."""
-    middle, half = lowest_part(hours, light)
+    middle, half, _ = lowest_part(hours, light)
     return hours[0] <= middle - PANEL * half and middle + PANEL * half <= hours[-1]
 
 
@@ -241,13 +241,13 @@ class Maker:
         """None if the noise of the ordinary star hides the dip or looks like a second one, or if one side of the dip is missing."""
         host = s.host(donor)
         o, (deep, half, middle), best = host.star, like(shape, donor), None
-        # The noise moves what is measured. So correct the dip for that, and keep the try that comes closest to the donor.
+        # The noise moves what is measured. So measure both in the same way, as the picture shows them, correct the dip, and keep the try that comes closest.
+        length, loss = size(donor.hours, donor.light)
         for _ in range(30):
             light, err = s.fainter.dim(host, 1 - deep * shape((o.hours - middle) / half))
             faint = o.hours[(light < 1 - FAINT * donor.noise) & (abs(o.hours - middle) < half)]
             if len(faint) < 2: break
-            loss = 1 - np.nanmedian(light[(o.hours >= faint[0]) & (o.hours <= faint[-1])])
-            longer, deeper = (donor.dip[1] - donor.dip[0]) / (faint[-1] - faint[0]), donor.loss / loss
+            longer, deeper = np.array([length, loss]) / size(o.hours, light)
             off = abs(np.log(longer)) + abs(np.log(deeper))
             if best is None or off < best[0]: best = off, light, err, deep, half, faint
             half, deep = half * np.clip(longer, 0.8, 1.25) ** 0.5, min(deep * np.clip(deeper, 0.8, 1.25) ** 0.5, 0.95)
@@ -290,20 +290,27 @@ def real(s, what): return picture(s.hours, s.light, s.err, "Real", f"{what}: {s.
 # ---- drawing
 
 def lowest_part(hours, light):
-    """The middle and half the length of the stretch around the lowest light in which at least `HALF` of the largest loss is gone. Five
+    """The middle and half the length of the stretch around the lowest light in which at least `HALF` of the largest loss is gone, and that loss. Five
     measurements together count as one, so that a single bad one is no bottom."""
     five = np.array([np.median(light[max(0, i - 2):i + 3]) for i in range(len(light))])
     k = int(np.argmin(five)); level = 1 - HALF * (1 - five[k])
     a = b = k
     while a > 0 and five[a - 1] < level: a -= 1
     while b < len(five) - 1 and five[b + 1] < level: b += 1
-    return (hours[a] + hours[b]) / 2, max((hours[b] - hours[a]) / 2, 0.25)
+    return (hours[a] + hours[b]) / 2, max((hours[b] - hours[a]) / 2, 0.25), 1 - five[k]
+
+
+def size(hours, light):
+    """How long and how deep a dip looks."""
+    there = np.isfinite(light)
+    _, half, loss = lowest_part(hours[there], light[there] / np.median(light[there]))
+    return 2 * half, loss
 
 
 def draw(p, path):
     h, y, e = (np.array(p["light"][k]) for k in ("hours", "light", "error"))
     y, e = 100 * y, 100 * e
-    middle, half = lowest_part(h, y / 100)
+    middle, half, _ = lowest_part(h, y / 100)
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 15, "axes.edgecolor": SOFT, "axes.labelcolor": INK, "xtick.color": SOFT, "ytick.color": SOFT, "axes.titlesize": 16, "axes.titlecolor": INK, "axes.titlelocation": "left"})
     fig, (whole, part) = plt.subplots(1, 2, figsize=(14, 7), dpi=100, width_ratios=[1.75, 1], sharey=True)
     fig.subplots_adjust(left=0.075, right=0.985, top=0.93, bottom=0.185, wspace=0.05)
@@ -312,7 +319,7 @@ def draw(p, path):
     whole.set(xlim=(-0.4, 21.4), xticks=range(0, 22, 3), xlabel="Hours", ylabel="Light of the star, in % of its usual light", title="All 21 hours")
     reach = PANEL * half
     near = abs(h - middle) <= reach * 1.05
-    part.plot((2 * middle - h - middle)[near], y[near], "o", ms=7, mfc="white", mec=GREY, mew=1.6, zorder=2, label="the same, mirrored")
+    part.plot((2 * middle - h - middle)[near], y[near], "o", ms=7, mfc="white", mec=GREY, mew=1.6, zorder=2, label="the light, mirrored")
     part.errorbar((h - middle)[near], y[near], e[near], label="the light", **marks)
     part.set(xlim=(-reach * 1.08, reach * 1.08), xlabel="Hours before and after its middle", title="The lowest part, and its mirror image")
     part.legend(loc="upper center", bbox_to_anchor=(0.5, -0.115), ncols=2, frameon=False, handletextpad=0.2, columnspacing=1.2, labelcolor=INK, fontsize=14)

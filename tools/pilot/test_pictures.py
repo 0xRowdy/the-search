@@ -125,12 +125,28 @@ class Drawn(unittest.TestCase):
     def test_no_dip_is_made_with_a_side_missing(self):
         opened, _, _, ordinary = pictures.read(self.reports)
         make, donor = pictures.Maker(1, ordinary), min(opened, key=lambda s: abs(s.ab - 21))
-        def made(*dip):
-            donor.dip = dip
+        def made():
             return [make.dip(shape, donor, False) is not None for shape in (pictures.even, pictures.fast_then_slow, pictures.slow_then_fast, pictures.two_bottoms) for _ in range(3)]
-        self.assertGreaterEqual(sum(made(9, 11)), 10)
-        # The last measurement is at hour 20.88. So after hour 20.4 there are three.
-        self.assertEqual(sum(made(18.4, 20.4)), 0)
+        self.assertGreaterEqual(sum(made()), 10)
+        # The same star with its dip so late that it is faint until hour 20.4. The last measurement is at hour 20.88, so three are left after that.
+        later = int((20.45 - donor.dip[1]) / 0.145)
+        donor.light, donor.err, donor.dip = np.roll(donor.light, later), np.roll(donor.err, later), tuple(h + 0.145 * later for h in donor.dip)
+        self.assertEqual(sum(made()), 0)
+
+    def test_a_made_dip_looks_as_long_and_as_deep_as_the_open_one(self):
+        opened, _, _, ordinary = pictures.read(self.reports)
+        ratio = []
+        for k, donor in enumerate(opened[:40]):
+            # Written here once more: around the lowest of the medians of five, as far as a quarter of the largest loss is gone.
+            sizes = []
+            for h, y in ((donor.hours, donor.light), [np.array(pictures.Maker(k, ordinary).dipped(pictures.fast_then_slow, [donor])["light"][x]) for x in ("hours", "light")]):
+                h, y = h[np.isfinite(y)], y[np.isfinite(y)] / np.nanmedian(y)
+                five = np.array([np.median(y[max(0, i - 2):i + 3]) for i in range(len(y))])
+                bottom = int(np.argmin(five)); back = np.flatnonzero(five >= 1 - 0.25 * (1 - five.min()))
+                left, right = back[back < bottom][-1] + 1, back[back > bottom][0] - 1
+                sizes.append((h[right] - h[left], 1 - five.min()))
+            ratio.append(np.array(sizes[1]) / sizes[0])
+        np.testing.assert_allclose(np.median(ratio, axis=0), 1, atol=0.02)
 
     def test_the_seed_decides_and_the_salts_do_not(self):
         pictures_of = lambda key: [p["sha256"] for p in key["pictures"]]
