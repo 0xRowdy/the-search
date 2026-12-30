@@ -91,8 +91,10 @@ false alarms in 23 real channels, and took 1.57 times as long. The number is one
 [issue 165](https://github.com/0xRowdy/the-search/issues/165) has what is needed to decide it. Both tables are from `tools/check/added_scans.py bends`, which shares no code with the program.
 
 The step hangs on how long the scans take from beginning to end, not on the frequency. The bend by the Earth grows with the frequency: at 10 GHz it is up to seven steps, and three bends
-cover only a small part of that. The Earth's part can be worked out and taken out first (issue 165). Three bends cover one step and a half to either side. If the Earth can do more at the highest frequency of the files, the report says so. In the scans of
-Lalande 21185 it is 1.53 steps at 1926 MHz, in those of Wolf 359 and Ross 128 1.40.
+cover only a small part of that. The Earth's part can be worked out and taken out first (issue 165). Three bends cover one step and a half to either side. If the Earth can do more at the highest frequency of the files, the report says so. How much it can do goes
+with the telescope's distance from the Earth's axis and with the cosine of the declination, and is less at most hours. In scans that take as long as those of Lalande 21185 it is 1.53 steps at 1926 MHz for a telescope and a star on the
+equator, but 0.97 from Green Bank at that star's 36 degrees. For Wolf 359 it is 1.09 and for Ross 128 1.10. In the S band of Barnard's star, up to 2721 MHz, it is 1.60, and there the report says so. Where it does not know the
+telescope or the declination, it gives the number for the equator and says that. A tone that bends a little more than the paths do is not lost at once, as the first table shows, but a faint one can be.
 
 **What else it cannot find.** Tones that are off in one of the scans, or that jump. Signals wider than about 400 channels, 1.1 kHz. Pulses count by their mean strength only ([issue 166](https://github.com/0xRowdy/the-search/issues/166)). And nothing is added unless there are three
 scans of the target, equally long.

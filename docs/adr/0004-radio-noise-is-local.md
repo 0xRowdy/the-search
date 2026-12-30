@@ -112,24 +112,34 @@ upper one, and a cut could give another answer than the whole:
 | 1,475 | 7.0 | 7.0 |
 | 1,926 | 9.1 | 7.0 |
 
-Now f is the frequency of the tone, wherever the file begins and ends. `tools/check/bent_tones.py`, which shares no code with the program, makes SIMULATED tones that bend as much as the Earth can bend them. Followed through all scans of the target, of 387 each,
-with the middle for all and now:
+Now f is the frequency of the tone, wherever the file begins and ends. This is the most for a telescope and a star on the equator. Elsewhere it is less, by the telescope's distance from the Earth's axis and the cosine of the declination:
+at Green Bank 0.7845 of it at most. The limit does not go by that. It may only err by following too much.
+
+`tools/check/bent_tones.py`, which shares no code with the program, makes SIMULATED tones that bend as much as that. Followed through all scans of the target, with the middle for all and now:
 
 | SIMULATED tones of S/N 40 | 1,026 MHz | 1,475 MHz | 1,926 MHz |
 |---|---:|---:|---:|
-| Scans of 5 minutes, as far apart as those of Wolf 359 | 385 → 385 | 384 → 384 | 382 → 387 |
-| Scans of 30 minutes | 253 → 248 | 211 → 211 | 0 → 193 |
+| Scans of 5 minutes, as far apart as those of Wolf 359. The most on the equator, of 387 each | 385 → 385 | 384 → 384 | 382 → 387 |
+| Scans of 30 minutes. The most on the equator, of 387 each | 253 → 248 | 211 → 211 | 0 → 193 |
+| Of these, the ones that drift by 0.5 Hz/s at most | 249 → 244 of 249 | 208 → 208 of 240 | 0 → 189 of 232 |
+| Scans of 30 minutes. The most at Green Bank, those that drift by 0.5 Hz/s at most | 252 → 252 of 252 | 244 → 244 of 244 | 185 → 241 of 241 |
 
-At 1,926 MHz the old limit lost every such tone in long scans. At 1,026 MHz it allowed more than the Earth can do, and without that five are followed less. In short scans the drift is known only roughly. That leaves more room than the bend itself, and little changes. Four coarse channels in the real scans of each of three stars, searched as part of the whole file and as
-a cut of their own, without SIMULATED tones:
+- *Long scans.* In scans of 30 minutes the program searches for drifts of up to 0.5 Hz/s, as the report says. 138, 147 and 155 of the 387 tones drift faster in the middle of a scan. Of those that do not, 5, 32 and 43 are still
+  lost if they bend as on the equator. Each scan shows them, as the review below found, but a tone that bends within a scan can lie three steps off the straight line that fits it best, and beside the bend only two are allowed. With two steps more 232 of 240 and
+  218 of 232 are followed at 1,475 and 1,926 MHz. The [review of #211](https://github.com/0xRowdy/the-search/pull/211#issuecomment-8210652446) simulated it on its own: with the most that Green Bank can see, the old limit lost 30 of 122 tones at 1,926 MHz, and now none is lost.
+- *Short scans.* There the drift is known only roughly. That leaves more room than the bend itself, and for SIMULATED tones little changes. But the change of the drift is counted in whole steps. In the scans of Ross 128 a thin tone may change it by three of
+  them from 1,870 MHz on and by two below. With the middle it was two everywhere. So from 1,915 to 1,926 MHz 557 tones are followed there now, and 54 before. All 557 are heard elsewhere too.
 
-| | Followed, whole and cut, before | Now | Only in the sum, before | Now |
+Four coarse channels in the real scans of each of three stars, searched as part of the whole file and as a cut of their own, without SIMULATED tones:
+
+| | Followed, whole and cut, before | Now | Only in the sum and only at the target, before | Now |
 |---|---:|---:|---:|---:|
 | Wolf 359, 1170 to 1182 MHz | 5513, 5512 | 5512, 5512 | 1430, 1433 | 1433, 1433 |
 | Ross 128, 1525 to 1537 MHz | 12489, 12528 | 12528, 12529 | 197, 197 | 197, 197 |
 | Lalande 21185, 1692 to 1704 MHz | 9, 9 | 9, 9 | 4, 4 | 4, 4 |
 
-Now whole and cut have the same tones with the same S/N, but for the last 0.03 MHz of the cut of Ross 128, where the channels beyond its end are missing: one more is followed there, and two of the sum are others.
+Now whole and cut have the same tones with the same S/N, but for the last 0.2 MHz at either end of a cut, where the channels beyond it are missing. In the cut of Ross 128 one tone more is followed there, two of the sum are others, and one of
+the sum that is also heard elsewhere is missing, 0.13 MHz from the end. With one coarse channel more on either side all are the same (review of #211).
 
 **S/N helps to choose how a track goes on, but rules nothing out.** A signal may be off in place and in drift, each by 1 at the most, and the one with the smallest sum was taken. Beside a tone that stands
 still, a faint line can win that by a hair ([issue 185](https://github.com/0xRowdy/the-search/issues/185)). Now 0.3 times the natural logarithm of how much louder or fainter it is than expected is added, so 3 times as loud, or a third,

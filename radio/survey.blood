@@ -182,7 +182,7 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     let report = evidence.Report {
         channel: .Radio,
         origin,
-        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${added_text(on, rows, Axis { freq: highest * 1.0e6, ..axis }, starts, h, added, quiet.len(), added_swapped.len(), !alarms.is_empty(), unheard)}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}${left_out(adds, unlisted)}",
+        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${added_text(on, rows, Axis { freq: highest * 1.0e6, ..axis }, starts, heads[0][target[0]], added, quiet.len(), added_swapped.len(), !alarms.is_empty(), unheard)}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}${left_out(adds, unlisted)}",
         targets: if deaf == nchans { 0 } else { 1 },
         detections: found,
         controls,
@@ -365,7 +365,7 @@ priv fn unheard_text(unheard: (u64, u64), quiet: u64, all: bool, swaps: bool) ->
 
 /// What the report says about the tones `added` that only the scans added up show: how many are `quiet` elsewhere, why the others are not, and how many quiet ones there
 /// are with the roles `swapped`. `alarms` says whether there are false alarms of any kind, and `unheard` how many of the quiet ones lie where the receiver is not known
-/// to hear the sky, at the target and with the roles swapped. `axis` begins at the highest frequency, where the Earth bends a tone most.
+/// to hear the sky, at the target and with the roles swapped. `axis` begins at the highest frequency, where the Earth bends a tone most, and `h` is of a scan of the target.
 priv fn added_text(on: Vec<bool>, rows: Vec<u64>, axis: Axis, starts: Vec<f64>, h: Header, added: Vec<Track>, quiet: u64, swapped: u64, alarms: bool, unheard: (u64, u64)) -> str {
     let ons = [i for i in 0..on.len() if on[i]]
     if ons.len() < 2 { return "" }
@@ -390,10 +390,20 @@ priv fn added_text(on: Vec<bool>, rows: Vec<u64>, axis: Axis, starts: Vec<f64>, 
     if swaps { s.push(" With the roles of target and elsewhere swapped, where nothing from the target can be found, there are $swapped such tones instead of $quiet.") }
     s.push(unheard_text(unheard, quiet, added.len() == quiet, swaps))
     let whole = (starts[ons[ons.len() - 1]] - starts[ons[0]]) / axis.tsamp + (rows[ons[0]] - 1).to_f64()
-    let steps = bend(axis, 0) * axis.tsamp * axis.tsamp / bend_step(whole)
-    let most = (BENDS / 2).to_f64() + 0.5
-    if steps > most { s.push(" The turning Earth can bend a tone here by up to ${fixed(steps / most, 2)} times as much as the paths that were tried, and then it is missed.") }
+    let share = share_of_bend(h)
+    let times = (share ?? 1.0) * bend(axis, 0) * axis.tsamp * axis.tsamp / bend_step(whole) / ((BENDS / 2).to_f64() + 0.5)
+    if times > 1.0 {
+        let where = if share.is_some() { "From this telescope and at this declination" } else { "For a telescope and a star on the equator" }
+        s.push(" $where, the turning Earth can bend a tone by up to ${fixed(times, 2)} times as much as the paths that were tried. A faint one that bends more than they do can be missed.")
+    }
     s
+}
+
+/// The most that the turning Earth bends a tone in this scan, as a share of what it does (`bend`) for a telescope and a star on the equator. It goes with the telescope's
+/// distance from the Earth's axis and the cosine of the declination. `.None` if we do not know where the telescope stands or points.
+priv fn share_of_bend(h: Header) -> Option<f64> {
+    let (.Some(t), .Some(dec)) = (satellites.Telescope.numbered(h.telescope), h.dec_deg) else { return .None }
+    .Some(std.f64.sqrt(t.at[0] * t.at[0] + t.at[1] * t.at[1]) / RADIUS * std.f64.cos(dec * std.f64.PI / 180.0))
 }
 
 /// How many scans pointed at the target.
