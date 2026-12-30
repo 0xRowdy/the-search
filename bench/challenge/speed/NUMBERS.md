@@ -102,7 +102,7 @@ Here the first one is the slower of the two, and on all of GitHub's processors i
 So a new best on one processor need not be one on another. Four runs on the same kind of processor agree to about 1%.
 
 **So only one of them counts**, the AMD EPYC 9V74 that the file [processor](processor) names. A run draws up to 30 machines, one after the other, and the first that has it scores. GitHub
-[promises](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 4 cores and 16 GB and no kind of processor. This is what 287 machines had on 2026-12-29 and 30:
+[promises](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 4 cores and 16 GB and no kind of processor. This is what 287 machines had on 2026-12-29 and 30 (results.json has them run by run):
 
 | Processor | Machines |
 |---|---|
@@ -117,12 +117,13 @@ So a new best on one processor need not be one on another. Four runs on the same
 - **This changes**, and fast: the EPYC 9V74 was 7 of 20 machines at 10:42 UTC on 2026-12-30, and 0 of 20 at 10:48. Each machine writes its processor into the log of the run, so every run counts them again.
 - **Why this one:** four are about as common. Of these the EPYC 7763 stands apart from the others in the table before this one, and may go first: Microsoft has it in its
   [Dasv5 machines, and the EPYC 9V74 in the newer Dasv6](https://learn.microsoft.com/en-us/azure/virtual-machines/dedicated-hosts/general-purpose-skus). Between the other three there is little to choose.
-- **How long it takes:** the eleven runs that looked for it had it after 1 to 7 machines. With a share of 20%, 1 run in 800 would find none among 30, if the draws did not depend on each other. They do, so it will be more.
+- **How long it takes:** 19 runs had it after 1 to 11 machines, half of them within 3, and one that drew only 12 did not find it. With a share of 20%, 1 run in 800 would find none among 30, if the draws did not depend on each other. They do, so it will be more.
   Such a run ends after 5 minutes. After a scoring the rest of the 30 are drawn too, and the next run waits for that, up to 4 minutes.
-- **The release against itself** got [1.0000](https://github.com/0xRowdy/the-search/actions/runs/52735423975), [1.0018](https://github.com/0xRowdy/the-search/actions/runs/52735824712) and [1.0000](https://github.com/0xRowdy/the-search/actions/runs/52735829183) there, and 0.9992 in the first table. With itself as the best so far
+- **The release against itself** got [1.0000](https://github.com/0xRowdy/the-search/actions/runs/52735423975/attempts/1), [1.0018](https://github.com/0xRowdy/the-search/actions/runs/52735824712) and [1.0000](https://github.com/0xRowdy/the-search/actions/runs/52735829183) there, and 0.9992 in the first table. With itself as the best so far
   it got [no score](https://github.com/0xRowdy/the-search/actions/runs/52735819973), as it took 0.9998 of the best's time. A scan took 7.4 to 7.5 s, and a scoring 8 minutes, or 9.5 with a best.
-- **A run scores only once.** Before it builds anything, the machine leaves the mark `taken`, and whoever finds that does not score. Tried on GitHub: a program that does not compile, one that is refused, a timeout,
-  a runner that is killed, and a re-run. None led to a second scoring. The mark is needed: a timeout does not stop the draws, and 29 more machines came after it.
+- **A run scores only once.** Before it builds anything, the machine leaves the artifact `taken`, and whoever finds that does not score. Tried on GitHub: a program that does not compile, one that is refused, a timeout,
+  a runner that is killed, a machine that is switched off (GitHub gives it up after 45 minutes), and a re-run. None led to a second scoring.
+- **A machine that fails costs nothing, unless it is the one that scores.** The draws go on, and only the last job says whether there is a score. This is the shape that [Yukon's guide](https://www.yukon.org/llms-full.txt) asks for.
 
 ## Does it stand for the real scan?
 
@@ -211,8 +212,8 @@ The sign is that runs end with `no machine with the processor that counts took t
 
 ## Open points
 
-- **Yukon and the draws.** A run leaves two artifacts, `score` and `taken`, and for that Yukon's guide wants `runner.scoreArtifactName` to be set, here to `score`. A run without a right machine fails, and Yukon will
-  show the submission as failed. The guide says to submit again then. It does not say whether the same program is taken twice. Ask before the import.
+- **Yukon and the draws.** A run leaves three artifacts: `taken`, `result` with whatever score.py wrote, and `score`, the same file again if it counts. For that Yukon's guide wants `runner.scoreArtifactName` to be set, here to
+  `score`. A run without a right machine fails, and Yukon will show the submission as failed. The guide says to submit again then. It does not say whether the same program is taken twice. Ask before the import.
 - **Should the cadence count too?** 29% of its time goes into the sum of three scans, and nobody gets a score for making that faster. It is timed already. Between the two cadences above, the
   ratio of A, B and C differed by up to 2%, and that of the program without `along` by 7%. So more cadences have to be timed before anybody decides that.
 - **A smaller lead may do, now that only one processor counts.** Between any two of the programs above a scoring scatters by 0.7% at most on ours. On the EPYC 9V74 only the release against itself was timed more than once.
