@@ -31,8 +31,12 @@ pub struct Remote {
 
 const CHUNK: u64 = 1_048_576
 /// Long enough for gigabytes. A question to a live service deserves less.
-const MAX_SECONDS: u64 = 1800
+pub const MAX_SECONDS: u64 = 1800
 const RETRIES: u64 = 4
+
+/// How long a try may take for so many bytes, in seconds: a minute for the server, and then a line of 50 kB/s, as for `fetch_pieces`. Ours. The slowest of 108 parts of
+/// STScI's catalogues, of up to 4 MB, took 13 seconds on 2026-12-30.
+priv fn time_for(bytes: u64) -> u64 { std.num.min(60 + bytes / 50_000, MAX_SECONDS) }
 
 /// The lowercase hex SHA-256 of a file and its length, read a piece at a time to its end.
 pub fn digest_file(path: str) -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -65,18 +69,19 @@ pub fn fetch_pinned(cache: str, url: str, sha256: str, max_bytes: u64) -> Fetche
     requires sha256.len() == 64 && max_bytes > 0
 {
     if cached(cache, url, sha256) is .Some(got) { return got }
-    download(cache, url, max_bytes, .Some(sha256.clone()), "=https,http", "")?.file
+    download(cache, url, max_bytes, .Some(sha256.clone()), "=https,http", "", time_for(max_bytes))?.file
 }
 
 /// Asks a live service, whose answer may differ each time. With `reuse`, the answer already in
 /// `cache` is returned instead, so a run can be repeated offline. If that copy is damaged and the
 /// service now says something else, this fails: a repeated run never changes its data quietly.
-/// A try ends after `max_seconds`, and no other begins once that long has passed. `agent` is what the
+/// A try ends after `max_seconds`, and no other begins once that long has passed. A server that says nothing costs that long, so
+/// the caller has to know how long honest answers take. `agent` is what the
 /// service is told is asking; if empty, that is curl. With `once` exactly one request is sent: curl does not ask
 /// again by itself, and an answer that points elsewhere is an error. `question` is JSON to send with POST. `url` then
 /// ends in `#` and the question, which curl does not send: without it two questions would be taken for one.
 pub fn fetch_live(
-    cache: str, url: str, max_bytes: u64, reuse: bool, max_seconds: u64 = MAX_SECONDS, agent: str = "", once: bool = false, question: str = "",
+    cache: str, url: str, max_bytes: u64, reuse: bool, max_seconds: u64, agent: str = "", once: bool = false, question: str = "",
 ) -> Fetched
     needs { std.sys.Fs, std.sys.Process }
     fails { Error, std.sys.IoError }
@@ -120,7 +125,7 @@ pub fn fetch_end(cache: str, url: str, len: u64, reuse: bool) -> (Remote, Fetche
         if cached(cache, part_url(url, at, of.size - at), sha) is .Some(got) { return (of, got) }
         want = .Some(sha.clone())
     }
-    let got = download(cache, url, len, want, "=https", "-$len")?
+    let got = download(cache, url, len, want, "=https", "-$len", time_for(len))?
     let of = Remote { url: url.clone(), size: got.size, tag: got.tag.clone() }
     let at = of.size - std.num.min(len, of.size)
     check_tag(of)?
@@ -146,7 +151,7 @@ pub fn fetch_part(cache: str, of: Remote, at: u64, len: u64) -> Fetched
         if cached(cache, url, sha) is .Some(got) { return got }
         want = .Some(sha.clone())
     }
-    let file = check_part(download(cache, of.url, len, want, "=https", "$at-${at + len - 1}")?, of, at, len)?
+    let file = check_part(download(cache, of.url, len, want, "=https", "$at-${at + len - 1}", time_for(len))?, of, at, len)?
     std.sys.Fs.write_atomic(index, "${file.source.sha256} $key")?
     file
 }
@@ -207,7 +212,7 @@ pub fn fetch_pinned_part(cache: str, url: str, at: u64, len: u64, sha256: str) -
 {
     let named = part_url(url, at, len)
     if cached(cache, named, sha256) is .Some(got) { return got }
-    let file = download(cache, url, len, .Some(sha256.clone()), "=https", "$at-${at + len - 1}")?.file
+    let file = download(cache, url, len, .Some(sha256.clone()), "=https", "$at-${at + len - 1}", time_for(len))?.file
     Fetched { path: file.path.clone(), source: evidence.Source { url: named, ..file.source.clone() } }
 }
 
@@ -269,7 +274,7 @@ priv struct Answer { file: Fetched, at: u64, size: u64, tag: str }
 /// Downloads to a temporary name, checks the bytes, then moves the file to the name of its digest.
 /// `range` is empty for a whole file, or written as in HTTP: `0-99`, or `-100` for the last 100 bytes.
 priv fn download(
-    cache: str, url: str, max_bytes: u64, want: Option<str>, protocols: str, range: str, max_seconds: u64 = MAX_SECONDS, agent: str = "",
+    cache: str, url: str, max_bytes: u64, want: Option<str>, protocols: str, range: str, max_seconds: u64, agent: str = "",
     once: bool = false, question: str = "",
 ) -> Answer
     needs { std.sys.Fs, std.sys.Process }

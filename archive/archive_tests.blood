@@ -128,24 +128,24 @@ test "answers that are not the file are errors that say why" {
 test "a live answer can be replayed offline" {
     provide { std.sys.MemFs, FakeCurl("abc", "200") } {
         assert !has_answer("c", URL)?
-        let got = fetch_live("c", URL, 100, false)?
+        let got = fetch_live("c", URL, 100, false, 100)?
         assert has_answer("c", URL)? && !has_answer("c", "$URL?")?
-        provide { FakeCurl("", "") } { assert fetch_live("c", URL, 100, true)? == got }
+        provide { FakeCurl("", "") } { assert fetch_live("c", URL, 100, true, 100)? == got }
     }
 }
 
 test "replay never changes the data quietly" {
     provide { std.sys.MemFs, FakeCurl("abc", "200") } {
-        let _ = fetch_live("c", URL, 100, false)?
+        let _ = fetch_live("c", URL, 100, false, 100)?
         std.sys.write_text("c/$ABC", "rot")?
         provide { FakeCurl("xyz", "200") } {
-            let refused = try { let _ = fetch_live("c", URL, 100, true)?; false } catch {
+            let refused = try { let _ = fetch_live("c", URL, 100, true, 100)?; false } catch {
                 Error.Digest { want, got, .. } => want == ABC && got == XYZ
                 _ => ?
             }
             assert refused
             // Asking for a new answer on purpose still works.
-            assert fetch_live("c", URL, 100, false)?.source.sha256 == XYZ
+            assert fetch_live("c", URL, 100, false, 100)?.source.sha256 == XYZ
         }
     }
 }
@@ -153,11 +153,11 @@ test "replay never changes the data quietly" {
 test "a damaged record of the last answer stops a replay" {
     let index = "c/url-${hex(std.crypto.sha256(URL))}"
     provide { std.sys.MemFs, FakeCurl("abc", "200") } {
-        let _ = fetch_live("c", URL, 100, false)?
+        let _ = fetch_live("c", URL, 100, false, 100)?
         // Empty, and a record that belongs to another URL.
         for text in ["", "$ABC https://example.org/y"] {
             std.sys.write_text(index, text)?
-            let msg = try { let _ = fetch_live("c", URL, 100, true)?; "" } catch {
+            let msg = try { let _ = fetch_live("c", URL, 100, true, 100)?; "" } catch {
                 Error.Transfer { detail, .. } => detail.clone()
                 _ => ?
             }
@@ -201,7 +201,7 @@ test "a cache that cannot be written is an error at once" {
 test "plain HTTP is for pinned files only" {
     provide { std.sys.MemFs, FakeCurl("abc", "200") } {
         assert fetch_pinned("c", "http://example.org/x", ABC, 100)?.source.bytes == 3
-        let msg = try { let _ = fetch_live("c", "http://example.org/x", 100, false)?; "" } catch {
+        let msg = try { let _ = fetch_live("c", "http://example.org/x", 100, false, 100)?; "" } catch {
             Error.Transfer { detail, .. } => detail.clone()
             _ => ?
         }
@@ -342,7 +342,7 @@ test "one byte is enough to ask for" {
         assert end.source.sha256 == sha && fetch_part("c", of, 0, 1)?.source == end.source
     }
     provide { std.sys.MemFs, FakeCurl("a", "200") } {
-        assert fetch_pinned("c", URL, sha, 1)? == fetch_live("c", URL, 1, false)?
+        assert fetch_pinned("c", URL, sha, 1)? == fetch_live("c", URL, 1, false, 100)?
     }
 }
 
