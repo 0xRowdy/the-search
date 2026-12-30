@@ -612,6 +612,75 @@ priv fn same_tone(a: u64, b: u64, off: u64, turned: i64) -> bool {
     follow(looks, seen, Axis { freq: 1.0e6, ..axis() }, LIMITS).len() == 1
 }
 
+test "the turning Earth bends a tone as much as its frequency says, whichever way the channels run" {
+    // SPIN^3 * RADIUS / c * f / width by hand: 4.125e-9 channels per second each second at 1 GHz in channels of 2 kHz. After 250,000 of them it is 1.5 or 0.5 GHz.
+    let up = Axis { freq: 1.0e9, width: 2000.0, tsamp: 18.253611, channels: 1.0e6 }
+    let down = Axis { falls: true, ..up }
+    for (axis, chan, times) in [(up, 0u64, 1.0f64), (down, 0, 1.0), (up, 250_000, 1.5), (down, 250_000, 0.5)] {
+        assert (bend(axis, chan) / 4.125e-9 - times).abs() < 1.0e-3
+        // The same for a piece that begins before that channel.
+        if chan > 0 { assert (bend(beginning_at(axis, 100_000), chan - 100_000) / bend(axis, chan) - 1.0).abs() < 1.0e-12 }
+    }
+}
+
+/// As if 8192 channels held all from 1 to 2 GHz, in spectra of 20,000 s. SPIN^3 * RADIUS / c * f / width is 6.758e-11 channels per second each second at 1 GHz, by hand.
+/// So 40 spectra later the turning Earth has bent a tone off its straight path by up to 23.7 channels in channel 800, 41.2 in channel 7400 and 32.4 in the middle of the band.
+const OCTAVE: Axis = Axis { freq: 1.0e9, width: 122070.3125, tsamp: 20_000.0, channels: 8192.0 }
+
+/// Scan `i` of a cadence with 40 such spectra from start to start. Even ones are of the target.
+priv fn octave(i: u64, power: [f32]) -> Look from { power } {
+    let s = Spectra { rows: 16, width: WIDE, power }
+    Look { on: i % 2 == 0, start: 800_000.0 * i.to_f64(), s, noise: local_noise(total_power(s), 1024) }
+}
+
+priv fn found_at(chan: u64) -> Found { Found { lines: [], signals: [signal(chan, chan, chan, 0, 1, 30.0)] } }
+
+test "a signal of the target is looked for elsewhere as far off as the Earth bends a tone of its frequency" {
+    // To know the drift to a channel in 15 spectra, and the place to one, leaves 2 * (1 + 40 / 15) = 7.33 channels more: 31.1 in channel 800 and 48.5 in channel 7400. With the
+    // middle of the band it would be 39.8 for both.
+    let (quiet, too) = (scan(0.0, [], 40), scan(0.0, [], 41))
+    let (from, to) = (octave(0, quiet), octave(1, too))
+    for (chan, off, there) in [(800u64, 30u64, true), (800, 33, false), (7400, 47, true), (7400, 50, false)] {
+        let g = signal(chan, chan, chan, 0, 1, 30.0)
+        assert is_also_in(g, from, to, found_at(chan + off), OCTAVE) == there
+        // The scan itself holds noise alone. So what was found in it is all that can be heard.
+        let heard = listen([g], [from.clone(), to.clone()], [0], to, found_at(chan + off), OCTAVE, 10.0)
+        assert (heard.snr == 30.0) == there && loud(heard) == there
+    }
+}
+
+test "a signal of two channels is listened for as a whole as far off as the Earth bends a tone of its frequency" {
+    // For two channels it is 3 * (1 + 40 / 15) = 11 channels and the bend: 34.7 and 52.2, and up to two more, because such a line still
+    // touches it. With the middle of the band it would be 43.4 for both. One channel alone reaches 32 and 49.
+    let quiet = scan(0.0, [], 40)
+    let from = octave(0, quiet)
+    for (chan, off, there) in [(800u64, 34u64, true), (800, 43, false), (7400, 51, true), (7400, 62, false)] {
+        let power = scan(0.0, [Fake { at: (chan + off).to_f64(), rate: 0.0, bend: 0.0, level: 12.0 }], 41)
+        let to = octave(1, power)
+        let (heard, _) = loudest_on(signal(chan, chan, chan + 1, 0, 1, 30.0), from.s, 800_000.0, to, [], OCTAVE)
+        assert loud(heard) == there
+    }
+}
+
+test "a tone that only the sum shows is looked for elsewhere as far off as the Earth bends a tone of its frequency" {
+    provide { std.tasks.PoolTasks } {
+        // As for a signal of one scan: 31.1 and 48.5 channels, and 39.8 with the middle of the band.
+        for (chan, off, there) in [(800u64, 26u64, true), (800, 38, false), (7400, 45, true), (7400, 58, false)] {
+            let faint = Fake { at: chan.to_f64(), rate: 3.0 / 273.804165, bend: 0.0, level: 7.0 }
+            let copy = Fake { at: (chan + off).to_f64(), level: 30.0, ..faint }
+            // The first scan elsewhere has the copy, the other two have noise. `scan` counts in spectra of 18.253611 s, and 40 of them are 730.14444 s.
+            let after = [730.14444 * i.to_f64() for i in 0..6]
+            let power: Vec<Vec<f32>> = [scan(0.0, [faint], 40), scan(after[1], [copy], 41), scan(after[2], [faint], 42), scan(after[3], [], 43), scan(after[4], [faint], 44), scan(after[5], [], 45)]
+            let looks: Vec<Look> = [octave(i, power[i]) for i in 0..6]
+            let seen = listen_to_all(looks, LIMITS)
+            // The same tone as a signal of each scan of the target. If those are also elsewhere, the sum has nothing of its own left.
+            for i in 0..3 { seen[2 * i].signals.push(signal(chan + 16 * i, chan + 16 * i, chan + 16 * i, 3, 1, 9.0)) }
+            let found = follow_added(looks, seen, [], OCTAVE, LIMITS)
+            assert found.len() == 1 && found[0].left.is_some() == there && (found[0].on[0].line.chan.to_f64() - faint.at).abs() < 3.0 && found[0].also_elsewhere() == there
+        }
+    }
+}
+
 test "a short scan tells less of a drift, so it leaves more room for the next scan" {
     // One channel in a scan of 9 spectra, 146 s, is 13.7 channels after 2000 s, and 8 steps.
     assert same_tone(9, 50, 13, 8) && same_tone(50, 9, 0, 8) && same_tone(9, 9, 13, 8)
