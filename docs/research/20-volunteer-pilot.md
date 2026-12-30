@@ -222,11 +222,13 @@ Each column is about 173 SIMULATED dips, as deep, long and noisy as the open one
 |---|---|
 | The two reports, from the version that has the light curves, 2026-12-30 | `0eab3157d898532bd619211f31a5a2cde005e7bc5439f1d9d1c4e0c23fa1b51b` and `4868be0726b661984bac39e399ec943fa045853e9eb9ebbfea823ede49e8b4ae` |
 | `secret.txt` with the seed, written down before the pictures were made, 2026-12-30 | `f0c7b199f2457325e6ef45f4754e30bfdf1c51d5eec463d68c33b49391ca3ed8` |
-| `key.json`, what each picture is, with the SHA-256 of its pixels | follows when the pictures are made |
+| `key.json`, what each picture is, with the SHA-256 of its pixels | `832dcffa18fbc1db50708ef10e29a9ddf7c359a543ea0e204dc7c891c2e2bc69` |
 
 Both files hold 32 random bytes that serve for nothing else. Without these somebody could try seeds, or lists, until the SHA-256 fits.
 
 **How to check this after the round.** Make the pictures from the seed and the two reports with [`pictures.py`](../../tools/pilot/pictures.py) and the versions that it names, numpy 2.4.0 and matplotlib 3.10.8. `key.json` then has the SHA-256 above. We tried it with two trial seeds: macOS on ARM and Linux on x86-64 gave the same `key.json`. The PNG files differ, because each system packs them in its own way. So the key holds the SHA-256 of the pixels: red, green and blue of each, row after row. About one seed in 340 makes no set, because no ordinary star of the right brightness is left ([review](https://github.com/0xRowdy/the-search/pull/249#issuecomment-8238140029)). The script says so and draws nothing.
+
+The pictures of this set were made twice on Linux, with the same bytes. In it none of the numbers above differs between the 75 open and the 22 SIMULATED dips: the smallest P is 0.17. Nobody has looked at the 120 pictures yet, only at the six that explain the choices.
 
 **This is the fourth set.** We threw the first away, because some of its dips had a side missing, and the second, because one of its examples had its bottom missing. The third was judged, and what the judges said led to this one. The first two seeds went with their sets. Of the 120 pictures in each, we had looked at one in the first set and at none in the second.
 
