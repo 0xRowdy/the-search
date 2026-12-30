@@ -3,6 +3,16 @@ namespace roman
 /// A star of a catalogue so many milliarcseconds north of one of `nights`.
 priv fn listed_at(star: u64, north_mas: f64, name: str) -> Variable { Variable { name: name.clone(), ra: place(star).0, dec: place(star).1 + north_mas / MAS } }
 
+/// The light curves of these stars.
+priv fn those(stars: Vec<Steadiness>) -> Set<u64> {
+    let out: Set<u64> = Set.new()
+    for s in stars { let _ = out.insert(s.curve) }
+    out
+}
+
+/// How many of these stars have only the 20 measurements of a first run.
+priv fn Field.seldom(f: Field, stars: Vec<Steadiness>) -> u64 { stars.count { s => f.curves[s.curve].points.len() == 20 } }
+
 test "a pulsating star is the least steady one where OGLE lists it, and pairs of stars are none" {
     // SYNTHETIC: OGLE's first star stands half way between the middle star and its neighbour, 0.35 arcseconds from each. The neighbour varies more.
     let f = night({ i, _e => Change { noise: if i == 289 { 9.0 } else { 1.0 } } })?
@@ -24,7 +34,8 @@ test "ordinary stars scatter as most do, and have no dip and no name" {
     let f = night({ i, _e => Change { noise: if i % 10 == 0 { 3.0 } else if i % 10 == 1 { 0.33 } else { 1.0 } } })?
     let levels = f.levels(20)
     let ranked = f.steadiness(levels, 20, 100.0)
-    let picked = f.ordinary(ranked, [], [])
+    let all = Found { dips: [], nothing: those(ranked) }
+    let picked = f.ordinary(ranked, all, [])
     // Stars stand 10 arcseconds apart, 17 in a row. The neighbour is taken for the middle star, and both scatter like most.
     let numbers = [(f.curves[s.curve].dec * 360.0 + 0.5).to_u64() * 17 + ((f.curves[s.curve].ra - 10.0) * 360.0 + 0.5).to_u64() for s in picked]
     assert numbers.all { i => i % 10 > 1 }
@@ -32,16 +43,34 @@ test "ordinary stars scatter as most do, and have no dip and no name" {
     // Without a quarter at each end that is 19, 60, 38, 24 and 7, and 20 at most are picked.
     let of: Vec<u64> = Vec.from_fn(10) { k => picked.count { s => (2.0 * (ab_mag(s.flux) - 18.0)).to_u64() == k } }
     assert of[1] >= 18 && of[1] <= 19 && of.slice(2, 10) == [20, 20, 20, 7, 0, 0, 0, 0] && of[0] == 0
-    assert [s.curve for s in f.ordinary(ranked, [], [])] == [s.curve for s in picked]
+    assert [s.curve for s in f.ordinary(ranked, all, [])] == [s.curve for s in picked]
     // They are not the first in the list: chance picks them.
     let bright = [s.curve for s in ranked if ab_mag(s.flux) >= 19.0 && ab_mag(s.flux) < 19.5]
     assert [s.curve for s in picked if ab_mag(s.flux) >= 19.0 && ab_mag(s.flux) < 19.5] != bright.slice(30, 50)
 
     // One of them dims, and another is a variable star of OGLE's. Of 11 stars 7 are in the middle, so there 5 are left.
     let last = [s for s in picked if ab_mag(s.flux) >= 20.5]
-    let run = f.runs(levels)[0]
-    let dip = Event { star: last[0], run: run.clone(), light: f.light(last[0].curve, levels, run), dip: Dip { from: 1, to: 2, points: 2, depth: 0.1, deepest: 0.1, ln_p: -1.0 } }
+    let but_one = Found { dips: [], nothing: those([s for s in ranked if s.curve != last[0].curve]) }
     let there = f.curves[last[1].curve]
-    let left = [s.curve for s in f.ordinary(ranked, [dip], [Variable { name: "OGLE-LMC-ECL-2, NC", ra: there.ra, dec: there.dec }]) if ab_mag(s.flux) >= 20.5]
+    let left = [s.curve for s in f.ordinary(ranked, but_one, [Variable { name: "OGLE-LMC-ECL-2, NC", ra: there.ra, dec: there.dec }]) if ab_mag(s.flux) >= 20.5]
     assert left.len() == 5 && !left.contains(last[0].curve) && !left.contains(last[1].curve)
+}
+
+test "a star that was measured too seldom to be searched is no ordinary star" {
+    provide { std.tasks.PoolTasks } {
+        // SYNTHETIC: every third star is only listed in the 20 exposures of the first run. 290 stars take 21 measurements each, so nobody looked for a dip in it.
+        let f = nights([20, 80]) { i, e => Change { listed: i % 3 != 0 || e < 20 } }?
+        let ranked = f.steadiness(f.levels(20), 20, 100.0)
+        let found = f.dips(f.levels(20), ranked)
+        assert found.dips.is_empty() && f.seldom(ranked) > 50
+        let picked = f.ordinary(ranked, found, [])
+        assert !picked.is_empty() && f.seldom(picked) == 0
+        // Without the search one could not tell.
+        assert f.seldom(f.ordinary(ranked, Found { dips: [], nothing: those(ranked) }, [])) > 0
+
+        // Nothing was searched, so there is no star without a dip either.
+        let short = nights([20]) { _i, _e => Change {} }?
+        let some = short.steadiness(short.levels(20), 20, 100.0)
+        assert some.len() > 200 && short.ordinary(some, short.dips(short.levels(20), some), []).is_empty()
+    }
 }
