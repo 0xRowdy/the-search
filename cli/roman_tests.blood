@@ -257,6 +257,64 @@ test "roman: a closer look reads the rows and the map of an exposure, and says w
     }
 }
 
+test "roman: the light curves of dips, pulsating stars and ordinary stars are kept whole, and old reports without them are still read" {
+    // SYNTHETIC: 60 stars of AB 19.65 in 5 exposures, and two days later in 40 within ten hours, the second half of these 10% brighter as a whole. Star 7
+    // loses 40% from the 11th to the 20th of the 40, and star 9 from the first to the 8th. Star 12 has no measurement in the fifth.
+    let run = RomanRun { field: roman.Field.new("F146", ROMAN_RADIUS_MAS), sources: [], skipped: [] }
+    for k in 0..45 {
+        let seen: Vec<roman.Seen> = []
+        for i in 0..60 {
+            if i == 12 && k == 9 { continue }
+            let left: f64 = if i == 7 && k >= 15 && k < 25 || i == 9 && k >= 5 && k < 13 { 0.6 } else { 1.0 }
+            let level: f64 = if k < 25 { 1.0 } else { 1.1 }
+            seen.push(roman.Seen { ra: 80.0, dec: i.to_f64() / 100.0, flux: (50000.0 * left * level * (1.0 + 0.01 * ((i * 7 + k * 11) % 5).to_f64())).to_f32(), err: 100.5, image_flags: 0, psf_flags: 0, warning_flags: 0 })
+        }
+        run.field.add(roman.Exposure { at: if k < 5 { 61318.0 + 0.01 * k.to_f64() } else { 61320.0 + 0.01 * (k - 5).to_f64() }, program: "1018", detector: "WFI01", filter: "F146", seen, left_out: [], outline: [] })?
+    }
+    let f = run.field
+    let (_, levels, ranked) = roman_ranking(f)
+    let found = provide { std.tasks.PoolTasks } { f.dips(levels, ranked) }
+    let ogle: Vec<roman.Variable> = [roman.Variable { name: "OGLE-LMC-RRLYR-1, RRab", ra: 80.0, dec: 0.12 }]
+    let stars = roman_stars(f, ranked, found, .Some(ogle.clone()))
+    let s = RomanSummary { stars: .Some(stars), ..roman_summary(run, 1018, 1, 45, .Some(45)) }
+    let told = std.json.encode(s)
+    let back: RomanSummary = std.json.decode(told)?
+    let .Some(kept) = back.stars else { fail RomanFailure { what: "no light curves" } }
+
+    assert kept.dips.len() == 2 && found.dips.len() == 2
+    let late = kept.dips[kept.dips.find_index { d => (d.light.dec - 0.07).abs() < 1.0e-9 } ?? 9]
+    let early = kept.dips[kept.dips.find_index { d => (d.light.dec - 0.09).abs() < 1.0e-9 } ?? 9]
+    // The dates of the second run, although a place in a run is not a place among all exposures.
+    assert (late.first_mjd_utc, late.last_mjd_utc) == (61320.1, 61320.0 + 0.01 * 19.0) && !late.start_cut_off && !late.end_cut_off
+    assert early.first_mjd_utc == 61320.0 && early.start_cut_off && !early.end_cut_off
+    // As published, and the level apart. By hand: 50000 times 0.6 times 1.04, for (7 * 7 + 15 * 11) % 5 = 4.
+    assert late.light.flux_njy.len() == 45 && late.light.flux_njy[15] == .Some(31200.0f32) && late.light.err_njy[15] == .Some(100.5f32)
+    let (first, last) = (back.exposures[0].level ?? 0.0, back.exposures[44].level ?? 0.0)
+    assert back.exposures.len() == 45 && last / first > 1.08 && last / first < 1.12
+
+    let .Some(pulsating) = kept.pulsating else { fail RomanFailure { what: "no pulsating stars" } }
+    assert pulsating.len() == 1 && pulsating[0].listed == "OGLE-LMC-RRLYR-1, RRab, 0.00 arcsec away"
+    assert pulsating[0].light.flux_njy[9] is .None && pulsating[0].light.err_njy[9] is .None && pulsating[0].light.flux_njy.count { x => x.is_some() } == 44
+    // All are of AB 19.5 to 20.
+    assert kept.ordinary.len() == 20 && kept.ordinary.all { c => (c.dec - 0.07).abs() > 1.0e-9 && (c.dec - 0.09).abs() > 1.0e-9 && (c.dec - 0.12).abs() > 1.0e-9 }
+    // A star of the 20 that is on OGLE's list is not among them, be it pulsating or a pair.
+    let at = kept.ordinary[0].dec
+    let without = roman_stars(f, ranked, found, .Some([ogle[0].clone(), roman.Variable { name: "OGLE-LMC-ECL-1, NC", ra: 80.0, dec: at }])).ordinary
+    assert without.len() == 20 && !without.any { c => (c.dec - at).abs() < 1.0e-9 }
+    assert roman_told(kept) == "\nWith --json the report also holds the light curves of the 2 stars that dim, of 1 pulsating stars that OGLE lists, and of 20 ordinary stars.\n"
+
+    // Nobody could be asked for pulsating stars. That is not the same as none.
+    assert roman_stars(f, ranked, found, .None).pulsating is .None && roman_told(roman_stars(f, ranked, found, .None)).contains(", of no pulsating stars, because no list of them was read, ")
+
+    // Version 0.5.0 knew neither these light curves nor the level of an exposure.
+    let old = told[0..told.find(",\"stars\":") ?? 0].clone()
+    old.push("}")
+    for e in s.exposures { if e.level is .Some(x) { old = old.replace(",\"level\":$x,\"measured\"", ",\"measured\"") } }
+    assert old.len() > 1000 && !old.contains("\"measured\":60,\"level\"")
+    let then: RomanSummary = std.json.decode(old)?
+    assert then.stars is .None && then.exposures[0].level is .None && then.exposures[0].measured == 60 && then.least_steady.len() == 10
+}
+
 test "roman: exposures that are brighter as a whole do not add to the scatter" {
     // Without levelling, 10% between the two halves would make the typical scatter 7%.
     let s = roman_summary(field(12, 1.1)?, 1018, 3, 40, .None)
@@ -378,6 +436,11 @@ test "roman: the command, from the lists on the web to what it prints" {
         std.sys.write_text("roman.json", std.sys.Fs.read_text("out")?)?
         provide { Printed, std.sys.Clock.Fixed } { assert run(["page", "roman.json"])? == 0 }
         let shown = std.sys.Fs.read_text("out")?
+        // The page shows no light curve, so those in the report do not make it larger.
+        assert s.stars is .Some(_)
+        std.sys.write_text("roman.json", std.json.encode(RomanSummary { stars: .None, ..s.clone() }))?
+        provide { Printed, std.sys.Clock.Fixed } { assert run(["page", "roman.json"])? == 0 }
+        assert std.sys.Fs.read_text("out")? == shown
         assert shown.contains("of the Roman Space Telescope, detector 1") && shown.contains("Run on <bdi>2026-12-27</bdi> (UTC) with version <bdi>$VERSION</bdi> of the program.")
         // The list, the end of four files, and three parts of each of the three that hold something. No star has the ten
         // points it takes to be shown, so nothing is looked at closer.

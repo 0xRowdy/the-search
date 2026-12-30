@@ -1,6 +1,6 @@
 # 20. Lending computers: where they help, and what a small pilot can test
 
-People ask whether they can lend us a computer. This note collects what is needed to decide that. [ADR 0008](../adr/0008-a-small-volunteer-pilot.md) proposes
+People ask whether they can lend us a computer. This note collects what is needed to decide that. [ADR 0008](../adr/0008-a-small-volunteer-pilot.md) decides
 what to do. Measured on 2026-12-30 with the released version 0.4.1. It changes nothing in the program.
 
 Each number is marked: **[m]** measured by us, **[s]** from the source beside it, **[e]** our estimate, which can be wrong by a factor of a few.
@@ -138,7 +138,7 @@ faint dips nobody has an answer. A **judged picture** is a small one: at least f
 
 We tried on the published reports of detectors 1 and 2 what the program can decide by itself **[m]**:
 
-- **"Only a part of the dip is there."** The program knows when the observations begin and end. There are two stretches, of 6.9 and 21.0 hours. Of the 330 open dips 68 touch an end, and 262 are whole. Of these, 256 lie in the 21 hours.
+- **"Only a part of the dip is there."** The program knows when the observations begin and end. There are two stretches, of 6.9 and 21.0 hours. Of the 330 open dips 71 are cut off by the beginning or the end, or by the first or last measurement of the star. Of the other 259, 253 lie in the 21 hours. Not cut off does not mean whole: the star was measured on both sides, but maybe only on the slope. In 14 of the 253 the light never comes back, on one side, to within its usual scatter ([review](https://github.com/0xRowdy/the-search/pull/245#issuecomment-8236600283)). The report marks the others ([note 14](14-roman-dips.md#light-curves-in-the-report)).
 - **"The points jump."** Such stars exist: of the 20 stars that vary most, ten jump from one exposure to the next. But none of the ten has a dip in the lists. The search asks for many faint points in a row, and with the exposures in random order it found none in either detector ([note 14](14-roman-dips.md#what-the-search-found)). A choice that never fits only
   confuses.
 
@@ -158,7 +158,7 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 - **All SIMULATED dips, in A and in C, have one recipe.** The script picks an open dip by chance and takes its depth, length and brightness. Then it takes an ordinary star of that brightness without a dip, one that scatters as much as most, and multiplies the dip into its real light. Without this one could tell C by a light that is too quiet, or a dip that is too shallow.
 - **"One bottom" matters.** Two equal bottoms are the same on both sides. The [reviewer](https://github.com/0xRowdy/the-search/pull/218#issuecomment-8219826731) made 840 SIMULATED dips like these: the mirror image differed clearly in about 92% of the lopsided ones and in 6% of the double ones.
 - **The second panel is made in the same way for every picture:** the lowest part of the light and its surroundings, and in grey the same mirrored about its middle. In B it shows one of several low parts, so the first panel decides.
-- **The report must hold more light curves:** those of the dips, of the pulsating stars and of some ordinary stars. Today it holds the 20 steadiest and the 20 that vary most, on two detectors.
+- **The report holds the light curves for that:** those of the dips, of the pulsating stars and of 200 ordinary stars for each detector ([note 14](14-roman-dips.md#light-curves-in-the-report)). Up to version 0.5.0 it held the 10 steadiest and the 10 that vary most.
 - **Everything SIMULATED is made by one script from a fixed seed**, so that anybody gets the same pictures. The list of what each picture was is published when the round is over. Its SHA-256 is published before, so that we cannot change it.
 - **Nothing gives the answer away.** The files have numbers for names, given by chance after mixing, and are shown in random order. Zooniverse gets no other data with them.
 - **Each picture says "Some pictures here are SIMULATED. This may be one."**, the real ones too. Zooniverse hosts the pictures of every project publicly ([its rules](https://help.zooniverse.org/getting-started/lab-policies/)), and somebody may pass one on without the page around it.
@@ -197,8 +197,6 @@ takes about nine people like those, or five who do all 120 in an hour each. We w
 
 **[Zooniverse](https://help.zooniverse.org/getting-started/lab-policies/) can be used by anybody, free.** A "public" project that is not on its list needs no review, shows a banner that says so, and may hold 10,000 pictures for each user. It
 stops showing a picture after a number of votes. Its [feedback](https://help.zooniverse.org/next-steps/feedback/) keeps the right answer in the picture's data. We have not made an account, so we have tried none of this.
-
-What we do not have: **the report does not hold the light curve of a dip**, only words and numbers. So there are no pictures yet.
 
 ## Is a report the same everywhere?
 
