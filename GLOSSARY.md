@@ -91,6 +91,11 @@ out has failed.
 **Known answer**: a published result from real data that a channel must reproduce.
 _Avoid_: smoke test, demo.
 
+**Judged picture**: the light curve of a real, open dip for which at least four of five people chose the same shape. It says what the light does, not what the star is.
+So it is no **known answer** and no **check**, and it changes no **status** (docs/adr/0008).
+
+**Test picture**: a picture that people judge among the others and whose answer we know, because a catalogue has it or because it is SIMULATED.
+
 **Injection**: a synthetic signal added to real data to see whether the channel finds it.
 
 **Completeness**: the fraction of injections recovered, with its interval.

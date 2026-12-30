@@ -13,7 +13,7 @@ Each number is marked: **[m]** measured by us, **[s]** from the source beside it
 - **A deeper search.** Today the program measures in 8 places of the band what it misses. In every place it takes 8 times as long: 68 days on all eight cores of our newest computer, as long as the download. **From there on lent
   computers help.** With all that is on our list it is two to four years for that computer **[e]**.
 - **A report is the same on every computer we tried**, byte for byte. So reports from two strangers can be compared by one line of 64 characters.
-- **Judged pictures can teach the program.** We have known answers for eclipses, and hardly any for the faint dips. Whoever judges pictures makes such answers, and then anybody can write a check and test it.
+- **Judged pictures are a test for new checks.** The program cannot say what a dip looks like, and for faint dips no catalogue can either. Pictures on which four of five people agree can test a check that anybody may write. They say what the light does, not what the star is.
 
 ## Do we need more computers for today's search?
 
@@ -47,7 +47,7 @@ between two scans. Files that are listed twice count once. "Star" is whatever th
 
 - **"Today's search" means the two numbers in the first column for L and S band.** We have not tried our program on pieces.
 - Price et al. ([2020](https://arxiv.org/abs/1906.07750), table 3) used 1,013 sets in L and 1,076 in S band **[s]**. The index holds observations made after that paper too.
-- How one counts matters a little. The [reviewer of this note](https://github.com/0xRowdy/the-search/pull/218#issuecomment-8218954510) wrote a script of their own and found 2,348 sets in L and S band by time, and 2,244 by scan numbers.
+- How one counts matters a little. The [reviewer of this note](https://github.com/0xRowdy/the-search/pull/218#issuecomment-8218954510) wrote a script of their own and found 2,348 sets in L and S band by time, and 2,244 by scan numbers. Our script looks at each day by itself. With the sets that run over midnight it would be 2,375 **[m]**.
 - **What is not in these numbers.** The 78,133 HDF5 files of Green Bank are 436 TB **[m]**. The whole index lists about 2.4 PB, some of it the same data in two formats, and 228 TB of that are fine files of the Parkes telescope at 1.3 to 1.4 GHz. The reviewer counted
   that, we did not. The project's own history names 31 PB in use ([2026](https://arxiv.org/abs/2610.07482)) **[s]**.
 
@@ -100,7 +100,7 @@ Seven bends cost next to nothing. The factor of 1.57 in [#165](https://github.co
 | Processor | not needed | **needed**: completeness in every place, everything at once, raw voltages |
 | A line to the archive | not needed for Roman. For radio more lines help only if the archive wants to send more than the 40 MB/s that one of our computers got alone | the same |
 | Disk | not needed: a file can be deleted once it is searched | the same |
-| A second run on a computer that is not ours | **useful**: it shows that a result does not hang on our computers | now and then, see [below](#how-rarely-is-a-second-run-needed) |
+| The same search on a computer that is not ours | **useful**: it shows that a result does not hang on our computers | now and then, see [below](#how-rarely-must-a-job-be-done-twice) |
 | **Eyes** | **needed most.** Of 330 open Roman dips we glanced at 50, and the other 16 detectors would add about 2,600 **[e]** | more with each search |
 | **Ideas for a better search** | **needed**: a check that explains more dips saves more work than any number of people | the same |
 
@@ -125,57 +125,63 @@ method ([2024](https://arxiv.org/abs/2412.05786)). We found nobody who adds the 
 
 ## What are the judged pictures for?
 
-**They become known answers.** The program cannot say what a dip looks like. It could learn it with new checks, and a check needs known answers to be tested on. For bright stars there are catalogues. Nine in ten of OGLE's pairs are
-brighter than AB 21, and half of our open dips are fainter than AB 21.4 **[m]**. For those nobody has an answer. A picture that five people judged alike is one: not proof of what the star is, but of what its light does.
+**They become the last test for new checks.** The program cannot say what a dip looks like. A new check could learn it. Whoever writes one starts with SIMULATED dips and with the pairs of stars that OGLE lists. But nine in ten of these are brighter than AB 21, and half of our open dips are fainter than AB 21.4 **[m]**. For real,
+faint dips nobody has an answer. A **judged picture** is a small one: at least four of five people said the same about what its light does. It does not say what the star is, so it is no known answer.
 
-So one evening of judging is used three times: to sort the dips of today, to test the checks that anybody may write, and to see where the program goes wrong on faint, real light. A check that works saves more
-evenings than it cost, for these dips and for all later ones. Half of the settled pictures are published for that. The other half is kept back, so that a check can be tested on pictures that its author has not seen.
+**What to expect from it:**
 
-### What the program can decide by itself
+- **It is little:** 75 judged pictures at most. We looked at 50 open dips once, and each was a V, a U or a part of one ([note 14](14-roman-dips.md#what-the-search-found)). So nearly all will probably be "one dip, the same on both sides", as an ordinary pair of stars makes it. The owner and the people who judge should know that before.
+- **It saves no time.** One person sees all 330 open dips in under three hours, at 30 s each **[e]**. Five votes for each picture cost five times that. What they give is a number for how far such a look can be trusted, on real and faint light. One person's look has no such number.
+- **The light curves are published as numbers, with the votes.** Nobody can test a check on a picture. Half of them are published, and half are kept back, so that a check can be tested on some that its author has not seen.
 
-People should not do what a few lines can do. We tried it on the published reports of detectors 1 and 2 **[m]**:
+### What people are not asked
 
-- **"Only a part of the dip is there."** The program knows when each run begins and ends: 6.9 and 21.0 hours. Of the 330 open dips 68 touch an end, and 262 are whole. So we do not ask people about this. Of the whole ones 256 lie in the long run.
-- **"It goes up and down all the time" against "the points jump."** One number tells them apart: the mean square of the step from one point to the next, divided by the variance of all points ([von Neumann 1941](https://doi.org/10.1214/aoms/1177731677)). It is near 0
-  for a smooth curve and near 2 for points in random order. For the 20 stars that vary most in the two reports it is 0.02 to 0.25 for 11 and 1.8 to 2.4 for 9, with nothing between. All 11 are pulsating stars that OGLE lists, and none of the 9 is in
-  OGLE's lists. For the 20 steadiest stars it is 1.9 to 2.35.
+We tried on the published reports of detectors 1 and 2 what the program can decide by itself **[m]**:
 
-20 stars that vary strongly are an easy test. Whether the number also works for faint stars, we do not know. So the first pilot asks people about both once, and then we compare. If the program is right, nobody has to look at these again.
+- **"Only a part of the dip is there."** The program knows when the observations begin and end. There are two stretches, of 6.9 and 21.0 hours. Of the 330 open dips 68 touch an end, and 262 are whole. Of these, 256 lie in the 21 hours.
+- **"The points jump."** Such stars exist: of the 20 stars that vary most, ten jump from one exposure to the next. But none of the ten has a dip in the lists. The search asks for many faint points in a row, and with the exposures in random order it found none in either detector ([note 14](14-roman-dips.md#what-the-search-found)). A choice that never fits only
+  confuses.
 
-### Known answers for each choice
+**"It goes up and down all the time" stays**, because such stars do get into the lists. 21 of the dips in the 21 hours are explained by a period that the program found itself, at stars that OGLE does not list, AB 19.4 to 22.1. It tries periods up to 10.5 hours, and it needs a swing that stands out from the noise. What is longer or weaker stays open.
 
-There are 15 for each. A star is used only once.
+### The test pictures
 
-| | What it is | How many there are, or how it is made |
+15 for each choice. A star is used only once.
+
+| | What it is | How it is chosen or made |
 |---|---|---|
-| **A.** One dip, the same on both sides | real eclipses of pairs that OGLE lists as `NC`, not touching | 50 whole dips. In 41 of them there is one dip only. We take the 15 faintest, AB 20.5 to 21.1 **[m]** |
-| **B.** Up and down all the time | stars that OGLE lists as `RRab`, pulsating in about half a day | 11 of the stars that vary most, and 5 with a dip **[m]**. They have AB 19 to 20, so they are easier than the open dips. Eight get the noise of a star of AB 21.5 added. Those are SIMULATED |
-| **C.** The points jump | SIMULATED | the light of a star with a real dip, its points in random order |
-| **D.** One dip, but another shape | SIMULATED | a dip multiplied into the real light of a quiet star: it falls in a fifth of its length and comes back in four fifths, or the other way round, or has two bottoms. Depth (5 to 28%), length (1 to 5 hours) and brightness (AB 20.2 to 22.3) are those of the open dips |
+| **A.** One dip with one bottom, the same on both sides | 8 real eclipses of pairs that OGLE lists as `NC`, not touching | 41 whole dips are at such pairs and have no second dip in the 21 hours. Nine of them are of AB 20.0 to 20.9 and lose 7 to 20% at the faintest **[m]**. The open dips have AB 21.4 and lose 17%, in the middle case |
+| | 7 SIMULATED | a dip that falls and comes back at the same pace |
+| **B.** Up and down all the time | 15 SIMULATED | the real light of a star that OGLE lists as pulsating. There are 96 in the two fields. By themselves they are too easy: AB 19 to 20, and they swing by 30 to 42% **[m]**. So the swing is shrunk to the depth of an open dip, and noise is added to that of its brightness. The error bars grow with it |
+| **C.** One dip of another shape | 15 SIMULATED | five that fall in a fifth of their length and come back in four fifths, five the other way round, and five with two equal bottoms |
 
-- **For D the report must also hold some quiet, faint stars.** Of the 20 steadiest stars in the two reports only a few are as faint as the open dips.
+- **All SIMULATED dips, in A and in C, have one recipe.** The script picks an open dip by chance and takes its depth, length and brightness. Then it takes an ordinary star of that brightness without a dip, one that scatters as much as most, and multiplies the dip into its real light. Without this one could tell C by a light that is too quiet, or a dip that is too shallow.
+- **"One bottom" matters.** Two equal bottoms are the same on both sides. The [reviewer](https://github.com/0xRowdy/the-search/pull/218#issuecomment-8219826731) made 840 SIMULATED dips like these: the mirror image differed clearly in about 92% of the lopsided ones and in 6% of the double ones.
+- **The second panel is made in the same way for every picture:** the lowest part of the light and its surroundings, and in grey the same mirrored about its middle. In B it shows one of several low parts, so the first panel decides.
+- **The report must hold more light curves:** those of the dips, of the pulsating stars and of some ordinary stars. Today it holds the 20 steadiest and the 20 that vary most, on two detectors.
 - **Everything SIMULATED is made by one script from a fixed seed**, so that anybody gets the same pictures. The list of what each picture was is published when the round is over. Its SHA-256 is published before, so that we cannot change it.
+- **Nothing gives the answer away.** The files have numbers for names, given by chance after mixing, and are shown in random order. Zooniverse gets no other data with them.
 - **Each picture says "Some pictures here are SIMULATED. This may be one."**, the real ones too. Zooniverse hosts the pictures of every project publicly ([its rules](https://help.zooniverse.org/getting-started/lab-policies/)), and somebody may pass one on without the page around it.
-- **Nobody hears during the round whether they were right.** Zooniverse can tell them at once, but then the answer must be in the data that the page loads, and anybody can read it there. So eight other pictures explain the choices beforehand, with their answers.
+- **Nobody hears during the round whether they were right.** Zooniverse can tell them at once, but then the answer must be in the data that the page loads, and anybody can read it there. So six other pictures explain the choices beforehand, two for each, with their answers.
 
 ### When is a picture settled?
 
-**Five people look at it, and at least four of them say the same.** "I cannot tell" counts as something they said. Only votes with an account count, and only one for each person and picture.
+**Five people look at it, and at least four of them choose the same of A, B and C.** If four say "I cannot tell", it is not settled. Only votes with an account count, and only one for each person and picture.
 
-What follows from this, if a person is right with a chance of `p`, and wrong answers spread evenly over the other four **[e]**:
+What follows from this, if each person is right with a chance of `p`, and wrong answers spread evenly over the other three **[e]**:
 
-| `p` | A known picture is settled, and rightly | All four choices reach 10 of 15 | 36 of the 60 open ones are settled |
+| `p` | A test picture is settled, and rightly | All three choices reach 10 of 15 | 45 of the 75 open ones are settled |
 |---:|---:|---:|---:|
 | 0.90 | 92% | above 99% | above 99% |
-| 0.85 | 84% | 90% | above 99% |
-| 0.80 | 74% | 46% | 99% |
-| 0.75 | 63% | 7% | 75% |
-| 0.70 | 53% | below 1% | 16% |
+| 0.85 | 84% | 92% | above 99% |
+| 0.80 | 74% | 56% | above 99% |
+| 0.75 | 63% | 13% | 77% |
+| 0.70 | 53% | 1% | 13% |
 
-So a group that is right 85 times in 100 usually passes, and one that is right 75 times usually does not. In Planet Hunters and Space Warps people found 85 to 90% of the simulated ones ([below](#eyes-how-others-measure-judging)). **Each choice counts by itself.** People who say A to everything have 15 of 15 in A
-and nothing in the other three.
-
-Wrong answers do not spread evenly in life. If everybody mistakes D for A, D fails, and that is what the rule is for. The table of what was shown against what was said shows it.
+- **A group that is right 85 times in 100 usually passes, and one that is right 75 times usually does not.** In Planet Hunters and Space Warps people found 85 to 90% of the simulated ones ([below](#eyes-how-others-measure-judging)).
+- **One weak judge matters.** If the same five people see everything, four of them right 85 times in 100 and one 60 times, they pass in 58% of cases. With more people such a judge sees only a part.
+- **Each choice counts by itself.** People who say A to everything have 15 of 15 in A and nothing in the other two.
+- **Wrong answers do not spread evenly in life.** If everybody mistakes C for A, C fails, and that is what the rule is for. The table of what was shown against what was said shows it, with the real and the SIMULATED A's apart.
 
 ### How many people does it take?
 
@@ -228,10 +234,10 @@ It starts when the pictures have worked, the program can do a job, and at least 
 
 **What it tests** is whether reports come out the same on computers that we have never seen, and whether people get along with our instructions. It does not test honesty: everybody knows that we repeat each job, so nobody has a reason to cheat.
 
-- **The work:** the 16 detectors that we have not searched, 200 exposures each, each done by two people: 32 runs. One is 2 GB, about a quarter of an hour at the 2 MB/s that we got in many small pieces, and about two minutes of processor time.
+- **The work:** the 16 detectors that we have not searched, 200 exposures each, each done by two people: 32 jobs. One is 2 GB, about a quarter of an hour at the 2 MB/s that we got in many small pieces, and about two minutes of processor time.
 - **Volunteers search first, and we repeat it afterwards.** If we ran the jobs beforehand, the volunteers would search nothing that is new. All 16 are 32 GB and an afternoon for us, so every single report is still checked.
 - **Success:** at least 31 of 32 fingerprints fit our own report, and we know why the last one did not. At Einstein@Home a little less than 1% of the results fail a first check.
-- **Reserving:** each run has its own issue. The first comment reserves it, and after three days without a result it is free again. Nobody takes both runs of one detector. Without this, people who start on the same evening would do
+- **Reserving:** each job has its own issue. The first comment reserves it, and after three days without a result it is free again. Nobody gets the same detector twice. Without this, people who start on the same evening would do
   the same job three and four times.
 - **A test before:** detector 1 with 48 exposures, 590 MB. Its answer is public. It shows whether the computer and the instructions work.
 
@@ -266,7 +272,7 @@ issues also keeps the number of the account, which stays.
 - **No workflow at first.** Workflows that start with an issue run with the rights of the repository, and text from an issue that gets into a script is run
   ([docs](https://docs.github.com/en/actions/reference/security/secure-use)). On the computers that GitHub itself provides, its terms forbid work that has nothing to do with building and testing the software
   ([terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#actions)). So they are no place to run searches.
-- **Too many people, or a flood of issues:** 32 issues are 32 runs, so more people cannot do more. GitHub can [limit for a time](https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository) who may open issues and comment. The script also counts only logins on a list that
+- **Too many people, or a flood of issues:** 32 issues are 32 jobs, so more people cannot do more. GitHub can [limit for a time](https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository) who may open issues and comment. The script also counts only logins on a list that
   the owner keeps.
 
 ### What a volunteer risks and gives away
@@ -277,9 +283,9 @@ issues also keeps the number of the account, which stays.
 - **The program loads public files with `curl`** and writes only into its own folder. The instructions use `nice` and `BLOOD_THREADS=2`. To stop: Ctrl-C, and delete the folder. Nothing starts by itself again.
 - **Public for ever:** the login, the time and the fingerprint. The report holds no path, no name of the computer and no address. The archive sees the volunteer's IP address, as with any download.
 
-### How rarely is a second run needed?
+### How rarely must a job be done twice?
 
-- **What a number of reports can show.** If none of `n` reports is wrong, at most about 3/`n` are (95%). After 32 runs that is 9%, after 100 it is 3%, after 300 it is 1%.
+- **What a number of reports can show.** If none of `n` reports is wrong, at most about 3/`n` are (95%). After 32 reports that is 9%, after 100 it is 3%, after 300 it is 1%.
 - **What agreement proves.** Two equal reports show that nothing went wrong by accident. They do not show honesty: one person can have two accounts, although [GitHub's terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) allow a person only one free account, and one more for a machine. Only an answer
   that we know and they do not shows that.
 - **What spot checks do.** Whoever makes up every report is caught by the first one that is checked. If one job in ten is done again by chance, that takes at most 29 jobs in 95 of 100 cases. If one in four is checked, it takes 11.
@@ -302,8 +308,9 @@ Roman, 16 detectors done twice, is 65 GB. Nobody will notice.
 Radio is another matter. A hundred volunteers with one set a week would take 16 MB/s all day from a university's server, and 32 if each set is searched twice. That is most of what one of our computers got when it was alone. It needs a yes. Until Breakthrough Listen names a number, all volunteers
 together should stay below 10 MB/s, a quarter of what one computer got.
 
-**An index is a small service, and one has to reckon with a single user overloading it.** On 2026-12-30 one computer of ours asked the archive's index 16 questions about raw recordings, from our side one at a time. Three answers took almost two and a half minutes each. We broke four questions off, the longest after 2 minutes
-and 37 seconds. After the twelfth answer the index answered nothing more, not even its web page **[m]**. The files themselves are on another server, which went on answering. Whether we were the cause we do not know. **So a volunteer's program never asks the index.** The job names every file, and the program makes the address from the name, always for the same server.
+**An index is a small service, and one has to reckon with a single user overloading it.** On 2026-12-30 the archive's index got some 270 questions from our address, between about 10:00 and 11:30 UTC. The reviewer of this note sent about 220 of them, nearly all small, from 10:43 to 10:52, for a time two at once. We sent 51, one or two at once.
+The last ones asked for up to 10,000 raw files each. Three of those answers took almost two and a half minutes, and we broke four questions off, the longest after 2 minutes and 37 seconds. After 11:26 the index answered nothing more, and at 11:31 its web page did not either **[m]**. The files themselves are on another server, which went on answering.
+**Whether it was us, we do not know.** But a volunteer's program never asks the index. The job names every file, and the program makes the address from the name, always for the same server.
 
 ## Can a radio job be a piece of the band?
 
@@ -367,8 +374,8 @@ BOINC makes sense from then on, not before.
 
 **The sets.** [A short script](../../tools/check/count_radio_sets.py) counts them from a folder with the answers of the archive's index. It asks nobody for anything.
 
-**Please do not ask the index for such answers again without asking Breakthrough Listen first.** We got ours on 2026-12-30 with 17 questions for the HDF5 files of Green Bank, each for a slice of time, one after the other. They took 5 minutes. Then we asked about raw recordings in the same way. After 12 answers
-the index stopped answering, its web page too ([more](#what-would-the-archives-notice)). The answers are 36 MB and not in this repository. **So a reader cannot repeat the count today**, and has to take the table from us and from the reviewer, who read the index with another script.
+**Please do not ask the index for such answers again without asking Breakthrough Listen first.** We got ours on 2026-12-30 with 17 questions for the HDF5 files of Green Bank, each for a slice of time, one after the other, in 5 minutes. Two of the answers were cut off at 10,000 files, so we asked for these slices again in halves. Our folder holds the same files in 28 answers, because we sorted
+them anew into slices of 100 days. Later that night the index stopped answering ([more](#what-would-the-archives-notice)). The answers are 36 MB and not in this repository. **So a reader cannot repeat the count today**, and has to take the table from us and from the reviewer, who read the index with another script.
 
 **The same report on two computers**, from the released program. The six scans are those that `verify` fetches:
 
