@@ -233,12 +233,6 @@ test "an archive that stays out of reach is waited for once and not once per sta
                 assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.times() == 40
             }
         }
-        // If this computer is offline, a star waits for the first of five archives, 675 seconds, and then every other is asked once.
-        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([]), Failing("", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("", 10) } {
-            let start = std.sys.Clock.now()
-            let _ = look_around(stars[0], [], false)
-            assert Tried.times() == 10 && (std.sys.Clock.now() - start) / 1_000_000_000 == 1075
-        }
         // Without patience, both copies of VizieR are named, and no star is.
         provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing("vizier", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("", 0) } {
             for s in stars { assert ask_vizier(near_question(s), false, mut []) == heat.nothing_searched() }
@@ -291,9 +285,45 @@ test "an archive that takes the questions and says nothing costs a search a quar
     }
 }
 
+/// For so many seconds of made-up time this computer is offline, and no name can be looked up: curl's five tries, with 15 seconds between them in all, end so.
+layer Offline(seconds: u64): std.sys.Process needs { std.sys.Process, std.sys.Clock } {
+    let start: std.sync.Shared<std.sync.Mutex<Option<u64>>> = std.sync.Shared.new_mutex<Option<u64>>(.None)
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let now = std.sys.Clock.now()
+        let since = std.sync.Shared.with_mutex<Option<u64>, u64>(start) { s => let t = s ?? now; s = .Some(t); t }
+        if now - since >= seconds * 1_000_000_000 { return std.sys.Process.run_status(cmd)? }
+        std.sys.Clock.sleep(std.time.seconds(15))
+        std.sys.Output { status: .Code(6), stdout: "000\n\n", stderr: "curl: (6) Could not resolve host\n".repeat(5) }
+    }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+// Worked out by hand. The first archive is asked every 30 seconds, and the 21st question ends at 615. That costs the first star its answer. The next
+// archive is asked from then on, and answers at 1215. This is why each archive has a wait of its own: see docs/adr/0002-fetch-with-curl.md.
+test "a search that is offline for twenty minutes loses one star and not all that are left" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let whole = std.sys.Fs.read_text(VIZIER)?
+        // Twenty stars in twenty places, so that no two questions are the same.
+        let rows = COLUMNS.clone()
+        for i in 1i64..21 { rows.push(sun_row(FIRST + 2 * i, 10.0 * i.to_f64(), [])) }
+        let (stars, _) = heat.read_stars(rows)?
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Offline(1200), SayUnreachable, archive.SkipUnreachable("", WAIT_MINUTES) } {
+            let start = std.sys.Clock.now()
+            provide { std.tasks.Tasks.Deterministic } {
+                let made_up = through_checks(stars, tools_of(stars[0]), heat.usual_flicker(stars), 5.0e6, []).0
+                assert made_up.rate.n == 19 && (std.sys.Clock.now() - start) / 1_000_000_000 == 1215
+            }
+        }
+    }
+}
+
 test "a command asks an archive that cannot be reached as often as it should: once, or as often as `ask_gaia` says" {
     // `verify heat` compares three recorded answers, and with --live the first is Gaia's own.
-    for (words, args, times) in [("github.com", "verify heat", 1u64), ("github.com", "--json heat", 6), ("stsci", "roman 1018", 6), ("", "roman 1018", 7), ("gea.esac.esa.int", "verify heat --live", 6)] {
+    for (words, args, times) in [("github.com", "verify heat", 1u64), ("github.com", "--json heat", 6), ("stsci", "roman 1018", 6), ("gea.esac.esa.int", "verify heat --live", 6)] {
         provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, KeepOutput, FakeCurl([]), Failing(words.clone(), NO_CONNECTION.clone()) } {
             assert started([a.clone() for a in args.split(" ")]) == 1 && Tried.times() == times
         }
