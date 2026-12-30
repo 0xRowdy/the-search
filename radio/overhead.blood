@@ -162,6 +162,48 @@ priv fn with_satellites(move r: evidence.Report, tracks: Vec<Track>, bands: Vec<
     r
 }
 
+/// Where Iridium sends, MHz.
+priv fn iridium_band() -> (f64, f64) { [(f.lo, f.hi) for f in fleets() if f.system == .Iridium][0] }
+
+/// A tone is near the end of the drifts that were searched from this share of the most on. The 20 tones of issue 159 have 94% or more, and those of results-5 96%.
+const NEAR_THE_END: f64 = 0.9
+
+/// Counts the open tones among the bursts of Iridium's satellites apart, and lets each say that it lies there. A tone is open if neither chance nor a check explains it, and one check could not run.
+///
+/// The search finds a few short bursts on one steep path and takes them for a tone. Which of them it finds hangs on small changes of the noise (docs/adr/0005). So such a tone
+/// says little, but where it lies explains nothing: its checks keep their answers, and it stays in the list.
+priv fn among_bursts(move r: evidence.Report, tracks: Vec<Track>, h: Header, hz: f64, most: u64) -> evidence.Report requires tracks.len() == r.detections.len() {
+    let (lo, hi) = iridium_band()
+    // Those that each scan of the target shows, and those that only the sum shows: how many are open, and how many of them lie there.
+    let open: [(u64, u64); 2] = [(0, 0), (0, 0)]
+    for i in 0..tracks.len() {
+        if r.status(r.detections[i]) != .Unvetted { continue }
+        let kind: u64 = if tracks[i].added { 1 } else { 0 }
+        let line = tracks[i].on[0].line
+        let mhz = h.freq(line.chan)
+        let there = mhz >= lo && mhz < hi
+        open[kind] = (open[kind].0 + 1, open[kind].1 + if there { 1 } else { 0 })
+        if !there { continue }
+        let steep = line.steps.abs().to_f64()
+        let end = if steep < NEAR_THE_END * most.to_f64() { "." } else { ", and its drift is near the most that was searched, ${fixed(steep * hz, 2)} of ${fixed(most.to_f64() * hz, 2)} Hz/s. A steep line covers more of a short burst." }
+        r.detections[i] = noted(r.detections[i], "It lies from ${fixed(lo, 1)} to ${fixed(hi, 1)} MHz, among the short bursts of Iridium satellites$end Which tones are open there changes with small changes of the noise, so this one says little.")
+    }
+    let (each, sum) = (open[0], open[1])
+    if each.1 + sum.1 == 0 { return r }
+    r.searched.push(" Open tones, which neither chance nor a check explains, but which at least one check could not judge: ${each.0} that each scan of the target shows, ${each.1} of them among the short bursts of Iridium satellites, from ${fixed(lo, 1)} to ${fixed(hi, 1)} MHz${if sum.0 == 0 { "." } else { ", and ${sum.0} that only the sum shows, ${sum.1} of them there." }}")
+    r.searched.push(" Which tones are open there changes with small changes of the noise, so these say little.")
+    r
+}
+
+/// The same detection with something more to say about who else may have sent it. The answer stays as it is.
+priv fn noted(d: evidence.Detection, what: str) -> evidence.Detection {
+    let out = d.clone()
+    for j in 0..out.checks.len() {
+        if out.checks[j].name == "known-transmitters" { out.checks[j].detail = "${out.checks[j].detail} $what".trim() }
+    }
+    out
+}
+
 /// The band a tone is in. It does not leave it (see `follow`).
 priv fn files_around(bands: Vec<BandFiles>, k: Track) -> BandFiles {
     let b: u64 = 0
