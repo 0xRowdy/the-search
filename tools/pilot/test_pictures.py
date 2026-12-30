@@ -14,7 +14,8 @@ HOURS = np.array([24 * (m - 112) for m in MJD])
 
 
 def report(detector, random):
-    """130 stars with an open dip, 20 pairs, 25 that pulsate and 200 ordinary ones."""
+    """130 stars with an open dip, 20 pairs, 25 that pulsate and 200 ordinary ones. And 5 open dips and 5 pairs that end before the light is back. The report
+    says "Real", because the script takes nothing else."""
     level = random.uniform(0.98, 1.02, len(MJD))
     def light(ab, share, ratio=1.0):
         flux = 10 ** (0.4 * (31.4 - ab)); err = 0.004 * 10 ** (0.2 * (ab - 20)); scatter = 1.4 * err * ratio
@@ -22,8 +23,8 @@ def report(detector, random):
         missing = random.random(len(MJD)) < 0.01
         return {"ra": 80 + random.random(), "dec": -69 - random.random(), "ab_mag": ab, "scatter": scatter, "ratio": ratio,
                 "flux_njy": [None if m else float(v) for v, m in zip(y, missing)], "err_njy": [None if m else float(flux * l * err) for l, m in zip(level, missing)]}
-    def dip(ab, known, status):
-        half, middle, deep = random.uniform(1, 2.5), random.uniform(4, 17), random.uniform(0.12, 0.3)
+    def dip(ab, known, status, middle=None):
+        half, middle, deep = random.uniform(1, 2.5), middle or random.uniform(4, 17), random.uniform(0.12, 0.3)
         seen = np.flatnonzero(abs(HOURS - middle) < 0.75 * half)
         detections.append({"target": {"name": f"star {len(detections)}"}, "checks": [{"name": "known variable star", "detail": known, "outcome": "Survived"}, {"name": "pulsating star or pair of stars", "detail": "", "outcome": "Survived"}]})
         statuses.append(status)
@@ -31,9 +32,12 @@ def report(detector, random):
     detections, statuses, dips = [], [], []
     for _ in range(130): dip(random.uniform(20.5, 22), "not listed", "Unvetted")
     for k in range(20): dip(19.5 if k < 6 else 20.5, f"OGLE-LMC-ECL-{k}, NC, 3 days", "Rejected")
+    for k in range(5):
+        dip(21, "not listed, unfinished", "Unvetted", middle=20.5)
+        dip(20.5, f"OGLE-LMC-ECL-{k}, NC, unfinished", "Rejected", middle=0.4)
     pulsating = [{"listed": f"OGLE-LMC-RRLYR-{k}, RRab", "light": light(19.5, 1 + 0.2 * np.sin(2 * np.pi * HOURS / random.uniform(6, 10)))} for k in range(25)]
     ordinary = [light(ab, 1.0) for ab in np.linspace(19, 23, 200)]
-    return {"detector": detector, "exposures": [{"mjd_utc": m, "level": float(l)} for m, l in zip(MJD, level)], "report": {"detections": detections}, "statuses": statuses,
+    return {"detector": detector, "origin": "Real", "exposures": [{"mjd_utc": m, "level": float(l)} for m, l in zip(MJD, level)], "report": {"detections": detections}, "statuses": statuses,
             "stars": {"dips": dips, "pulsating": pulsating, "ordinary": ordinary}}
 
 
@@ -70,14 +74,35 @@ class Drawn(unittest.TestCase):
 
     def test_as_many_of_each_as_the_plan_says(self):
         # docs/adr/0008: 45 test pictures, 15 for each choice, of which 8 are real, and 75 open dips. Six explain.
-        self.assertEqual(Counter((p["group"], p["answer"], p["simulated"]) for p in self.key["pictures"]), {
-            ("test", "A", False): 8, ("test", "A", True): 7, ("test", "B", True): 15, ("test", "C", True): 15, ("open", None, False): 75,
-            ("explain", "A", False): 1, ("explain", "A", True): 1, ("explain", "B", False): 1, ("explain", "B", True): 1, ("explain", "C", True): 2})
-        self.assertEqual({p["simulated"] for p in self.key["pictures"] if "SIMULATED" in p["what"]}, {True})
-        self.assertEqual({p["simulated"] for p in self.key["pictures"] if "SIMULATED" not in p["what"]}, {False})
+        self.assertEqual(Counter((p["group"], p["answer"], p["origin"]) for p in self.key["pictures"]), {
+            ("test", "A", "Real"): 8, ("test", "A", "SIMULATED"): 7, ("test", "B", "SIMULATED"): 15, ("test", "C", "SIMULATED"): 15, ("open", None, "Real"): 75,
+            ("explain", "A", "Real"): 1, ("explain", "A", "SIMULATED"): 1, ("explain", "B", "Real"): 1, ("explain", "B", "SIMULATED"): 1, ("explain", "C", "SIMULATED"): 2})
+
+    def test_each_star_is_labelled_wherever_its_numbers_are(self):
+        with open(f"{self.d}/one/light.json") as f: light = json.load(f)
+        self.assertEqual({k: v["origin"] for k, v in light.items()}, {p["picture"]: p["origin"] for p in self.key["pictures"]})
+        # Only what the script made was made from something, and only that says so.
+        for p in self.key["pictures"]: self.assertEqual((p["origin"], p["what"].split(":")[0]), ("SIMULATED",) * 2 if "like" in p else ("Real",) * 2)
+
+    def test_no_report_on_simulated_data_is_drawn(self):
+        with open(self.reports[0]) as f: d = json.load(f)
+        with open(f"{self.d}/simulated.json", "w") as f: json.dump({**d, "origin": "Simulated"}, f)
+        with self.assertRaisesRegex(SystemExit, "not a report on real data"): pictures.read([f"{self.d}/simulated.json"])
+
+    def test_a_dip_with_a_side_missing_is_nowhere(self):
+        opened, pairs, _, _ = pictures.read(self.reports)
+        self.assertGreater(min(len(opened), len(pairs)), 0)
+        self.assertFalse([s.name for s in opened if 19 < s.dip[1]] + [s.name for s in pairs if "unfinished" in s.name])
+        with open(f"{self.d}/one/light.json") as f: light = json.load(f)
+        for p in self.key["pictures"]:
+            if p["answer"] == "B": continue
+            y = np.array(light[p["picture"]]["light"]); low = int(np.argmin(y))
+            # The noise in these reports is at most 2%, and the light is back within 2% for five measurements on both sides of the lowest one.
+            five = [np.median(y[i:i + 5]) for i in range(len(y) - 4)]
+            self.assertGreater(min(max(five[:max(low - 4, 1)]), max(five[low + 1:], default=0)), 0.97, p["what"])
 
     def test_no_open_dip_is_used_twice(self):
-        used = [p["like"] for p in self.key["pictures"] if p["simulated"]] + [p["what"].split(": ")[1] for p in self.key["pictures"] if p["group"] == "open"]
+        used = [p["like"] for p in self.key["pictures"] if p["origin"] == "SIMULATED"] + [p["what"].split(": ")[2] for p in self.key["pictures"] if p["group"] == "open"]
         self.assertEqual(len(used), len(set(used)))
 
     def test_the_files_for_zooniverse_give_nothing_away(self):
@@ -129,6 +154,29 @@ class ByHand(unittest.TestCase):
         self.assertFalse(pictures.faint_row(hours, light, 0.05, 1, 3))
         light[9] = 0.8
         self.assertTrue(pictures.faint_row(hours, light, 0.05, 1, 3))
+
+    def test_a_dip_is_seen_whole_if_the_usual_light_is_there_on_both_sides(self):
+        # The typical scatter is 2%, so five in a row with a median of 98% or more are at the usual light (docs/research/20-volunteer-pilot.md).
+        hours = np.arange(20.0)
+        def whole(after, before=(1.0,) * 6):
+            light = np.concatenate([before, [0.8] * 4, after])
+            return pictures.seen_whole(hours[:len(light)], light, 0.02, len(before), len(before) + 3)
+        self.assertTrue(whole([0.90, 0.95, 1.0, 0.99, 0.981, 0.97, 1.0]))
+        self.assertFalse(whole([0.90, 0.95, 0.96, 0.97, 0.97, 0.975]), "the light is still coming back")
+        self.assertFalse(whole([0.95, 1.01, 0.95, 0.96, 0.96, 0.95]), "one high measurement is chance")
+        self.assertFalse(whole([1.0] * 4), "four are too few")
+        self.assertTrue(whole([1.0, 1.0, np.nan, 1.0, 1.0, 1.0]), "a gap does not end the row")
+        self.assertFalse(whole([1.0] * 6, before=(0.96,) * 6), "the other side counts as well")
+
+    def test_what_explains_a_choice_begins_and_ends_with_the_usual_light(self):
+        hours = 0.145 * np.arange(145)
+        dip = lambda middle, half: 1 - 0.3 * pictures.even((hours - middle) / half)
+        self.assertTrue(pictures.explains(hours, dip(10, 3), 0.01))
+        self.assertFalse(pictures.explains(hours, dip(19.5, 2), 0.01), "the end is missing")
+        # The second panel holds 2.2 times what loses a quarter of the most: cos^2 > 1/4, 2/3 of 4 hours to each side of hour 15. So it ends at 20.87.
+        self.assertTrue(pictures.explains(hours[:145], dip(15, 4), 0.01))
+        self.assertFalse(pictures.explains(hours[:142], dip(15, 4)[:142], 0.01), "the measurements end at hour 20.4")
+        self.assertFalse(pictures.explains(hours, dip(10, 3) - 0.05 * (hours < 1), 0.01), "it begins with the end of another dip")
 
     def test_the_longest_run(self):
         self.assertEqual(pictures.longest_run([5.0, 1.0, 1.1, 5.2, 5.1]), [0, 4, 3])
