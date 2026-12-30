@@ -145,10 +145,11 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     // With the roles swapped each scan can show a false alarm, or only the sum. For a tone that only the sum shows either is one.
     let alarms = places_of(swapped, h)
     for f in places_of(added_swapped, h) { alarms.push(f) }
-    let quiet = in_order(added, alarms, h)
+    let quiet = in_order(added, alarms, h, receiver)
+    let unheard = (quiet.count { x => x.0.unheard }, places_of(added_swapped, h).count { f => is_unheard(receiver, f) })
     let unlisted: Vec<u64> = []
     for p in 0..places.len() {
-        let out = [x.entry for x in summed[p] if !has_room(quiet, standing(h.freq(x.chan), x.snr, alarms))]
+        let out = [x.entry for x in summed[p] if !has_room(quiet, standing(h.freq(x.chan), x.snr, alarms, receiver))]
         for e in out { unlisted.push(e) }
         places[p] = without_unlisted(places[p], out)
     }
@@ -179,7 +180,7 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     let report = evidence.Report {
         channel: .Radio,
         origin,
-        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${added_text(on, rows, axis, starts, h, added, quiet.len(), added_swapped.len(), !alarms.is_empty())}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}${left_out(adds, unlisted)}",
+        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${added_text(on, rows, axis, starts, h, added, quiet.len(), added_swapped.len(), !alarms.is_empty(), unheard)}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}${left_out(adds, unlisted)}",
         targets: if deaf == nchans { 0 } else { 1 },
         detections: found,
         controls,
@@ -313,22 +314,28 @@ priv fn worth_listing(tracks: Vec<Track>) -> Vec<Track> {
     [k.clone() for k in tracks if k.snr >= least || !k.also_elsewhere()]
 }
 
-/// What decides the place in the list of a tone that only the scans added up show: how many false alarms there are in its band of the table (`bands`), and its S/N.
+/// What decides the place in the list of a tone that only the scans added up show: whether it lies where the receiver is not known to hear the sky,
+/// how many false alarms there are in its band of the table (`bands`), and its S/N.
 @derive(Copy)
 priv struct Standing {
+    unheard: bool
     alarms: u64
     snr: f64
 }
 
-priv fn standing(mhz: f64, snr: f64, alarms: Vec<f64>) -> Standing { Standing { alarms: in_band_of(mhz, alarms), snr } }
+priv fn standing(mhz: f64, snr: f64, alarms: Vec<f64>, receiver: Option<Receiver>) -> Standing { Standing { unheard: is_unheard(receiver, mhz), alarms: in_band_of(mhz, alarms), snr } }
 
-/// Whether one comes before the other: the one with fewer false alarms around it, or the louder one if there are as many. By S/N alone the list
-/// fills up with interference, which is louder than the faint tones that the sum is made for (docs/adr/0007).
-priv fn is_ahead(a: Standing, b: Standing) -> bool { a.alarms < b.alarms || a.alarms == b.alarms && a.snr > b.snr }
+/// Whether one comes before the other. What may have come in some other way than from the sky comes last, however few false alarms there are. Else it is the one with
+/// fewer false alarms around it, or the louder one if there are as many. By S/N alone the list fills up with interference, which is louder than the faint tones that
+/// the sum is made for (docs/adr/0007).
+priv fn is_ahead(a: Standing, b: Standing) -> bool {
+    if a.unheard != b.unheard { return b.unheard }
+    a.alarms < b.alarms || a.alarms == b.alarms && a.snr > b.snr
+}
 
 /// Those that are quiet elsewhere, in the order of the list. `alarms` are the frequencies of all false alarms, MHz.
-priv fn in_order(tracks: Vec<Track>, alarms: Vec<f64>, h: Header) -> Vec<(Standing, Track)> {
-    let out = [(standing(h.freq(k.on[0].line.chan), k.snr, alarms), k.clone()) for k in tracks if k.is_quiet()]
+priv fn in_order(tracks: Vec<Track>, alarms: Vec<f64>, h: Header, receiver: Option<Receiver>) -> Vec<(Standing, Track)> {
+    let out = [(standing(h.freq(k.on[0].line.chan), k.snr, alarms, receiver), k.clone()) for k in tracks if k.is_quiet()]
     out.sort_by { a, b => if is_ahead(a.0, b.0) { .Less } else if is_ahead(b.0, a.0) { .Greater } else { a.1.on[0].line.chan.cmp(b.1.on[0].line.chan) } }
     out
 }
@@ -342,9 +349,21 @@ priv fn has_room(quiet: Vec<(Standing, Track)>, s: Standing) -> bool { quiet.len
 /// The frequencies of these tones, MHz.
 priv fn places_of(tracks: Vec<Track>, h: Header) -> Vec<f64> { [h.freq(k.on[0].line.chan) for k in tracks] }
 
+/// How many tones of the sum lie where the receiver is not known to hear the sky: `unheard` at the target and with the roles swapped. It stands behind the two numbers of
+/// all such tones if the roles could be swapped (`swaps`). If not, it says itself which tones it means: the `quiet` ones, which are `all` that the sum shows or the others.
+priv fn unheard_text(unheard: (u64, u64), quiet: u64, all: bool, swaps: bool) -> str {
+    let (here, there) = unheard
+    if here == 0 && !(swaps && there > 0) { return "" }
+    let which = if swaps { "Of these, $there instead of $here lie" }
+        else if quiet == 1 { if all { "It lies" } else { "The other one lies" } }
+        else { "Of ${if all { "these" } else { "the other" }} $quiet, $here ${if here == 1 { "lies" } else { "lie" }}" }
+    " $which where the receiver is not known to hear the sky.${if here > 0 && here < quiet { " Such tones come last in the list." } else { "" }}"
+}
+
 /// What the report says about the tones `added` that only the scans added up show: how many are `quiet` elsewhere, why the others are not, and how many quiet ones there
-/// are with the roles `swapped`. `alarms` says whether there are false alarms of any kind.
-priv fn added_text(on: Vec<bool>, rows: Vec<u64>, axis: Axis, starts: Vec<f64>, h: Header, added: Vec<Track>, quiet: u64, swapped: u64, alarms: bool) -> str {
+/// are with the roles `swapped`. `alarms` says whether there are false alarms of any kind, and `unheard` how many of the quiet ones lie where the receiver is not known
+/// to hear the sky, at the target and with the roles swapped.
+priv fn added_text(on: Vec<bool>, rows: Vec<u64>, axis: Axis, starts: Vec<f64>, h: Header, added: Vec<Track>, quiet: u64, swapped: u64, alarms: bool, unheard: (u64, u64)) -> str {
     let ons = [i for i in 0..on.len() if on[i]]
     if ons.len() < 2 { return "" }
     if !are_addable(on, rows) { return " The scans of the target were not added up, because that takes three of them, equally long. So a tone too faint for one of them was missed." }
@@ -364,7 +383,9 @@ priv fn added_text(on: Vec<bool>, rows: Vec<u64>, axis: Axis, starts: Vec<f64>, 
         s.push(if quiet > LISTED { " The list has room for $LISTED of the others: " } else { " The others are listed: " })
         s.push(if alarms { "first those from bands where the fewest tones are heard only when the telescope pointed elsewhere, because there one that is heard only on the target means most. Where there are equally many, the loudest come first." } else { "the loudest first." })
     }
-    if are_addable([!x for x in on], rows) { s.push(" With the roles of target and elsewhere swapped, where nothing from the target can be found, there are $swapped such tones instead of $quiet.") }
+    let swaps = are_addable([!x for x in on], rows)
+    if swaps { s.push(" With the roles of target and elsewhere swapped, where nothing from the target can be found, there are $swapped such tones instead of $quiet.") }
+    s.push(unheard_text(unheard, quiet, added.len() == quiet, swaps))
     let whole = (starts[ons[ons.len() - 1]] - starts[ons[0]]) / axis.tsamp + (rows[ons[0]] - 1).to_f64()
     let steps = bend(axis) * axis.tsamp * axis.tsamp / bend_step(whole)
     let most = (BENDS / 2).to_f64() + 0.5

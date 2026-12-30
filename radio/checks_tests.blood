@@ -482,9 +482,9 @@ test "a report lists every track that is quiet elsewhere, but only the loudest o
     assert worth_listing(tracks.slice(0, 50)).len() == 50
 }
 
-/// A tone at so many MHz that only the sum shows, in channels of 1 kHz from 1500 MHz on.
-priv fn sum(mhz: f64, snr: f64, heard: bool) -> Track {
-    Track { on: [at((mhz - 1500.0) * 1000.0, 9.0)], off: [if heard { Heard { snr: 30.0, ln_p: .Some(-400.0) } } else { quiet() }], snr, added: true, ..track(9.0) }
+/// A tone at so many MHz that only the sum shows, in channels of 1 kHz from `from` on, 1500 MHz.
+priv fn sum(mhz: f64, snr: f64, heard: bool, from: f64 = 1500.0) -> Track {
+    Track { on: [at((mhz - from) * 1000.0, 9.0)], off: [if heard { Heard { snr: 30.0, ln_p: .Some(-400.0) } } else { quiet() }], snr, added: true, ..track(9.0) }
 }
 
 /// How many of ten came back.
@@ -494,15 +494,39 @@ test "tones that only the sum shows are listed by the false alarms in their band
     // 1518 MHz is where a band of satellites begins, and 1559 where the next does (47 CFR 2.106).
     let h = Header { foff: 1.0e-3, ..band(1500.0) }
     let alarms: Vec<f64> = [1530.0, 1540.0, 1570.0]
-    let got = in_order([sum(1520.0, 30.0, false), sum(1565.0, 9.0, false), sum(1501.0, 8.1, false), sum(1525.0, 40.0, false), sum(1502.0, 8.2, false), sum(1503.0, 50.0, true), sum(1566.0, 12.0, false)], alarms, h)
+    let got = in_order([sum(1520.0, 30.0, false), sum(1565.0, 9.0, false), sum(1501.0, 8.1, false), sum(1525.0, 40.0, false), sum(1502.0, 8.2, false), sum(1503.0, 50.0, true), sum(1566.0, 12.0, false)], alarms, h, .None)
     assert [(x.0.alarms, x.1.snr) for x in got] == [(0u64, 8.2f64), (0, 8.1), (1, 12.0), (1, 9.0), (2, 40.0), (2, 30.0)]
     // The list has room for 100. Behind 30 tones where nothing comes up elsewhere there is room for 70 of those from 1518 MHz on.
     let many = [sum(1501.0 + 0.1 * i.to_f64(), 9.0, false) for i in 0..30]
     for i in 0..80 { many.push(sum(1520.0 + 0.1 * i.to_f64(), 100.0 - i.to_f64(), false)) }
-    let all = in_order(many, alarms, h)
+    let all = in_order(many, alarms, h, .None)
     assert all.len() == 110 && first_hundred(all).len() == 100 && first_hundred(all)[99].snr == 31.0 && first_hundred(got).len() == 6
-    for (mhz, snr, room) in [(1510.0f64, 8.0f64, true), (1550.0, 31.5, true), (1550.0, 30.5, false), (1600.0, 8.0, true)] { assert has_room(all, standing(mhz, snr, alarms)) == room }
-    assert has_room(all.slice(0, 99), standing(1550.0, 8.0, alarms))
+    for (mhz, snr, room) in [(1510.0f64, 8.0f64, true), (1550.0, 31.5, true), (1550.0, 30.5, false), (1600.0, 8.0, true)] { assert has_room(all, standing(mhz, snr, alarms, .None)) == room }
+    assert has_room(all.slice(0, 99), standing(1550.0, 8.0, alarms, .None))
+}
+
+test "tones where the receiver is not known to hear come after all others, and take no place from a simulated one" {
+    // Green Bank's receiver for L band has a filter from 1200 to 1340 MHz (Price et al. 2020, arXiv:1906.07750, section 2.3).
+    let h = Header { foff: 1.0e-3, ..band(1300.0) }
+    let filtered = receiver_of(6, [(1300.0, 1360.0)])
+    assert filtered is .Some(_)
+    // In the band from 1300 to 1350 MHz a false alarm comes up, and in the gap above it two.
+    let alarms: Vec<f64> = [1306.0, 1351.0, 1352.0]
+    let tones: Vec<Track> = [sum(1339.999, 50.0, false, 1300.0), sum(1355.0, 9.0, false, 1300.0), sum(1340.001, 8.0, false, 1300.0), sum(1301.0, 60.0, false, 1300.0), sum(1356.0, 10.0, false, 1300.0)]
+    let got = in_order(tones, alarms, h, filtered)
+    assert [(x.0.unheard, x.0.alarms, x.1.snr) for x in got] == [(false, 1u64, 8.0f64), (false, 2, 10.0), (false, 2, 9.0), (true, 1, 60.0), (true, 1, 50.0)]
+    // Of a receiver that is not known nothing is said, so there the false alarms alone decide, and then the S/N.
+    assert [x.1.snr for x in in_order(tones, alarms, h, .None)] == [60.0f64, 50.0, 8.0, 10.0, 9.0]
+    // The same at both ends of what it hears, 1100 and 1900 MHz.
+    for (end, inside) in [(1100.0f64, 0.001f64), (1900.0, -0.001)] {
+        let near = in_order([sum(end - inside, 50.0, false, end - 1.0), sum(end + inside, 9.0, false, end - 1.0)], [], Header { foff: 1.0e-3, ..band(end - 1.0) }, filtered)
+        assert [(x.0.unheard, x.1.snr) for x in near] == [(false, 9.0f64), (true, 50.0)]
+    }
+    // A list full of such tones has room for a faint one that is heard, and a full list of tones that are heard has none for a loud one that is not.
+    let full = in_order([sum(1301.0 + 0.1 * i.to_f64(), 90.0, false, 1300.0) for i in 0..150], alarms, h, filtered)
+    assert has_room(full, standing(1355.0, 8.0, alarms, filtered)) && !has_room(full, standing(1301.0, 8.0, alarms, filtered))
+    let heard = in_order([sum(1355.0 + 0.01 * i.to_f64(), 9.0, false, 1300.0) for i in 0..100], alarms, h, filtered)
+    assert !has_room(heard, standing(1301.0, 99.0, alarms, filtered)) && has_room(heard, standing(1355.0, 9.5, alarms, filtered))
 }
 
 test "a simulated tone that the list has no room for counts as missed, and the report says so" {

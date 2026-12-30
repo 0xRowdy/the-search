@@ -92,6 +92,65 @@ test "a tone where the receiver is not known to hear is listed, not explained, a
     }
 }
 
+test "of the tones that only the sum shows, those where the receiver is not known to hear are listed last, and the report says how many they are" {
+    provide { std.tasks.PoolTasks } {
+        // As in `at_the_edge`, but too faint for one scan. The one below 1340 MHz is the louder one, and both are in one band of the table, so they have as many false alarms:
+        // three below 1340 MHz and one above. The last one is loud enough for each scan to show it, so it is no tone of the sum.
+        let foff = 187.5 / 64.0 / 16384.0
+        let here: Vec<(f64, f64, f64)> = [(20_000.0, 9.0, 9.9), (60_000.0, 9.0, 8.2)]
+        let there: Vec<(f64, f64, f64)> = [(10_000.0, -9.0, 9.0), (26_000.0, -9.0, 9.0), (44_000.0, -9.0, 9.0), (30_000.0, -9.0, 60.0)]
+        for (telescope, first, then) in [(6u32, "1344.86", "1337.71"), (4, "1337.71", "1344.86")] {
+            let r = surveyed([from_telescope(wider(1340.0 - 32_768.0 * foff, foff, 320.0 * i.to_f64(), if i % 2 == 0 { here.view_of() } else { there.view_of() }, 70 + i), telescope) for i in 0..6], .Real)?
+            assert r.detections.len() == 2
+            assert r.detections[0].summary.starts_with("Only in three scans added up: a tone at $first") && r.detections[1].summary.starts_with("Only in three scans added up: a tone at $then")
+            let loud = [numbers_in(d.summary).1 for d in r.detections if d.summary.contains(" 1337.71")]
+            let faint = [numbers_in(d.summary).1 for d in r.detections if d.summary.contains(" 1344.86")]
+            assert loud[0] > faint[0]
+            // The false alarms where nothing is heard count for the whole band all the same.
+            for d in r.detections { assert details(d, "false-alarms-nearby").contains(" from 1300.0 to 1350.0 MHz, ") && details(d, "false-alarms-nearby").ends_with(": 2. Only when it pointed elsewhere: 4.") }
+            assert r.searched.contains(" there are 3 such tones instead of 2.")
+            // Of a receiver that is not known nothing is said.
+            assert r.searched.contains(" the loudest come first. With the roles of target and elsewhere swapped, ")
+            assert r.searched.contains(" there are 3 such tones instead of 2. Of these, 2 instead of 1 lie where the receiver is not known to hear the sky. Such tones come last in the list.") == (telescope == 6)
+            assert r.searched.contains(" Such tones come last") == (telescope == 6)
+        }
+        // Without the last scan the roles cannot be swapped for the sum, so there is no second number, and the text says itself which tones it means. A faint tone that every
+        // scan has is one more that the sum shows, but none of them.
+        for (everywhere, before, of) in [(false, " show 2 more that no scan has to show by itself. The others are listed: ", " Of these 2, 1 lies"),
+                                         (true, " show 3 more that no scan has to show by itself. 1 of those were also there when the telescope pointed elsewhere. The others are listed: ", " Of the other 2, 1 lies")] {
+            let (on, off) = (here.clone(), there.clone())
+            if everywhere {
+                on.push((52_000.0, 9.0, 9.5))
+                off.push((52_000.0, 9.0, 9.5))
+            }
+            let short = surveyed([from_telescope(wider(1340.0 - 32_768.0 * foff, foff, 320.0 * i.to_f64(), if i % 2 == 0 { on.view_of() } else { off.view_of() }, 70 + i), 6) for i in 0..5], .Real)?
+            assert short.detections.len() == 2 && short.detections[0].summary.contains(" 1344.86") && short.detections[1].summary.contains(" 1337.71")
+            assert short.searched.contains(before) && !short.searched.contains(" such tones instead of ")
+            assert short.searched.contains("$of where the receiver is not known to hear the sky. Such tones come last in the list.")
+        }
+    }
+}
+
+test "the report says of which tones of the sum it counts those that lie where the receiver is not known to hear" {
+    let where = "where the receiver is not known to hear the sky."
+    // Behind both numbers of all such tones. It also says so if only the false alarms lie there, or only the tones of the target, but nothing if none does.
+    assert unheard_text((460, 234), 3065, false, true) == " Of these, 234 instead of 460 lie $where Such tones come last in the list."
+    assert unheard_text((0, 4), 7, false, true) == " Of these, 4 instead of 0 lie $where"
+    assert unheard_text((5, 0), 7, false, true) == " Of these, 0 instead of 5 lie $where Such tones come last in the list."
+    assert unheard_text((0, 0), 7, false, true) == ""
+    // Without the swapped roles, behind how many were found and how many of those were also there elsewhere.
+    assert unheard_text((89, 0), 90, false, false) == " Of the other 90, 89 lie $where Such tones come last in the list."
+    assert unheard_text((1, 0), 5, true, false) == " Of these 5, 1 lies $where Such tones come last in the list."
+    assert unheard_text((0, 0), 5, true, false) == ""
+    // If all lie there, none comes before them.
+    assert unheard_text((1, 0), 1, false, false) == " The other one lies $where"
+    assert unheard_text((1, 0), 1, true, false) == " It lies $where"
+    assert unheard_text((3, 0), 3, true, false) == " Of these 3, 3 lie $where"
+    for swaps in [true, false] {
+        for all in [true, false] { assert !unheard_text((3, 0), 3, all, swaps).contains("come last") && unheard_text((2, 0), 3, all, swaps).ends_with(" Such tones come last in the list.") }
+    }
+}
+
 test "simulated tones are only put where the receiver hears, and say how strong a transmitter would be" {
     provide { std.tasks.PoolTasks } {
         // 178.81 Hz wide channels and 292.06 s, by hand: 5.53e-26 W/m2 for S/N 1. That is 6.62e10 W at 10 parsecs, and 1.32e12 for S/N 20.
