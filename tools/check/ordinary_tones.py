@@ -21,6 +21,7 @@ OURS = {"57457_48006", "57457_48334", "57457_48661", "57457_48988", "57457_49314
         "57542_84369", "57542_84744", "57542_85092", "57542_85446", "57542_85812", "57542_86169"}
 COARSE = 187.5 / 64   # MHz, a coarse channel
 LIMITS = (.01, .03, .1, .3)
+MIDDLE = 3            # channels to each side of the middle of a coarse channel in which hits are the receiver's own
 BARS = (10, 11, 12, 12.3, 13, 15, 20, 25, 30, 40, 50, 70, 100, 200, 500, 1000)
 
 
@@ -116,9 +117,14 @@ def on_track(scan, mhz, drift, seconds, step, moved=0):
     return [k for k in range(a, b) if abs(scan.drift[k] - drift) <= 4.01 * step]
 
 
-def only_there(six, role=0, moved=0):
-    """The tones in three scans of a search that are in none of the other three: frequency, drift, S/N in the weakest of the three, and how many channels it moves. `moved`
-    shifts the second and third scan, MHz, so that what is left is chance."""
+def off_middle(mhz, middle):
+    """How far from the middle of the nearest coarse channel, MHz"""
+    return np.abs((np.asarray(mhz) - middle + COARSE / 2) % COARSE - COARSE / 2)
+
+
+def only_there(six, role=0, moved=0, middle=0):
+    """The tones in three scans of a search that are in none of the other three: frequency, drift, S/N in the weakest of the three, how many channels it moves, and how many channels from the middle
+    of a coarse channel its nearest hit lies. `moved` shifts the second and third scan, MHz, so that what is left is chance."""
     on, off, out = six[role::2], six[1 - role::2], []
     first = on[0]
     step = first.width / ((ROWS - 1) * first.tsamp)
@@ -144,7 +150,7 @@ def only_there(six, role=0, moved=0):
             k = min(range(3), key=lambda k: abs(z.at - on[k].at))
             drift = (places[min(k + 1, 2)] - places[max(k - 1, 0)]) * 1e6 / (on[min(k + 1, 2)].at - on[max(k - 1, 0)].at)
             if on_track(z, places[k], drift, z.at - on[k].at, step): heard = True; break
-        if not heard: out.append((f, d, s, by))
+        if not heard: out.append((f, d, s, by, float(off_middle(places, middle).min()) * 1e6 / first.width))
     return out
 
 
@@ -195,40 +201,52 @@ def crowded(those, which, middle):
         if not which(six[0].day): continue
         for s in six[1::2]:
             if not len(s.mhz): continue
-            away = np.abs((s.mhz - middle + COARSE / 2) % COARSE - COARSE / 2) > 3 * s.width * 1e-6
+            away = off_middle(s.mhz, middle) > MIDDLE * s.width * 1e-6
             cell = np.unique(s.mhz[away].astype(int))
             hit[cell] += 1
             there[int(s.mhz[0]) + 1:int(s.mhz[-1])] += 1
     return hit, there
 
 
-_all = []
+_all, _middles = [], {}
 
 
 def _one(i):
-    six = _all[i]
-    return [(i, *t) for t in only_there(six)], [(i, *t) for t in only_there(six, 1)]
+    six, middle = _all[i], _middles[_all[i][0].band]
+    return [(i, *t) for t in only_there(six, middle=middle)], [(i, *t) for t in only_there(six, 1, middle=middle)]
 
 
 def tones(folder):
     """Finds the tones that are only at the star, and those only elsewhere, in all searches"""
     import multiprocessing
-    global _all
+    global _all, _middles
     scans = load(folder)
     _all = [six for six in searches(scans)]
     print(len(scans), "scans,", len(_all), "searches:", dict(collections.Counter(six[0].band for six in _all)))
+    _middles = {b: v[0][0] for b, v in spikes(scans).items()}
     with multiprocessing.get_context("fork").Pool(4) as pool: found = pool.map(_one, range(len(_all)), chunksize=8)
     out = {"searches": [{"band": six[0].band, "day": six[0].day, "key": six[0].key, "star": six[0].star, "ours": six[0].key in OURS, "height": height(six), "from": float(six[0].mhz[0]), "to": float(six[0].mhz[-1])} for six in _all],
            "star": [t for a, _ in found for t in a], "elsewhere": [t for _, b in found for t in b]}
     crowd = {}
-    middles = {b: v[0][0] for b, v in spikes(scans).items()}
-    for band in middles:
+    for band in _middles:
         those = [six for six in _all if six[0].band == band and six[0].key not in OURS]
         for name, which in (("even", lambda d: d % 2 == 0), ("odd", lambda d: d % 2 == 1)):
-            hit, there = crowded(those, which, middles[band])
+            hit, there = crowded(those, which, _middles[band])
             crowd[f"{band} {name}"] = [hit.tolist(), there.tolist()]
-    with open(os.path.join(folder, "tones.json"), "w") as f: json.dump(out | {"crowd": crowd, "middles": middles}, f)
+    with open(os.path.join(folder, "tones.json"), "w") as f: json.dump(out | {"crowd": crowd, "middles": _middles}, f)
     print("only at the star:", len(out["star"]), " only elsewhere:", len(out["elsewhere"]))
+
+
+def their_events(folder, band):
+    """The archive's own table of what is only at the star: for each event the name of the first list, and the frequency and S/N in each scan that has a row. Not every event has three rows."""
+    with open(os.path.join(folder, f"{band}band_out_corrected.csv")) as f: rows = list(csv.DictReader(f))
+    out, before = collections.defaultdict(dict), {}
+    for r in sorted(rows, key=lambda r: (r["Hit_ID"], float(r["MJD"]))):
+        near = before.get(r["Hit_ID"])
+        if near is None or float(r["MJD"]) - near[1] > .05: near = (r["FileID"].replace(".h5", ".dat"), float(r["MJD"]))  # a star seen again later has events of the same names
+        before[r["Hit_ID"]] = near
+        out[r["Hit_ID"], near[0]].setdefault(round(float(r["MJD"]), 5), []).append((float(r["Freq"]), float(r["SNR"])))
+    return [(name, list(scans.values())) for (_, name), scans in out.items()], len(rows)
 
 
 def paper(folder):
@@ -237,22 +255,21 @@ def paper(folder):
     scans = load(folder)
     for band in "LS":
         those = [six for six in searches(scans) if six[0].band == band]
-        with open(os.path.join(folder, f"{band}band_out_corrected.csv")) as f: rows = list(csv.DictReader(f))
+        events, rows = their_events(folder, band)
         listed = collections.defaultdict(set)
-        for r in rows: listed[r["FileID"].replace(".h5", ".dat")].add(round(float(r["Freq"]), 6))
+        for name, scans_ in events: listed[name] |= {round(f, 6) for f, _ in scans_[0]}
         mine, table = set(), set()
         for six in those:
-            first = six[0]
-            ok = first.listed != 0
-            for s in six[1:]:
-                at = first.mhz + first.drift * (s.at - first.at) * 1e-6
-                if s in six[2::2]: ok &= np.searchsorted(s.mhz, at + 2 * np.abs(first.drift) * 300e-6) > np.searchsorted(s.mhz, at - 2 * np.abs(first.drift) * 300e-6)
-                else:
-                    for f in (at, first.mhz): ok &= np.searchsorted(s.mhz, f + 600e-6) == np.searchsorted(s.mhz, f - 600e-6)
+            first, off = six[0], np.sort(np.concatenate([s.mhz for s in six[1::2]]))
+            alone = lambda s: np.searchsorted(off, s.mhz + 600e-6) == np.searchsorted(off, s.mhz - 600e-6)  # no hit in any scan elsewhere within 600 Hz
+            ok, far = (first.listed != 0) & alone(first), 2 * np.abs(first.drift) * 300e-6
+            for s in six[2::2]:
+                at, there = first.mhz + first.drift * (s.at - first.at) * 1e-6, s.mhz[alone(s)]
+                ok &= np.searchsorted(there, at + far) > np.searchsorted(there, at - far)
             mine |= {(first.name, round(float(f), 6)) for f in first.mhz[ok]}
             table |= {(first.name, f) for f in listed[first.name]}
         hits = sum(len(s.mhz) for s in scans if s.band == band)
-        print(f"{band}: {hits / 1e6:.2f} million hits; {len(those)} searches; events by the rule {len(mine)}, in the archive's table {len(rows) // 3}, of these in our searches {len(table)}, and {len(mine & table)} of them come back")
+        print(f"{band}: {hits / 1e6:.2f} million hits; {len(those)} searches; events by the rule {len(mine)}, in the archive's table {rows // 3}, of these in our searches {len(table)}, and {len(mine & table)} of them come back")
 
 
 SETS = {"L": 4, "S": 1}  # searches of a release, as in results-5
@@ -264,11 +281,20 @@ def quiet(t, band, limit, half="even"):
     return set(np.flatnonzero((there >= 100) & (hit <= limit * there)).tolist())
 
 
-def with_one(t, cells, band, bar, which, those="star"):
-    """The searches of a band that `which` picks, and those of them with such a tone: heard only at the star, in a quiet MHz, as strong, and moving by more than 2 channels"""
+WAYS = ("first", "mended", "now")
+# first: as it was counted first, with the receiver's own hits and tones that move by 2 channels. mended: the rule as written. now: the same, and always the half with the star lower in the sky
+
+
+def is_one(x, bar, way):
+    """Is this a tone as rules 3 to 5 have it? The list gives whole hertz, so a tone that moves by 2 channels, 5.7 Hz, looks like one of 2.1. More than 2.5 is 3 or more."""
+    return x[3] >= bar and (x[4] > 2 if way == "first" else x[4] > 2.5 and x[5] > MIDDLE)
+
+
+def with_one(t, cells, band, bar, which, those="star", way="now"):
+    """The searches of a band that `which` picks, those of them with such a tone in a quiet MHz, and these tones"""
     all_ = {i for i, s in enumerate(t["searches"]) if s["band"] == band and not s["ours"] and which(s)}
-    tones = [x for x in t[those] if x[0] in all_ and x[3] >= bar and x[4] > 2 and int(x[1]) in cells[band]]
-    return all_, sorted({x[0] for x in tones}), len(tones)
+    tones = [x for x in t[those] if x[0] in all_ and is_one(x, bar, way) and int(x[1]) in cells[band]]
+    return all_, sorted({x[0] for x in tones}), tones
 
 
 def once_in(a, b, of_a, of_b):
@@ -278,48 +304,72 @@ def once_in(a, b, of_a, of_b):
     return sum(x for x in each if x <= each[a] * (1 + 1e-9))
 
 
-def upper(t, cells, bar, which):
-    """The count for a release, and for each band the tones, the searches with one, their days, all searches, and which half was taken if two halves differ (rule 8)"""
+def halves(t, band, key):
+    """The searches of a band split at the middle day, or at the middle height of the star"""
+    mid = np.median([s[key] for s in t["searches"] if s["band"] == band and not s["ours"]])
+    return {f" low {key}": lambda s: s[key] <= mid, f" high {key}": lambda s: s[key] > mid}
+
+
+def uneven(t, cells, band, bar, key, way):
+    """For the two halves the searches with a tone and all searches, how often chance does that, and the worse half"""
+    n = {name: [len(x) for x in with_one(t, cells, band, bar, h, way=way)[:2]] for name, h in halves(t, band, key).items()}
+    (low, (all_a, a)), (high, (all_b, b)) = n.items()
+    return n, once_in(a, b, all_a, all_b), low if a / all_a > b / all_b else high
+
+
+def upper(t, cells, bar, which, way="now"):
+    """The count for a release, and for each band the tones, the searches with one, their days, all searches, and which half was taken (rule 8)"""
     total, parts = 0, {}
     for band, sets in SETS.items():
-        pick, half = which, ""
-        for name, key in (("day", "day"), ("height", "height")):
-            mid = np.median([s[key] for s in t["searches"] if s["band"] == band and not s["ours"]])
-            halves = {"low": lambda s, key=key, mid=mid: s[key] <= mid, "high": lambda s, key=key, mid=mid: s[key] > mid}
-            (all_a, a, _), (all_b, b, _) = (with_one(t, cells, band, bar, h) for h in halves.values())
-            if once_in(len(a), len(b), len(all_a), len(all_b)) < .01:
-                worse = "low" if len(a) / len(all_a) > len(b) / len(all_b) else "high"
-                pick, half = (lambda s, before=pick, h=halves[worse]: before(s) and h(s)), f"{half} {worse} {name}"
-        all_, found, tones = with_one(t, cells, band, bar, pick)
+        picks, names = [which], ""
+        for key in ("day", "height"):
+            _, chance, worse = uneven(t, cells, band, 10 if way == "now" else bar, key, way)
+            if way == "now" and key == "height": worse = " low height"
+            elif chance >= .01: continue
+            picks.append(halves(t, band, key)[worse]); names += worse
+        all_, found, tones = with_one(t, cells, band, bar, lambda s: all(p(s) for p in picks), way=way)
         days = [t["searches"][i]["day"] for i in found]
         total += sets * limit_of(days) / len(all_)
-        parts[band] = f"{band} {tones}/{len(found)}/{len(set(days))} of {len(all_)}{half}"
+        parts[band] = f"{band} {len(tones)}/{len(found)}/{len(set(days))} of {len(all_)}{names}"
     return total, " ".join(parts.values())
+
+
+def rule_7(t, which, half, way):
+    """The highest limit of crowdedness at which the count is below 0.2 from S/N 10 on, or else from some S/N up to 100 on"""
+    for start in (10, 100):
+        for limit in reversed(LIMITS):
+            cells = {b: quiet(t, b, limit, half) for b in SETS}
+            if all(upper(t, cells, bar, which, way)[0] < .2 for bar in BARS if bar >= start): return limit
+    return None
 
 
 def count(folder):
     with open(os.path.join(folder, "tones.json")) as f: t = json.load(f)
     even, odd, every = (lambda s: s["day"] % 2 == 0), (lambda s: s["day"] % 2 == 1), (lambda s: True)
     print("the count for a release (its upper limit, 95%), then for each band: tones / searches with one / days of these, of so many searches")
-    chosen, covered = None, {b: int((np.array(t["crowd"][b + " even"][1]) >= 100).sum()) for b in SETS}
-    for limit in LIMITS:
-        cells = {b: quiet(t, b, limit) for b in SETS}
-        rows = [(bar, upper(t, cells, bar, even), upper(t, cells, bar, odd), upper(t, cells, bar, every)) for bar in BARS]
-        print(f"\n== MHz in which at most {100 * limit:g}% of the scans elsewhere have a hit:", {b: len(c) for b, c in cells.items()}, "of", covered)
-        for bar, a, b, c in rows: print(f"  S/N {bar:>4} | even days {a[0]:.3f} {a[1]} | odd days {b[0]:.3f} {b[1]} | all {c[0]:.3f}")
-        if rows[0][1][0] < .2: chosen = limit
-    print("\nrule 7 takes", chosen)
-    cells = {b: quiet(t, b, chosen) for b in SETS}
+    for way in WAYS:
+        for limit in LIMITS:
+            cells = {b: quiet(t, b, limit) for b in SETS}
+            print(f"\n== {way}: MHz in which at most {100 * limit:g}% of the scans elsewhere have a hit:", {b: len(c) for b, c in cells.items()}, "of", {b: int((np.array(t["crowd"][b + " even"][1]) >= 100).sum()) for b in SETS})
+            for bar in BARS:
+                a, b, c = (upper(t, cells, bar, which, way) for which in (even, odd, every))
+                print(f"  S/N {bar:>4} | even days {a[0]:.3f} {a[1]} | odd days {b[0]:.3f} {b[1]} | all {c[0]:.3f} {c[1]}")
+        print(f"\n{way}: rule 7 takes", rule_7(t, even, "even", way), "; with the halves exchanged", rule_7(t, odd, "odd", way))
+    chosen = rule_7(t, even, "even", "mended")  # rule 7 and rule 8 as written
+    cells, back = ({b: quiet(t, b, chosen, half) for b in SETS} for half in ("even", "odd"))
     with open(os.path.join(folder, "quiet.json"), "w") as f: json.dump({b: sorted(c) for b, c in cells.items()}, f)
+    print(f"\nfrom here on at most {100 * chosen:g}%:")
     for b, c in cells.items(): print(b, stretches(c))
-    print("from which S/N on the odd days give less than 0.2:", next(bar / 10 for bar in range(100, 1000) if all(upper(t, cells, x / 10, odd)[0] < .2 for x in range(bar, bar + 100, 5))))
-    ours = {name: [(t["searches"][x[0]]["star"], round(x[1], 6), round(x[3], 1)) for x in t[name] if t["searches"][x[0]]["ours"] and x[4] > 2 and int(x[1]) in cells[t["searches"][x[0]]["band"]]] for name in ("star", "elsewhere")}
-    print("in our own five sets, in the list, in quiet MHz:", ours, "; heights", [(s["star"], s["band"], round(s["height"])) for s in t["searches"] if s["ours"]])
-    for bar in (10, 15):
-        for band in SETS:
-            tell = [with_one(t, cells, band, bar, every, those) for those in ("star", "elsewhere")]
-            steady = [x for x in t["star"] if x[0] in tell[0][1] and x[3] >= bar and x[4] > 2 and int(x[1]) in cells[band]]
-            print(f"S/N {bar}, {band}: {len(tell[0][1])} of {len(tell[0][0])} searches have one only at the star and {len(tell[1][1])} one only elsewhere; {len(set(tell[0][1]) & set(tell[1][1]))} both. {sum(x[4] <= 12 for x in steady)} of the {len(steady)} tones at the star move by at most 12 channels")
+    for way in WAYS:
+        for key in ("day", "height"):
+            for bar in (10, 15): print(f"{way}, S/N {bar}, halves by {key}:", *(f"{b} {n}, chance {p:.4f};" for b in SETS for n, p, _ in [uneven(t, cells, b, bar, key, way)]))
+        print(f"{way}: from which S/N on the odd days give less than 0.2:", next(bar / 10 for bar in range(100, 1000) if all(upper(t, cells, x / 10, odd, way)[0] < .2 for x in range(bar, bar + 100, 5))))
+        for bar in (10, 12.3, 15, 20, 50, 100):
+            low = [halves(t, b, "height")[" low height"] if way == "now" else every for b in SETS]
+            alone = [[(all_, tones, len({t["searches"][x[0]]["day"] for x in tones})) for b, l in zip(SETS, low) for all_, _, tones in [with_one(t, cells, b, bar, lambda s: which(s) and l(s), way=way)]] for which in (odd, every)]
+            each = [sum(sets * poisson_limit(d, .975) * (len(tones) / d if d else 1) / len(all_) for sets, (all_, tones, d) in zip(SETS.values(), a)) for a in alone]
+            print(f"  S/N {bar}: halves exchanged {upper(t, back, bar, even, way)[0]:.3f}; tones counted one by one, odd days {each[0]:.2f}, all {each[1]:.2f}; tones in each search, all days:",
+                  *(f"{b} {sorted(collections.Counter(x[0] for x in with_one(t, cells, b, bar, every, way=way)[2]).values(), reverse=True)}" for b in SETS))
 
 
 def stretches(cells):
@@ -337,12 +387,12 @@ def alarms(folder, bands):
     with open(bands) as f: edges = sorted({float(x) for a in re.findall(r"^        \w+\(([\d.]+), ([\d.]+)", f.read(), re.M) for x in a})
     part = lambda mhz: int(np.searchsorted(edges, mhz, "right"))
     away = collections.defaultdict(set)
-    for i, mhz, _, _, by in t["elsewhere"]:
-        if by > 2: away[i].add(part(mhz))
+    for x in t["elsewhere"]:
+        if is_one(x, 10, "now"): away[x[0]].add(part(x[1]))
     for bar in (10, 15):
         star = collections.defaultdict(set)
-        for i, mhz, _, s, by in t["star"]:
-            if by > 2 and s >= bar and int(mhz) in cells[t["searches"][i]["band"]]: star[i].add(part(mhz))
+        for x in t["star"]:
+            if is_one(x, bar, "now") and int(x[1]) in cells[t["searches"][x[0]]["band"]]: star[x[0]].add(part(x[1]))
         for band in SETS:
             n = collections.Counter((p in away[i], p in star[i]) for i, s in enumerate(t["searches"]) if s["band"] == band and not s["ours"] for p in {part(c + .5) for c in cells[band]})
             print(f"S/N {bar}, {band}: a quiet tone only at the star is in {n[1, 1]} of {n[1, 1] + n[1, 0]} bands of a search with a tone only elsewhere, and in {n[0, 1]} of {n[0, 1] + n[0, 0]} without")
@@ -382,7 +432,7 @@ def trial():
         a = np.array(sorted(l))
         six.append(Scan({"name": f"spliced_guppi_57000_{starts[i]:05d}_{'STAR' if i % 2 == 0 else 'OTHER' + str(i)}_{i:04d}.gpuspec.0000.dat", "width": w, "tsamp": t, "mjd": None}, a[:, 0], a[:, 1], a[:, 2]))
     assert len(searches(six)) == 1
-    found = {round(f, 4): (s, by) for f, _, s, by in only_there(six) if f < 1412}
+    found = {round(f, 4): (s, by) for f, _, s, by, _ in only_there(six) if f < 1412}
     assert {f: s for f, (s, _) in found.items()} == want, found
     assert found[1410.8][1] < 1 and round(found[1410.1][1]) == round(7 * step * 1369 / w), found
     assert [round(f, 1) for f, *_ in only_there(six, 1) if f < 1412] == [1411.1]
