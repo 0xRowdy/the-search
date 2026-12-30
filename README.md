@@ -65,13 +65,16 @@ reports](https://github.com/0xRowdy/the-search/releases/tag/results-5) list ever
 | Sky: stars that dim or vanish | 3,276 stars for which Rubin sent an alert, in 35 days | 16 | 8 | 8 | 0 |
 | | 203,334 stars in Roman's first catalogues, 200 exposures in two runs, 28 hours in all | 438 | 108 | 330 | 0 |
 
-\* The receiver is not known to hear all of it: 9 to 27% of each of these bands may say nothing about the star.
+\* The receiver is not known to hear all of it: 9 to 27% of each of these bands may say nothing about the star. In 2 to
+43% of each the search cannot tell a tone from [interference that comes and goes with the
+telescope](docs/results.md#where-the-search-cannot-tell-a-tone-from-interference). Tones there are listed all the same.
 
-The radio search also adds the three scans of the star up, and so hears tones that are too faint for one scan. **Many of
-those are false alarms**, so they are not in the table above. As a test the program swaps the roles, and looks for tones
-that are heard only when the telescope points beside the star. Those cannot come from the star:
+The radio search also adds the three scans of the star up, and so hears tones that are too faint for one scan. **Many
+of those are false alarms**, so they are not in the table above. As a test the program swaps the roles, and looks for
+tones that seem to be heard only when the telescope points beside the star. Those cannot come from the star. "Seem",
+because in both columns are tones of which nobody can tell whether they are on the other side too:
 
-| Tones that only three scans added up show | Only at the star | Roles swapped |
+| Tones that only three scans added up show | Seem to be only at the star | Roles swapped |
 |---|---:|---:|
 | Ross 128 | 2,198 | 3,774 |
 | Barnard's star, 1.1 to 1.9 GHz | 908 | 817 |
