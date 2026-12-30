@@ -1,4 +1,4 @@
-"""Counts for docs/research/22 what `tools/check/chance_dips` printed.
+"""Counts for docs/research/23 what `tools/check/chance_dips` printed.
 
     python3 -I chance_dips.py FOLDER      FOLDER holds one file for each run, named after its WAY, such as shuffled_1.txt or memory-order_1.txt
 """

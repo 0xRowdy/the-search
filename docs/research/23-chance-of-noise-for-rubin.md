@@ -1,4 +1,4 @@
-# 22. No control tells how often noise alone makes a Rubin star seem to dim
+# 23. No control tells how often noise alone makes a Rubin star seem to dim
 
 A change of a Rubin star can only get the top status, `FollowUp`, if noise does as well less than once in 100 searches. The
 program gives no such chance. [ADR 0006](../adr/0006-a-check-that-needs-a-new-observation.md#a-second-decision-a-chance-of-noise-may-also-be-a-count)
