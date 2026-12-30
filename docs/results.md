@@ -2,9 +2,7 @@
 
 The table is in the [README](../README.md#what-it-has-found). The [full
 reports](https://github.com/0xRowdy/the-search/releases/tag/results-5) list the detections with every check, and the
-address and SHA-256 of the files they come from. Of the radio tones that were there wherever the telescope pointed,
-they list only the 100 loudest of each search, and of those that only three scans added up show at most 100. These
-results replace [earlier ones](#what-changed). New is a radio search that hears fainter tones.
+address and SHA-256 of the files they come from. These results replace [earlier ones](#what-changed).
 
 Four things to know before reading any number:
 
@@ -46,45 +44,69 @@ that turns, the frequency changes a little every second: it drifts. Each search 
 Bank Telescope, in turn three of the star and three beside it. A scan takes five minutes, cut into 16 slices of 18
 seconds. A tone that is also there beside the star does not come from it.
 
-**What was left.** 232,357 tones were followed through the scans of the star, and 232,331 of them were also there
-beside it. Of the other 26 another check explains 13: seven do not drift, so the sender most likely stands on the
-ground, as the telescope does, three fit satellites, and three are echoes in the telescope's recorder. 13 are not
-fully checked.
+### Tones that each scan of the star shows
 
-- For 6 of the 26 the search could not tell whether they were there beside the star. 20 were not heard there.
-- **12 of the 13 open tones lie where Iridium's satellites send**, from 1616 to 1626.5 MHz. **We looked at each of
-  them, and none is a steady tone.** In every scan two of the 16 slices hold at least 80% of the power, and in all
-  scans but one next to nothing is left in the others. A simulated steady tone of the same strength is clear in the
-  others too. That fits the short bursts of these satellites. But a sender that is on for some seconds in each scan
-  would look the same ([note 7](research/07-satellites-overhead.md#are-the-open-tones-steady)).
-- **Which of them are open is partly luck.** Of the 17 there in results-3 only 3 still are ([issue
-  159](https://github.com/0xRowdy/the-search/issues/159)). Of the 14 in results-4 11 are, and one is new.
+The program followed 232,357 tones through the three scans of a star. 232,331 of them were also there beside it. That
+leaves 26. How many are left where nothing from the star can be? To count that, the program **swaps the roles**: it
+looks for tones that are there each time the telescope points beside the star, and not at the star.
+
+| Is the tone heard in the three other scans too? | Tones at the star | Roles swapped |
+|---|---:|---:|
+| No, nothing above the noise | 20 | 50 |
+| Nobody can tell | 6 | 31 |
+| **Together** | **26** of 232,357 | **81** of 282,163 |
+
+- **So a tone can seem to be only at the star without coming from it**, and by itself that is no sign of anything. More
+  than that the two columns do not say ([issue 60](https://github.com/0xRowdy/the-search/issues/60)).
+- **Nobody can tell** means that in one of the other scans data are missing there, or another signal crosses the tone.
+- **Another check explains 13 of the 26:** seven do not drift, so the sender most likely stands on the ground, as the
+  telescope does. Three fit satellites. Three are echoes that the telescope's recorder makes of a louder signal.
+- **The other 13 are open, which means not fully checked. 12 of them lie where Iridium's satellites send**, from
+  1617.8 to 1626.5 MHz. **We looked at each of them, and none is a steady tone.** In every scan two of the 16 slices
+  hold at least 80% of the power, and in all scans but one next to nothing is left in the others. That fits the short
+  bursts of these satellites. But a sender that is on for some seconds in each scan would look the same ([note
+  7](research/07-satellites-overhead.md#are-the-open-tones-steady)).
 - **The last open tone does not come from the star.** It is at 1694.587 MHz, in the scans of Ross 128, and by hand we
   found it in all three scans beside the star too ([note
   7](research/07-satellites-overhead.md#the-tone-at-1694587-mhz)). We do not know who sends it.
-- **Three that were open before are explained by an echo now.** The telescope's recorder cuts the band into channels of
-  2.93 MHz. A loud signal near the border of two of them shows up a second time, 2.93 MHz away. For 1624.350863 MHz (Ross
-  128), 1624.351598 MHz (Wolf 359) and 1621.463025 MHz (Lalande 21185) one of the star's three scans holds such an echo
-  of a louder signal 2.93 MHz lower. Without that scan the search would not have found them ([issue
-  201](https://github.com/0xRowdy/the-search/issues/201)). None of those still open is an echo, says a second program
-  that shares no code with the first.
+- **Do not compare the stars by their open tones.** For Barnard's star we have no list of where Iridium's satellites
+  were within 20 days of the scans, so no satellite can explain its tones there.
 - **Others searched the same scans.** 308 of our 500 loudest tones are in the list of Price et al. 2020, where chance
   gives about 2. The 18 tones that they heard only at these stars all have an ordinary explanation ([note
   12](research/12-what-others-found-in-the-same-scans.md), written about results-3).
-- **How many come up where nothing can be?** The same searches with the scans of the star and those beside it swapped
-  leave 81 tones, more than the 26. So such tones are common. More than that the two numbers do not say ([issue
-  60](https://github.com/0xRowdy/the-search/issues/60)).
-- For Barnard's star we have no list of where Iridium's satellites were within 20 days of the scans. So its open tones
-  in Iridium's band cannot be explained, and the rows of the table in the README cannot be used to compare the stars.
+
+### Where the search cannot tell a tone from interference
+
+The program counts the swapped tones by what the frequencies are used for: satellite phones have one stretch, aircraft
+another ([the list](../radio/bands.blood)). If a single one comes up in a stretch, a tone at the star in that stretch
+may be of the same kind. So no tone there can pass the check `false-alarms-nearby`, however loud it is. The same holds
+for a swapped tone of which nobody can tell whether it was at the star too. This is how much of what we searched is
+like that:
+
+| Search | No tone can pass this check in |
+|---|---:|
+| Ross 128 | 1.8% of the band |
+| Barnard's star, 1.1 to 1.9 GHz | 7.7% |
+| Barnard's star, 1.8 to 2.7 GHz | 14.6% |
+| Wolf 359 | 21.4% |
+| Lalande 21185 | 42.6% |
+
+**These parts were searched like the rest, and tones there are listed by the same rules. But this search cannot tell
+them from interference that comes and goes with the telescope.** For the fainter tones below, such parts are much
+larger: 90.3% of the band for Barnard's star from 1.1 to 1.9 GHz, the only search where we counted all swapped tones
+of that kind. In the four others the 100 that are listed already make it at least 26 to 67%.
+
+**That does not make the rest quiet.** Where no swapped tone came up, as many as three may still be expected. And a
+tone has more checks to pass: where others may send, which is nearly everywhere, none passes them all ([see
+above](#how-far-could-a-signal-have-got)).
 
 ### Tones that only three scans added up show
 
 A tone can be too weak to be sure of in any one scan. If it is there in all three scans of the star, it still shows
-when they are added up along its path. The new version does that ([ADR 0007](adr/0007-three-scans-added-up.md)). **Many
-of the tones it finds that way are false alarms.** To count them the program swaps the roles: it looks for tones that
-are heard only when the telescope points beside the star. Those cannot come from the star.
+when they are added up along its path ([ADR 0007](adr/0007-three-scans-added-up.md)). **Many of the tones found that
+way are false alarms**, as the swapped roles show again:
 
-| Search | Only at the star | With the roles swapped | Listed | of these not fully checked |
+| Search | Seem to be only at the star | Roles swapped | Listed | of these not fully checked |
 |---|---:|---:|---:|---:|
 | Ross 128 | 2,198 | 3,774 | 100 | 94 |
 | Barnard's star, 1.1 to 1.9 GHz | 908 | 817 | 100 | 79 |
@@ -92,43 +114,31 @@ are heard only when the telescope points beside the star. Those cannot come from
 | Wolf 359 | 3,063 | 2,614 | 100 | 89 |
 | Lalande 21185 | 3,605 | 2,365 | 100 | 78 |
 
-- **They are not in the numbers above, nor in the README's first table.** The reports list at most 100 for each search,
-  first those from bands with few false alarms.
+- **"Seem", because in both columns are tones of which nobody can tell whether they are on the other side too.** For
+  Barnard's star from 1.1 to 1.9 GHz it is 184 of the 908 and 162 of the 817. For the other searches we know it only
+  of the listed tones: over all five it is 218 of 500 at the star, and 180 of 500 with the roles swapped. For 62 and 57
+  more nothing was heard on the other side, but a sender that was off during one scan there could have been missed.
+- **They are not in the numbers above, nor in the README's first table.** The reports list at most 100 for each
+  search, first those from bands with few false alarms.
 - **None of them can get to "a person should look".** The scans themselves cannot show that such a tone is one steady
   tone. The star would have to be observed again.
-- **The lists begin with bands where the receiver is known to hear.** Tones from the rest of the band come last, and none
-  of them is listed here ([pull request 207](https://github.com/0xRowdy/the-search/pull/207)).
 - **We looked at all 500 listed ones in the raw scans, and nearly all are interference**: short bursts, crowds of
-  satellites' and phones' signals, stripes and combs of lines that are there beside the star too. 28 are echoes. Of the
-  500, the program explains 93, 12 are no stronger than noise, and 395 are not fully checked.
+  satellites' and phones' signals, stripes and combs of lines that are there beside the star too. The program explains
+  93 of them, 12 are no stronger than noise, and 395 are not fully checked.
+- **What nobody has looked at:** the other 9,810. 1,030 of the 10,310 lie where the receiver is not known to hear. They
+  come last in the lists, so none of them is among the 500. And 4,832 more are not in the table at all, because in each
+  scan of the star they cross signals that are also there beside it. For 3,027 of those we cannot say whether anything
+  of their own is there.
+- **One open tone lies where nobody may send:** 1424.790929 MHz (Lalande 21185). By hand we found what it is: one of
+  many lines 1 kHz apart that wander together, and they are in all six scans ([note
+  21](research/21-six-faint-lines.md#a-line-where-nobody-may-send)).
 - **Six are faint, lone lines that we found only in the scans of the star, and we do not know who sends them:**
   1151.983011 MHz (Ross 128), 1385.110114, 1439.952967 and 1913.988527 MHz (Barnard's star), and 1124.999813 and
-  1499.984493 MHz (Lalande 21185). They have S/N 8.3 to 18.0 in the sum, and none drifts by more than 0.07 Hz/s. Two
-  of them lie just below 1125 and 1500 MHz, where all six scans have a very strong line.
+  1499.984493 MHz (Lalande 21185).
 - **Such lines also come up where the star cannot be the sender. So that there are six is no sign of a sender at the
-  star.** We made the same lists with the roles swapped: tones heard only beside the star, again 100 for each search. In
-  those 500 we found two faint, lone lines, 1439.989105 MHz (search of Ross 128) and 2259.546267 MHz (Barnard's star).
-  Two more are less sure: 1359.998842 MHz (Lalande 21185) has a strong line 1.2 kHz to each side, and 1442.833254 MHz
-  (Ross 128) lies among many other faint lines. Chance alone easily makes a difference like six against two to four.
-  With four beside the star, it would have taken 13 at the star to call it more than chance (Fisher's exact test, p
-  below 0.05, as if no tone had to do with another).
-- **How we compared them:** a program ([lone_lines.py](../tools/check/lone_lines.py)) sorted both kinds of tones by the
-  same fixed limits. It put aside bursts, echoes, combs (lines at equal distances) and what is there in the other scans
-  too. With loose limits it left 59, the six among them: 25 at the star and 34 with the roles swapped. We looked at
-  pictures of these, mixed and without names. The other 466 swapped tones we did not look at one by one. The reviewer
-  measured all 1,000 with a program of their own and found no further lone line.
-- **The program alone leaves 10 at the star and 8 with the roles swapped.** It is coarser than looking. Six of those 10
-  we know to be interference, and two of our six it leaves out, because louder lines are close by. With other limits it
-  leaves 6 to 15 at the star and 6 to 14 with the roles swapped.
-- **What that does not say:** who sends any one of the six. One unusual line among them would not show in this
-  comparison. The comparison is also not quite even: the three scans of the star all point at one place, but in four of
-  the five searches the three beside it point at three different places. Some interference depends on where the
-  telescope points, and can come back more easily where it points at the same place.
-- **What we did not look at:** the other 9,810 tones that seem to be only at the star. Another 4,832 cross signals that
-  are also there beside the star, and are not listed. For 3,027 of those we cannot say whether anything of their own is
-  there.
-- **1424.790929 MHz (Lalande 21185) lies where nobody may send**, and the report calls it not fully checked. By hand we
-  found what it is: one of many lines 1 kHz apart that wander together, and they are in all six scans.
+  star.** In the same lists with the roles swapped we found two, and two more that are less sure. Chance alone easily
+  makes a difference like that. With four beside the star, it would have taken 13 at the star to call it more than
+  chance. [Note 21](research/21-six-faint-lines.md) says how we compared them, and what that cannot show.
 
 ### What the radio search can hear
 
@@ -145,18 +155,16 @@ searches](research/01-technosignature-landscape.md#how-our-limits-are-worked-out
 
 **What would have been missed.** Steady simulated tones added to the same scans, and how many the search found again:
 followed from scan to scan, or in the sum and listed. Each cell is the lowest and the highest of the five searches, in
-brackets the widest 95% range.
+brackets the widest 95% range. The reports have each search by itself, and two more strengths.
 
 | S/N in the longest scan | drift up to 0.04 Hz/s | 0.04 to 0.16 Hz/s | 0.16 to 4.1 Hz/s |
 |---:|---:|---:|---:|
 | 5 | 2 to 4% (0 to 6) | 1 to 3% (0 to 6) | 0% (0 to 1) |
-| 6.5 | 28 to 41% (15 to 49) | 19 to 28% (11 to 39) | 0 to 1% (0 to 2) |
 | 8 | 65 to 86% (32 to 92) | 60 to 84% (30 to 89) | 2 to 5% (1 to 8) |
 | 11 | 73 to 94% (36 to 98) | 73 to 98% (35 to 99) | 8 to 12% (4 to 19) |
 | 15 | 90 to 95% (69 to 98) | 91 to 98% (70 to 99) | 21 to 27% (13 to 34) |
 | 20 | 92 to 95% (74 to 99) | 94 to 98% (78 to 99) | 39 to 49% (26 to 59) |
 | 30 | 91 to 95% (68 to 99) | 93 to 97% (77 to 99) | 79 to 93% (51 to 95) |
-| 45 | 92 to 96% (71 to 99) | 94 to 97% (79 to 99) | 94 to 100% (75 to 100) |
 | 70 | 91 to 96% (75 to 99) | 92 to 98% (75 to 100) | 96 to 100% (87 to 100) |
 
 - S/N here is what a tone would have if it stayed in one channel. One that drifts by 4 Hz/s crosses 26 channels within
@@ -165,15 +173,41 @@ brackets the widest 95% range.
 - A tone counts by its strength against the noise in the file. So these numbers hold only where the receiver hears.
 - For Barnard's star from 1.8 to 2.7 GHz the last two columns are 0.04 to 0.15 and 0.15 to 4.0 Hz/s.
 - **Broad signals are lost.** The search takes what fills more than about 1.4 kHz for noise, so a signal that wide
-  with sharp edges is not found, however strong it is ([ADR 0004](adr/0004-radio-noise-is-local.md)). Version 0.2.0
-  found some.
+  with sharp edges is not found, however strong it is ([ADR 0004](adr/0004-radio-noise-is-local.md)).
 - A weak tone within about 0.6 kHz of a step in the noise is missed too.
-- **Two tones close together** are both followed now, unless one is so much weaker that it may be the other's spill. Of
-  612 simulated pairs of equal strength 569 were, before 100 ([pull request
-  178](https://github.com/0xRowdy/the-search/pull/178)). The table above is for single tones.
+- **The table is for single tones.** Of 612 simulated pairs of equal strength, close together, both were followed in 569
+  ([pull request 178](https://github.com/0xRowdy/the-search/pull/178)). Where one is much weaker it may be lost.
 - **The sum misses** tones that are off in one of the scans, tones that jump, and signals wider than about 1.1 kHz. A
   faint tone from a planet that swings round its star fast is mostly lost, as from TRAPPIST-1 e at its worst ([issue
   165](https://github.com/0xRowdy/the-search/issues/165)).
+
+### Where these numbers come from
+
+- **The five `radio-*.json` files** of [results-5](https://github.com/0xRowdy/the-search/releases/tag/results-5) have
+  the tones at the star, and under `controls` how many come up with the roles swapped. Of the tones that are also
+  there beside the star each file lists the 100 loudest. It lists all that are not, or of which nobody can tell, and
+  up to 100 that only three scans added up show.
+- **The same five searches with the roles of the scans swapped** show what those tones are: that the 81 are 50 and 31,
+  in how much of the band no tone can pass, and that nobody can judge 180 of the 500 tones of the sum. They are a
+  control and no result about any star, so they are in a file of their own, with a script that counts the 50 and 31:
+  [radio-control-roles-swapped.zip](https://github.com/0xRowdy/the-search/releases/download/results-5/radio-control-roles-swapped.zip),
+  SHA-256 `75630fff6064a0381a777ce6033cd8ef251da11afd15716f70137cc0a898116f`.
+- **A new search of the scans of Barnard's star**, 1.1 to 1.9 GHz, gives the 184, the 162 and the 90.3%. It finds the
+  same tones as the published file. **That report is not published**, but the program as of [pull request
+  234](https://github.com/0xRowdy/the-search/pull/234) gives it from the same six scans. Since then every report says
+  these numbers, so the next results will have them for all searches.
+
+**The files are older than this page.** They stay as version 0.4.1 made them. The program has become stricter since, so
+read three things in them differently:
+
+- They say "never when it pointed at the target" of all 81 swapped tones. For 31 of them nobody knows that ([pull
+  request 234](https://github.com/0xRowdy/the-search/pull/234)).
+- 253 of the 1,026 listed tones have `Survived` for the check `false-alarms-nearby`. At least 106 of them would lose it
+  now, because they lie where nobody can judge a swapped tone. No result changes: another check explains all 106.
+- Open tones among the bursts of Iridium's satellites are counted apart now, because small changes of the noise decide
+  which of them are open ([pull request 229](https://github.com/0xRowdy/the-search/pull/229)). In these files that is
+  12 of the 13 open tones that each scan shows, and 32 of the 395 open ones among the 500 that only three scans added
+  up show.
 
 ## Heat: starlight that comes back as heat
 
@@ -282,16 +316,12 @@ This replaces [results-4](https://github.com/0xRowdy/the-search/releases/tag/res
 same. Only the radio search is new:
 
 - **It adds three scans up**, and so has the lists of tones [above](#tones-that-only-three-scans-added-up-show).
-- **Tones close together are both followed**, and a faint line beside a tone no longer takes its track from one scan to
-  the next ([issue 172](https://github.com/0xRowdy/the-search/issues/172), [pull request
-  187](https://github.com/0xRowdy/the-search/pull/187)). The tones followed went from 228,670 to 232,357, those not
-  shown to be beside the star from 24 to 26, and the open ones from 15 to 13. 12 are open in both. The new one, at
-  1619.465 MHz, is followed since tones close together are.
-- **For Barnard's star from 1.8 to 2.7 GHz 24 fewer tones are followed** (14,613, before 14,637). How far a tone may bend
-  hangs on its own frequency now, and below the middle of the file that is a little less ([pull request
-  211](https://github.com/0xRowdy/the-search/pull/211)). All of them are also there beside the star, before and now.
-- **It knows echoes in the telescope's recorder** ([issue 201](https://github.com/0xRowdy/the-search/issues/201)). They
-  explain the three other tones that results-4 left open.
+- **Tones close together are both followed** ([issue 172](https://github.com/0xRowdy/the-search/issues/172)). That is
+  why there are more: 232,357, before 228,670.
+- **It knows echoes in the telescope's recorder** ([issue 201](https://github.com/0xRowdy/the-search/issues/201)).
+  They explain three tones that results-4 left open. One new tone is open, so the open ones went from 15 to 13.
+
+The [notes of results-5](https://github.com/0xRowdy/the-search/releases/tag/results-5) have the details.
 
 Heat, air, Rubin and Roman are the files of results-4 as they were. We ran those searches again with version 0.4.0, and
 all 20 files came out the same, byte for byte but for the date and the version. From there to 0.4.1, which made the
