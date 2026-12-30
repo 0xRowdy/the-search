@@ -262,7 +262,6 @@ test "an archive that says it is busy and then falls silent is asked three quest
     }
 }
 
-// So end curl 8.7.1 and 8.23.0 if one try stands still and the next is answered: with 0, the status of the answer, and the line about the first try.
 // Worked out by hand, for an outage of three minutes. Without a route one is asked at 0, 15, 30, ... seconds, and the 13th question, at 180, is answered.
 // If a.example first stands still for the 90 seconds that it may, a question takes 105, and the second one, at 120, ends at 225. The third is answered.
 test "a server to which there is no route is waited for, and so is one that stands still and then is gone" {
@@ -278,11 +277,118 @@ test "a server to which there is no route is waited for, and so is one that stan
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         provide { Outage([(0, 180)], WITHOUT_ROUTE, 5, std.sys.Clock.now()), Heard, SkipUnreachable("", 10) } {
             for i in 0..5 { assert asking("https://a.example/$i", 90, true) == NO_ROUTE.trim() }
-            assert (std.sys.Fs.read_text("out") ?? "") == ""
+            // Curl sends one request also if nobody says how often it should try.
+            let cmd = std.sys.command("curl")
+            cmd.args = ["https://a.example/5"]
+            for _ in 0..5 { assert std.sys.Process.run_status(cmd)?.stderr == NO_ROUTE }
+            assert Asked.times("a.example") == 10 && (std.sys.Fs.read_text("out") ?? "") == ""
         }
     }
 }
 
+/// Stands in for curl and the network, in made-up time. For each of `away` a host is out of reach from one second to another, and if it has no name, all
+/// are. A question to it ends after five seconds, as if there were no route. All others are answered in five.
+layer Gone(move away: Vec<(str, u64, u64)>, start: u64): std.sys.Process, Asked needs { std.sys.Fs, std.sys.Clock } {
+    let asked: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let url = cmd.args[cmd.args.len() - 1].clone()
+        std.sync.Shared.with_mutex<Vec<str>, ()>(asked) { v => v.push(url.clone()) }
+        let at = (std.sys.Clock.now() - start) / SECOND
+        std.sys.Clock.sleep(std.time.seconds(5))
+        if away.any({ w => (w.0.is_empty() || w.0 == host_of(url)) && at >= w.1 && at < w.2 }) { return std.sys.Output { status: .Code(7), stdout: "000\n\n", stderr: NO_ROUTE.clone() } }
+        for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], "abc")? } }
+        std.sys.Output { status: .Code(0), stdout: "200", stderr: "" }
+    }
+    fn times(words: str) -> u64 { std.sync.Shared.with_mutex<Vec<str>, u64>(asked) { v => v.count { a => a.contains(words) } } }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+/// Lets the made-up clock go on until so many seconds after `start`.
+priv fn go_on(start: u64, until: u64) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    std.sys.Clock.TestControl.advance(std.time.seconds((until - (std.sys.Clock.now() - start) / SECOND).to_i64()))
+}
+
+const OFFLINE: str = "cannot be reached, or this computer is offline: ${NO_ROUTE.trim()}"
+
+// Worked out by hand. The first archive is asked at 0, 20, 40, ... seconds, and the 31st question ends at 605. Each of the others is asked once: 625.
+test "a computer that stays offline waits once, and not once for each archive" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let start = std.sys.Clock.now()
+        provide { Gone([("", 0, FOR_GOOD)], start), Heard, SkipUnreachable("", 10) } {
+            for host in ["a", "b", "c", "d", "e"] { assert asking("https://$host.example/") != "" }
+            assert (std.sys.Clock.now() - start) / SECOND == 625 && Asked.times("a.example") == 31 && Asked.times("") == 35
+            let out = "a.example $OFFLINE. Waiting for it, for up to 10 minutes\na.example $STILL\n"
+            for host in ["b", "c", "d", "e"] { out.push("$host.example $OFFLINE. $WITHOUT\n") }
+            assert std.sys.Fs.read_text("out")? == out
+        }
+    }
+}
+
+test "while one archive is gone and others answer, each of them has its own ten minutes" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let start = std.sys.Clock.now()
+        // The first is gone for good, and the second for three minutes, long after.
+        provide { Gone([("a.example", 0, FOR_GOOD), ("b.example", 3000, 3180)], start), Heard, SkipUnreachable("", 10) } {
+            assert asking("https://a.example/1") != "" && asking("https://b.example/1") == ""
+            // That the first is still gone says nothing about this computer, also if nobody asks for anything else for twelve minutes.
+            for at in [2300u64, 2550, 2800] {
+                go_on(start, at)
+                assert left_alone(asking("https://a.example/2"))
+            }
+            go_on(start, 3000)
+            assert asking("https://b.example/2") == "" && (std.sys.Clock.now() - start) / SECOND == 3185
+            assert std.sys.Fs.read_text("out")?.ends_with("\nb.example $OFFLINE. Waiting for it, for up to 10 minutes\nb.example answers again\n")
+        }
+    }
+}
+
+test "a computer that is offline again an hour later is waited for again" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let start = std.sys.Clock.now()
+        provide { Gone([("", 0, 900), ("", 4500, 4680)], start), Heard, SkipUnreachable("", 10) } {
+            for host in ["a", "b"] { assert asking("https://$host.example/1") != "" }
+            go_on(start, 1000)
+            for host in ["a", "b"] { assert asking("https://$host.example/2") == "" }
+            go_on(start, 4500)
+            // One that was not asked before is waited for too.
+            for host in ["c", "a", "b"] { assert asking("https://$host.example/3") == "" }
+            assert (std.sys.Clock.now() - start) / SECOND == 4695
+            assert std.sys.Fs.read_text("out")?.ends_with("b.example answers again\nc.example $OFFLINE. Waiting for it, for up to 10 minutes\nc.example answers again\n")
+        }
+    }
+}
+
+// As with a laptop that sleeps for an hour and has no network for some seconds after that.
+test "the time in which the program was stopped is no wait for the other archives" {
+    // The first archive was asked just before it, or the question was under way. Then curl can have taken two minutes of it.
+    for (ended, left) in [(1u64, "10 minutes"), (3600, "8 minutes")] {
+        let hosts: std.Map<str, Host> = std.Map.new()
+        let _ = note(mut hosts, "a", "why", 0, ended * SECOND, 10)
+        assert note(mut hosts, "a", "why", 3600 * SECOND, 3601 * SECOND, 10) == (if ended == 1 { STILL } else { "" })
+        assert note(mut hosts, "b", "why", 3601 * SECOND, 3602 * SECOND, 10).ends_with("for up to $left")
+    }
+}
+
+test "the wait for a second archive ends with that for the first if nobody has answered since, and the user is told how long it is" {
+    let hosts: std.Map<str, Host> = std.Map.new()
+    // One question took from 0 to 115 seconds in vain, and another archive answered meanwhile, at 20. So this computer can be offline since then.
+    assert note(mut hosts, "b", "", 15 * SECOND, 20 * SECOND, 10) == "" && note(mut hosts, "a", "why", 0, 115 * SECOND, 10).ends_with("for up to 10 minutes")
+    // At 290 there are five and a half minutes left, and the wait is over at 620.
+    assert note(mut hosts, "c", "why", 290 * SECOND, 295 * SECOND, 10) == "cannot be reached, or this computer is offline: why. Waiting for it, for up to 6 minutes"
+    assert !gave_up(mut hosts, "c", 619 * SECOND, 10) && gave_up(mut hosts, "c", 620 * SECOND, 10)
+    assert note(mut hosts, "d", "why", 570 * SECOND, 575 * SECOND, 10).ends_with("for up to 1 minute")
+    // One that takes the questions was reached, so its silence is its own.
+    assert note(mut hosts, "e/", NO_ANSWER, 580 * SECOND, 670 * SECOND, 10).ends_with("for up to 10 minutes")
+    // An answer from before all that, noted late, changes nothing. One from now does, for those that go away after it.
+    assert note(mut hosts, "f", "", 5 * SECOND, 10 * SECOND, 10) == "" && note(mut hosts, "g", "why", 600 * SECOND, 605 * SECOND, 10).ends_with("for up to 1 minute")
+    assert note(mut hosts, "f", "", 610 * SECOND, 611 * SECOND, 10) == "" && note(mut hosts, "h", "why", 612 * SECOND, 613 * SECOND, 10).ends_with("for up to 10 minutes")
+}
+
+// So end curl 8.7.1 and 8.23.0 if one try stands still and the next is answered: with 0, the status of the answer, and the line about the first try.
 test "a question that is answered at a later try is no silence, and shows that an archive is back" {
     // The last two bring nothing of use, but a server that is silent does not send them.
     for (status, why) in [("200", ""), ("204", "unexpected HTTP status 204"), ("300", "unexpected HTTP status 300")] {

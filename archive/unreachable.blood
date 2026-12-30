@@ -55,7 +55,9 @@ priv enum Turn { Ask, Wait, Skip }
 /// and the others wait for up to `patience` minutes. After that, questions to it fail at once, and it is asked now and then
 /// whether it is back. An answer of any kind, an error too, shows that a host is there. One that takes the questions and leaves `IN_A_ROW` of them
 /// in a row without an answer counts as out of reach too. But that is said of one of its services only, because the others may well answer.
-/// `always` is a host with which this has nothing to do.
+/// `always` is a host with which this has nothing to do, and so is a question that is put only once: who asks so has a rule of its own for when to stop.
+///
+/// If one host after the other cannot be reached and none answers in between, this computer is most likely offline. Then they share one wait.
 ///
 /// What is known of the hosts is shared by all tasks. A search should have patience: it goes on without an answer, so what an
 /// outage of a minute costs it is lost. A command that ends without its answer should have none.
@@ -63,7 +65,7 @@ pub layer SkipUnreachable(move always: str, patience: u64): std.sys.Process need
     let hosts: std.sync.Shared<std.sync.Mutex<std.Map<str, Host>>> = std.sync.Shared.new_mutex<std.Map<str, Host>>(std.Map.new<str, Host>())
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         let host = if cmd.program == "curl" && !cmd.args.is_empty() { host_of(cmd.args[cmd.args.len() - 1]) } else { "" }
-        if host.is_empty() || host == always { return std.sys.Process.run_status(cmd)? }
+        if host.is_empty() || host == always || put_once(cmd) { return std.sys.Process.run_status(cmd)? }
         let url = cmd.args[cmd.args.len() - 1].clone()
         let service = service_of(url)
         let since: Option<u64> = .None
@@ -84,10 +86,8 @@ pub layer SkipUnreachable(move always: str, patience: u64): std.sys.Process need
                 .Ask => {}
             }
             let out = try std.sys.Process.run_status(cmd)
-            // A question that is put only once does not count: who asks so has a rule of its own for when to stop.
-            let once = put_once(cmd)
-            let late = if out is .Ok(o) && !once { too_late(o) } else { "" }
-            let why = if !late.is_empty() { late } else if out is .Ok(o) { if once { "" } else { unreached(o) } } else { NOT_STARTED }
+            let late = if out is .Ok(o) { too_late(o) } else { "" }
+            let why = if !late.is_empty() { late } else if out is .Ok(o) { unreached(o) } else { NOT_STARTED }
             let ended = std.sys.Clock.now()
             let alone = std.sync.Shared.with_mutex<std.Map<str, Host>, bool>(hosts) { m =>
                 if !late.is_empty() && !falls_silent(mut m, whom, url, began) { true } else {
@@ -150,6 +150,23 @@ priv fn falls_silent(mut hosts: std.Map<str, Host>, host: str, url: str, began: 
 /// A host of which nobody has heard yet.
 const UNKNOWN: Host = Host { answered: .None, away: .None, next: 0, given_up: false }
 
+/// Under this name, which no host has, stands when any of them last answered, since when none has although one went away, and as `next`, until when
+/// that wait goes on without news.
+const ANY: str = ""
+
+/// Since when a host is away, after a question that `began` then failed `now`. It has been `away` since then already, or it went away now: then since
+/// the first one that did so after the last answer of any.
+priv fn away_since(mut hosts: std.Map<str, Host>, away: Option<u64>, began: u64, now: u64) -> u64 {
+    let any = hosts.lookup(ANY) ?? UNKNOWN
+    // This one was away while others answered, so it says nothing about this computer.
+    if away is .Some(t) && any.away is .None { return t }
+    // Curl cannot have taken longer. If it did, or if nobody has asked for a while, the program was stopped, and that time is no wait.
+    let from = std.num.max(began, now - std.num.min(now, TRIES * SECOND))
+    let since = if any.away is .Some(t) && from < any.next { t } else { std.num.max(from, any.answered ?? 0) }
+    hosts.insert(ANY.clone(), Host { away: .Some(since), next: now + TURN * SECOND, ..any })
+    away ?? std.num.min(began, since)
+}
+
 /// Notes how a question went, and gives what there is to say about the host, if anything. `why` is what `unreached` says of it.
 priv fn note(mut hosts: std.Map<str, Host>, host: str, why: str, began: u64, now: u64, patience: u64) -> str {
     let h = hosts.lookup(host) ?? UNKNOWN
@@ -157,12 +174,15 @@ priv fn note(mut hosts: std.Map<str, Host>, host: str, why: str, began: u64, now
         // An answer from before the host was away does not show that it is back.
         if h.away is .Some(t) && now < t { return "" }
         hosts.insert(host.clone(), Host { answered: .Some(now), away: .None, next: 0, given_up: false })
+        let any = hosts.lookup(ANY) ?? UNKNOWN
+        if now >= std.num.max(any.away ?? 0, any.answered ?? 0) { hosts.insert(ANY.clone(), Host { answered: .Some(now), ..UNKNOWN }) }
         return if h.away is .Some(_) && patience > 0 { "answers again" } else { "" }
     }
     // Another task has had an answer in the meantime, so this is old news.
     if h.answered is .Some(t) && t >= began { return "" }
     if h.away is .None && why == NOT_STARTED { return "" }
-    let away = h.away ?? began
+    // One that takes the question and says nothing was reached, so its silence is its own.
+    let away = if timed_out(why) { h.away ?? began } else { away_since(mut hosts, h.away, began, now) }
     // Only an answer undoes that, and not a question that ended earlier and is noted later.
     let given_up = h.given_up || now >= away + patience * 60 * SECOND
     // A question that was under way before the wait began does not hand out a turn while another task has it.
@@ -170,8 +190,11 @@ priv fn note(mut hosts: std.Map<str, Host>, host: str, why: str, began: u64, now
     // If it took longer than curl can, the program was stopped meanwhile.
     let next = if !mine { h.next } else { now + (if given_up { REST * std.num.min(now - began, TRIES * SECOND) } else { PAUSE * SECOND }) }
     hosts.insert(host.clone(), Host { away: .Some(away), next, given_up, ..h })
-    // The first question can take longer than the patience, if the program was stopped meanwhile. Then nobody waits.
-    let then = if !given_up { ". Waiting for it, for up to $patience minutes" } else if patience > 0 { ". $WITHOUT" } else { "" }
+    // Nobody waits if another host has used up the time, or if the first question took longer, because the program was stopped meanwhile.
+    let then = if !given_up {
+        let left = patience - (std.num.max(began, away) - away) / (60 * SECOND)
+        ". Waiting for it, for up to $left minute${if left == 1 { "" } else { "s" }}"
+    } else if patience > 0 { ". $WITHOUT" } else { "" }
     if h.away is .None { "${if timed_out(why) { "does not answer in time: $why. $SILENT_OR_SLOW" } else { "cannot be reached, or this computer is offline: $why" }}$then" } else if given_up && !h.given_up { STILL.clone() } else { "" }
 }
 
@@ -219,8 +242,8 @@ priv fn tries_of(out: std.sys.Output) -> Vec<str> { [l.trim().clone() for l in o
 /// Whether a try failed for another reason than that nobody was there or that it took too long.
 priv fn got_answer(said: str) -> bool { !(said.starts_with("curl: (6) ") || said.starts_with("curl: (7) ") || said.starts_with("curl: (28) ")) }
 
-/// Whether curl was told to send one request and no more.
+/// Whether curl sends one request and no more, as it does if it is not told to try again.
 priv fn put_once(cmd: std.sys.Command) -> bool {
     for i in 1..cmd.args.len() { if cmd.args[i - 1] == "--retry" { return cmd.args[i] == "0" } }
-    false
+    true
 }
