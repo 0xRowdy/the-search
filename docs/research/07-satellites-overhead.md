@@ -556,8 +556,11 @@ open without step 4 too.
 No. The release [results-4](https://github.com/0xRowdy/the-search/releases/tag/results-4) leaves 14 tones open between 1616 and
 1626.5 MHz, in the scans of four stars. `tools/check/slices.py` follows each of them through the 16 spectra of each scan,
 straight from the files. It shares no code with the program, but the lines are those that the program followed.
+The release [results-5](https://github.com/0xRowdy/the-search/releases/tag/results-5) leaves 11 of them open and one more, at
+1619.465223 MHz. The three others, 1624.350863, 1624.351598 and 1621.463025 MHz, it explains: in one scan each is the echo of a louder
+signal 2.93 MHz lower ([issue 201](https://github.com/0xRowdy/the-search/issues/201)). The table has all 15.
 
-- **In all 42 scans the two strongest spectra hold at least 80% of the line's power.** Of a steady tone they would hold an eighth
+- **In all 45 scans the two strongest spectra hold at least 80% of the line's power.** Of a steady tone they would hold an eighth
   and some noise. It can be more than 100%, where the rest lies below what is beside it.
 - **In the other 14 spectra nothing is left**, S/N -1.9 to 1.9. In one scan it is 5.8, because there four spectra are strong.
 - **It would show a steady tone.** A SIMULATED one, as strong in all as the line and equally strong in every spectrum, was added to
@@ -566,6 +569,7 @@ straight from the files. It shares no code with the program, but the lines are t
 | Tone, MHz | In the scans of | Two strongest spectra, at least | S/N of the other 14, in the star's three scans | SIMULATED steady tone, median | The lowest of 8 |
 |---|---|---:|---:|---:|---:|
 | 1619.361106 | Ross 128 | 99% | 1.7 / 0.4 / -0.3 | 189.1 / 71.0 / 8.5 | 181.4 / 63.7 / 6.3 |
+| 1619.465223 | Ross 128 | 96% | -0.1 / 0.3 / 1.2 | 54.1 / 205.9 / 25.5 | 45.1 / 199.3 / 25.0 |
 | 1619.528069 | Ross 128 | 90% | 0.0 / 0.3 / 5.8 | 267.2 / 122.6 / 33.0 | 236.5 / 103.0 / 29.7 |
 | 1624.350863 | Ross 128 | 91% | 1.1 / 0.2 / 1.2 | 15.1 / 16.8 / 135.5 | 12.7 / 14.4 / 126.1 |
 | 1622.591754 | Barnard's star | 95% | 1.4 / 0.2 / 0.6 | 9.0 / 58.4 / 17.8 | 7.2 / 53.6 / 16.2 |

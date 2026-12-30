@@ -122,6 +122,7 @@ def reports(paths):
         with open(p) as f: r = json.load(f)["report"]
         tones = []
         for d in r["detections"]:
+            if d["summary"].startswith("Only in three"): continue  # too faint for one scan, and the lists have only what one scan shows
             f, v, s = map(float, re.match(r"A tone at ([\d.]+) MHz drifting by (-?[\d.]+) Hz/s, S/N ([\d.]+)", d["summary"]).groups())
             tones.append(Tone(f, v, s, next(c for c in d["checks"] if c["name"] == "off-source")["outcome"] == "Explained"))
         yield r["detections"][0]["target"]["name"], [scan_of(s["url"]) for s in r["sources"] if "_guppi_" in s["url"]], tones

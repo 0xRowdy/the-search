@@ -87,8 +87,8 @@ The score sees a change that we know. If the threshold of The Search is lowered 
 The README has the [table with newer versions](../../bench/challenge/find/README.md#scores-so-far). The real channels come from three days of public scans of the Green Bank telescope, 24 from
 each, evenly spread over the band.
 
-- **Why The Search is so far behind:** it looks at each scan by itself and asks for S/N 8 in *every* scan of the target. The plain search adds the scans first
-  ([issue 161](https://github.com/0xRowdy/the-search/issues/161)).
+- **Why The Search 0.2.0 is so far behind:** it looks at each scan by itself and asks for S/N 8 in *every* scan of the target. The plain search adds the scans first
+  ([issue 161](https://github.com/0xRowdy/the-search/issues/161)). Since 0.4.0 The Search does that too ([ADR 0007](../adr/0007-three-scans-added-up.md)).
 - **turboSETI's score is no verdict on turboSETI.** It is made for thin signals, and two of three kinds here are not thin. Other settings may do better.
 - **Learning from the generator is no cheat so far.** The classifier has seen only made-up scenes, and gains as much in real channels (9.6 ± 1.1 points) as in made-up ones (9.3 ± 0.7). But the
   signals in the real channels are the same made-up ones. So this tests what it learned about interference, and not about signals.

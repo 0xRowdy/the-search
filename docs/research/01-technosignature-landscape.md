@@ -300,8 +300,9 @@ more at high drift.
 ### How our limits are worked out
 
 Radio reports give the EIRP for each S/N at which simulated tones were added, beside the share of them that came back, and nowhere else. So a
-limit always has its completeness. Of tones at the threshold of the search, S/N 8, none came back. Where completeness was not measured there
-is no EIRP. The sum is that of
+limit always has its completeness. Of simulated tones at S/N 8, what a tone needs in each scan by itself, 65 to 86% came back if they drift by
+up to 0.04 Hz/s, and 2 to 5% above 0.16, nearly all because the three scans of the star are added up as well. Where completeness was not
+measured there is no EIRP. The sum is that of
 [Margot+ 2023](https://arxiv.org/abs/2308.02712), equation 6:
 
     EIRP = 4 pi d^2 * S/N * SEFD * sqrt(channel width / (2 polarisations * seconds)) / share of the S/N that the recording keeps
