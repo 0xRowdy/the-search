@@ -1,0 +1,73 @@
+namespace evidence
+
+/// A count that lets a person look, but for what a test changes.
+priv fn galaxies(at_most: f64) -> Ordinary { Ordinary { kind: .Galaxy, strength: "brightness at 22 micrometres", at_most, source: "a control" } }
+
+priv fn open_check(ordinary: Option<Ordinary>) -> Check { Check { name: "c", outcome: .NotRun { why: "no picture", ordinary: ordinary.clone() }, detail: "" } }
+
+/// Nothing but these checks can hold it back.
+priv fn status_with(checks: Vec<Check>) -> Status { sample(checks, -500.0).status() }
+
+test "status: a check that did not run lets a person look only if it counts few enough ordinary cases" {
+    // The owner's limit is one case per release, and each of five kinds has a fifth of it: docs/adr/0006.
+    for (at_most, status) in [(0.03f64, Status.FollowUp), (0.199, .FollowUp), (0.2, .Unvetted), (0.201, .Unvetted), (3.0, .Unvetted)] {
+        assert status_with([check_of(.Survived), open_check(.Some(galaxies(at_most)))]) == status
+    }
+    assert status_with([check_of(.Survived), open_check(.None)]) == .Unvetted
+}
+
+test "status: a count that is no number, or does not say what it counts or where it is from, is no count" {
+    for at_most in [0.0f64, -0.1, std.f64.NAN, std.f64.NEG_INFINITY, std.f64.INFINITY] { assert status_with([open_check(.Some(galaxies(at_most)))]) == .Unvetted }
+    assert status_with([open_check(.Some(Ordinary { strength: " ", ..galaxies(0.03) }))]) == .Unvetted
+    assert status_with([open_check(.Some(Ordinary { source: "", ..galaxies(0.03) }))]) == .Unvetted
+}
+
+test "status: every check that did not run needs its own count, and each kind has a share of its own" {
+    let dust = Ordinary { kind: .Dust, ..galaxies(0.15) }
+    assert status_with([open_check(.Some(galaxies(0.15))), open_check(.Some(dust.clone()))]) == .FollowUp
+    assert status_with([open_check(.Some(galaxies(0.15))), open_check(.Some(Ordinary { at_most: 0.25, ..dust }))]) == .Unvetted
+    assert status_with([open_check(.Some(galaxies(0.15))), open_check(.None)]) == .Unvetted
+}
+
+test "status: a count changes nothing about an explanation, noise, made-up data or a missing chance" {
+    let good = sample([open_check(.Some(galaxies(0.03)))], -500.0)
+    assert good.status() == .FollowUp
+    assert status_with([open_check(.Some(galaxies(0.03))), check_of(.Explained)]) == .Rejected
+    // p = e^-10 is about 4.5e-5; a million looks make about 45 of them.
+    assert Detection { ln_p_local: .Some(-10.0), ..good.clone() }.status() == .Noise
+    assert Detection { ln_p_local: .None, ..good.clone() }.status() == .Unvetted
+    assert Detection { origin: .Simulated, ..good }.status() == .Unvetted
+}
+
+test "a count is told with its number, what it counts, how strong, and from where, and never as survived" {
+    let few = galaxies(0.03).words()
+    assert few == "This may be a galaxy behind the star. In a whole release at most 0.030 such cases are expected that are as strong as this one, by brightness at 22 micrometres (a control). That is few enough for a person to look, but it rules nothing out."
+    let many = Ordinary { kind: .Pair, ..galaxies(7.75) }.words()
+    assert many.starts_with("This may be a pair of stars that eclipse each other. In a whole release at most 7.8 such") && many.ends_with("That is too many for a person to look.")
+    assert Ordinary { kind: .Dust, ..galaxies(std.f64.NAN) }.words() == "This may be dust around the star, and nobody has a usable count of how often that comes up."
+    for kind in [Kind.Tone, .Galaxy, .Dust, .Pair, .Gas] {
+        for at_most in [0.03f64, 0.2, -1.0] {
+            let words = Ordinary { kind, ..galaxies(at_most) }.words()
+            assert !words.contains("urvived") && !words.contains("passed") && !words.contains("ruled out")
+        }
+    }
+}
+
+test "the number that is told is never lower than the count" {
+    // Worked out by hand: two digits, upward.
+    for (at_most, told) in [(0.0301f64, "0.031"), (0.07, "0.070"), (0.1501, "0.16"), (1.0, "1.0"), (3.0, "3.0"), (6.3, "6.3"), (30.2, "31"), (301.5, "302"), (0.000012, "0.000012")] {
+        assert galaxies(at_most).words().contains(" at most $told such cases")
+    }
+}
+
+test "a report from before counts were given says that nobody has counted, and not that there are none" {
+    let old = "{\"name\":\"c\",\"outcome\":{\"NotRun\":{\"why\":\"no picture\"}},\"detail\":\"\"}"
+    let read = std.json.decode<Check>(old)?
+    assert read.outcome is .NotRun { ordinary: .None, .. } && read.holds_back() && status_with([read.clone()]) == .Unvetted
+    // It is also written as before.
+    assert std.json.encode(read) == old && std.json.encode(open_check(.None)) == old
+    // A count is not lost, and a 0 is no count.
+    assert open_check(.Some(galaxies(0.0))).holds_back()
+    let counted = open_check(.Some(galaxies(0.03)))
+    assert std.json.decode<Check>(std.json.encode(counted))? == counted
+}

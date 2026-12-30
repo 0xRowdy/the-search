@@ -1,7 +1,8 @@
 # 0006: A check that only a new observation can settle
 
 **Status: accepted**, 2026-12-30, by the owner: one expected ordinary case per release, of all kinds together, 0.2 for each of five kinds, and
-[a chance of noise may be a count](#a-second-decision-a-chance-of-noise-may-also-be-a-count). [What is unsure](#what-is-unsure) stays open. The new types are not built yet.
+[a chance of noise may be a count](#a-second-decision-a-chance-of-noise-may-also-be-a-count). [What is unsure](#what-is-unsure) stays open. The types are in
+`evidence/ordinary.blood`. No check gives a count yet.
 
 Proposed on 2026-12-28 and changed after a [review](https://github.com/0xRowdy/the-search/pull/150#issuecomment-8172956113). Before it was accepted we counted again with
 [results-5](https://github.com/0xRowdy/the-search/releases/tag/results-5): [what is different](#what-changed-before-it-was-accepted) does not change the decision. The counts
@@ -146,7 +147,7 @@ Counted on 2026-12-30 with the reports of results-5 (`tools/check/ordinary_cases
 
 Each is a pull request of its own.
 
-- **The types** in `evidence/`, first. Old reports stay readable, because the count may be missing. The glossary and rule 2 in `AGENTS.md` get the count.
+- **The types** in `evidence/`, first: done. Old reports stay readable, because the count may be missing.
 - **Radio:** the count from Price et al.
 - **Rubin:** a chance of noise, if there is a fair control. A kind of change without one gets no number, and the report says why.
 - **`published follow-up` is no ordinary cause.** It keeps its power to explain a star that others have solved. Where nothing is known it becomes a line of advice, not an open check.

@@ -14,7 +14,8 @@ Assume the change is wrong and try to show it. Read the diff, then the code it t
    still pass, the tests are the finding. Restore the code afterwards.
 4. **Hunt for overclaiming.** Look for a check that reports `Survived` when it did not run, a p-value
    without trials, a sigma derived from a Bayes factor, a threshold chosen after seeing the data, a
-   simulated value not labelled as simulated, or a null result without completeness.
+   simulated value not labelled as simulated, or a null result without completeness. Look at each count of
+   ordinary cases too: it has to be an upper limit for a whole release, and its strength the one in ADR 0006.
 5. **Feed it rubbish.** Empty, truncated, huge, NaN-filled and mislabelled inputs must return errors.
 6. **Ask what mundane thing this would mistake for life**, and whether a check covers it.
 

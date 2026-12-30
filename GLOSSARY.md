@@ -10,7 +10,8 @@ _Avoid_: signal, discovery.
 `Survived`, `Explained` or `NotRun`.
 
 **Ordinary case**: something that is not life and that a check cannot tell from a detection, such as a galaxy behind a star. The question
-is then how many as strong as the detection are to be expected (docs/research/18).
+is then how many as strong as the detection are to be expected in a whole release. There are five kinds: tones of our own, galaxies, dust, pairs of
+stars, and gases made without life (docs/adr/0006).
 
 **Refute**: the observation that would show a detection has an ordinary cause. Every detection names
 one.
@@ -19,7 +20,8 @@ one.
 its sources.
 
 **Status**: what the evidence supports, computed from the checks: `Rejected`, `Noise`, `Unvetted` or
-`FollowUp`. `FollowUp` is the top of the ladder. _Avoid_: confirmed, candidate for life.
+`FollowUp`. `FollowUp` is the top of the ladder: no check explains the detection, and each one ran or counts fewer than 0.2 ordinary cases as
+strong. _Avoid_: confirmed, candidate for life.
 
 **Target**: one thing in the sky to look at, such as a star or a planet. Six scans of one star are one
 target. A high place in `the-search targets` says that a target can be studied well, never that anything

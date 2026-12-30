@@ -2,7 +2,11 @@ namespace evidence
 
 // How many ordinary things to expect that look like a detection, where no check can tell them apart. The rules are in docs/adr/0006.
 
-/// The kinds of ordinary cases that only a new observation can tell from a signal.
+/// Fewer ordinary cases of one kind than this have to be expected in a release before a person should look. The project's owner chose one case per
+/// release, of all kinds together, on 2026-12-30. The five kinds share it equally, whether or not they can be counted yet.
+pub const MOST_ORDINARY: f64 = 1.0 / 5.0
+
+/// The kinds of ordinary cases that only a new observation can tell from a signal. One more kind makes `MOST_ORDINARY` smaller.
 @derive(Copy, Eq, Show, std.Json)
 pub enum Kind {
     /// A radio tone of our own.
@@ -28,4 +32,44 @@ pub struct Ordinary {
     pub at_most: f64
     /// The control of ours or the paper that it comes from.
     pub source: str
+}
+
+/// Whether so few are expected that a person should look all the same. A count that is no number, or that does not say what it counts or where it is
+/// from, is no count.
+pub fn Ordinary.is_rare(o: Ordinary) -> bool { o.is_usable() && o.at_most < MOST_ORDINARY }
+
+/// An upper limit is never 0: none seen still allows some.
+priv fn Ordinary.is_usable(o: Ordinary) -> bool {
+    o.at_most.is_finite() && o.at_most > 0.0 && !o.strength.trim().is_empty() && !o.source.trim().is_empty()
+}
+
+/// The count in words, for every place that shows a check which did not run. It never says that the check passed.
+pub fn Ordinary.words(o: Ordinary) -> str {
+    let what = match o.kind {
+        .Tone => "a tone of our own"
+        .Galaxy => "a galaxy behind the star"
+        .Dust => "dust around the star"
+        .Pair => "a pair of stars that eclipse each other"
+        .Gas => "a gas that the planet makes without life"
+    }
+    if !o.is_usable() { return "This may be $what, and nobody has a usable count of how often that comes up." }
+    let so = if o.is_rare() { "few enough for a person to look, but it rules nothing out" } else { "too many for a person to look" }
+    "This may be $what. In a whole release at most ${rounded_up(o.at_most)} such cases are expected that are as strong as this one, by ${o.strength} (${o.source}). That is $so."
+}
+
+/// Two digits, and never less than the number, because it is an upper limit.
+priv fn rounded_up(x: f64) -> str {
+    let places = std.f64.max(0.0, 1.0 - std.f64.floor(std.f64.log10(x)))
+    let unit = std.f64.pow(10.0, places)
+    // 0.07 times 100 is a little more than 7 in binary.
+    std.text.fmt_f64_fixed(std.f64.ceil(x * unit * (1.0 - 1.0e-12)) / unit, places.to_u64())
+}
+
+/// Whether the check keeps a detection from the highest rung: it explains it, or it did not run and does not count few enough ordinary cases.
+pub fn Check.holds_back(c: Check) -> bool {
+    match c.outcome {
+        .Survived => false
+        .Explained => true
+        .NotRun { ordinary, .. } => if ordinary is .Some(o) { !o.is_rare() } else { true }
+    }
 }

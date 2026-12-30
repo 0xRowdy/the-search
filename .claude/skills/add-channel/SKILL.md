@@ -14,7 +14,7 @@ description: Add a new search channel to The Search, such as a new telescope, wa
    bytes or values and returns an `evidence.Report`.
 5. Write the known-answer test, watch it fail, then write the search.
 6. List every mundane explanation you can think of. Implement each as a `Check`, or have it return
-   `NotRun` with the reason it cannot be tested.
+   `NotRun` with the reason it cannot be tested, and with a count of ordinary cases if ADR 0006 allows one.
 7. Give every detection a `refute`: the observation that would show it has an ordinary cause.
 8. Set `ln_p_local` only from a real false-alarm probability, and `trials` over the whole search. If
    you cannot compute one, use `None`. Read statuses with `Report.status`, never `Detection.status`.

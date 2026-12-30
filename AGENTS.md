@@ -17,7 +17,9 @@ any, and trust the compiler over your memory. `docs/blood-notes.md` lists what t
 1. **Never overclaim.** The strongest status is `FollowUp`: "a person should look". No output, doc,
    comment or commit says life, a signal from life, or a biosignature was found.
 2. **Try to explain it away.** A channel ships the mundane explanations it tests as `Check`s. A check
-   that could not run is `NotRun` with a reason. It is never reported as survived.
+   that could not run is `NotRun` with a reason. It is never reported as survived. It may say how many
+   ordinary cases as strong to expect in a whole release: an upper limit, from a control or a paper that it
+   names, by the rules of ADR 0006. Without one, or with 0.2 or more, nobody is told to look.
 3. **Known answers come first.** Every channel reproduces a published result from real data, in
    `the-search verify`, before anyone reads its output on unknown data.
 4. **Say what was missed.** Every channel measures completeness by injecting signals and counting
