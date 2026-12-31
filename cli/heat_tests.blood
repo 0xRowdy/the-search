@@ -311,7 +311,7 @@ layer Offline(seconds: u64): std.sys.Process needs { std.sys.Process, std.sys.Cl
 
 // Worked out by hand. The first archive is asked every 30 seconds, and the 21st question ends at 615. That costs the first star its answer. The next
 // archive is asked from then on, and answers at 1215. This is why each archive has a wait of its own: see docs/adr/0002-fetch-with-curl.md.
-test "a search that is offline for twenty minutes loses one star and not all that are left" {
+test "a search that is offline for twenty minutes loses one star and not all that are left, and one that is offline while it asks Gaia goes on" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let whole = std.sys.Fs.read_text(VIZIER)?
         // Twenty stars in twenty places, so that no two questions are the same.
@@ -325,28 +325,10 @@ test "a search that is offline for twenty minutes loses one star and not all tha
                 assert made_up.rate.n == 19 && (std.sys.Clock.now() - start) / 1_000_000_000 == 1215
             }
         }
-    }
-}
-
-// Worked out by hand: a question takes 15 seconds, and is put again 15 seconds later. The first is answered when it is put for the 11th time.
-test "if this computer is offline while Gaia is asked, the search waits for it, says so, and then goes on" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(gaia("a,b", "never")), Offline(300), SayUnreachable, archive.SkipUnreachable(GAIA_HOST.clone(), WAIT_MINUTES) } {
-        provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..3]) == "3 answers" && std.sys.Clock.now() == 300_000_000_000 }
-        assert std.sys.Fs.read_text("out")? == "  $GAIA_HOST cannot be reached, or this computer is offline: curl: (6) Could not resolve host. ${waits("00:00", "00:10")}\n  $GAIA_HOST answers again\n  Gaia question 1 of 3\n  Gaia question 2 of 3\n  Gaia question 3 of 3\n"
-    }
-}
-
-// Worked out by hand: a question takes 100 seconds, and is put again 15 seconds later. The sixth ends after 675 seconds.
-test "once a question to Gaia is lost no other is put, and what is said does not look like progress" {
-    let busy = "curl: (22) The requested URL returned error: 503"
-    for (says, why, out) in [
-        (NO_CONNECTION.clone(), "not asked, because it could not be reached or did not answer a short while ago: $GAIA_HOST", "  $GAIA_HOST cannot be reached, or this computer is offline: $NO_CONNECTION. ${waits("00:00", "00:10")}\n  $GAIA_HOST is still out of reach. The search cannot do without it\n"),
-        (busy.clone(), busy.clone(), "  Gaia has not answered a question: $busy. It is asked again, up to 5 times and 15 seconds apart\n"),
-    ] {
-        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([]), Failing(GAIA_HOST.clone(), says.clone()), SayUnreachable, archive.SkipUnreachable(GAIA_HOST.clone(), WAIT_MINUTES) } {
-            provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..241]) == why }
-            assert Tried.times() == 6 && std.sys.Clock.now() == 675_000_000_000
-            assert std.sys.Fs.read_text("out")? == out
+        // Worked out by hand: a question takes 15 seconds, and is put again 15 seconds later. The first is answered when it is put for the 11th time.
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(gaia("a,b", "never")), Offline(300), SayUnreachable, archive.SkipUnreachable(GAIA_HOST.clone(), WAIT_MINUTES) } {
+            provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..3]) == "3 answers" && std.sys.Clock.now() == 300_000_000_000 }
+            assert std.sys.Fs.read_text("out")? == "  $GAIA_HOST cannot be reached, or this computer is offline: curl: (6) Could not resolve host. ${waits("00:00", "00:10")}\n  $GAIA_HOST answers again\n  Gaia question 1 of 3\n  Gaia question 2 of 3\n  Gaia question 3 of 3\n"
         }
     }
 }
@@ -449,10 +431,22 @@ priv fn ask_and_tell(questions: Vec<str>) -> str needs { std.sys.Fs, std.sys.Pro
     try { "${ask_all(questions)?.len()} answers" } catch { archive.Error.Transfer { detail, .. } => detail, archive.Error.Digest { .. } | archive.Error.Changed { .. } => "changed" }
 }
 
-test "a question Gaia does not answer stops the search, so no part of the sample goes missing in silence" {
+test "a question Gaia does not answer stops the search and no other is put, so no part of the sample goes missing in silence and nothing looks like progress" {
     provide { std.sys.MemFs, KeepOutput, std.tasks.PoolTasks, std.sys.Clock.Fixed, FakeCurl(gaia("a,b", "select%202")) } {
         assert ask_and_tell(["select 1", "select 3"]) == "2 answers"
         assert ask_and_tell(["select 1", "select 2"]) == "no job id in the answer"
+    }
+    // Worked out by hand: a question takes 100 seconds, and is put again 15 seconds later. The sixth ends after 675 seconds.
+    let busy = "curl: (22) The requested URL returned error: 503"
+    for (says, why, out) in [
+        (NO_CONNECTION.clone(), "not asked, because it could not be reached or did not answer a short while ago: $GAIA_HOST", "  $GAIA_HOST cannot be reached, or this computer is offline: $NO_CONNECTION. ${waits("00:00", "00:10")}\n  $GAIA_HOST is still out of reach. The search cannot do without it\n"),
+        (busy.clone(), busy.clone(), "  Gaia has not answered a question: $busy. It is asked again, up to 5 times and 15 seconds apart\n"),
+    ] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([]), Failing(GAIA_HOST.clone(), says.clone()), SayUnreachable, archive.SkipUnreachable(GAIA_HOST.clone(), WAIT_MINUTES) } {
+            provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..241]) == why }
+            assert Tried.times() == 6 && std.sys.Clock.now() == 675_000_000_000
+            assert std.sys.Fs.read_text("out")? == out
+        }
     }
 }
 
