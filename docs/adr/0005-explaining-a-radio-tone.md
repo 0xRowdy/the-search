@@ -465,8 +465,28 @@ of the 500 simulated tones that the checks looked at lay in one. So the search h
 - *How many.* As many of each strength as completeness hides at one of its places: about 160 to 180 in scans like those of results-5. The 95% limits of a share are then at most 8 points away from it, if the places are alike. Four times as many would halve that, and take four times as long. They are spread over
   about ten windows of the stretch, not put into one, because interference differs from place to place. If a stretch has fewer windows, each gets more of them.
 - *Which.* The same strengths and the same mixture of drifts as in completeness, so that the two can be compared. Every tone goes through every check like the others, against the real scans.
-- *What is counted.* How many got to `FollowUp` of all that were hidden, found or not. The 95% limits are those of completeness: they are wider if the places differ.
+- *What is counted.* How many pass every check of all that were hidden, found or not. The 95% limits are those of completeness: they are wider if the places differ.
 - *What is not.* These tones never count in the completeness, because their places were chosen for what they are.
+
+Measured so far on a piece of the scans of Ross 128: 36 coarse channels, 1369.6 to 1475.1 MHz, with tones hidden from 1400 to 1427 MHz. As a check, a script that shares no code with the program put 180 SIMULATED tones of each strength into copies of the same scans, and the program searched those.
+
+| S/N | Hidden | Found | Pass every check | Put in by the script | Pass every check |
+|---:|---:|---:|---:|---:|---:|
+| 5, 6.5, 8 | 164 each | 1, 27, 70 | 0 | 180 (S/N 8 only) | 0 |
+| 11 | 164 | 88 | 0 (0 to 2%) | 180 | 0 (0 to 2%) |
+| 15 | 164 | 101 | 0 (0 to 2%) | 180 | 0 (0 to 2%) |
+| 20 | 164 | 125 | 0 (0 to 2%) | 180 | 1 (0 to 3%) |
+| 30 | 164 | 156 | 5 (1 to 7%) | 180 | 3 (1 to 5%) |
+| 45 | 162 | 160 | 29 (12 to 26%) | 180 | 35 (14 to 26%) |
+| 70 | 164 | 163 | 76 (39 to 54%) | 180 | 77 (36 to 50%) |
+
+**It is `lookalikes` that holds the loud ones back, and in a whole band we expect it to hold back all of them.** Of the 87 with S/N 70 that were found and do not pass, it was that check for all 87, and for 80 of them because matches "could be there by chance". One match in three of the six scans is enough for that. If such
+matches held nothing back, at most 156 of the 164 would pass (91 to 98%). In this quiet piece every slow tone has matches: none of 81 that drift by less than 0.16 Hz/s passes, and 76 of 82 faster ones do. In the five reports of results-5 no listed tone that could be compared is without
+matches: each of the 600 has at least 10, and in four of the reports at least 45. So we have no sign that any tone could have reached `FollowUp` there, also where nobody may send. A whole band with tones hidden there is still to be searched. [Note 09](../research/09-copies-by-chance.md#how-many-tones-chance-holds-back) says what the matches are.
+The check is not changed by this. What a fair rule would be is a question of its own ([issue 30](https://github.com/0xRowdy/the-search/issues/30)).
+
+In that piece the hidden tones made the search 8% longer (499 s, not 462 s, with three threads; 7% more processor time) and its own memory 4% larger (3.17 GB, not 3.04 GB). In a whole band the share should be smaller, because the rest of the search grows with the band and this does not. Nothing else in the report changed: not the
+tones, their checks and statuses, the controls or the completeness.
 
 **Scans need not be alike.** The scans of Proxima Centauri with blc1 last 30 minutes and those of other places 5.
 Two other places come in a row, and each band is a file of its own ([Sheikh et al.

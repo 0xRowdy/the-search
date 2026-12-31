@@ -136,6 +136,29 @@ clock do. The seven new tones that were explained away wrongly move by 67 to 116
 What could tell more is something other than the drift: whether a copy fades when the tone fades, whether both bend alike, whether their distance is a
 multiple of a clock. The paper on blc1 compared the shapes by eye, and found the clock ([Sheikh et al. 2021](https://arxiv.org/abs/2111.06350)). None of that is built.
 
+## How many tones chance holds back
+
+Measured on 2026-12-30 with the SIMULATED tones that the search hides where nobody may send ([ADR 0005](../adr/0005-explaining-a-radio-tone.md)), in a quiet piece of the scans of Ross 128: 36 coarse channels, 1369.6 to 1475.1 MHz. It holds 5,854 signals in all six
+scans together. The whole band had 934,739 when the tables above were made. These are the tones with S/N 70, hidden from 1400 to 1427 MHz:
+
+| Drift | Found | Matches of one tone: median (least to most) | Without a match | Pass every check | At most, if matches that could be there by chance held nothing back |
+|---|---:|---:|---:|---:|---:|
+| Up to 0.04 Hz/s | 40 | 18 (14 to 20) | 0 | 0 | 37 |
+| 0.04 to 0.16 Hz/s | 41 | 6 (2 to 18) | 0 | 0 | 37 |
+| Faster, up to 4 Hz/s | 82 | 0 (0 to 3) | 76 | 76 | 82 |
+
+- **Here the matches are not accidents.** We moved the scans against each other by 30 to 1000 channels, after taking out the lines that stand still. Of 1,630 such trials with these tones, fewer than one in a hundred had a match left.
+- **They are lines that last.** About 16 lines in this piece are there in all six scans and move by 4 to 30 channels from the first to the last. The slowest tones move no farther, and a match may lie at least five channels off. So these tones fit the same few lines each time,
+  among them those at 1374.98, 1436.75, 1438.22 and 1446.45 MHz. Each of the four rules (as many hertz or in proportion to the frequency, the same way or mirrored) finds some for each of the 40 slowest tones.
+- **More scans would not tell them apart.** Each of the 40 slowest has a match in all six scans. Of the 41 others that are slow, 14 do, and none of the fast ones.
+- **A closer fit alone would not either.** A place is known to about 0.4 channel. If a match with a thin line had to lie within 1.5 channels, still only 3 of the 81 slow tones had none.
+- **The slow ones matter most.** The turning Earth alone gives a steady tone at 1.42 GHz a drift of at most 0.13 Hz/s at Green Bank (ω² R cos φ · f / c). So a tone from a sender that allows for its own motion, and does not know ours, is a slow one.
+
+In a whole band fast tones have matches as well. Of the 1,026 tones listed in the five reports of results-5, 600 move enough to be compared, and each of these has matches: at least 386 for Ross 128, 58 for Wolf 359, 45 for Lalande 21185, and 47 and 10 for the two bands of Barnard's star. The typical number is 570 to 4,942. No listed tone passed
+this check, and none of the 500 simulated ones that the checks looked at. So in a whole band this check says that the band is crowded, whatever the tone is. That is right as far as it goes: it does not call these tones explained. But no tone can pass it there.
+
+How it was counted: a build that also writes out all signals and tracks, and a script that shares no code with the program. For all 590 tones with S/N 20 or more that were found, the script gives the number of matches that the program gives.
+
 ## The real tones
 
 - **Ross 128:** 24 tones in the six scans are not heard elsewhere. Eight move too little for the check. The other 16 stay `NotRun`. Each has 657 to 1,690 fits in three scans or more, and for 15 of them that is no more than accident. The 16th, at
