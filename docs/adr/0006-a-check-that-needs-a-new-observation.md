@@ -130,7 +130,8 @@ rules. It has to be below 0.01 per search, as for noise today.
 1. **Whether equal shares are fair.** A new channel makes every share smaller.
 2. **A release is our own unit.** Two releases of the same data give two limits. Each new one should count only what is new in it. *Ours:* by now results-3, 4 and 5 are of the same data.
 3. **How crowded a band is** has to be decided from others' data, before ours are looked at.
-4. **Is a control with shuffled nights fair to Rubin's slow fades?** Shuffling destroys the slow drift of ordinary stars. We have no answer.
+4. **Is a control with shuffled nights fair to Rubin's slow fades?** Shuffling destroys the slow drift of ordinary stars. We have no answer. *Ours, later the same day:* it is not. For
+   dips it is fair to scatter, and blind to what lasts ([note 23](../research/23-chance-of-noise-for-rubin.md)).
 5. *Ours:* **Is a case in radio a search or a tone?** This text counts tones. Ordinary tones come in groups, so counted by search they are far fewer, but then a person would have to be shown all such tones of one search as one lead. The owner has not decided it, and
    nothing hangs on it while the types are not built.
 
@@ -156,7 +157,8 @@ This is the order of the proposal. Each is a pull request of its own.
 - **Radio first:** the count from Price et al., and the types in `evidence/` only if it comes out low enough to matter.
   *Ours:* it is counted ([note 22](../research/22-how-often-ordinary-tones-get-this-far.md)), and **the types are not built.** The count gets below 0.2, but only for loud tones that hardly drift, in half to two thirds of the band, in small releases, and
   if a case is a search and not a tone. That would bring at most about 2 of 500 SIMULATED tones to the top and none of our open ones. The note says what would change our mind.
-- **Then Rubin's chance of noise.** *Ours:* only if there is a fair control. A kind of change without one gets no number, and the report says why.
+- **Then Rubin's chance of noise.** *Ours:* only if there is a fair control. A kind of change without one gets no number, and the report says why. There is none for
+  dips, fades or stars that vanish ([note 23](../research/23-chance-of-noise-for-rubin.md)), so for now Rubin gives no chance.
 - **`published follow-up` is no ordinary cause.** It keeps its power to explain a star that others have solved. Where nothing is known it becomes a line of advice, not an open check.
 - **Detector offset, in the gas search,** can say `Survived`: every fit already lets each detector shift.
 - **Old reports stay readable** if the count may be missing. The glossary and rule 2 in `AGENTS.md` get the count.
