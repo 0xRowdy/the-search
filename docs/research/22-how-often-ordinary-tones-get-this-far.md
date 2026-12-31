@@ -111,10 +111,13 @@ The same where at most 10% have one:
 For the 3%:
 
 - **With the halves exchanged it is much the same.** The odd days choose 3% too, with 316 and 594 of the same MHz. The even days then count 0.122 from S/N 15 on.
-- **A second program gives the same**, written by the reviewer from the text of the rule alone: 0.191 as first counted, 0.126 as written, both from S/N 12.3 on, and 0.127 where we have 0.134. It finds three searches more, and one search lies exactly on the middle height.
+  With the stricter rule 8 the exchanged halves do not agree: the odd days take 1%, with 232 and 512 MHz, where the even days take 10%. That is one more reason to trust the 10% less.
+- **A second program gives the same**, written by the reviewer from the text of the rule alone: 0.191 as first counted, 0.126 as written, both from S/N 12.3 on, and 0.133 where we have 0.134 (0.127 in its first version, which took the height too late in the search).
+  By the other reading it gives 0.186 from S/N 26.4 on, where we have 0.188. It finds four searches more: it allows 600 s between two scans, and we 500 s. With 600 s we find six more.
 - **The authors' own table has as many.** In the quiet MHz, from S/N 15 on, it has such tones in 3 and 8 searches of all days, and we in 3 and 7. But only 2 and 3 are the same. From 12.3 on it is 4 and 10, ours 6 and 8, the same 2 and 4. Of the 8 that we lack there, 5 have a line that is
   heard elsewhere too, on its track or within 460 Hz of it. In 3 nothing is heard elsewhere, and the line wanders more than our straight, thin track allows.
-- **With twice the room for the tone at the star** and no more elsewhere, the count from S/N 15 on is 0.172. So it holds for such lines as well. From 12.3 on it would be 0.306.
+- **With twice the room for the tone at the star** and no more elsewhere, the count from S/N 15 on is 0.172. So the 3% holds for such lines as well. From 12.3 on it would be 0.306.
+  **The 10% does not hold for them.** From S/N 26.4 on the count is then 0.251 and not 0.188, and it is below 0.2 only from S/N 37.6 on.
 
 **These tones hardly move.** All 95 from S/N 15 on, of all days, move by at most 11 channels, some 30 Hz, from the first scan of the star to the third, more than 20 minutes later. That is so for those that a straight, thin track finds: a wandering one at 2123.3575 MHz moves by 56.
 
