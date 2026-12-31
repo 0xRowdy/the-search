@@ -6,6 +6,7 @@
     python3 -I where_nobody_sends.py ours FOLDER radio/bands.blood       what the list has there of the 30 scans that we searched too. Writes FOLDER/ours.json
     python3 -I where_nobody_sends.py again ours.json radio/bands.blood SCAN.h5...   searches these scans again there by their rule, and says which hits the list lacks. Two minutes and a line of JSON for each
     python3 -I where_nobody_sends.py lacks FILE...                       adds up what `again` printed
+    python3 -I where_nobody_sends.py lines FOLDER                        after `count`: near which lines the tones lie, and in how many of all scans something is there. The places were chosen after the count
     python3 -I where_nobody_sends.py loud SEED radio/bands.blood SCAN1.h5 SCAN3.h5 SCAN5.h5   hides SIMULATED tones there in the three scans of the star. A line of JSON, about a minute
     python3 -I where_nobody_sends.py louder FILE...                      which share of them has S/N 10, or 15, by their rule in all three scans
     python3 -I where_nobody_sends.py try                                 a made-up list with a known answer. Needs nothing
@@ -179,6 +180,23 @@ def lacks(*paths):
         print("   not in the list:", [x[:2] for s in those for x in s["hits"] if x[1] >= 10.5 and x[2] is None][:20]); print("   only in the list:", [x for s in those for x in s["only in the list"]][:20])
 
 
+PLACES = {"1409.98 to 1410.04": (1409.975, 1410.04), "1419.98 to 1420.02": (1419.98, 1420.02), "1426.62": (1426.61, 1426.635), "1403.94 to 1404.14": (1403.94, 1404.14), "1400.04": (1400.03, 1400.045),
+          "1419.00": (1418.998, 1419.01), "1425.00": (1424.99, 1425.0), "for comparison, 1405.98 to 1406.04": (1405.975, 1406.04)}
+
+
+def lines(folder):
+    with open(os.path.join(folder, "where.json")) as f: found = [s for s in json.load(f) if s["band"] == "L"]
+    scans = [s for s in O.load(folder) if s.band == "L" and like_ours([s])]
+    cases = {(way, bar): [x[0] for s in found for x in s[way] if x[2] >= bar] for way, bar in (("star", 10), ("wide", 15), ("elsewhere", 10))}
+    print("MHz:", *(f"{way} from {bar}" for way, bar in cases), f"share of {len(scans)} scans with a hit there", sep="; ")
+    inside = lambda f, place: place[0] <= f < place[1]
+    for name, place in PLACES.items():
+        there = np.mean([np.searchsorted(s.mhz, place[1]) > np.searchsorted(s.mhz, place[0]) for s in scans])
+        print(f"{name}:", *(sum(inside(f, place) for f in c) for c in cases.values()), f"{100 * there:.0f}%", sep="; ")
+    print("anywhere else:", *(sum(not any(inside(f, p) for p in PLACES.values()) for f in c) for c in cases.values()), sep="; ")
+    print("within 40 kHz of a multiple of 5 MHz, at the star from S/N 10:", sum(abs(f - 5 * round(f / 5)) < .04 for f in cases["star", 10]), "of", len(cases["star", 10]))
+
+
 def loud(seed, bands, *paths):
     """`hide` of two_scales.py, in the coarse channels that lie wholly in the band and nowhere else: ten tones in each, at seven strengths of ours"""
     import tempfile
@@ -232,4 +250,4 @@ def trial():
     print("all as it should be")
 
 
-if __name__ == "__main__": {"count": count, "list": list_, "ours": ours, "again": again, "lacks": lacks, "loud": loud, "louder": louder, "try": trial}[sys.argv[1]](*sys.argv[2:])
+if __name__ == "__main__": {"count": count, "list": list_, "ours": ours, "again": again, "lacks": lacks, "lines": lines, "loud": loud, "louder": louder, "try": trial}[sys.argv[1]](*sys.argv[2:])

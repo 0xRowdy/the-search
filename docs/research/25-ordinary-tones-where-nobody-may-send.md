@@ -86,8 +86,9 @@ L band, 1400 to 1427 MHz, 1,000 searches of 905 stars, from January 2016 to 2018
 | The same with twice the room | 29, 26, 25 | **0.23** | above |
 
 - The worst half is the one with the star low each time. Each limit is one of 98.75%. With plain 95% limits the two with twice the room are 0.34 and 0.21, so that does not save it either.
+- With one search in S band added, as rule 8 has it, the four are 0.19, 0.39, 0.07 and 0.25. S band has no limit to add (see below), and the answer is the same.
 - The limit for S/N 15 is close to the bar. That is no reason to look for another strength: the plan says that there is none.
-- **Searches or tones?** For the two rows at the star each search has one tone, so both counts are the same. With twice the room they are 0.40 and 0.23.
+- **Searches or tones?** For the two rows at the star each search has one tone, so both counts are the same. With twice the room it is 0.38 and 0.23 if tones are counted.
 
 **S band, 2690 to 2700 MHz, gets no limit.** None of the 478 searches has such a tone, but the plan asks for 20 hits of our own to test the list with, and there are 6. Another 584 searches were left out, because one of their six lists has no hit above 2700 MHz. That does not mean that they were not searched there: hits are rare in this part. The rule
 was too strict, and since there is no limit it does not matter.
@@ -145,6 +146,7 @@ The slow tones are those that `lookalikes` holds back most, so the count would h
     python3 -I tools/check/where_nobody_sends.py again ours.json radio/bands.blood SCAN.h5... > again.json
     python3 -I tools/check/where_nobody_sends.py lacks again.json
     python3 -I tools/check/where_nobody_sends.py count FOLDER radio/bands.blood
+    python3 -I tools/check/where_nobody_sends.py lines FOLDER
     python3 -I tools/check/where_nobody_sends.py loud 1 radio/bands.blood SCAN1.h5 SCAN3.h5 SCAN5.h5 > loud.json
     python3 -I tools/check/where_nobody_sends.py louder loud.json
 
