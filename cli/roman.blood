@@ -105,7 +105,7 @@ priv fn roman_read(of: archive.Remote, again: std.sync.Atomic<u64>) -> (Result<r
         parquet.Bad.Corrupt { detail } => fail RomanFailure { what: "${of.url}: $detail" }
         parquet.Bad.Unsupported { detail } => fail RomanFailure { what: "${of.url}: cannot read $detail" }
         parquet.Bad.TooBig { detail } => fail RomanFailure { what: "${of.url}: $detail" }
-        archive.Error.Transfer { url, detail } => fail RomanFailure { what: "cannot fetch $url: $detail. What is complete is kept in the folder $CACHE, and the next run does not fetch it again" }
+        archive.Error.Transfer { url, detail } | archive.Error.Full { url, detail } => fail RomanFailure { what: "cannot fetch $url: $detail. What is complete is kept in the folder $CACHE, and the next run does not fetch it again" }
         archive.Error.Digest { url, want, got } => fail RomanFailure { what: "$url has SHA-256 $got, expected $want" }
         archive.Error.Changed { url, want, got } => fail RomanFailure { what: "$url changed: $got, not $want" }
         std.sys.IoError { path, kind } => fail RomanFailure { what: "${of.url}: ${at_file(path, kind)}" }
@@ -138,13 +138,15 @@ priv fn roman_closer_bytes(of: archive.Remote) -> u64 { of.size / 6 + 500_000 }
 
 /// Looks for curves in exposures where they have no point, so that `Field.missing` can say why: each of `wanted` is one of
 /// `field.frames` and the curves to look for in it. `reuse` as in `archive.fetch_end`, for the segmentation maps. Returns
-/// why any exposure could not be looked at. `Field.missing` then says that it is not known, or not whose pixel it is.
+/// why any exposure could not be looked at. `Field.missing` then says that it is not known, or not whose pixel it is. This fails only if a
+/// part could not be written down, and then no other exposure is begun.
 priv fn roman_closer(mut run: RomanRun, wanted: Vec<(u64, Vec<u64>)>, reuse: bool) -> Vec<str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+    fails { archive.Error }
 {
     let troubles: Vec<str> = []
     let again = std.sync.Atomic.new(0u64)
-    let read = std.tasks.par_map_dynamic(wanted, 1) { w => roman_look(run.field, run.files[w.0], w.0, w.1, reuse, again) }
+    let read = std.tasks.all_n(wanted.len(), std.tasks.Tasks.width()) { i => try roman_look(run.field, run.files[wanted[i].0], wanted[i].0, wanted[i].1, reuse, again) }?
     for k in 0..read.len() {
         let (looks, sources, trouble) = read[k]
         for i in 0..looks.len() { run.field.frames[wanted[k].0].looks.insert(wanted[k].1[i], looks[i]) }
@@ -158,6 +160,7 @@ priv fn roman_closer(mut run: RomanRun, wanted: Vec<(u64, Vec<u64>)>, reuse: boo
 /// There are no looks if its rows could not be read. Its segmentation map is read only if something depends on it.
 priv fn roman_look(f: roman.Field, of: archive.Remote, frame: u64, curves: Vec<u64>, reuse: bool, again: std.sync.Atomic<u64>) -> (Vec<roman.Look>, Vec<evidence.Source>, str)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { archive.Error }
 {
     let looks: Vec<roman.Look> = []
     let sources: Vec<evidence.Source> = []
@@ -181,6 +184,8 @@ priv fn roman_look(f: roman.Field, of: archive.Remote, frame: u64, curves: Vec<u
         archive.Error.Transfer { url, detail } => trouble = "$url: $detail"
         archive.Error.Digest { url, .. } | archive.Error.Changed { url, .. } => trouble = "$url changed"
         std.sys.IoError { path, kind } => trouble = at_file(path, kind)
+        // No room to write it down.
+        _ => ?
     }
     (looks, sources, trouble)
 }
@@ -440,7 +445,7 @@ priv fn roman_pick(files: Vec<roman.Listed>, ask: RomanAsk, visits: Option<Vec<s
 /// The visits STScI recommends and the lists that say so, or why they could not be read.
 priv fn roman_visits() -> Result<(Vec<str>, Vec<evidence.Source>), str>
     needs { std.sys.Fs, std.sys.Process }
-    fails { std.sys.IoError }
+    fails { archive.Error, std.sys.IoError }
 {
     try {
         let page = archive.fetch_live(CACHE, roman.DATASETS, 10_000_000, false, ANSWER_SECONDS)?
@@ -493,7 +498,7 @@ priv fn roman_command(args: Vec<str>, json: bool) -> u8
     let bytes: u64 = 0
     for (i, _) in wanted { bytes += roman_closer_bytes(run.files[i]) }
     if !wanted.is_empty() { std.sys.Stdio.eprintln("looking closer at ${wanted.len()} of them, in which a star to be shown has no point: about ${bytes / 1_000_000} MB") }
-    for why in roman_closer(mut run, wanted, false) { std.sys.Stdio.eprintln(harmless(flat("cannot say why stars are missing in an exposure: $why"))) }
+    for why in roman_closer(mut run, wanted, false)? { std.sys.Stdio.eprintln(harmless(flat("cannot say why stars are missing in an exposure: $why"))) }
     run.sources.append_cloned(lists)
     let (report, ceilings, stars) = roman_report(run, ask, recommended)?
     let made = made_now()
@@ -510,7 +515,7 @@ priv fn roman_command(args: Vec<str>, json: bool) -> u8
 /// Searches the light curves for stars that dim, and keeps some of them.
 priv fn roman_report(run: RomanRun, ask: RomanAsk, recommended: Option<u64>) -> (evidence.Report, Vec<ceiling.Ceiling>, RomanStars)
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
-    fails { std.sys.IoError }
+    fails { archive.Error, std.sys.IoError }
 {
     let (_, levels, ranked) = roman_ranking(run.field)
     let sources = run.sources.clone()
@@ -583,7 +588,7 @@ priv fn in_lmc(ra: f64, dec: f64) -> bool { ra > 72.0 && ra < 88.0 && dec > -72.
 /// OGLE's variable stars and the files that list them, 13 MB, or why they could not be read.
 priv fn roman_variables() -> Result<(Vec<roman.Variable>, Vec<evidence.Source>), str>
     needs { std.sys.Fs, std.sys.Process }
-    fails { std.sys.IoError }
+    fails { archive.Error, std.sys.IoError }
 {
     try {
         let all: Vec<roman.Variable> = []

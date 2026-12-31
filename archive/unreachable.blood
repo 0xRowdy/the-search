@@ -36,6 +36,13 @@ pub shareable service Notice {
     fn say(what: str)
 }
 
+/// Hears that there was no room for a file, and what the system said of it.
+pub shareable service DiskFull {
+    fn heard(says: str)
+    /// Whether an answer could not be written down, by curl or by the program.
+    fn is_full() -> bool
+}
+
 /// What curl says if a connection stood and the answer stood still, or its time was over before it was complete.
 const LATE: [str; 2] = ["Operation too slow", LATE_IN_ALL]
 const LATE_IN_ALL: str = "Operation timed out"
@@ -71,19 +78,27 @@ priv enum Turn { Ask, Wait, Skip }
 /// in a row without an answer counts as out of reach too. But that is said of one of its services only, because the others may well answer.
 /// A question that is put only once has nothing to do with this: who asks so has a rule of its own for when to stop.
 ///
+/// Once an answer could not be written down, by curl or by the program, no other question is put, whoever is asked: the next answer would be lost too.
+/// Every task that asks, or waits for an archive, is told what was said then, and `Error.Full` comes of it. Of what the program writes this layer hears
+/// from `WatchDisk`.
+///
 /// What is known of the hosts is shared by all tasks. A search should have patience: it goes on without an answer, so what an
 /// outage of a minute costs it is lost. A command that ends without its answer should have none.
-pub layer SkipUnreachable(patience: u64): std.sys.Process needs { std.sys.Process, std.sys.Clock, Notice } {
+pub layer SkipUnreachable(patience: u64): std.sys.Process, DiskFull needs { std.sys.Process, std.sys.Clock, Notice } {
     let hosts: std.sync.Shared<std.sync.Mutex<std.Map<str, Host>>> = std.sync.Shared.new_mutex<std.Map<str, Host>>(std.Map.new<str, Host>())
+    /// What curl said when it first could not write an answer down, or the same made of what the system said to the program.
+    let full: std.sync.Shared<std.sync.Mutex<Option<std.sys.Output>>> = std.sync.Shared.new_mutex<Option<std.sys.Output>>(.None)
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         let host = if cmd.program == "curl" && !cmd.args.is_empty() { host_of(cmd.args[cmd.args.len() - 1]) } else { "" }
-        if host.is_empty() || put_once(cmd) { return std.sys.Process.run_status(cmd)? }
+        if host.is_empty() { return std.sys.Process.run_status(cmd)? }
+        if put_once(cmd) { return if no_room(full) is .Some(out) { out } else { run_curl(cmd, full)? } }
         let url = cmd.args[cmd.args.len() - 1].clone()
         let service = service_of(url)
         // Since when this question waits, without the time in which the program was stopped, and when this task last looked at the clock.
         let first: u64 = 0
         let looked: Option<u64> = .None
         loop {
+            if no_room(full) is .Some(out) { return out }
             // The clock is read once no other task has the lock: that lasts as long as the user is being told of something.
             let (began, whom, now) = std.sync.Shared.with_mutex<std.Map<str, Host>, (u64, str, Turn)>(hosts) { m =>
                 let t = std.sys.Clock.now()
@@ -103,7 +118,7 @@ pub layer SkipUnreachable(patience: u64): std.sys.Process needs { std.sys.Proces
                 .Skip => return std.sys.Output { status: .Code(7), stdout: "", stderr: "$whom $LEFT_ALONE" }
                 .Ask => {}
             }
-            let out = try std.sys.Process.run_status(cmd)
+            let out = try run_curl(cmd, full)
             let late = if out is .Ok(o) { too_late(o) } else { "" }
             let why = if !late.is_empty() { late } else if out is .Ok(o) { unreached(o) } else { NOT_STARTED }
             let ended = std.sys.Clock.now()
@@ -130,11 +145,50 @@ pub layer SkipUnreachable(patience: u64): std.sys.Process needs { std.sys.Proces
             if out is .Err(_) || why.is_empty() || alone || ended - first >= patience * 60 * SECOND { return out? }
         }
     }
+    fn heard(says: str) { keep(full, std.sys.Output { status: .Code(NOT_WRITTEN), stdout: "", stderr: says.clone() }) }
+    fn is_full() -> bool { no_room(full) is .Some(_) }
     fn pid() -> u32 { std.sys.Process.pid() }
     fn self_path() -> str fails { std.sys.IoError } { std.sys.Process.self_path()? }
     fn kill(pid: u64, sig: i32) fails { std.os.Errno } { std.sys.Process.kill(pid, sig)? }
     fn ignore_sigpipe() { std.sys.Process.ignore_sigpipe() }
     fn exit(code: u8) { std.sys.Process.exit(code) }
+}
+
+/// Tells `SkipUnreachable` if there is no room for a file that the program writes itself. All else about files goes on as it is.
+pub layer WatchDisk(): std.sys.Fs needs { std.sys.Fs, DiskFull } {
+    fn make_dir_all(path: str) fails { std.sys.IoError } { try { std.sys.Fs.make_dir_all(path)? } catch { std.sys.IoError { path, kind } => fail heeded(path, kind) } }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } { try { std.sys.Fs.open(path, how)? } catch { std.sys.IoError { path, kind } => fail heeded(path, kind) } }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } { try { std.sys.Fs.open_mode_os(path, how, mode)? } catch { std.sys.IoError { path, kind } => fail heeded(path, kind) } }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { try { std.sys.Fs.write_all(fd, bytes)? } catch { std.sys.IoError { path, kind } => fail heeded(path, kind) } }
+    fn rename(from: str, to: str) fails { std.sys.IoError } { try { std.sys.Fs.rename(from, to)? } catch { std.sys.IoError { path, kind } => fail heeded(path, kind) } }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { try { std.sys.Fs.rename_os(from, to)? } catch { std.sys.IoError { path, kind } => fail heeded(path, kind) } }
+    ..
+}
+
+/// The same error, once it is told if it is about room.
+priv fn heeded(path: str, kind: std.sys.IoKind) -> std.sys.IoError needs { DiskFull } {
+    // An open file does not know its name.
+    if no_room_for(kind) is .Some((says, _)) { DiskFull.heard("${if path.is_empty() { "a file" } else { path }}: $says") }
+    std.sys.IoError { path: path.clone(), kind }
+}
+
+/// Only the first, because what follows it may be about anything.
+priv fn keep(full: std.sync.Shared<std.sync.Mutex<Option<std.sys.Output>>>, out: std.sys.Output) {
+    std.sync.Shared.with_mutex<Option<std.sys.Output>, ()>(full) { f => if f is .None { f = .Some(out.clone()) } }
+}
+
+/// Runs curl, and keeps in `full` what it said if it could not write the answer down.
+priv fn run_curl(cmd: std.sys.Command, full: std.sync.Shared<std.sync.Mutex<Option<std.sys.Output>>>) -> std.sys.Output
+    needs { std.sys.Process }
+    fails { std.sys.IoError }
+{
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status is .Code(NOT_WRITTEN) { keep(full, out) }
+    out
+}
+
+priv fn no_room(full: std.sync.Shared<std.sync.Mutex<Option<std.sys.Output>>>) -> Option<std.sys.Output> {
+    std.sync.Shared.with_mutex<Option<std.sys.Output>, Option<std.sys.Output>>(full) { f => f.clone() }
 }
 
 priv fn is_away(mut hosts: std.Map<str, Host>, host: str) -> bool { (hosts.lookup(host) ?? UNKNOWN).away is .Some(_) }
@@ -255,10 +309,6 @@ pub fn out_of_reach(detail: str) -> bool { left_alone(detail) || detail.starts_w
 
 /// Whether a question was put and had no answer in its time, from the same. To put it again would take as long again.
 pub fn timed_out(detail: str) -> bool { LATE.any({ l => detail.contains(l) }) }
-
-/// Whether curl had an answer and could not write it to the disk, from the same. That is nobody's fault but this computer's, and to put the question
-/// again would not help.
-pub fn not_written(detail: str) -> bool { detail.starts_with("curl: (23) ") }
 
 /// The host in an address, with its port if it names one.
 priv fn host_of(url: str) -> str {
