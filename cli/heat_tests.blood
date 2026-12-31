@@ -39,31 +39,31 @@ test "gaps in one copy of VizieR are filled from the other, and a cached answer 
         provide { std.sys.MemFs } {
             let sources: Vec<evidence.Source> = []
             provide { FakeCurl(vizier(half, half)) } {
-                assert ask_vizier("/q", false, mut sources).missing() == ["VIII/65/nvss", "J/ApJS/255/30/comp", "J/AJ/153/165/table4"]
+                assert ask_vizier("/q", false, mut sources)?.missing() == ["VIII/65/nvss", "J/ApJS/255/30/comp", "J/AJ/153/165/table4"]
                 assert sources.len() == 1
             }
             // Both answers are in the cache now, gaps and all. The copies have recovered.
             sources.clear()
             provide { FakeCurl(vizier(whole, whole)) } {
-                assert ask_vizier("/q", false, mut sources).missing().is_empty()
+                assert ask_vizier("/q", false, mut sources)?.missing().is_empty()
                 assert sources.len() == 2
             }
             // Whole answers are kept, and need no network.
-            provide { FakeCurl(vizier("", "")) } { assert ask_vizier("/q", false, mut sources).missing().is_empty() }
+            provide { FakeCurl(vizier("", "")) } { assert ask_vizier("/q", false, mut sources)?.missing().is_empty() }
             // The neighbour is in Gaia's part of the answer. One copy breaks off before it, the other does not.
             let near = whole.replace("\n 0.002\t1\n", "\n 0.002\t1\n 1.040\t2\n")
             let cut = near[0..near.find(" 1.040")?].clone()
             provide { FakeCurl(vizier(cut, near)) } {
-                let got = ask_vizier("/w", false, mut sources)
+                let got = ask_vizier("/w", false, mut sources)?
                 assert got.missing().is_empty() && got.sources.len() == 2
             }
             // One that lists every catalogue but not the star is no answer.
             let blank = whole.replace("\n 0.002\t1\n", "\n")
-            provide { FakeCurl(vizier(blank, whole)) } { assert ask_vizier("/u", false, mut sources).missing().is_empty() }
-            provide { FakeCurl(vizier(blank, blank)) } { assert ask_vizier("/v", false, mut sources) == heat.nothing_searched() }
-            provide { FakeCurl(vizier(half, whole)) } { assert ask_vizier("/r", false, mut sources).missing().is_empty() }
-            provide { FakeCurl(vizier("", whole)) } { assert ask_vizier("/s", false, mut sources).missing().is_empty() }
-            provide { FakeCurl(vizier("", "")) } { assert ask_vizier("/t", false, mut sources) == heat.nothing_searched() }
+            provide { FakeCurl(vizier(blank, whole)) } { assert ask_vizier("/u", false, mut sources)?.missing().is_empty() }
+            provide { FakeCurl(vizier(blank, blank)) } { assert ask_vizier("/v", false, mut sources)? == heat.nothing_searched() }
+            provide { FakeCurl(vizier(half, whole)) } { assert ask_vizier("/r", false, mut sources)?.missing().is_empty() }
+            provide { FakeCurl(vizier("", whole)) } { assert ask_vizier("/s", false, mut sources)?.missing().is_empty() }
+            provide { FakeCurl(vizier("", "")) } { assert ask_vizier("/t", false, mut sources)? == heat.nothing_searched() }
         }
     }
 }
@@ -109,6 +109,7 @@ const GAIA_WORKS: str = "  Gaia still works on a question (QUEUED). Waiting for 
 priv fn one_question(waits: GaiaWaits) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     try { ask_gaia("select 1", waits)?.path } catch {
         archive.Error.Transfer { detail, .. } => detail
+        archive.Error.Full { detail, .. } => "full: $detail"
         archive.Error.Digest { .. } | archive.Error.Changed { .. } => "changed"
         std.sys.IoError { path, kind } => "$path: $kind"
     }
@@ -187,17 +188,17 @@ test "a swarm counts as found only if the checks do not explain it away, and not
         ]
         for (haze, near, survey, lotss, hits, n) in cases {
             provide { std.sys.MemFs, FakeCurl([("nph-dust", haze.clone()), ("vizier", near.clone()), ("legacysurvey", survey.clone()), ("vo.astron.nl", lotss.clone())]) } {
-                let (signal, rate) = { let r = through_checks(stars, tools, usual, 5.0e6, []).0; (r.signal.clone(), r.rate) }
+                let (signal, rate) = { let r = through_checks(stars, tools, usual, 5.0e6, [])?.0; (r.signal.clone(), r.rate) }
                 assert rate.hits == hits && rate.n == n
                 // Nobody knows whether the checks would explain them, so this says neither too low nor too high.
                 assert signal.ends_with(". Not counted: 20 that the cuts found, but about which there is no usable answer from some archive") == (n == 0)
                 // Behind bright dust nobody is asked.
-                let (around, _) = look_around(stars[0], [], false)
+                let (around, _) = look_around(stars[0], [], false)?
                 assert around.near.searched.is_empty() == (haze.contains("9.0") || near.is_empty())
             }
         }
         provide { std.sys.MemFs, FakeCurl([("nph-dust", dust.clone()), ("vizier", whole.clone()), ("legacysurvey", NOT_COVERED.clone()), ("vo.astron.nl", farther.replace("20.0013611", "20.0002778"))]) } {
-            let close = through_checks(stars, tools, usual, 5.0e6, []).0.rate
+            let close = through_checks(stars, tools, usual, 5.0e6, [])?.0.rate
             assert close.n == 20 && close.hits < 10
         }
     }
@@ -224,7 +225,9 @@ layer Failing(move words: str, move says: str): std.sys.Process, Tried needs { s
             for i in 1..cmd.args.len() { if cmd.args[i - 1] == "--speed-time" { seconds = std.num.parse_i64(cmd.args[i]) ?? 0 } }
         }
         std.sys.Clock.sleep(std.time.seconds(seconds))
-        std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr: "$says\n".repeat(tries) }
+        // The number that it says is also the one that it ends with.
+        let code = std.num.parse_u8((says.strip_prefix("curl: (") ?? "28)").split(")")[0]) ?? 28
+        std.sys.Output { status: .Code(code), stdout: "000\n\n", stderr: "$says\n".repeat(tries) }
     }
     fn times() -> u64 { std.sync.Shared.with_mutex<Vec<str>, u64>(tried) { all => all.len() } }
     fn different() -> u64 { std.sync.Shared.with_mutex<Vec<str>, u64>(tried) { all => [i for i in 0..all.len() if all.find_index { u => u == all[i] } == .Some(i)].len() } }
@@ -258,14 +261,14 @@ test "an archive that stays out of reach is waited for once and not once per sta
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable(10) } {
                 // One star after the other, first for completeness and then for the control, which asks for dust again.
                 provide { std.tasks.Tasks.Deterministic } {
-                    let made_up = through_checks(stars, tools, usual, 5.0e6, []).0
+                    let made_up = through_checks(stars, tools, usual, 5.0e6, [])?.0
                     assert made_up.rate.n == 0 && made_up.signal.ends_with("(except the pictures). Not counted: 20 that the cuts found, but about which there is no usable answer from some archive")
                     if host == "irsa.ipac.caltech.edu" { assert chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7, clear: 14 }, mut [])? is .Err(_) }
                     // The first star's question, again and again with 15 seconds between: the sixth ends after 675 seconds.
                     assert Tried.times() == 6
                 }
                 // The other archives were asked, and no star is named.
-                let (around, _) = look_around(stars[0], [], false)
+                let (around, _) = look_around(stars[0], [], false)?
                 assert around.near.missing().is_empty() && (around.haze is .None) == (host == "irsa.ipac.caltech.edu") && (around.survey is .None) == (host == "www.legacysurvey.org") && (around.lotss is .None) == (host == "vo.astron.nl")
                 let out = std.sys.Fs.read_text("out")?
                 assert out.split("$host cannot be reached, or this computer is offline: $NO_CONNECTION. ${waits("00:00", "00:10")}\n").len() == 2
@@ -275,24 +278,24 @@ test "an archive that stays out of reach is waited for once and not once per sta
             // five questions have taken 500 seconds at most, so nobody has given up by then. How often they are put hangs on the order: made-up time
             // goes on for all while one asks, and those that wait take that for a stop, which does not count.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable(10) } {
-                assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.different() < 20
+                assert through_checks(stars, tools, usual, 5.0e6, [])?.0.rate.n == 0 && Tried.different() < 20
                 let out = [l.clone() for l in std.sys.Fs.read_text("out")?.split("\n") if !l.starts_with("  $host is still waited for, now until about ")]
                 assert out.len() == 3 && out[0].starts_with("  $host cannot be reached, or this computer is offline: $NO_CONNECTION. Waiting for it, for up to 10 minutes: from ")
                 assert out[1] == "  $host is still out of reach. $OR_ENDS"
             }
             // One that answers, if only with an error, is there: each star's question is put, and once more, as ever.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), "curl: (22) The requested URL returned error: 503"), SayUnreachable, archive.SkipUnreachable(10) } {
-                assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.times() == 40
+                assert through_checks(stars, tools, usual, 5.0e6, [])?.0.rate.n == 0 && Tried.times() == 40
             }
         }
         // Without patience, both copies of VizieR are named, and no star is.
         provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing("vizier", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable(0) } {
-            for s in stars { assert ask_vizier(near_question(s), false, mut []) == heat.nothing_searched() }
+            for s in stars { assert ask_vizier(near_question(s), false, mut [])? == heat.nothing_searched() }
             assert Tried.times() == 2 && std.sys.Fs.read_text("out")?.split("\n").len() == 3
         }
         // If only one is out of reach, what the other leaves out is still said.
         provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([("vizier", whole.replace("#Name: VIII/65/nvss\n", ""))]), Failing("idia", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable(0) } {
-            assert ask_vizier("/q", false, mut []).missing() == ["VIII/65/nvss"]
+            assert ask_vizier("/q", false, mut [])?.missing() == ["VIII/65/nvss"]
             assert std.sys.Fs.read_text("out")?.contains("VizieR did not search VIII/65/nvss for /q")
         }
     }
@@ -313,7 +316,7 @@ test "an archive that takes the questions and says nothing costs a search a quar
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(service.clone(), NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable(10) } {
                 let start = std.sys.Clock.now()
                 provide { std.tasks.Tasks.Deterministic } {
-                    let made_up = through_checks(stars, tools, usual, 5.0e6, []).0
+                    let made_up = through_checks(stars, tools, usual, 5.0e6, [])?.0
                     assert made_up.rate.n == 0 && made_up.signal.ends_with("(except the pictures). Not counted: 20 that the cuts found, but about which there is no usable answer from some archive")
                 }
                 // Worked out by hand: 90 seconds for each of the first two stars, once. The third begins at 180 seconds, and is asked about six times until
@@ -327,13 +330,82 @@ test "an archive that takes the questions and says nothing costs a search a quar
             // Five stars at a time, in whatever order. In real time that takes about 12 questions: five at once, two for the stars that come after the first
             // two, and then one at a time. In made-up time it is up to 25, for the same reason as above. But most stars are never asked about.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(service.clone(), NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable(10) } {
-                assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.different() < 20
+                assert through_checks(stars, tools, usual, 5.0e6, [])?.0.rate.n == 0 && Tried.different() < 20
             }
         }
         // Each copy of VizieR is asked about three stars, and once about each. No star is told from one without sources near it.
         provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing("vizier", NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable(0) } {
-            for s in stars { assert ask_vizier(near_question(s), false, mut []) == heat.nothing_searched() }
+            for s in stars { assert ask_vizier(near_question(s), false, mut [])? == heat.nothing_searched() }
             assert Tried.times() == 6
+        }
+    }
+}
+
+/// As curl 8.23.0 says it on Linux when the disk is full, and what the program adds to that.
+const NO_ROOM: str = "curl: (23) Failure writing output to destination, passed 16384 returned 4096"
+const MAY_BE_FULL: str = ". This computer could not write the answer down: its disk may be full"
+
+/// One of the parts of a search that ask about stars, and what ended it.
+priv fn how_ended(which: str, stars: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, tiles: Vec<heat.Tile>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { archive.Error, std.sys.IoError, heat.Bad } {
+    try {
+        match which {
+            "completeness" => { let _ = through_checks(stars, tools, usual, 5.0e6, tiles)? }
+            "chance" => { let _ = chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7, clear: 14 }, mut [])? }
+            "noise" => { let _ = noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300, ALL_SAID)? }
+            _ => { let _ = look_around(stars[0], tiles, true)? }
+        }
+        "it went on to its end"
+    } catch {
+        archive.Error.Full { detail, .. } => detail.clone()
+        _ => ?
+    }
+}
+
+test "a search ends at the first answer about a star that cannot be written down, whichever archive it came from" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let whole = std.sys.Fs.read_text(VIZIER)?
+        // Twenty stars in twenty places, so that no two questions are the same. Noise can lift each of them over the cuts, as in the test of that control.
+        let rows = COLUMNS.clone()
+        for i in 1i64..21 { rows.push(sun_row(FIRST + 2 * i, 10.0 * i.to_f64(), [("w3mpro", "3.975"), ("w3mpro_error", "0.271434"), ("w4mpro", "2.35"), ("w4mpro_error", "0.434294")])) }
+        let (stars, _) = heat.read_stars(rows)?
+        let (bare, _) = heat.read_stars("$COLUMNS${sun_row(FIRST + 1, 10.0, [])}")?
+        let tiles = heat.read_tiles("coadd_id,crval1,crval2\n0136p196_ac51,13.6,19.6\n")?
+        let (tools, usual) = (tools_of(bare[0]), heat.usual_flicker(stars))
+        let web = and([("int-3.fits?center=", text_picture(200.0, 0.0))], all_answer(whole))
+        // The part of the search, the archive whose answer finds no room, and how many stars the part asks it about if there is room.
+        let cases: Vec<(str, str, u64)> = [
+            ("completeness", "nph-dust", 20), ("completeness", "vizier", 20), ("completeness", "legacysurvey", 20), ("completeness", "vo.astron.nl", 20),
+            ("chance", "nph-dust", 20),
+            ("noise", "nph-dust", 20), ("noise", "vizier", 20), ("noise", "legacysurvey", 20), ("noise", "vo.astron.nl", 20), ("noise", "w3-int-3.fits", 20),
+            ("star", "nph-dust", 1), ("star", "w3-int-3.fits", 1), ("star", "w4-int-3.fits", 1), ("star", "vizier", 1), ("star", "legacysurvey", 1), ("star", "vo.astron.nl", 1),
+        ]
+        for (which, words, n) in cases {
+            // One after the other: nothing more is asked.
+            provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, KeepOutput, FakeCurl(and(web, [])), Failing(words.clone(), NO_ROOM.clone()) } {
+                assert how_ended(which, stars, tools, usual, tiles)? == "$NO_ROOM$MAY_BE_FULL" && Tried.times() == 1
+                // Nobody is said to be silent.
+                assert !std.sys.Fs.exists("out")?
+            }
+            // Five at a time: no more than were under way.
+            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(and(web, [])), Failing(words.clone(), NO_ROOM.clone()) } {
+                assert how_ended(which, stars, tools, usual, tiles)? == "$NO_ROOM$MAY_BE_FULL" && Tried.times() <= 5
+            }
+            // An archive that gives no answer ends nothing, as ever: it is asked about each star.
+            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(and(web, [])), Failing(words.clone(), "curl: (22) The requested URL returned error: 404") } {
+                assert how_ended(which, stars, tools, usual, tiles)? == "it went on to its end" && Tried.different() >= n
+            }
+        }
+    }
+}
+
+test "every command that cannot write an answer down ends there, says why and what to do, and does not end as if all were well" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (words, args) in [("github.com", "verify heat"), ("gea.esac.esa.int", "verify heat --live"), ("github.com", "--json heat"), ("stsci", "roman 1018"), ("example.org", "fetch https://example.org/a")] {
+            provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, KeepOutput, FakeCurl([]), Failing(words.clone(), NO_ROOM.clone()) } {
+                assert started([a.clone() for a in args.split(" ")]) == 1 && Tried.times() == 1
+                let out = std.sys.Fs.read_text("out")?
+                assert out.contains("the-search: cannot fetch https://") && out.ends_with(": $NO_ROOM$MAY_BE_FULL. What is complete is kept in the folder data. Make room, and a new run goes on from there\n")
+            }
         }
     }
 }
@@ -367,7 +439,7 @@ test "a search that is offline for twenty minutes loses one star and not all tha
         provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Offline(1200), SayUnreachable, archive.SkipUnreachable(WAIT_MINUTES) } {
             let start = std.sys.Clock.now()
             provide { std.tasks.Tasks.Deterministic } {
-                let made_up = through_checks(stars, tools_of(stars[0]), heat.usual_flicker(stars), 5.0e6, []).0
+                let made_up = through_checks(stars, tools_of(stars[0]), heat.usual_flicker(stars), 5.0e6, [])?.0
                 assert made_up.rate.n == 19 && (std.sys.Clock.now() - start) / 1_000_000_000 == 1215
             }
         }
@@ -407,7 +479,7 @@ test "a share of made-up swarms is given only if the archives answered about eno
             let web: Vec<(str, str)> = [("locstr=200.0", NEBULA.clone()), ("nph-dust", DUST.clone()), ("vizier", whole.clone()), ("vo.astron.nl", LOTSS_SILENT.clone())]
             for i in 1..answered + 1 { web.push(("ralo=${20 * i - 1}.9", NOT_COVERED.clone())) }
             provide { std.sys.MemFs, FakeCurl(move web) } {
-                let r = through_checks(stars, tools, usual, 5.0e6, []).0
+                let r = through_checks(stars, tools, usual, 5.0e6, [])?.0
                 assert r.rate.hits == hits && r.rate.n == n
                 assert r.signal.contains("probably higher. Not counted: 4 that the cuts found") == (answered == 5)
             }
@@ -498,7 +570,7 @@ test "an answer that is missing is never left out in silence" {
     let f = archive.Fetched { path: "a", source: evidence.Source { url: "", sha256: "", bytes: 0 } }
     assert all_of([.Answer(f.clone()), .Answer(f.clone())])?.len() == 2 && all_of([])?.is_empty()
     // The one that was not put stands before the one that was lost, or no reason came with it, or none is known.
-    let cases: Vec<(Vec<Reply>, str)> = [([.NotPut, .Lost { url: "b", detail: "why" }], "why"), ([.Answer(f.clone()), .Lost { url: "", detail: "" }], ""), ([.Answer(f), .NotPut], "only 1 of 2 questions have an answer")]
+    let cases: Vec<(Vec<Reply>, str)> = [([.NotPut, .Lost(.Transfer { url: "b", detail: "why" })], "why"), ([.Answer(f.clone()), .Lost(.Transfer { url: "", detail: "" })], ""), ([.Answer(f), .NotPut], "only 1 of 2 questions have an answer")]
     for (replies, want) in cases {
         assert (try { "${all_of(replies)?.len()} answers" } catch { archive.Error.Transfer { detail, .. } => detail, _ => ? }) == want
     }
@@ -511,7 +583,7 @@ test "a lost question ends the search with its address and its reason, whatever 
             provide { std.sys.MemFs, KeepOutput, std.tasks.PoolTasks, std.sys.Clock.Fixed, FakeCurl(gaia("a,b", "never")), Loses("select%20$i%3B", how) } {
                 let (url, why) = try { ("", "${ask_all(["select $k;" for k in 0..20])?.len()} answers") } catch {
                     archive.Error.Transfer { url, detail } => (url, detail)
-                    archive.Error.Digest { .. } | archive.Error.Changed { .. } => ("", "changed")
+                    archive.Error.Digest { .. } | archive.Error.Changed { .. } | archive.Error.Full { .. } => ("", "something else")
                 }
                 assert why.starts_with(whys[how]) && url.starts_with("https://$GAIA_HOST/")
             }
@@ -520,7 +592,11 @@ test "a lost question ends the search with its address and its reason, whatever 
 }
 
 priv fn ask_and_tell(questions: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
-    try { "${ask_all(questions)?.len()} answers" } catch { archive.Error.Transfer { detail, .. } => detail, archive.Error.Digest { .. } | archive.Error.Changed { .. } => "changed" }
+    try { "${ask_all(questions)?.len()} answers" } catch {
+        archive.Error.Transfer { detail, .. } => detail
+        archive.Error.Full { detail, .. } => "full: $detail"
+        archive.Error.Digest { .. } | archive.Error.Changed { .. } => "changed"
+    }
 }
 
 test "a question Gaia does not answer stops the search and no other is put, so no part of the sample goes missing in silence and nothing looks like progress" {
@@ -539,11 +615,9 @@ test "a question Gaia does not answer stops the search and no other is put, so n
             assert std.sys.Fs.read_text("out")? == out
         }
     }
-    // An answer that this computer cannot write down ends the search at once, and nobody calls it Gaia's fault. As curl 8.23.0 says it when the disk
-    // is full. In this test, because alone it would use nothing real, and `blood test --release` refuses that with `Tasks.Deterministic`.
-    let full = "curl: (23) Failure writing output to destination, passed 16384 returned 4096"
-    provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([]), Failing(GAIA_HOST.clone(), full.clone()), SayUnreachable, archive.SkipUnreachable(WAIT_MINUTES) } {
-        provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..241]) == "$full. This computer could not write the answer down: its disk may be full" }
+    // An answer that this computer cannot write down ends the search at once, and nobody calls it Gaia's fault. In this test, because alone it would use nothing real, and `blood test --release` refuses that with `Tasks.Deterministic`.
+    provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([]), Failing(GAIA_HOST.clone(), NO_ROOM.clone()), SayUnreachable, archive.SkipUnreachable(WAIT_MINUTES) } {
+        provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..241]) == "full: $NO_ROOM$MAY_BE_FULL" }
         assert Tried.times() == 1 && !std.sys.Fs.exists("out")?
     }
 }
@@ -619,7 +693,7 @@ priv fn asked_again() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock,
     try { reference(true)?.path } catch {
         archive.Error.Digest { want, .. } => want
         archive.Error.Transfer { detail, .. } => detail
-        archive.Error.Changed { .. } => "changed"
+        archive.Error.Changed { .. } | archive.Error.Full { .. } => "something else"
         std.sys.IoError { path, kind } => "$path: $kind"
     }
 }
@@ -664,7 +738,7 @@ test "a star's surroundings are asked for where it is, in both bands, and with r
         let lotss = ("vo.astron.nl/tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY=select%20top%201000%20ra%2Cdec%2C", LOTSS_SILENT.clone())
         for band in ["w3", "w4"] {
             provide { std.sys.MemFs, FakeCurl([dust.clone(), survey.clone(), lotss.clone(), (here.clone(), whole.clone()), ("0100p196_ac51-$band-int-3.fits?center=10.000000,20.000000", text_picture(10.0, 0.0))]) } {
-                let (around, _) = look_around(stars[0], tiles, true)
+                let (around, _) = look_around(stars[0], tiles, true)?
                 assert around.near.missing().is_empty() && around.haze == .Some(1.0) && around.survey is .Some(.NotCovered) && around.lotss == .Some(.Seen { near: [], noise: 0.1 })
                 assert (around.w3 is .Some(_)) == (band == "w3") && (around.w4 is .Some(_)) == (band == "w4")
                 // Either picture counts as an answer that is missing, but not where nobody asks for it.
@@ -674,12 +748,12 @@ test "a star's surroundings are asked for where it is, in both bands, and with r
                 // LoTSS did not look so far south, and nobody has to say so.
                 let south = stars[0].clone()
                 south.dec = -20.0
-                assert look_around(south, tiles, false).0.haze is .None && ask_lotss(south, false, mut []) == .Some(.TooFarSouth)
+                assert look_around(south, tiles, false)?.0.haze is .None && ask_lotss(south, false, mut [])? == .Some(.TooFarSouth)
             }
         }
         // In the south too. Near Orion's nebula it matters: IRSA has 2446 MJy/sr there, and 13 as far north of the equator (2026-12-28).
         let ignored: Vec<evidence.Source> = []
-        provide { std.sys.MemFs, FakeCurl([("nph-dust?locstr=83.633000+-5.375000+equ+j2000", DUST.clone())]) } { assert ask_haze(83.633, -5.375, false, mut ignored) == .Some(1.0) }
+        provide { std.sys.MemFs, FakeCurl([("nph-dust?locstr=83.633000+-5.375000+equ+j2000", DUST.clone())]) } { assert ask_haze(83.633, -5.375, false, mut ignored)? == .Some(1.0) }
     }
 }
 
@@ -867,7 +941,7 @@ test "the control for noise counts the stars it lifts, and those that the checks
         ]
         provide { std.sys.MemFs, KeepOutput } {
             provide { FakeCurl(sky.clone()) } {
-                let got = those_run(noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300, ALL_SAID))
+                let got = those_run(noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300, ALL_SAID)?)
                 assert got.len() == 2 && got[0].passed == 107 && got[0].what.contains("5 stars stand for all, and noise can lift 4 of them over the cuts. Little dust glows at 2 of the 3 with an answer. By that share, with two more stars of each kind so that it is not taken for certain, all 4 make 0 to ")
                 assert got[0].what.contains("Ours has 700 that bright dust does not explain. Dusty places are left out")
                 // Nobody can read either range without the star that has no answer.
@@ -882,7 +956,7 @@ test "the control for noise counts the stars it lifts, and those that the checks
                 // After the checks 3/7 of 134.7 is 57.7. The share is known to within 0.187 again, 34.9 stars. Together 67.5.
                 assert (between(got[1].what, " Noise alone leaves 0 to ", " stars on average, and ") - 215.0).abs() < 5.0
                 // With an answer about each star, those in clear places are counted as they are: two times 62.2, and one of them after the checks.
-                let every = those_run(noise_controls(stars.slice(0, 3), tools, usual, 1.0e6, tiles, 700, 300, ALL_SAID))
+                let every = those_run(noise_controls(stars.slice(0, 3), tools, usual, 1.0e6, tiles, 700, 300, ALL_SAID)?)
                 assert every[0].what.contains("noise can lift 3 of them over the cuts, 2 where little dust glows. These make 0 to ")
                 // Two stars leave an error of 88.0, and what is not known of the noise 41.1, 16.4 and 47.2: 109.2 together. For one it is 62.2 and half
                 // of those: 70.1.
@@ -892,7 +966,7 @@ test "the control for noise counts the stars it lifts, and those that the checks
                 // One of two has an answer, and that is a dusty place. Nothing goes through the checks, and what is left has the same limit as what
                 // noise lifts: 2 of 5, or 74.7. Two stars leave an error of 132.0, with the noise 163.9, and 2/5 of that is 65.6. The share is known
                 // to within 0.219, 40.9 stars. Together 77.3.
-                let dusty = those_run(noise_controls(stars.slice(2, 4), tools, usual, 1.0e6, tiles, 700, 300, ALL_SAID))
+                let dusty = those_run(noise_controls(stars.slice(2, 4), tools, usual, 1.0e6, tiles, 700, 300, ALL_SAID)?)
                 assert dusty.len() == 2 && dusty[0].passed == 75 && dusty[1].passed == 75 && dusty[0].what.contains("Little dust glows at 0 of the 1 with an answer.")
                 let (most, left) = (between(dusty[0].what, " all 2 make 0 to ", " stars on average, and "), between(dusty[1].what, " Noise alone leaves 0 to ", " stars on average, and "))
                 assert (most - 229.2).abs() < 5.0 && most == left
@@ -901,7 +975,7 @@ test "the control for noise counts the stars it lifts, and those that the checks
         // The same if the Legacy Surveys say nothing about it: nobody knows what they would have shown. Stars found without an answer are named.
         let partly = [if w.0 == "legacysurvey" { ("ralo=9.9", w.1.clone()) } else { w.clone() } for w in sky]
         provide { std.sys.MemFs, KeepOutput, FakeCurl(move partly) } {
-            let got = those_run(noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300, Silence { stars: 90, open: 80, dust: 70 }))
+            let got = those_run(noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300, Silence { stars: 90, open: 80, dust: 70 })?)
             // Of the two in clear places, the only one that could be looked up is left. So 2/3 of all are, known from half as many stars: 1 + 2
             // of 1.5 + 4, or 101.9. That share of 134.7 is 73.5. The share is known to within 0.212, 39.6 stars. Together 83.5.
             let unsure = " There is no usable answer from some archive about 1 of the 2 where little dust glows, and they are taken to be like the others. Ours has "
@@ -912,28 +986,28 @@ test "the control for noise counts the stars it lifts, and those that the checks
         }
         // Without its picture nobody knows whether the check would explain a star. It is taken to be like the other, and that one is left.
         provide { std.sys.MemFs, KeepOutput, FakeCurl([w.clone() for w in sky if !w.0.contains("center=15")]) } {
-            let blind = those_run(noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300, ALL_SAID))
+            let blind = those_run(noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300, ALL_SAID)?)
             assert blind.len() == 2 && blind[1].passed == 102 && blind[1].what.contains(" There is no usable answer from some archive about 1 of the 2 where")
             // The same where every star has a place, and three make as many as the four did.
-            let one = those_run(noise_controls(stars.slice(0, 3), tools, usual, 1.0e6, tiles, 700, 300, ALL_SAID))
+            let one = those_run(noise_controls(stars.slice(0, 3), tools, usual, 1.0e6, tiles, 700, 300, ALL_SAID)?)
             assert one[0].passed == 124 && one[1].passed == 102 && one[1].what.contains("(95% ranges). There is no usable answer from some archive about 1 of the 2 where")
             // A star counts by how often noise lifts it. With S/N 8 at 12 micrometres the silent one is 7.846 errors too bright, and noise lifts it
             // once in 2,250 times: 4.442e-4 by NormalDist. The two make 315.5, and the one that is left has 0.296 of that. They tell as much as 1.714 equal
             // stars, and 0.296 of these is 0.507. All of that is left: 2.507 of 4.507, or 175.5.
             let strong: Vec<(str, str)> = [("w3mpro", "3.975"), ("w3mpro_error", "0.135717"), ("w4mpro", "2.35"), ("w4mpro_error", "0.434294")]
             let (unequal, _) = heat.read_stars("$COLUMNS${sun_row(FIRST + 1, 10.0, seen)}${sun_row(FIRST + 3, 15.0, strong)}")?
-            let two = those_run(noise_controls(unequal, tools, usual, 1.0e6, tiles, 700, 300, ALL_SAID))
+            let two = those_run(noise_controls(unequal, tools, usual, 1.0e6, tiles, 700, 300, ALL_SAID)?)
             assert two[0].passed == 315 && (two[1].passed.to_f64() - 175.5).abs() < 2.0
         }
         provide { std.sys.MemFs, KeepOutput, FakeCurl([w.clone() for w in sky if !w.0.contains("center=")]) } {
-            let (lifted, left) = noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300, ALL_SAID)
+            let (lifted, left) = noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300, ALL_SAID)?
             assert lifted is .Ok(_) && left == .Err("the checks need a usable answer from every archive, and there is one from all of them about none of the 2 random stars that noise lifts where little dust glows")
         }
         // Without the dust map nothing is known.
         provide { std.sys.MemFs, KeepOutput, FakeCurl([w.clone() for w in sky if !w.0.contains("locstr=")]) } {
             let (dark, near) = ("there is no usable answer from the dust map about any of the 4 random stars that noise lifts over the cuts", "none of the random stars is near enough for this search")
-            assert noise_controls(stars, tools, usual, 1.0e6, tiles, 700, 300, ALL_SAID) == (.Err(dark.clone()), .Err(dark))
-            assert noise_controls([], tools, usual, 1.0e6, tiles, 0, 0, ALL_SAID) == (.Err(near.clone()), .Err(near))
+            assert noise_controls(stars, tools, usual, 1.0e6, tiles, 700, 300, ALL_SAID)? == (.Err(dark.clone()), .Err(dark))
+            assert noise_controls([], tools, usual, 1.0e6, tiles, 0, 0, ALL_SAID)? == (.Err(near.clone()), .Err(near))
         }
     }
 }
@@ -1109,6 +1183,15 @@ test "the whole search, from the archives' answers to what it reports" {
             assert r.controls[2].what.contains("Ours has 3 that bright dust does not explain. ") && r.controls[3].what.contains("Ours has 2 that no check explains, but there is no usable answer from some archive about 2 of them, so")
             assert r.recovered[16].rate.n == 0 && r.searched.contains(" This search does not say how rare swarms are") && !r.searched.contains("Fewer than 1 star")
         }
+        // If the disk is full there is no report, whichever archive answered. Of the four stars that the cuts leave none is asked about after that.
+        for words in ["/async?", "nph-dust", "w3-int-3.fits", "w4-int-3.fits", "vizier", "legacysurvey", "vo.astron.nl"] {
+            provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, KeepOutput, FakeCurl(web.clone()), Failing(words.clone(), NO_ROOM.clone()) } {
+                std.sys.write_text("picked", "$picked\n")?
+                let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
+                let why = try { let _ = search(tools_of(stars[0]), [answer], tiles, 40.0)?; "a report" } catch { archive.Error.Full { detail, .. } => detail.clone(), _ => ? }
+                assert why == "$NO_ROOM$MAY_BE_FULL" && Tried.times() == 1
+            }
+        }
     }
 }
 
@@ -1118,12 +1201,12 @@ test "with --live nothing comes from the cache" {
         let (stars, _) = heat.read_stars(suns(1))?
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput } {
             provide { FakeCurl(and([("nph-dust", DUST.clone()), ("vizier", whole.clone()), ("legacysurvey", NOT_COVERED.clone()), ("vo.astron.nl", LOTSS_SILENT.clone())], gaia("a,b", "never"))) } {
-                assert look_around(stars[0], [], false).0.near.missing().is_empty() && ask_all(["select 1"])?.len() == 1
+                assert look_around(stars[0], [], false)?.0.near.missing().is_empty() && ask_all(["select 1"])?.len() == 1
             }
             provide { FakeCurl([]) } {
-                let (kept, _) = look_around(stars[0], [], false)
+                let (kept, _) = look_around(stars[0], [], false)?
                 assert kept.near.missing().is_empty() && kept.haze is .Some(_) && kept.survey is .Some(_) && kept.lotss is .Some(_) && ask_all(["select 1"])?.len() == 1
-                let (new, _) = look_around(stars[0], [], false, true)
+                let (new, _) = look_around(stars[0], [], false, true)?
                 assert new.near == heat.nothing_searched() && new.haze is .None && new.survey is .None && new.lotss is .None && (try ask_all(["select 1"], true)) is .Err(_)
             }
         }
@@ -1147,28 +1230,28 @@ test "the parts of verify that ask an archive ask it every time" {
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput } {
             // One pixel is 1.375 arcseconds.
             provide { FakeCurl(pictures) } { assert heat_places(stars, .Some(tiles.clone()))?.detail.split("1.38 +- ").len() == 7 }
-            provide { FakeCurl([("vizier", whole.clone())]) } { assert radio_sources(stars).detail.split("no radio source").len() == 8 }
-            provide { FakeCurl([("legacysurvey", NOT_COVERED.clone())]) } { assert galaxy_of_d(stars).detail.contains("have no use for this place") }
-            provide { FakeCurl([("nph-dust?locstr=150.119167+%2B2.205833+", DUST.replace("1.0", "0.9037"))]) } { assert dust_of_cosmos().ok }
+            provide { FakeCurl([("vizier", whole.clone())]) } { assert radio_sources(stars)?.detail.split("no radio source").len() == 8 }
+            provide { FakeCurl([("legacysurvey", NOT_COVERED.clone())]) } { assert galaxy_of_d(stars)?.detail.contains("have no use for this place") }
+            provide { FakeCurl([("nph-dust?locstr=150.119167+%2B2.205833+", DUST.replace("1.0", "0.9037"))]) } { assert dust_of_cosmos()?.ok }
             let g = stars[6].clone()
             g.ra = 353.88516
             g.dec = -0.073612
             let only: Vec<heat.Star> = [g]
-            provide { FakeCurl([("vo.astron.nl", lotss.clone())]) } { assert lotss_of_g(only).ok && lotss_of_g(only).detail.contains("0.00 arcseconds from the place in the paper") }
+            provide { FakeCurl([("vo.astron.nl", lotss.clone())]) } { assert lotss_of_g(only)?.ok && lotss_of_g(only)?.detail.contains("0.00 arcseconds from the place in the paper") }
             // The same, one arcsecond north of it.
-            provide { FakeCurl([("vo.astron.nl", lotss.replace("-0.0736303", "-0.0733525"))]) } { assert !lotss_of_g(only).ok }
+            provide { FakeCurl([("vo.astron.nl", lotss.replace("-0.0736303", "-0.0733525"))]) } { assert !lotss_of_g(only)?.ok }
             // No part asked any other archive: each question without an answer is told, and takes two minutes.
             assert (std.sys.Fs.read_text("out") ?? "") == ""
             provide { FakeCurl([]) } {
                 let places = heat_places(stars, .Some(tiles.clone()))?
                 assert !places.ok && places.detail.split("no W3 picture").len() == 7
-                let radio = radio_sources(stars)
+                let radio = radio_sources(stars)?
                 assert !radio.ok && radio.detail.split("not known, because").len() == 8
-                let galaxy = galaxy_of_d(stars)
+                let galaxy = galaxy_of_d(stars)?
                 assert !galaxy.ok && galaxy.detail.contains("gave no usable answer")
-                let glow = dust_of_cosmos()
+                let glow = dust_of_cosmos()?
                 assert !glow.ok && glow.detail.contains("IRSA gave no usable answer")
-                let lotss = lotss_of_g(stars)
+                let lotss = lotss_of_g(stars)?
                 assert !lotss.ok && lotss.detail.contains("ASTRON gave no usable answer")
             }
         }

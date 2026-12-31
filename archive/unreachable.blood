@@ -71,19 +71,26 @@ priv enum Turn { Ask, Wait, Skip }
 /// in a row without an answer counts as out of reach too. But that is said of one of its services only, because the others may well answer.
 /// A question that is put only once has nothing to do with this: who asks so has a rule of its own for when to stop.
 ///
+/// Once curl could not write an answer down, no other question is put, whoever is asked: the next answer would be lost too. Every task that asks is
+/// told what curl said then, and `Error.Full` comes of it.
+///
 /// What is known of the hosts is shared by all tasks. A search should have patience: it goes on without an answer, so what an
 /// outage of a minute costs it is lost. A command that ends without its answer should have none.
 pub layer SkipUnreachable(patience: u64): std.sys.Process needs { std.sys.Process, std.sys.Clock, Notice } {
     let hosts: std.sync.Shared<std.sync.Mutex<std.Map<str, Host>>> = std.sync.Shared.new_mutex<std.Map<str, Host>>(std.Map.new<str, Host>())
+    /// What curl said when it could not write an answer down, if it ever did.
+    let full: std.sync.Shared<std.sync.Mutex<Option<std.sys.Output>>> = std.sync.Shared.new_mutex<Option<std.sys.Output>>(.None)
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
         let host = if cmd.program == "curl" && !cmd.args.is_empty() { host_of(cmd.args[cmd.args.len() - 1]) } else { "" }
-        if host.is_empty() || put_once(cmd) { return std.sys.Process.run_status(cmd)? }
+        if host.is_empty() { return std.sys.Process.run_status(cmd)? }
+        if put_once(cmd) { return if no_room(full) is .Some(out) { out } else { run_curl(cmd, full)? } }
         let url = cmd.args[cmd.args.len() - 1].clone()
         let service = service_of(url)
         // Since when this question waits, without the time in which the program was stopped, and when this task last looked at the clock.
         let first: u64 = 0
         let looked: Option<u64> = .None
         loop {
+            if no_room(full) is .Some(out) { return out }
             // The clock is read once no other task has the lock: that lasts as long as the user is being told of something.
             let (began, whom, now) = std.sync.Shared.with_mutex<std.Map<str, Host>, (u64, str, Turn)>(hosts) { m =>
                 let t = std.sys.Clock.now()
@@ -103,7 +110,7 @@ pub layer SkipUnreachable(patience: u64): std.sys.Process needs { std.sys.Proces
                 .Skip => return std.sys.Output { status: .Code(7), stdout: "", stderr: "$whom $LEFT_ALONE" }
                 .Ask => {}
             }
-            let out = try std.sys.Process.run_status(cmd)
+            let out = try run_curl(cmd, full)
             let late = if out is .Ok(o) { too_late(o) } else { "" }
             let why = if !late.is_empty() { late } else if out is .Ok(o) { unreached(o) } else { NOT_STARTED }
             let ended = std.sys.Clock.now()
@@ -135,6 +142,20 @@ pub layer SkipUnreachable(patience: u64): std.sys.Process needs { std.sys.Proces
     fn kill(pid: u64, sig: i32) fails { std.os.Errno } { std.sys.Process.kill(pid, sig)? }
     fn ignore_sigpipe() { std.sys.Process.ignore_sigpipe() }
     fn exit(code: u8) { std.sys.Process.exit(code) }
+}
+
+/// Runs curl, and keeps in `full` what it said if it could not write the answer down.
+priv fn run_curl(cmd: std.sys.Command, full: std.sync.Shared<std.sync.Mutex<Option<std.sys.Output>>>) -> std.sys.Output
+    needs { std.sys.Process }
+    fails { std.sys.IoError }
+{
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status is .Code(NOT_WRITTEN) { std.sync.Shared.with_mutex<Option<std.sys.Output>, ()>(full) { f => f = .Some(out.clone()) } }
+    out
+}
+
+priv fn no_room(full: std.sync.Shared<std.sync.Mutex<Option<std.sys.Output>>>) -> Option<std.sys.Output> {
+    std.sync.Shared.with_mutex<Option<std.sys.Output>, Option<std.sys.Output>>(full) { f => f.clone() }
 }
 
 priv fn is_away(mut hosts: std.Map<str, Host>, host: str) -> bool { (hosts.lookup(host) ?? UNKNOWN).away is .Some(_) }
@@ -255,10 +276,6 @@ pub fn out_of_reach(detail: str) -> bool { left_alone(detail) || detail.starts_w
 
 /// Whether a question was put and had no answer in its time, from the same. To put it again would take as long again.
 pub fn timed_out(detail: str) -> bool { LATE.any({ l => detail.contains(l) }) }
-
-/// Whether curl had an answer and could not write it to the disk, from the same. That is nobody's fault but this computer's, and to put the question
-/// again would not help.
-pub fn not_written(detail: str) -> bool { detail.starts_with("curl: (23) ") }
 
 /// The host in an address, with its port if it names one.
 priv fn host_of(url: str) -> str {

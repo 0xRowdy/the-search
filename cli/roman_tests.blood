@@ -237,7 +237,7 @@ test "roman: a closer look reads the rows and the map of an exposure, and says w
             // The catalogue that cannot be used is not among them, or the later ones would get the map of the one before.
             assert run.files == [files[0].clone(), files[2].clone(), files[3].clone()] && run.skipped.len() == 1 && run.sources.len() == 13
             let star = run.field.curves.find_index { c => (c.ra - 80.418).abs() < 1.0e-6 && (c.dec + 69.5).abs() < 1.0e-6 } ?? 99
-            let troubles = roman_closer(mut run, [(2, [star]), (1, [star])], false)
+            let troubles = roman_closer(mut run, [(2, [star]), (1, [star])], false)?
             assert troubles.len() == 1 && troubles[0].starts_with(says)
             let found = roman.Look { left_out: .None, placed: true, owner: .Row(6) }
             assert run.field.frames[1].looks.lookup(star) == .Some(found) && run.field.frames[2].looks.lookup(star) == .Some(roman.Look { owner: .Unread, ..found })
@@ -248,11 +248,11 @@ test "roman: a closer look reads the rows and the map of an exposure, and says w
 
             // A row that does not say where it is could be the star's, so the map would say nothing more and is not asked for.
             run.field.frames[2].left_out.push(roman.LeftOut { row: 99, why: .NoLight })
-            assert roman_closer(mut run, [(2, [star])], false).is_empty() && run.sources.len() == parts + 2
+            assert roman_closer(mut run, [(2, [star])], false)?.is_empty() && run.sources.len() == parts + 2
             // One star for which it is needed is enough. Something else was measured where the other one should be.
             let _ = run.field.frames[2].left_out.pop()?
             run.field.frames[2].crowded.push((run.field.curves[0].ra, run.field.curves[0].dec))
-            assert roman_closer(mut run, [(2, [0])], false).is_empty() && roman_closer(mut run, [(2, [0, star])], false).len() == 1
+            assert roman_closer(mut run, [(2, [0])], false)?.is_empty() && roman_closer(mut run, [(2, [0, star])], false)?.len() == 1
         }
     }
 }
@@ -520,7 +520,7 @@ layer Torn(): std.sys.Process {
 test "roman: an error that names no file is still told in words" {
     let of = archive.Remote { url: roman.catalogue_url(1018, "0101801001001001010", 1, 1, "f146"), size: 100, tag: "\"v1\"" }
     provide { std.sys.MemFs, Printed, Torn } {
-        assert roman_look(roman.Field.new("F146", 100.0), of, 0, [], false, std.sync.Atomic.new(0u64)).2 == "a file could not be read or written: ${std.sys.IoKind.BrokenPipe}"
+        assert roman_look(roman.Field.new("F146", 100.0), of, 0, [], false, std.sync.Atomic.new(0u64))?.2 == "a file could not be read or written: ${std.sys.IoKind.BrokenPipe}"
     }
 }
 
@@ -566,12 +566,52 @@ test "roman: a part that had no answer in its time is asked for once more and no
         provide { std.sys.MemFs, Printed, FakeStsci(spoiled(web, "", "")), std.tasks.Tasks.Deterministic, LosesOne(lost, times, code, why.clone()) } {
             let run = roman_join(files, "F146")?
             let star = run.field.curves.find_index { c => (c.ra - 80.418).abs() < 1.0e-6 && (c.dec + 69.5).abs() < 1.0e-6 } ?? 99
-            let troubles = roman_closer(mut run, [(1, [star])], false)
+            let troubles = roman_closer(mut run, [(1, [star])], false)?
             let owner: roman.Owner = if times == 1 { .Row(6) } else { .Unread }
             assert run.field.frames[1].looks.lookup(star) == .Some(roman.Look { left_out: .None, placed: true, owner }) && troubles.is_empty() == (times == 1)
             let asked = Maps.asked()
             assert asked[lost] == puts && asked.len() == (if times == 1 { 3 } else { lost + 1 })
             assert std.sys.Fs.read_text("err")? == "  read 2 of 2 exposures\n${if code == 28 { told_again("r0101801001001001011_0001_wfi01_f146_segm.asdf") } else { "" }}"
+        }
+    }
+}
+
+test "roman: once a part of a map cannot be written down no other exposure is looked at, and the command ends" {
+    // SYNTHETIC, as above. The second and the third exposure lack the star, so both need their map, which takes three questions.
+    let read = provide { std.sys.Host } { [std.sys.Fs.read("roman/testdata/synthetic_$name")? for name in ["field.parquet", "gap.parquet", "gap.parquet", "segm.asdf"]] }
+    let files = [archive.Remote { url: roman.catalogue_url(1018, "010180100100100101$i", 1, 1, "f146"), size: read[i].len(), tag: "\"v1\"" } for i in 0..3]
+    let web = [(files[i].url.clone(), read[i].clone()) for i in 0..3]
+    for f in files { web.push((f.url.replace("_cat.parquet", "_segm.asdf"), read[3].clone())) }
+    for lost in 0u64..3 {
+        // One that the archive refuses is a trouble with that exposure, and the other is looked at.
+        for (code, says, ended, puts) in [(23u8, NO_ROOM, "$NO_ROOM$MAY_BE_FULL", 1u64), (22, "curl: (22) The requested URL returned error: 404", "2 troubles", 2)] {
+            provide { std.sys.MemFs, Printed, FakeStsci(spoiled(web, "", "")), std.tasks.Tasks.Deterministic, LosesOne(lost, 9, code, "$says\n") } {
+                let run = roman_join(files, "F146")?
+                let star = run.field.curves.find_index { c => (c.ra - 80.418).abs() < 1.0e-6 && (c.dec + 69.5).abs() < 1.0e-6 } ?? 99
+                let why = try { "${roman_closer(mut run, [(1, [star]), (2, [star])], false)?.len()} troubles" } catch { archive.Error.Full { detail, .. } => detail.clone(), _ => ? }
+                // Whether the other was begun shows in the question that every map begins with.
+                assert why == ended && Maps.asked().len() == lost + 1 && Maps.asked()[0] == puts
+            }
+        }
+    }
+}
+
+test "roman: whichever answer cannot be written down, there is no report, and what is said names the disk" {
+    let web = provide { std.sys.Host } { stsci()? }
+    // The list of files, a catalogue, the page that names the lists of visits, and such a list. The first two are needed and the others are not.
+    for words in ["list-type=2", "_cat.parquet", roman.DATASETS.clone(), LIST.clone()] {
+        provide { std.sys.MemFs, Printed, std.sys.Clock.Test, FakeStsci(spoiled(web, "", "")), std.tasks.Tasks.Deterministic, Failing(words.clone(), NO_ROOM.clone()) } {
+            assert guarded(["roman", "1018"]) == 1 && Tried.times() == 1 && !std.sys.Fs.exists("out")?
+            let err = std.sys.Fs.read_text("err")?
+            assert err.contains("the-search: cannot fetch https://") && err.contains(": $NO_ROOM$MAY_BE_FULL. What is complete is kept in the folder data") && !err.contains("cannot be asked")
+        }
+    }
+    // The lists of variable stars are not needed either.
+    for kind in ["/ecl/", "/acep/"] {
+        let lists: Vec<(str, Vec<u8>)> = [("https://www.astrouw.edu.pl/ogle/ogle4/OCVS/lmc/$k/ident.dat", std.bytes.of_str("OGLE-LMC-$k-1  X  05:21:15.51 -69:32:16.7\n")) for k in ["ecl", "rrlyr", "cep", "dsct", "t2cep", "acep"]]
+        provide { std.sys.MemFs, std.sys.Clock.Test, FakeStsci(lists), Failing(kind.clone(), NO_ROOM.clone()) } {
+            let why = try { if roman_variables()? is .Ok(_) { "read" } else { "not read" } } catch { archive.Error.Full { detail, .. } => detail.clone(), _ => ? }
+            assert why == "$NO_ROOM$MAY_BE_FULL" && Tried.times() == 1
         }
     }
 }

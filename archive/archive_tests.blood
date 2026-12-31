@@ -41,6 +41,7 @@ priv fn trouble(cache: str, url: str, sha: str) -> str needs { std.sys.Fs, std.s
     try { let _ = fetch_pinned(cache, url, sha, 100)?; "" } catch {
         Error.Digest { want, got, .. } => "want $want got $got"
         Error.Transfer { detail, .. } => detail.clone()
+        Error.Full { detail, .. } => "full: $detail"
         Error.Changed { want, got, .. } => "want $want got $got"
         _ => ?
     }
@@ -160,6 +161,7 @@ test "a damaged record of the last answer stops a replay" {
             std.sys.write_text(index, text)?
             let msg = try { let _ = fetch_live("c", URL, 100, true, 100)?; "" } catch {
                 Error.Transfer { detail, .. } => detail.clone()
+                Error.Full { detail, .. } => "full: $detail"
                 _ => ?
             }
             assert msg == "the record of its last answer is damaged; delete $index to ask again"
@@ -219,6 +221,7 @@ test "plain HTTP is for pinned files only" {
         assert fetch_pinned("c", "http://example.org/x", ABC, 100)?.source.bytes == 3
         let msg = try { let _ = fetch_live("c", "http://example.org/x", 100, false, 100)?; "" } catch {
             Error.Transfer { detail, .. } => detail.clone()
+            Error.Full { detail, .. } => "full: $detail"
             _ => ?
         }
         assert msg == "curl: (1) Protocol \"http\" disabled"
@@ -303,6 +306,7 @@ priv fn part_trouble(of: Remote) -> str needs { std.sys.Fs, std.sys.Process } fa
     try { let _ = fetch_part("c", of, 0, 3)?; "" } catch {
         Error.Digest { want, got, .. } => "want $want got $got"
         Error.Transfer { detail, .. } => detail.clone()
+        Error.Full { detail, .. } => "full: $detail"
         Error.Changed { want, got, .. } => "want $want got $got"
         _ => ?
     }
@@ -313,6 +317,7 @@ priv fn end_trouble(url: str) -> str needs { std.sys.Fs, std.sys.Process } fails
     try { let _ = fetch_end("c", url, 3, true)?; "" } catch {
         Error.Digest { want, got, .. } => "want $want got $got"
         Error.Transfer { detail, .. } => detail.clone()
+        Error.Full { detail, .. } => "full: $detail"
         Error.Changed { want, got, .. } => "want $want got $got"
         _ => ?
     }
@@ -501,6 +506,7 @@ priv fn nasa_trouble(path: str, sha: str) -> str needs { std.sys.Fs, std.sys.Pro
     try { let _ = fetch_nasa_spectra("c", [(path.clone(), sha.clone())], 100)?; "" } catch {
         Error.Digest { want, got, .. } => "want $want got $got"
         Error.Transfer { detail, .. } => detail.clone()
+        Error.Full { detail, .. } => "full: $detail"
         Error.Changed { want, got, .. } => "want $want got $got"
         _ => ?
     }
@@ -538,6 +544,7 @@ priv fn trouble_with(pieces: Vec<(u64, u64)>, sha: str) -> str needs { std.sys.F
     try { let _ = fetch_pieces("c", URL, pieces, sha)?; "" } catch {
         Error.Digest { want, got, .. } => "want $want got $got"
         Error.Transfer { detail, .. } => detail.clone()
+        Error.Full { detail, .. } => "full: $detail"
         Error.Changed { want, got, .. } => "want $want got $got"
         _ => ?
     }
@@ -608,7 +615,7 @@ priv fn every_part() -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
             let _ = if way == 0 { fetch_end("c", URL, 3, false)?.1 } else if way == 1 { fetch_part("c", of, 0, 3)? }
                 else if way == 2 { fetch_pinned_part("c", URL, 6, 3, XYZ)? } else { fetch_pieces("c", URL, [(0, 3), (6, 3)], ABCXYZ)? }
             ""
-        } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" })
+        } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | Error.Full { .. } | std.sys.IoError { .. } => "something else" })
     }
     out
 }
@@ -622,6 +629,88 @@ test "a file over a slow line is waited for as long as something comes, and one 
             provide { FakeCurl("abc", "200"), Line(seconds, still) } { whys.push(trouble("c", URL, ABC)?) }
             assert whys.len() == 5
             for why in whys { assert if arrives { why.is_empty() } else { timed_out(why) && why.ends_with(". Either the archive is silent or the line is too slow") } }
+        }
+    }
+}
+
+/// Counts one more write, and fails if it is one more than there is room for.
+priv fn one_more(writes: std.sync.Shared<std.sync.Mutex<u64>>, room: u64, code: i32) fails { std.sys.IoError } {
+    let n = std.sync.Shared.with_mutex<u64, u64>(writes) { n => n += 1; n }
+    if n > room { fail std.sys.IoError { path: "c/somewhere", kind: .Other { code } } }
+}
+
+/// A disk with room for so many writes of the program itself, and then the system says `code`. A folder that is made, a file that is made, what is written
+/// into it and a new name for it count as one each. What curl writes does not count.
+layer NoRoom(room: u64, code: i32): std.sys.Fs needs { std.sys.Fs } {
+    let writes: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn make_dir_all(path: str) fails { std.sys.IoError } { one_more(writes, room, code)?; std.sys.Fs.make_dir_all(path)? }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if !(how is .Read) { one_more(writes, room, code)? }
+        std.sys.Fs.open(path, how)?
+    }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } { one_more(writes, room, code)?; std.sys.Fs.open_mode_os(path, how, mode)? }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { one_more(writes, room, code)?; std.sys.Fs.write_all(fd, bytes)? }
+    fn rename(from: str, to: str) fails { std.sys.IoError } { one_more(writes, room, code)?; std.sys.Fs.rename(from, to)? }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { one_more(writes, room, code)?; std.sys.Fs.rename_os(from, to)? }
+    ..
+}
+
+/// What went wrong with one of the ways to get something, or "" if nothing did.
+priv fn way(k: u64) -> str needs { std.sys.Fs, std.sys.Process } {
+    let of = Remote { url: URL, size: 9, tag: "\"v1\"" }
+    try {
+        if k == 0 { let _ = fetch_end("c", URL, 3, false)? }
+        if k == 1 { let _ = fetch_part("c", of, 0, 3)? }
+        if k == 2 { let _ = fetch_pinned_part("c", URL, 6, 3, XYZ)? }
+        if k == 3 { let _ = fetch_pieces("c", URL, [(0, 3), (6, 3)], ABCXYZ)? }
+        if k == 4 { let _ = fetch_pinned("c", URL, ABC, 100)? }
+        if k == 5 { let _ = fetch_live("c", URL, 100, false, 60)? }
+        ""
+    } catch {
+        Error.Full { url, detail } => "full: $url: $detail"
+        std.sys.IoError { path, kind } => "file: $path: $kind"
+        Error.Transfer { detail, .. } => detail
+        Error.Digest { .. } | Error.Changed { .. } => "something else"
+    }
+}
+
+// Counted by hand. Each download makes the folder `part`, a file in it, and gives that its last name: 3. A note about it is a file, its text and its
+// name: 3 more. The end of a file has two notes. Pieces are joined in a file of their own, so there the last name of the part is not needed.
+test "if the disk is full, that is what is said, whichever write it stops, and any other trouble with a file stays what it is" {
+    for (k, writes) in [(0u64, 9u64), (1, 6), (2, 3), (3, 5), (4, 3), (5, 6)] {
+        for room in 0..writes + 1 {
+            // What the system says, in the words of strerror(3), after the name of a file in the folder c.
+            for (code, starts, ends) in [(std.os.ENOSPC, "full: $URL: c/", ": No space left on device. This computer could not write the answer down: its disk is full"), (std.os.EIO, "file: c/", ": Input/output error")] {
+                provide { std.sys.MemFs } {
+                    let got = if k < 4 { provide { FakeServer("abcdefxyz", "\"v1\""), NoRoom(room, code) } { way(k) } } else { provide { FakeCurl("abc", "200"), NoRoom(room, code) } { way(k) } }
+                    if room < writes { assert got.starts_with(starts) && got.ends_with(ends) } else { assert got == "" }
+                    // Nothing half done is left, and once there is room it works.
+                    if room > 0 { assert std.sys.Fs.list("c/part")?.is_empty() }
+                    assert (if k < 4 { provide { FakeServer("abcdefxyz", "\"v1\"") } { way(k) } } else { provide { FakeCurl("abc", "200") } { way(k) } }) == ""
+                }
+            }
+        }
+    }
+}
+
+/// Curl ends with `code` and says `why`.
+layer Ends(code: u8, move why: str): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } { std.sys.Output { status: .Code(code), stdout: "200\n\n", stderr: "$why\n" } }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+// As curl 8.23.0 says it on Linux when the disk is full. 23 is "write error" in its manual.
+const NO_ROOM: str = "curl: (23) Failure writing output to destination, passed 16384 returned 4096"
+
+test "if curl cannot write an answer down the disk is named, as what may be the reason, and no other error of curl is taken for that" {
+    for k in 0..6 {
+        provide { std.sys.MemFs } {
+            provide { Ends(23, NO_ROOM.clone()) } { assert way(k) == "full: $URL: $NO_ROOM. This computer could not write the answer down: its disk may be full" }
+            provide { Ends(22, "curl: (22) The requested URL returned error: 404") } { assert way(k) == "curl: (22) The requested URL returned error: 404" }
         }
     }
 }

@@ -16,7 +16,7 @@ layer Curl(): std.sys.Process, Asked needs { std.sys.Fs, std.sys.Clock } {
         let stderr = std.sys.Fs.read_text("says") ?? ""
         if stderr == NO_CURL { fail std.sys.IoError { path: "curl", kind: .NotFound } }
         let at_last = std.sys.Fs.read_text("at_last") ?? ""
-        if !stderr.is_empty() && at_last.is_empty() { return std.sys.Output { status: .Code(28), stdout: std.sys.Fs.read_text("status") ?? "", stderr } }
+        if !stderr.is_empty() && at_last.is_empty() { return std.sys.Output { status: .Code(if stderr == "$NO_ROOM\n" { 23 } else { 28 }), stdout: std.sys.Fs.read_text("status") ?? "", stderr } }
         for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], "abc")? } }
         std.sys.Output { status: .Code(0), stdout: if at_last.is_empty() { "200" } else { at_last }, stderr }
     }
@@ -35,7 +35,7 @@ layer Heard: Notice needs { std.sys.Fs } {
 
 /// What went wrong with a question, or "" if it was answered.
 priv fn asking(url: str, seconds: u64 = 100, once: bool = false) -> str needs { std.sys.Fs, std.sys.Process } {
-    try { let _ = fetch_live("c", url, 100, false, seconds, "", once)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" }
+    try { let _ = fetch_live("c", url, 100, false, seconds, "", once)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Full { detail, .. } => "full: $detail", Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" }
 }
 
 // As curl said it on 2026-12-28, in https://github.com/0xRowdy/the-search/actions/runs/52285040417.
@@ -682,7 +682,7 @@ test "what the real curl says about a port where nothing listens is understood" 
                 // One second is enough for two tries.
                 let v: Vec<str> = []
                 for i in 0..2 {
-                    v.push(try { let _ = fetch_live(dir, "https://127.0.0.1:1/$i", 100, false, 1)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" })
+                    v.push(try { let _ = fetch_live(dir, "https://127.0.0.1:1/$i", 100, false, 1)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | Error.Full { .. } | std.sys.IoError { .. } => "something else" })
                 }
                 v
             }
@@ -703,7 +703,7 @@ test "a server that takes the connection and stays silent is asked three questio
                 let v: Vec<str> = []
                 for i in 0..200 {
                     // Archives are only asked over https. This is what `fetch_live` does, but without the encryption.
-                    v.push(try { let _ = transfer("http://127.0.0.1:$port/$i", "$dir/a", 100, "=http", "", 1)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" })
+                    v.push(try { let _ = transfer("http://127.0.0.1:$port/$i", "$dir/a", 100, "=http", "", 1)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | Error.Full { .. } | std.sys.IoError { .. } => "something else" })
                 }
                 v
             }
@@ -712,5 +712,76 @@ test "a server that takes the connection and stays silent is asked three questio
         for i in 3..200 { assert whys[i] == "127.0.0.1:$port/ $LEFT_ALONE" }
         // Three questions of one second each. Without the rule it would be 200 seconds.
         assert std.sys.Clock.now() - start < 30 * SECOND
+    }
+}
+
+test "once an answer could not be written down nobody is asked anything more, whoever it is, and nobody is said to be out of reach" {
+    let full = "full: $NO_ROOM. This computer could not write the answer down: its disk may be full"
+    // Be it a question that curl may put again, or one that is put once.
+    for once in [false, true] {
+        provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Test, SkipUnreachable(10) } {
+            assert asking("https://a.example/1", 100, once) == ""
+            std.sys.write_text("says", "$NO_ROOM\n")?
+            std.sys.write_text("status", "200")?
+            assert asking("https://a.example/2", 100, once) == full
+            // There would be room again, but the search is over.
+            std.sys.Fs.remove("says")?
+            for again in [false, true] { for url in ["https://a.example/2", "https://a.example/3", "https://b.example/1"] { assert asking(url, 100, again) == full } }
+            assert Asked.times("example") == 2 && std.sys.Clock.now() == 10 * SECOND && !std.sys.Fs.exists("out")?
+            // Another program than curl is still run.
+            let other = std.sys.command("other")
+            other.args = ["other"]
+            assert std.sys.Process.run_status(other)?.status is .Code(0) && Asked.times("other") == 1
+        }
+    }
+}
+
+/// How often a.example was asked.
+service Knocks { fn times() -> u64 }
+
+/// Nobody is there at a.example. While that is waited for, b.example answers, and curl cannot write it down. The time is made up, but both tasks really
+/// run at once: the clock stands still until curl has failed, or for ten seconds at most.
+layer FullMeanwhile(): std.sys.Process, std.sys.Clock, Knocks needs { std.sys.Clock } {
+    let time: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let waits: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let failed: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let knocks: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.args[cmd.args.len() - 1].contains("a.example") {
+            let _ = std.sync.Atomic.fetch_add(knocks, 1, .AcqRel)
+            return std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr: SILENT }
+        }
+        for _ in 0..10_000 { if std.sync.Atomic.load(waits, .Acquire) { break }; std.sys.Clock.sleep(std.time.millis(1)) }
+        std.sync.Atomic.store(failed, true, .Release)
+        std.sys.Output { status: .Code(23), stdout: "200\n\n", stderr: "$NO_ROOM\n" }
+    }
+    fn now() -> u64 { std.sync.Atomic.load(time, .Acquire) }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) {
+        std.sync.Atomic.store(waits, true, .Release)
+        for _ in 0..10_000 { if std.sync.Atomic.load(failed, .Acquire) { break }; std.sys.Clock.sleep(std.time.millis(1)) }
+        std.sys.Clock.sleep(std.time.millis(1))
+        let _ = std.sync.Atomic.fetch_add(time, d.ns.to_u64(), .AcqRel)
+    }
+    fn times() -> u64 { std.sync.Atomic.load(knocks, .Acquire) }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+test "a question that waits for an archive does not wait on once the disk is full" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        provide { std.sys.MemFs, Heard, FullMeanwhile } {
+            provide { SkipUnreachable(10) } {
+                let whys = std.tasks.for_n_bounded(2, 2) { i => asking(if i == 0 { "https://a.example/1" } else { "https://b.example/1" }) }
+                let full = "full: $NO_ROOM. This computer could not write the answer down: its disk may be full"
+                assert whys == [full.clone(), full]
+            }
+            // It was asked once and then waited for. Without the other it would be asked again and again for ten minutes.
+            assert Knocks.times() == 1
+        }
     }
 }
