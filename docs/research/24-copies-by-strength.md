@@ -1,0 +1,77 @@
+# 24: Does a copy have to come and go with its tone?
+
+**A plan, written on 2026-12-30, before the numbers it is about exist.** Nothing of it is in the program. This note says which rule we try, how we choose its one number, and what it has to
+show before it is built. The results go below, and what stands above them is not changed afterwards.
+
+## Why
+
+The check `lookalikes` takes `Survived` away from a tone as soon as one signal elsewhere in the band moves as it does, in three of the six scans. In a whole band something always does. Of 1,026 tones listed in
+results-5, 600 move enough to be compared, and each of these has at least 10 such matches. So a tone cannot pass there, whatever it is ([pull request 260](https://github.com/0xRowdy/the-search/pull/260)).
+Even in a quiet piece of 105 MHz every slow tone has some: about 16 lines last through all six scans and drift as slowly.
+
+## The thought
+
+**A copy comes and goes with what it is a copy of.** A tone that is only at the star is gone when the telescope turns away. A line that stays as loud elsewhere cannot be its source: one transmitter does not stop for one of its lines and
+go on in the other. So the strengths should count too, not only the places.
+
+But not to the letter. blc1 is the one copy that everybody knows, and its strength against that of its lookalike at 712 MHz is 0.10, 0.16, 0.07 and 0.18 in the four scans of the star
+([note 06](06-blc1.md)). That is a change by 2.5 times, and the noise is 5 to 10%. A rule that allows only noise loses blc1.
+
+## The rule
+
+For each match, as `lookalikes` finds it today:
+
+1. In each scan take x = ln(tone) − p · ln(line), with the S/N of both.
+   - The tone was heard, and the line not: the line had less than S/N 8, so x is at least that.
+   - The line was heard, and the tone not: the tone had at most the S/N measured on its track plus 2.33, so x is at most that.
+   - Neither was heard: the scan says nothing.
+2. Each x is known to within s, the scatter from scan to scan, and the noise of both, added in squares.
+3. **The match counts if one factor fits all scans:** the smallest sum of squares, over all factors, is within the 99% limit of chi squared, with one degree of freedom less than there are scans that say something.
+4. This is tried for p = 1, 2 and 3, because copies made in a receiver can go with a power of the line. One that fits is enough.
+
+Then:
+
+- **At least one match counts:** `Explained` or `NotRun`, decided as today by comparing with 400 other drifts. For those, too, only signals that agree in strength count.
+- **None counts:** as today when there are no matches at all. So it is `Survived` only if a copy could have been found in three scans, and the tone is loud enough for that.
+
+`tools/check/copies_by_strength/rule.py` is this rule. A tone that is too faint cannot be told from a steady line, so its matches go on counting and the check stays `NotRun`. That needs no limit of its own.
+
+## Its one number, s
+
+It is chosen on the scans of Ross 128, 1.0 to 1.9 GHz, and then not changed. `choose.py` does it:
+
+- **Lines** with S/N 20 or more in all three scans of one side, the star or elsewhere, that move by 12 channels or more. What they are on the other side does not matter. If they are not found there, that is a limit. So nothing prefers lines that are steady.
+- **Families** by place and drift, never by strength: lines close to different multiples of 12.5 MHz that are off by the same share, to 0.3 parts in a million, and move in all three scans as one clock would make them, to one channel. Each line is paired once, with one of its family drawn at random.
+- **s** is the smallest scatter, in steps of 0.05, with which the rule (p = 1) keeps 99 of 100 of these pairs. It is never less than 0.5. If there are fewer than 30 pairs, lines that only drift alike are taken too, provided that those by chance are at most a tenth of them.
+- Told apart, for the reader: how much the ratio changes from scan to scan on each side, and how much between star and elsewhere. Only the second is what the side lobes of the telescope do. Only that decides whether a steady line can explain a tone that is at the star alone.
+
+## What it has to show
+
+1. **blc1 stays explained by both lookalikes**, at 712 and at 856 MHz.
+2. **Copies are still noticed.** SIMULATED copies are planted in the real lists of signals of a whole band, at random places, by any of the four rules of today. They come and go as the tone does, but for the scatter that was measured. Of the tones that would pass without the copy, at least 97 of
+   100 do not pass with it, and the 95% limit stays above 95%. With one and a half times the scatter it is at least 90 of 100 (`band.py`).
+3. **Nothing is explained away for nothing.** Without a copy `Explained` stays at about 1 in 100, and the 95% limit below 3%, as in [note 09](09-copies-by-chance.md).
+4. **No tone that results-5 calls explained by `lookalikes` becomes `Survived`.** There are 17: 6 for Lalande 21185 and 11 for Barnard's star from 1.8 to 2.7 GHz. Some may become `NotRun`. We say how many, and why.
+5. **It is worth it.** Of the SIMULATED tones with S/N 70 hidden where nobody may send, in a whole band and without a copy, at least half of all slow ones (up to 0.16 Hz/s) and half of all fast ones pass every check, found or not. The same count is given for S/N 30 and 45, without a limit, because 70 does not stand for all tones. If this
+   fails, the rule is not built, and the check goes on saying that in a band this crowded nobody can tell.
+6. **It holds for other stars.** 2, 3 and 5 are asked again, with the same s, for Wolf 359 and Lalande 21185.
+7. **The open tones of results-5 come last**, after 1 to 6 are settled. The rule is not changed after that, however many of them it lets pass. If one passes everything, it gets no name in public before somebody else has checked it with `.claude/skills/verify-detection`. And the most that we ever say is that a person should look.
+
+If one of 1 to 6 fails, the note says so, and the rule is not built as it is.
+
+## What it cannot see
+
+A tone can be made of two transmitters at once, in the receiver or in some metal near it. If the one that drifts is steady, and the other comes and goes, the tone moves like a steady line and is as fickle as another. Then no line has both. The rule lets such a tone pass, as today's check would in an
+empty band. What is left against it is what is left against any transmitter that goes on and off in step with the telescope: `off-source` and `false-alarms-nearby`. The text of the check itself has to say that, and not only this note.
+
+## What we knew when we wrote this
+
+- **Measured before, on a quiet piece of the scans of Ross 128** (1369.6 to 1475.1 MHz, 36 of the 308 coarse channels). So this piece helped to shape the rule, and it is part of the band on which s is chosen. With s = 0.5: of the tones with S/N 70 that were found and pass every other check, 80 of 81 slow and 81 of 82 fast ones pass. With S/N 45 it is 46 of 79 and 32 of 35, with S/N 30 8 of
+  78 and 9 of 14, with S/N 20 none. One planted copy was noticed for 255 of the 256 tones that would pass without it. In 7 pairs of one clock the ratio changed by 0.18 to 0.28 (ln) from scan to scan, and by 0.22 between star and elsewhere, of which 0.20 comes from three scans on each side.
+- **Of the listed tones of results-5** we have seen what the reports say: how many matches each has, and which are explained. We have not asked this rule about any of them.
+- **Not seen:** any list of signals of a whole band with strengths. The first such search had not begun.
+
+## How the lists are made
+
+`lists.patch` changes the program of pull request 260 so that it also writes out every signal of every scan with its place, drift and S/N, and the track and the outcomes of each hidden and each listed tone. It changes nothing else but for the number of places where completeness is measured, one and not eight, which saves time.
+The scripts share no code with the program. The search is `the-search radio SCANS --json`.

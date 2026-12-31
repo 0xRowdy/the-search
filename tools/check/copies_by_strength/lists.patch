@@ -1,0 +1,55 @@
+--- a/radio/survey.blood
++++ b/radio/survey.blood
+@@ -9,7 +9,7 @@
+ /// receiver's bandpass and wide enough to give the spread to 4%. What is lost is left out in blocks as wide as that.
+ const BLOCK_CHANNELS: u64 = 1024
+ /// Windows in which completeness is measured, about: enough to cover the band's quiet and busy parts.
+-const SAMPLED: u64 = 8
++const SAMPLED: u64 = 1
+ 
+ /// Simulated tones spread over the band that the checks look at. Each is compared with every signal in all scans, which takes a while in a crowded band.
+ const JUDGED: u64 = 100
+@@ -223,7 +223,27 @@
+     for s in 0..free.len() {
+         for c in where_free(free[s], hidden[s], levels, checked, next) { ceilings.push(c.clone()) }
+         for place in hidden[s] { next += place.count { x => x.found.is_some() } }
++    }
++    // Only for a measurement: what was heard, and what became of each simulated tone.
++    let strengths_of: Vec<f64> = [LEVELS[LEVELS.len() - 1] for _ in 0..judged]
++    let kinds_of: Vec<u64> = [9 for _ in 0..judged]
++    for of_stretch in hidden { for place in of_stretch { for x in place { if x.found.is_some() { strengths_of.push(x.level); kinds_of.push(x.kind) } } } }
++    ceilings.push(bare("DIAG band ${h.freq(0)} ${h.foff} ${h.tsamp} ${std.text.join(["$x" for x in starts], ",")} ${std.text.join(["$x" for x in rows], ",")}"))
++    for i in 0..n {
++        ceilings.push(bare("DIAG heard $i ${std.text.join(["${g.line.chan},${g.line.steps},${g.low},${g.high},${g.line.wide},${std.text.fmt_f64_fixed(g.line.snr, 1)}" for g in heard[i]], " ")}"))
++    }
++    for i in 0..listed.len() {
++        let k = listed[i].clone()
++        let on_text = std.text.join(["${g.line.chan},${g.line.steps},${g.low},${g.high},${g.line.wide},${std.text.fmt_f64_fixed(g.line.snr, 1)}" for g in k.on], " ")
++        ceilings.push(bare("DIAG listed ${h.freq(k.on[0].line.chan)};${if k.added { "1" } else { "0" }};${k.snr};$on_text;OFF ${std.text.join(["${x.snr},${x.expected}" for x in k.off], " ")} WOULD ${std.text.join(["$x" for x in k.would], " ")}"))
+     }
++    for i in 0..some.len() {
++        let k = some[i].clone()
++        let on_text = std.text.join(["${g.line.chan},${g.line.steps},${g.low},${g.high},${g.line.wide},${std.text.fmt_f64_fixed(g.line.snr, 1)}" for g in k.on], " ")
++        let checks_text = std.text.join(["${c.name}=${match c.outcome { .Survived => "S", .Explained => "E", .NotRun(why) => "N:$why" }}" for c in checked[i].checks], "|")
++        let words = std.text.join([c.detail.clone() for c in checked[i].checks if c.name == "lookalikes"], "")
++        ceilings.push(bare("DIAG tone ${strengths_of[i]};${kinds_of[i]};${h.freq(k.on[0].line.chan)};${if k.added { "1" } else { "0" }};${k.snr};$on_text;$checks_text;$words OFF ${std.text.join(["${x.snr},${x.expected}" for x in k.off], " ")} WOULD ${std.text.join(["$x" for x in k.would], " ")}"))
++    }
+     let told = with_satellites(move report, listed, recorded, last, limits.min_snr, orbits)?
+     (among_bursts(move told, listed, h, axis.width / (last.to_f64() * axis.tsamp), limits.max_steps), ceilings)
+ }
+@@ -700,3 +720,5 @@
+     }
+     out
+ }
++
++priv fn bare(say: str) -> ceiling.Ceiling { ceiling.Ceiling { signals: say.clone(), checked: 0, passed: 0, held: [] } }
+--- a/radio/checks.blood
++++ b/radio/checks.blood
+@@ -177,6 +177,7 @@
+     if found > 0 {
+         let o = odds(k, moving, on, path, rows, h, limits.max_steps)
+         detail.push(if o.tried > 0 { " The band follows ${o.as_well} of ${o.tried} other drifts as well as this one." } else { " Accident may give that many, or the tone moves too little to compare it with other drifts." })
++        detail.push(" lnp=${o.ln_p}")
+         if is_rare(o) { detail.push(" Lines that a real tone has nothing to do with explain about one such tone in 100 like this, and more where many lines drift alike.") }
+         return evidence.Check { name, outcome: if is_rare(o) { .Explained } else { .NotRun("they could be there by chance") }, detail }
+     }
