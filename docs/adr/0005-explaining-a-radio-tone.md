@@ -457,6 +457,17 @@ For tones that only the sum shows such parts are much larger, because far more o
 **A finer rule that we did not take.** It would count a tone that nobody can judge only if at least one scan of the target shows that it is quiet there. In the scans of results-5 tones could pass again from 1164 to 1300 MHz for Wolf 359, and from 1559 to 1610 MHz for
 Lalande 21185. In the two other bands still none could. Nobody has shown that this rule lets no interference through: where no scan of the target can say anything about a tone, it may have been gone in all of them.
 
+**How far a tone gets where nobody may send.** Only there can a tone reach `FollowUp`, because `known-transmitters` clears none anywhere else. The places where completeness is measured are spread evenly over the band and can all miss these stretches. In results-5 they did: none
+of the 500 simulated tones that the checks looked at lay in one. So the search hides more SIMULATED tones there on purpose ([issue 162](https://github.com/0xRowdy/the-search/issues/162)), and its ceiling has a line for each strength in each stretch.
+
+- *Where.* In every band of the FCC's table in which all transmission is prohibited, as far as it was searched and the receiver hears it. If that is only a part, tones begin in that part only, and the report names its borders. If the scans do not take turns, no tone can
+  reach `FollowUp` anywhere. The report says so, and none are hidden.
+- *How many.* As many of each strength as completeness hides at one of its places: about 160 to 180 in scans like those of results-5. The 95% limits of a share are then at most 8 points away from it, if the places are alike. Four times as many would halve that, and take four times as long. They are spread over
+  about ten windows of the stretch, not put into one, because interference differs from place to place. If a stretch has fewer windows, each gets more of them.
+- *Which.* The same strengths and the same mixture of drifts as in completeness, so that the two can be compared. Every tone goes through every check like the others, against the real scans.
+- *What is counted.* How many got to `FollowUp` of all that were hidden, found or not. The 95% limits are those of completeness: they are wider if the places differ.
+- *What is not.* These tones never count in the completeness, because their places were chosen for what they are.
+
 **Scans need not be alike.** The scans of Proxima Centauri with blc1 last 30 minutes and those of other places 5.
 Two other places come in a row, and each band is a file of its own ([Sheikh et al.
 2021](https://arxiv.org/abs/2111.06350)). So:
