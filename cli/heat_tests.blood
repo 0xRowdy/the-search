@@ -748,7 +748,7 @@ test "the control for chance alignments scales what it tried to the stars search
             assert control.what.contains("20 real sources from 10 places, put beside 15 real stars") && control.what.contains("glows, 50% of the sky")
             assert control.what.contains("Ours has 100000, before") && control.what.contains("Ours has 4, and") && !control.what.contains("could not be placed")
             let blind = chance_control(stars, tools, usual, 1.0e9, Places { hidden: 100_000, beside: 4, unknown: 7, clear: 0 }, mut [])?
-            assert blind is .Ok(c) && c.what.contains("% of searches. So few stars cannot stand for all, so both ranges are narrower than they should be. 7 more could not be placed, so either number may be too low. The control")
+            assert blind is .Ok(c) && c.what.contains("% of searches. So few stars cannot stand for all, so both ranges are narrower than they should be. The dust map gave no answer about 10 of the 30 random stars it was asked about, and they are taken to be like the others. 7 more could not be placed, so either number may be too low. The control")
             // Two sources in a circle of 1800 arcseconds are 2.6080e-5 within 6.5 of a star. Half of 1e9 stars is 5e8.
             let hidden = between(control.what, "at random. ", " of 300000") * 5.0e8 * 2.6080e-5 / 300_000.0
             let beside = between(control.what, "As a test, ", " more pairs") * 5.0e8 * 2.6080e-5 / 300_000.0
@@ -880,8 +880,10 @@ test "the whole search, from the archives' answers to what it reports" {
     let picked = COLUMNS.clone()
     // The same, but WISE sees those that are near, and faintly at 22 micrometres: noise can lift them over the cuts, as in the test above.
     let glowing = COLUMNS.clone()
+    let distant = COLUMNS.clone()
     let places = PLACES.clone()
     for i in 0..30 {
+        distant.push(sun_row(FIRST + 101 + 2 * i.to_i64(), 30.0, [("w3mpro_error", ""), ("w4mpro_error", ""), ("r_med_geo", "100.0")]))
         glowing.push(sun_row(FIRST + 101 + 2 * i.to_i64(), if i < 4 { 31.0 } else { 30.0 }, if i < 8 { [("w3mpro", "3.975"), ("w3mpro_error", "0.271434"), ("w4mpro", "2.35"), ("w4mpro_error", "0.434294")] } else { [("w3mpro_error", ""), ("w4mpro_error", ""), ("r_med_geo", "100.0")] }))
         picked.push(sun_row(FIRST + 101 + 2 * i.to_i64(), if i < 4 { 31.0 } else { 30.0 }, [("w3mpro_error", ""), ("w4mpro_error", ""), ("r_med_geo", if i < 8 { "30.0" } else { "100.0" })]))
         places.push("\n${FIRST + 101 + 2 * i.to_i64()},0.05,0.05,0.04")
@@ -929,7 +931,7 @@ test "the whole search, from the archives' answers to what it reports" {
             assert r.controls.len() == 4 && r.controls[0].passed == 1
             // 2000 sources around each clear place, and half the sky is clear: 2000 * 1.3040e-5 * 0.5 * 7246.8.
             let chance = r.controls[1].what
-            assert chance.contains("Ours has 2, before the other checks") && chance.contains("Ours has 1, and")
+            assert chance.contains("Ours has 2, before the other checks") && chance.contains("Ours has 1, and") && !chance.contains("no answer")
             let expected = between(chance, "at random. ", " of 300000") / 300_000.0 * 94.50
             assert expected > 2.0 && (r.controls[1].passed.to_f64() - expected).abs() < 0.6
             // Noise lifts none of the 8 random stars, for WISE does not see them at 12 micrometres.
@@ -960,6 +962,12 @@ test "the whole search, from the archives' answers to what it reports" {
             let out = std.sys.Fs.read_text("out")?
             assert out.contains("None of the 8 simulated signals that were found and checked got to") && out.contains(" Held back all: ") && out.contains(ceiling.NO_CHANCE)
             assert out.contains("\n2 Unvetted: not explained, but not fully checked\n") && out.contains("\n2 Rejected: explained by something ordinary\n")
+            // All random stars are too far away for this search. That is why three controls are missing, and no archive is blamed for it.
+            std.sys.write_text("distant", "$distant\n")?
+            let (r, _) = search(tools_of(stars[0]), [archive.Fetched { path: "distant", source: evidence.Source { url: "https://example.org/distant", sha256: "", bytes: 0 } }], tiles, 40.0)?
+            let far = "could not be run, because none of the random stars is near enough for this search."
+            assert r.controls.len() == 1 && r.controls[0].what == CONTROL
+            assert r.searched.ends_with(". The control for chance alignments, one of 4, $far The control for noise at 22 micrometres, one of 4, $far The control for noise at 22 micrometres that the checks leave, one of 4, $far This search does not say how rare swarms are, because none of the random stars is near enough to put a made-up one around it.")
         }
         // One question of the sample is lost, for a reason that names no file. Then there is no report.
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(web.clone()), Loses(coded("g.parallax<800.0000"), 0) } {
