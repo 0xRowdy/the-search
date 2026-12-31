@@ -496,7 +496,7 @@ So a whole band was searched too: Barnard's star, 1126 to 1876 MHz, with 1,520 S
 Here fast tones are held back as well as slow ones. So we have no sign that any tone could have reached `FollowUp` in results-5, also where nobody may send. That none did says little about the sky. [Note 09](../research/09-copies-by-chance.md#how-many-tones-chance-holds-back) says what the matches are.
 The check is not changed by this. What a fair rule would be is a question of its own ([issue 30](https://github.com/0xRowdy/the-search/issues/30)).
 
-In that piece the hidden tones made the search 8% longer (499 s, not 462 s, with three threads; 7% more processor time) and its own memory 4% larger (3.17 GB, not 3.04 GB). In the whole band of Barnard's star it was 13% longer (1,351 s, not 1,192 s, but both ran at the same time; 7% more processor time) and 1% larger (20.43 GB, not 20.31 GB). An earlier state of the branch gave these two numbers. It hid as many tones. Nothing else in the report changed: not the
+In that piece the hidden tones made the search 8% longer (499 s, not 462 s, with three threads; 7% more processor time) and its own memory 4% larger (3.17 GB, not 3.04 GB). In the whole band of Barnard's star it was 13% longer (1,351 s, not 1,192 s, but both ran at the same time; 7% more processor time). An earlier state of the branch gave this number. It hid as many tones. Nothing else in the report changed: not the
 tones, their checks and statuses, the controls or the completeness.
 
 **Scans need not be alike.** The scans of Proxima Centauri with blc1 last 30 minutes and those of other places 5.
