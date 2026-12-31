@@ -1,5 +1,15 @@
 # 26: How well does a copy fit, in place and strength together?
 
+**Not counted, and not built. Decided on 2026-12-31, after a review of the plan.** Neither Wolf 359 nor Lalande 21185 was asked, and the check `lookalikes` stays as it is. The reasons, in short:
+
+- **The two bands would mostly have answered what other data answer better.** The published list of [Price et al. 2020](https://arxiv.org/abs/1906.07750) has about 1,000 L-band searches of other stars, with thousands of real copies in them. We put the rule on it instead.
+- **The one new answer would have been close to a coin toss.** A rule just as good as this one would hold at bar 6 in both bands with a chance of 47 to 54%.
+- **Wolf 359 is no independent band.** It was observed minutes before Ross 128, on which the rule was shaped.
+
+The plan stands below as it was reviewed. **Some of its sentences are wrong.** They are named [after it](#later-why-it-was-not-counted), with what the published list says and what a new rule should bring. Whoever tries again starts there.
+
+---
+
 **A plan, written on 2026-12-31, before the numbers it is about exist.** Nothing of it is in the program. It fixes a rule and all its numbers, says what the rule has to show on two bands that nobody has asked yet, and what we do if it fails. The answer goes below, and what stands above it is not
 changed afterwards.
 
@@ -177,3 +187,108 @@ Today none of these tones pass. By drift, those with S/N 70 pass in this way: up
 
 `tools/check/copies_by_fit`: `families.py` (what real copies are like), `law.py` (rounding and smear), `kept.py` (real copies, this rule and the lead), `fit.py` (the rule), `hidden.py` and `hidden_sum.py` (SIMULATED tones and planted copies), `elsewhere.py` (real interference), `edge.py` (a fifth more or less), `blc1.py`. They
 need numpy and scipy, and `rule.py` and `outcome.py` of note 24.
+
+---
+
+# Later: why it was not counted
+
+**Written on 2026-12-31, after the review.** Everything above is the plan as it was. All counts here are ours, unless we say that they are the review's.
+
+## The reasons
+
+1. **Wolf 359 was observed in the same night as Ross 128.** The first scan of Ross 128 starts 389 seconds after the last one of Wolf 359, as the names of the files say. In the published list a clock with three lines or more is there again in 39% of the searches that start less than 40 minutes later, and in 1% of those
+   more than 100 days later. So the rule would have met interference that had helped to make it. Only Lalande 21185 is a blind test.
+2. **Bar 6 is close to a coin toss.** If Wolf 359 is like Ross 128 (42 of 81), and Lalande 21185 like Ross 128 or the lower band of Barnard's star, a rule exactly as good as this holds in both with a chance of 47 to 54%. A failure would have said nothing about the rule, and the bands would have been used up.
+3. **Most other bars could hardly fail, or are answered better elsewhere:**
+   - **Bars 4 and 5 could not fail.** The rule hands `Explained` through as it is. They test the script and not the rule.
+   - **Bar 7 would probably have had no case.** None of the 137 real tones only elsewhere in the known bands was fast enough to be asked.
+   - **Bar 2 planted copies of the same 14 families that made the rule**, with the smear that made it. And with half as much scatter again it hangs on the random numbers: the review got 89.8 to 93.8% for Ross 128 in nine runs, and the bar is 90.
+   - **Bar 3 asked for new families**, at least five in two bands. The published list has more than 2,000.
+4. **There is little to gain.** Of 2,836 SIMULATED tones that the search found in the three known bands, 222 (8%) would pass with the rule. All of them are fast and have S/N 45 or more.
+
+## What was wrong in the plan
+
+**"A fifth more or less changes little."** It changes much. The plan counted every third tone. Besides, a mistake in `edge.py` changed only two of the three scatters, and not that of the strengths, which matters most. Both are mended. These are all fast SIMULATED tones with S/N 70, by the whole rule:
+
+| | As it is | All three a fifth smaller | **All three a fifth larger** | Only the strengths a fifth larger | Limit 1 in 1,000 | Limit 1 in 100,000 |
+|---|---:|---:|---:|---:|---:|---:|
+| Ross 128 | 42 of 81 | 47 | **34** | 39 | 45 | 38 |
+| Barnard's star, lower band | 57 of 84 | 68 | **38** | 46 | 65 | 52 |
+| Barnard's star, upper band | 56 of 89 | 65 | **46** | 48 | 63 | 49 |
+
+- **"In 1 of 10,000 cases" is not what the limit does.** It is a limit from experience. The sum takes the errors of place and of drift in one scan as independent, and they are not (r = −0.47, the median of the slow families in the list). Families differ too. How often real copies fall below it is in the next part.
+- **The scatters are those of slow lines.** Fast families in the list scatter by 1.04 channels in place and 1.45 in drift, not by 0.69 and 0.93. With these numbers 35, 47 and 49 of the fast tones would pass, and Ross 128 would miss bar 6.
+- **"No real family was as fast as the tones that the rule is asked about."** The list has such families, up to 0.72 nHz. But the tones that pass are faster still: of the 99 in the two L bands 87 drift by more than 1.2 Hz/s (0.85 nHz at 1.41 GHz). Of 8,660 fast real lines in the list, 28 are faster than 0.8 nHz. **So for most of
+  what passes nobody can say whether the rule would see a real copy.**
+- **A scan that gives only a limit counts as a full one** in the degrees of freedom. That is not right, and it makes the rule milder. The review found that it changes no result here.
+- **A known line was missing: the one near 1426.62 MHz**, in the protected band ([note 25](25-ordinary-tones-where-nobody-may-send.md)). It is loud, it is there nearly always, and at times it is faster than 0.44 nHz. What the rule does with it is in the next part.
+- **Bar 1 can be counted now.** The cuts with blc1 were not at hand when the plan was written. They are kept by us, and their SHA-256 are those that `the-search verify radio-blc1` asks for. It was not counted, and it should be the first thing that is.
+
+**What held:** the review repeated all scripts, and its own code gives the same answer for each of the 254 fast tones. The smear, which was changed after a count, describes the errors well without that count too. It is a little too wide above 8 channels in a spectrum, and without it 49, 67 and 64 tones would pass and not 42, 57 and 56.
+
+## The rule on the published list
+
+Price et al. publish every hit of their searches ([doi:10.5281/zenodo.7600403](https://doi.org/10.5281/zenodo.7600403)), which [note 22](22-how-often-ordinary-tones-get-this-far.md) has used before. `published.py` puts the rule on 991 searches in L band, of 898 stars on 173 days. **Before anything was looked at, 104 scans were dropped:** all of Wolf 359 and Lalande 21185, whatever was observed within 12 hours
+of our scans of them, and the others of ours. This is the most useful part of the review, because it needs no band of ours. The review did it first, and we did it again with a script of our own.
+
+**Are real copies seen?** Slow families are those of the plan, at multiples of 1.5625, 10 and 10.23 MHz. Fast ones are lines of one navigation satellite. Its code repeats each millisecond, so its lines are whole kilohertz apart. That the tone is heard only at the star is SIMULATED, as in `kept.py`.
+
+| Families | Cases | Place, drift, channels | Copies near enough for today's check, of 100 | **Seen by the rule, of 100** | Seen by the lead | Families below 80 | Copies near enough that fall below the limit |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Slow, steady lines | 2,164 | 0.59, 0.85 | 99.3 | **99.0** | 81 | 19 | 1 of 461 |
+| Fast (0.44 to 0.72 nHz), steady lines | 137 | 1.04, 1.45 | 97.6 | **95.7** | 51 | 7 | 1 of 49 |
+| Slow, with less steady lines | 2,657 | 0.80, 1.06 | 98.0 | **96.3** | 75 | 130 | 1 of 47 |
+| Fast (up to 1.05 nHz), with less steady lines | 255 | 1.29, 1.95 | 91.0 | **82.2** | 37 | 82 | 1 of 11 |
+
+- **Steady lines** keep to 4 channels from scan to scan. The review followed lines with nearly the same limits, so its numbers are of the same kind. **They flatter the rule**, which likes steady lines. The last two rows allow twice as much. What comes in with them are the same lines and not others: of 15,710 fast lines followed through five scans, 836 more are there
+  in the sixth with twice the room, and at eight places beside them, where they cannot be, 46 in all.
+- **The truth lies between the rows.** The list does not say how broad a line is, and both checks give a broad line more room. So the last two rows may be too low.
+- **The fast families are few cases:** 137 in 104 searches on 72 days, all of them in the bands of navigation satellites (1164 to 1300 and 1559 to 1610 MHz). With odd spacings instead of a kilohertz the largest groups have 382 to 433 lines in all, and with a kilohertz 4,039. So these families are real. At multiples of three frequencies that nobody uses there are 28 slow families, against 2,164, and even these follow each other like copies.
+- **The lead of issue 30** sees even less here than in our own bands.
+
+**Does a line fit each fast tone that is heard only elsewhere?** Such a tone is no signal from the star. The list has 513 of them, in 88 searches. How strong they were at the star it does not say, only that they had less than S/N 10 there.
+
+| If the tone had at most this S/N at the star | No line fits |
+|---:|---:|
+| 4.5, about what hidden tones have in our search | 23 of 513, in 15 searches |
+| 8 | 7, in 7 searches |
+| 10 | 4, in 4 searches |
+
+So by itself the rule would let some real interference pass, in up to 15 of 991 searches. All 23 lie from 1544 to 1545 and from 1574 to 1606 MHz, in the bands of satellite phones and navigation satellites, where `known-transmitters` asks about satellites. With `elsewhere.py`, the plan's own search for such tones, there are only 255 in 48 searches, and 4 that no line
+fits. It is stricter: any hit near the track at the star will do for it, even one with another drift.
+
+**The line near 1426.62 MHz** is in all six scans of 878 of the 991 searches. In 135 it is faster than 0.44 nHz, but mostly it wanders so much that our search would not follow it. It would in 2. We took it out of the scans elsewhere, as if it had come and gone. By place and drift another line fits both times (chance 1.0 and 0.95). By strength too, none does.
+That does not say that it would pass: the other lines did not come and go with it, as they would if one sender were behind them.
+
+**From 1400 to 1427 MHz** the list has no fast tone only at the star and none only elsewhere. With 95% confidence that is at most 3 in 991 searches, or 1.2% for a release with four. But this list hears only loud ones: a tone that drifts by 0.16 to 4 Hz/s and has S/N 200 in our search reaches its limit in 6 of 100 cases (note 25). For our S/N 70 nobody knows.
+
+### Where our numbers and those of the review differ
+
+| | Review | Here | Why |
+|---|---:|---:|---|
+| Searches | 1,004 | 991 | It dropped the two stars and their sets, we their nights and our other scans too |
+| Slow families | 2,277 | 2,164 | It took lines from S/N 10 on, we from 15, as in the plan |
+| Slow copies seen | 99.4 of 100 | 99.0 | It allows 4 channels of drift between a tone and its copy, the program and we 3, and it takes fainter lines. On every tenth search ours rise from 97.9 to 99.0 if both are done its way |
+| Slow copies near enough that fall below the limit | 1 of about 280 | 1 of 461 | A few families hold most of these, so the number swings: on every tenth search it is 1 of 309 our way, and 1 of 289 with tones and lines as loud as the review's |
+| Fast copies that are not seen | 1 of 25 to 30 | 1 of 23 | The same thing: all copies are counted here, and not only those near enough for today's check (1 of 49) |
+| Fast tones only elsewhere | 559 in 103 searches | 513 in 88 | It asks for a fast drift in the first scan, we for one over all three |
+| Of these no line fits | 6, with at most S/N 8 at the star | 7 | Other tones, see above |
+
+Fast families (137), fast lines (8,638 and 8,660) and the scatters of the fast families agree.
+
+## For whoever comes next
+
+A new rule should bring this:
+
+1. **Slow and fast tones apart**, in the rule, in each bar, and in each sentence about it. Most signals would be slow, and for slow ones we have nothing yet.
+2. **Real families from the list, and not only ours.** The 2,164 slow ones are a good base for a rule that helps slow tones. That would be worth more than this rule. Choose on some days and test on others, because a clock is often there again in the next search.
+3. **Steady lines and wandering ones**, each with its own number.
+4. **Errors as they are.** Place and drift in one scan go together, and the scatter of the strengths decides most. Above 0.8 nHz there are hardly any real lines, so there no rule can be tested on real copies.
+5. **A bar that is no coin toss.** Ask only about tones that the rule is for, well below the share that is known, and say beforehand how often a good rule would fail.
+6. **Fixed random numbers and 100 planted copies for each tone**, so that the bar does not hang on chance.
+7. **The cheap test first.** Bar 1 on the cuts of blc1, then the list, and then one band. Stop at the first failure.
+
+**What is still untouched:** no rule of this kind has been asked about **Lalande 21185**. That is the one blind test in the scans of results-6. **Wolf 359** was not asked either, but it can only be a second look, for a rule that Ross 128 had no part in. The same telescope observed both
+stars again on other days in S band ([note 12](12-what-others-found-in-the-same-scans.md)). We have not searched those scans.
+
+**To repeat it:** `ordinary_tones.py read` makes a folder from the published list, then `published.py look FOLDER` and `published.py say FOLDER`. With `2` at the end of both, less steady lines are followed too. `edge.py LISTS.json 0 1` gives the table about a fifth more or less.
