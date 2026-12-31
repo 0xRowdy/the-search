@@ -23,7 +23,7 @@ struct RomanRun {
 
 /// Reads catalogues a few at a time and joins them in the order given.
 priv fn roman_join(files: Vec<archive.Remote>, filter: str) -> RomanRun
-    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
     fails { RomanFailure }
 {
     let run = RomanRun { field: roman.Field.new(filter, ROMAN_RADIUS_MAS), files: [], sources: [], skipped: [] }
@@ -31,14 +31,23 @@ priv fn roman_join(files: Vec<archive.Remote>, filter: str) -> RomanRun
     run
 }
 
+/// The search cannot do without any of them. So once one is lost, no other is begun.
 priv fn roman_add(mut run: RomanRun, files: Vec<archive.Remote>)
-    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
     fails { RomanFailure }
 {
     let from: u64 = 0
+    let lost = std.sync.Atomic.new(false)
     while from < files.len() {
         let batch = files.slice(from, std.num.min(from + 16, files.len()))
-        let read = std.tasks.par_map_dynamic(batch, 1) { of => try roman_read(of) }
+        let read = std.tasks.par_map_dynamic(batch, 1) { of =>
+            if std.sync.Atomic.load(lost, .Acquire) { return std.Result<(Result<roman.Exposure, str>, Vec<evidence.Source>), RomanFailure>.Err(RomanFailure { what: "" }) }
+            let r = try roman_read(of)
+            if r is .Err(_) { std.sync.Atomic.store(lost, true, .Release) }
+            r
+        }
+        // Those that were not begun have no reason.
+        for r in read { if r is .Err(e) && !e.what.is_empty() { fail RomanFailure { what: e.what.clone() } } }
         for k in 0..read.len() {
             match read[k] {
                 .Ok((e, sources)) => {
@@ -56,12 +65,13 @@ priv fn roman_add(mut run: RomanRun, files: Vec<archive.Remote>)
             }
         }
         from += batch.len()
+        std.sys.Stdio.eprintln("  read $from of ${files.len()} exposures")
     }
 }
 
 /// One catalogue, or why it cannot be used, and the parts that were read.
 priv fn roman_read(of: archive.Remote) -> (Result<roman.Exposure, str>, Vec<evidence.Source>)
-    needs { std.sys.Fs, std.sys.Process }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     fails { RomanFailure }
 {
     let sources: Vec<evidence.Source> = []
@@ -87,7 +97,7 @@ priv fn roman_read(of: archive.Remote) -> (Result<roman.Exposure, str>, Vec<evid
 
 /// The footer of a catalogue, which says where its columns are.
 priv fn roman_open(of: archive.Remote, mut sources: Vec<evidence.Source>) -> parquet.File
-    needs { std.sys.Fs, std.sys.Process }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     fails { archive.Error, std.sys.IoError, parquet.Bad }
 {
     let len = std.num.min(ROMAN_END, of.size)
@@ -112,7 +122,7 @@ priv fn roman_closer_bytes(of: archive.Remote) -> u64 { of.size / 6 + 500_000 }
 /// `field.frames` and the curves to look for in it. `reuse` as in `archive.fetch_end`, for the segmentation maps. Returns
 /// why any exposure could not be looked at. `Field.missing` then says that it is not known, or not whose pixel it is.
 priv fn roman_closer(mut run: RomanRun, wanted: Vec<(u64, Vec<u64>)>, reuse: bool) -> Vec<str>
-    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
 {
     let troubles: Vec<str> = []
     let read = std.tasks.par_map_dynamic(wanted, 1) { w => roman_look(run.field, run.files[w.0], w.0, w.1, reuse) }
@@ -128,7 +138,7 @@ priv fn roman_closer(mut run: RomanRun, wanted: Vec<(u64, Vec<u64>)>, reuse: boo
 /// What one exposure has at the places of some curves, the parts that were read, and what went wrong, if anything did.
 /// There are no looks if its rows could not be read. Its segmentation map is read only if something depends on it.
 priv fn roman_look(f: roman.Field, of: archive.Remote, frame: u64, curves: Vec<u64>, reuse: bool) -> (Vec<roman.Look>, Vec<evidence.Source>, str)
-    needs { std.sys.Fs, std.sys.Process }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
 {
     let looks: Vec<roman.Look> = []
     let sources: Vec<evidence.Source> = []
@@ -158,13 +168,13 @@ priv fn roman_look(f: roman.Field, of: archive.Remote, frame: u64, curves: Vec<u
 
 /// The labels in the segmentation map that belongs to a catalogue, for `Field.look`.
 priv fn roman_map(of: archive.Remote, reuse: bool, mut sources: Vec<evidence.Source>) -> Vec<u8>
-    needs { std.sys.Fs, std.sys.Process }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     fails { archive.Error, std.sys.IoError, roman.Bad }
 {
     let url = of.url.replace("_cat.parquet", "_segm.asdf")
     // Once more, as in `roman_part`.
     let (map, end) = try { archive.fetch_end(CACHE, url, roman.MAP_END, reuse)? } catch {
-        archive.Error.Transfer { detail, .. } if archive.timed_out(detail) => archive.fetch_end(CACHE, url, roman.MAP_END, reuse)?
+        archive.Error.Transfer { detail, .. } if archive.timed_out(detail) => { roman_again(url); archive.fetch_end(CACHE, url, roman.MAP_END, reuse)? }
         _ => ?
     }
     sources.push(end.source.clone())
@@ -178,15 +188,20 @@ priv fn roman_map(of: archive.Remote, reuse: bool, mut sources: Vec<evidence.Sou
 /// One part of a file. A search cannot do without most of them, so one that had no answer in its time is asked for once more. If the bucket has fallen
 /// silent, that waits for it with all the others (`archive.SkipUnreachable`), and nothing is missing if it comes back.
 priv fn roman_part(of: archive.Remote, at: u64, len: u64, mut sources: Vec<evidence.Source>) -> Vec<u8>
-    needs { std.sys.Fs, std.sys.Process }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     fails { archive.Error, std.sys.IoError }
 {
     let got = try { archive.fetch_part(CACHE, of, at, len)? } catch {
-        archive.Error.Transfer { detail, .. } if archive.timed_out(detail) => archive.fetch_part(CACHE, of, at, len)?
+        archive.Error.Transfer { detail, .. } if archive.timed_out(detail) => { roman_again(of.url); archive.fetch_part(CACHE, of, at, len)? }
         _ => ?
     }
     sources.push(got.source.clone())
     std.sys.Fs.read(got.path)?
+}
+
+priv fn roman_again(url: str) needs { std.sys.Stdio } {
+    let name = url.split("/")
+    std.sys.Stdio.eprintln(harmless(flat("  a part of ${name[name.len() - 1]} had no answer in its time. It is asked for once more, which takes 5 minutes if nothing comes. What has arrived is kept, and a new run goes on from there")))
 }
 
 const ROMAN_USAGE: str = """
