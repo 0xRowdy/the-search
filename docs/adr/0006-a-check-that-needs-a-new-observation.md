@@ -11,7 +11,7 @@ does not change the decision. The counts behind it are in [note 18](../research/
 `FollowUp` means "a person should look". A detection gets it if every check ran and none explained it. But some checks cannot pass on any data
 that exist. WISE cannot tell a star from a galaxy behind it, and one dip in a day cannot rule out a second star. They say `NotRun`, which is true. So in
 heat, in air and for Roman no signal can pass every check. For Rubin one can, but the program gives it no chance of noise. In radio one can on 2.7% of the frequencies
-(*ours:* if our own control finds no tone there).
+(*ours:* if our own control finds no tone there). That is what the rule allows. In five whole bands none of 4,578 simulated tones that were found there passed ([results](../results.md#how-far-could-a-signal-have-got)).
 
 What must not change: nothing is overclaimed, and a check that did not run is never reported as survived.
 
