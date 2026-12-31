@@ -243,12 +243,61 @@ struct RomanSummary {
     statuses: Vec<evidence.Status> = []
     made: Option<page.Made> = .None
     ceilings: Vec<ceiling.Ceiling> = []
+    /// Older reports do not have them.
+    stars: Option<RomanStars> = .None
+}
+
+/// Whole light curves, for whoever looks at them one by one (docs/adr/0008).
+@derive(std.Json)
+struct RomanStars {
+    note: str
+    /// Those in which the search found a dip, in the order of the report's detections.
+    dips: Vec<RomanDip>
+    /// `None` if no list of variable stars was read, for this part of the sky or at all.
+    pulsating: Option<Vec<RomanPulsating>>
+    /// Picked by chance, from each half magnitude the same number if there are as many.
+    ordinary: Vec<RomanLight>
+}
+
+@derive(std.Json)
+struct RomanDip {
+    /// The first and the last exposure in which the star was faint.
+    first_mjd_utc: f64
+    last_mjd_utc: f64
+    /// The star was not measured in that run before the dip, or after it, so nobody saw it begin or end.
+    start_cut_off: bool
+    end_cut_off: bool
+    light: RomanLight
+}
+
+@derive(std.Json)
+struct RomanPulsating {
+    /// Its name in OGLE's collection, its type and how far from there it is.
+    listed: str
+    light: RomanLight
+}
+
+/// A tenth as long as a `RomanCurve`: what belongs to an exposure stands once for all stars, in `exposures`.
+@derive(std.Json)
+struct RomanLight {
+    ra: f64
+    dec: f64
+    /// As in `RomanCurve`.
+    ab_mag: f64
+    scatter: f64
+    ratio: f64
+    /// As published, one for each of `exposures`. `None` where the star has no measurement.
+    flux_njy: Vec<Option<f32>>
+    err_njy: Vec<Option<f32>>
 }
 
 /// What the catalogue of one exposure holds. The rows without a usable fit of a point source are in no light curve.
 @derive(Copy, std.Json)
 struct RomanExposure {
     mjd_utc: f64
+    /// What the brightness of all its stars is divided by to compare it with other exposures. `None` if too few stars tell, and in
+    /// older reports.
+    level: Option<f64> = .None
     measured: u64
     no_fitted_position: u64
     /// With a fitted position.
@@ -293,6 +342,9 @@ struct RomanPoint {
 
 /// Printed with every result, as text and as JSON.
 const ROMAN_NOTE: str = "These are light curves, not detections. None has been checked. Sources that vary are usually variable stars, blends or flaws in the data. Those that dim for hours are searched for by themselves, below. The scatter does not show short dips: with 20 points and 1% noise, a star that loses half its light in 2 of them looks as steady as the rest. A star that gives no light in an exposure is not listed there, or its row has no usable measurement, so it shows here at most as a missing point. For each missing point of the stars shown, the report says what the exposure has at that place: the star, seen and not measured; a measurement less than 0.2 arcseconds off, which is nearly always the star itself; or nothing (not listed). An exposure that did not cover the place says nothing about the star. Not listed does not mean gone. STScI's pipeline gives each pixel with light to one row at most. If the star's pixel was given to a neighbour's row, most of the star's light usually went there too in programme 1018. If it was given to a row that is never seen beside the star, that can be a neighbour or the star itself, measured further off. If it was given to no row, the catalogue does not say why. In programme 1018 most such stars of AB 21 to 22 still have their light in the pixel. Brighter ones are missing in that way too, with light in the pixel or with a gap in the image. A star can also have moved by more than 0.2 arcseconds. Some changes come from the telescope: ice dims some places on a detector more than others, and each exposure is levelled only as a whole. In programme 1018 (filter F146, two runs 12 days apart) that leaves false steps of up to about 1%. Single stars change by more from the one run to the other, one in 13 by over 5%, and the telescope had turned by 13 degrees in between. In other programmes ice does more: in programme 1043, over about a month, one well measured star in ten differs by more than 2% through F146, 3% through F087 and 4% to 7% through F062."
+
+/// Stands beside the light curves of `RomanStars`.
+const ROMAN_STARS_NOTE: str = "Real measurements of single stars, one for each of the exposures of this report and in the same order, or null where the star has none. The report does not say why it has none. Flux and error are as STScI published them, in nanojansky. Divided by the level of the exposure they can be compared with each other. Dips: the stars of the detections of this report, in the same order, with the first and the last exposure in which each was faint. If the star was not measured before the dip or after it, the dip is cut off, and nobody knows how long or how deep it was. Pulsating: the stars that OGLE lists as pulsating and that have a light curve here. Ordinary: stars picked by chance that were measured often enough to be searched and in which the search found no dip, whose brightness scatters like that of the middle half of all stars as bright, and which are on no list of variable stars that was read. A dip too shallow or too short for the search can be in any of them."
 
 /// The text STScI asks for (roman-docs.stsci.edu, "Roman Acknowledgements and Citation Guidelines").
 priv fn roman_citation(programme: u64) -> str {
@@ -405,19 +457,20 @@ priv fn roman_command(args: Vec<str>, json: bool) -> u8
     if !wanted.is_empty() { std.sys.Stdio.eprintln("looking closer at ${wanted.len()} of them, in which a star to be shown has no point: about ${bytes / 1_000_000} MB") }
     for why in roman_closer(mut run, wanted, false) { std.sys.Stdio.eprintln(harmless(flat("cannot say why stars are missing in an exposure: $why"))) }
     run.sources.append_cloned(lists)
-    let (report, ceilings) = roman_report(run, ask, recommended)?
+    let (report, ceilings, stars) = roman_report(run, ask, recommended)?
     let made = made_now()
-    let summary = RomanSummary { report: .Some(report.clone()), statuses: statuses_of(report), made: .Some(made.clone()), ceilings: ceilings.clone(), ..roman_summary(run, ask.programme, ask.detector, listed, recommended) }
+    let more = roman_told(stars)
+    let summary = RomanSummary { report: .Some(report.clone()), statuses: statuses_of(report), made: .Some(made.clone()), ceilings: ceilings.clone(), stars: .Some(stars), ..roman_summary(run, ask.programme, ask.detector, listed, recommended) }
     if json {
         std.sys.Stdio.write_out("${std.json.encode(summary)}\n")?
     } else {
-        std.sys.Stdio.write_out("${roman_text(summary)}\n\nThese light curves searched for stars that dim for hours\n\n${text_of(report, ceilings)}${made_text(made)}")?
+        std.sys.Stdio.write_out("${roman_text(summary)}\n\nThese light curves searched for stars that dim for hours\n\n${text_of(report, ceilings)}$more${made_text(made)}")?
     }
     ended(report)
 }
 
-/// Searches the light curves for stars that dim.
-priv fn roman_report(run: RomanRun, ask: RomanAsk, recommended: Option<u64>) -> (evidence.Report, Vec<ceiling.Ceiling>)
+/// Searches the light curves for stars that dim, and keeps some of them.
+priv fn roman_report(run: RomanRun, ask: RomanAsk, recommended: Option<u64>) -> (evidence.Report, Vec<ceiling.Ceiling>, RomanStars)
     needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks }
     fails { std.sys.IoError }
 {
@@ -431,10 +484,42 @@ priv fn roman_report(run: RomanRun, ask: RomanAsk, recommended: Option<u64>) -> 
             .Err(why) => std.sys.Stdio.eprintln(harmless(flat("cannot read OGLE's lists of variable stars: $why")))
         }
     }
-    run.field.dimming(levels, ranked, roman.Context {
+    let (report, ceilings, found) = run.field.dimming(levels, ranked, roman.Context {
         about: sky.About { searched: "Light curves of stars from ${run.field.frames.len()} exposures of programme ${ask.programme} of the Roman Space Telescope, detector ${ask.detector}, filter ${run.field.filter}, searched for stars that dim for hours.", terms, sources }
-        parts: run.parts.clone(), variables, advised: roman_advised(recommended)
+        parts: run.parts.clone(), variables: variables.clone(), advised: roman_advised(recommended)
     })
+    (report, ceilings, roman_stars(run.field, ranked, found, variables))
+}
+
+/// The light curves of the stars that dim, and of others to hold them against. `variables` as in `roman.Context`.
+priv fn roman_stars(f: roman.Field, ranked: Vec<roman.Steadiness>, found: roman.Found, variables: Option<Vec<roman.Variable>>) -> RomanStars {
+    let dips = found.dips.view_of()
+    RomanStars {
+        note: ROMAN_STARS_NOTE
+        dips: Vec.from_fn(dips.len()) { i =>
+            let (start_cut_off, end_cut_off) = dips[i].cut_off()
+            let (run, dip) = (dips[i].run.view_of(), dips[i].dip)
+            RomanDip { first_mjd_utc: f.frames[run[dip.from]].at, last_mjd_utc: f.frames[run[dip.to]].at, start_cut_off, end_cut_off, light: roman_light(f, dips[i].star) }
+        }
+        pulsating: if variables is .Some(v) { .Some([RomanPulsating { listed: what.clone(), light: roman_light(f, s) } for (s, what) in f.pulsating(ranked, v)]) } else { .None }
+        ordinary: [roman_light(f, s) for s in f.ordinary(ranked, found, if variables is .Some(v) { v.clone() } else { [] })]
+    }
+}
+
+priv fn roman_light(f: roman.Field, s: roman.Steadiness) -> RomanLight {
+    let c = f.curves[s.curve]
+    let (flux_njy, err_njy): (Vec<Option<f32>>, Vec<Option<f32>>) = (Vec.filled(f.frames.len(), .None), Vec.filled(f.frames.len(), .None))
+    for p in c.points {
+        flux_njy[p.frame.to_u64()] = .Some(p.flux)
+        err_njy[p.frame.to_u64()] = .Some(p.err)
+    }
+    RomanLight { ra: c.ra, dec: c.dec, ab_mag: roman.ab_mag(s.flux), scatter: s.scatter, ratio: s.ratio, flux_njy, err_njy }
+}
+
+/// What the text does not show.
+priv fn roman_told(s: RomanStars) -> str {
+    let pulsating = if s.pulsating is .Some(p) { "${p.len()} pulsating stars that OGLE lists" } else { "no pulsating stars, because no list of them was read" }
+    "\nWith --json the report also holds the light curves of the ${s.dips.len()} stars that dim, of $pulsating, and of ${s.ordinary.len()} ordinary stars.\n"
 }
 
 /// STScI lists the visits it recommends, and only those are read if there are any.
@@ -541,9 +626,9 @@ priv fn roman_summary(run: RomanRun, programme: u64, detector: u64, listed: u64,
     let unfocused: u64 = 0
     for x in f.frames { if x.at < ROMAN_FOCUSED { unfocused += 1 } }
     let exposures = [RomanExposure {
-        mjd_utc: x.at, measured: x.seen
-        no_fitted_position: roman_left_out(x, .NoPosition), fitted_flux_not_above_zero: roman_left_out(x, .NoLight), no_usable_error: roman_left_out(x, .NoError)
-    } for x in f.frames]
+        mjd_utc: f.frames[i].at, level: levels[i], measured: f.frames[i].seen
+        no_fitted_position: roman_left_out(f.frames[i], .NoPosition), fitted_flux_not_above_zero: roman_left_out(f.frames[i], .NoLight), no_usable_error: roman_left_out(f.frames[i], .NoError)
+    } for i in 0..used]
     let unlevelled: u64 = 0
     for x in levels { if x is .None { unlevelled += 1 } }
     let shown = std.num.min(ROMAN_SHOWN, ranked.len())
