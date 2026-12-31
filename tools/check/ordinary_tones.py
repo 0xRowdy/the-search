@@ -122,10 +122,10 @@ def off_middle(mhz, middle):
     return np.abs((np.asarray(mhz) - middle + COARSE / 2) % COARSE - COARSE / 2)
 
 
-def only_there(six, role=0, moved=0, middle=0, room=1):
+def only_there(six, role=0, moved=0, middle=0, room=1, beside=1):
     """The tones in three scans of a search that are in none of the other three: frequency, drift, S/N in the weakest of the three, how many channels it moves, and how many channels from the middle
     of a coarse channel its nearest hit lies. `moved` shifts the second and third scan, MHz, so that what is left is chance.
-    `room`: how many times as much room the tone gets in the three scans in which it is heard, and only there."""
+    `room`: how many times as much room the tone gets in the three scans in which it is heard, and only there. `beside`: the same for the three others."""
     on, off, out = six[role::2], six[1 - role::2], []
     first = on[0]
     step = first.width / ((ROWS - 1) * first.tsamp)
@@ -150,7 +150,7 @@ def only_there(six, role=0, moved=0, middle=0, room=1):
         for z in off:
             k = min(range(3), key=lambda k: abs(z.at - on[k].at))
             drift = (places[min(k + 1, 2)] - places[max(k - 1, 0)]) * 1e6 / (on[min(k + 1, 2)].at - on[max(k - 1, 0)].at)
-            if on_track(z, places[k], drift, z.at - on[k].at, step): heard = True; break
+            if on_track(z, places[k], drift, z.at - on[k].at, step, room=beside): heard = True; break
         if not heard: out.append((f, d, s, by, float(off_middle(places, middle).min()) * 1e6 / first.width))
     return out
 

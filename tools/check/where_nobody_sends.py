@@ -6,7 +6,8 @@
     python3 -I where_nobody_sends.py ours FOLDER radio/bands.blood       what the list has there of the 30 scans that we searched too. Writes FOLDER/ours.json
     python3 -I where_nobody_sends.py again ours.json radio/bands.blood SCAN.h5...   searches these scans again there by their rule, and says which hits the list lacks. Two minutes and a line of JSON for each
     python3 -I where_nobody_sends.py lacks FILE...                       adds up what `again` printed
-    python3 -I where_nobody_sends.py lines FOLDER                        after `count`: near which lines the tones lie, and in how many of all scans something is there. The places were chosen after the count
+    python3 -I where_nobody_sends.py roles FOLDER radio/bands.blood      after the count: L band with twice the room in the three scans, in all six, and with the roles of star and elsewhere swapped
+    python3 -I where_nobody_sends.py lines FOLDER radio/bands.blood      after `count`: near which lines the tones lie, and in how many of all scans something is there. The places were chosen after the count
     python3 -I where_nobody_sends.py loud SEED radio/bands.blood SCAN1.h5 SCAN3.h5 SCAN5.h5   hides SIMULATED tones there in the three scans of the star. A line of JSON, about a minute
     python3 -I where_nobody_sends.py louder FILE...                      which share of them has S/N 10, or 15, by their rule in all three scans
     python3 -I where_nobody_sends.py try                                 a made-up list with a known answer. Needs nothing
@@ -180,19 +181,50 @@ def lacks(*paths):
         print("   not in the list:", [x[:2] for s in those for x in s["hits"] if x[1] >= 10.5 and x[2] is None][:20]); print("   only in the list:", [x for s in those for x in s["only in the list"]][:20])
 
 
+def as_uneven(a, b):
+    """How often a fair coin gives a pair at least as uneven"""
+    return min(1.0, 2 * sum(math.comb(a + b, k) for k in range(min(a, b) + 1)) / 2 ** (a + b))
+
+
+def as_uneven_by_day(here, there, tries=200_000):
+    """The same if all searches of a day change their roles together"""
+    day = collections.Counter(here); day.subtract(there); d = np.array([v for v in day.values() if v]); rng = np.random.default_rng(1); more = 0
+    for _ in range(tries // 1000): more += int((np.abs((rng.integers(0, 2, (1000, len(d))) * 2 - 1) @ d) >= abs(d.sum())).sum())
+    return more / tries
+
+
+def in_l_band(scans, lo, hi):
+    """The searches in L band that `count` counts"""
+    return [six for six in O.searches(scans) if six[0].band == "L" and six[0].key not in O.OURS and like_ours(six) and all(len(s.mhz) and s.mhz[0] < lo and s.mhz[-1] > hi for s in six)]
+
+
+def roles(folder, bands):
+    free, scans = kept_free(bands), O.load(folder); lo, hi = free["L"]; middle = O.spikes(scans)["L"][0][0]; searches = in_l_band(scans, lo, hi)
+    print(len(searches), "searches")
+    for name, way in (("the rule", {}), ("twice the room in the three scans", dict(room=2)), ("twice the room in all six", dict(room=2, beside=2))):
+        has = []
+        for six in searches:
+            near = [cut(s, lo, hi) for s in six]
+            has.append({"day": six[0].day, "height": O.height(six), **{who: [x for x in O.only_there(near, middle=middle, role=role, **way) if lo <= x[0] < hi and O.is_one((0, *x), min(BARS), "mended")] for who, role in (("star", 0), ("elsewhere", 1))}})
+        for bar in BARS:
+            days = {who: [s["day"] for s in has if any(x[2] >= bar for x in s[who])] for who in ("star", "elsewhere")}; a, b = map(len, days.values())
+            most = {who: SETS["L"] * max(tally(g, who, bar, SURE)["share"] for g in groups(has).values()) for who in days}
+            print(f"{name}, S/N {bar}: star {a}, at most {most['star']:.3f}; elsewhere {b}, at most {most['elsewhere']:.3f}; as uneven by chance {100 * as_uneven(a, b):.2f} in 100, by whole days {100 * as_uneven_by_day(*days.values()):.2f}")
+
+
 PLACES = {"1409.98 to 1410.04": (1409.975, 1410.04), "1419.98 to 1420.02": (1419.98, 1420.02), "1426.62": (1426.61, 1426.635), "1403.94 to 1404.14": (1403.94, 1404.14), "1400.04": (1400.03, 1400.045),
-          "1419.00": (1418.998, 1419.01), "1425.00": (1424.99, 1425.0), "for comparison, 1405.98 to 1406.04": (1405.975, 1406.04)}
+          "1400.000": (1399.9995, 1400.0005), "1419.00": (1418.998, 1419.01), "1425.00": (1424.99, 1425.0), "for comparison, 1405.98 to 1406.04": (1405.975, 1406.04)}
 
 
-def lines(folder):
+def lines(folder, bands):
     with open(os.path.join(folder, "where.json")) as f: found = [s for s in json.load(f) if s["band"] == "L"]
-    scans = [s for s in O.load(folder) if s.band == "L" and like_ours([s])]
+    every = O.load(folder); scans = [s for s in every if s.band == "L" and like_ours([s])]; six = in_l_band(every, *kept_free(bands)["L"])
     cases = {(way, bar): [x[0] for s in found for x in s[way] if x[2] >= bar] for way, bar in (("star", 10), ("wide", 15), ("elsewhere", 10))}
-    print("MHz:", *(f"{way} from {bar}" for way, bar in cases), f"share of {len(scans)} scans with a hit there", sep="; ")
+    print("MHz:", *(f"{way} from {bar}" for way, bar in cases), f"share of {len(scans)} scans with a hit there", f"and in the {len(six)} searches, at the star and elsewhere", sep="; ")
     inside = lambda f, place: place[0] <= f < place[1]
     for name, place in PLACES.items():
-        there = np.mean([np.searchsorted(s.mhz, place[1]) > np.searchsorted(s.mhz, place[0]) for s in scans])
-        print(f"{name}:", *(sum(inside(f, place) for f in c) for c in cases.values()), f"{100 * there:.0f}%", sep="; ")
+        there, here, off = (100 * np.mean([np.searchsorted(s.mhz, place[1]) > np.searchsorted(s.mhz, place[0]) for s in those]) for those in (scans, [s for x in six for s in x[::2]], [s for x in six for s in x[1::2]]))
+        print(f"{name}:", *(sum(inside(f, place) for f in c) for c in cases.values()), f"{there:.0f}%", f"{here:.0f}% and {off:.0f}%", sep="; ")
     print("anywhere else:", *(sum(not any(inside(f, p) for p in PLACES.values()) for f in c) for c in cases.values()), sep="; ")
     print("within 40 kHz of a multiple of 5 MHz, at the star from S/N 10:", sum(abs(f - 5 * round(f / 5)) < .04 for f in cases["star", 10]), "of", len(cases["star", 10]))
 
@@ -237,6 +269,7 @@ def trial():
     many[0] = dict(many[0], star=[(1410.0, .1, 12.0, 5, 99), (1411.0, .1, 11.0, 5, 99)]); v = verdict(many)
     x = v["10 star"]["L"]["all"]; assert (x["tones"], x["searches"], x["days"], x["of"]) == (2, 1, 1, 2000) and abs(x["share"] - m / 2000) < 1e-9 and abs(x["single"] - 2 * m / 2000) < 1e-9
     assert v["15 star"]["L"]["all"]["tones"] == 0 and v["10 elsewhere"]["L"]["all"]["tones"] == 0
+    assert as_uneven(1, 6) == .125 and as_uneven(3, 3) == 1 and abs(as_uneven_by_day([1] * 6, []) - 1) < 1e-9 and abs(as_uneven_by_day(range(5), []) - 1 / 16) < .003  # by hand: six of one day are one coin, five days are five
     # A list of hits: one tone in the band, one beside it, one that is heard elsewhere too, one that wanders so far that only twice the room finds it
     w, t = 2.835503418452676, 17.986224128; step = w / (15 * t); starts, lists = [1000, 1342, 1684, 2027, 2369, 2711], [[(1300.0, 0.0, 20.0), (1500.0, 0.0, 20.0)] for _ in range(6)]
     def put(f, where, snr, off=0):
@@ -250,4 +283,4 @@ def trial():
     print("all as it should be")
 
 
-if __name__ == "__main__": {"count": count, "list": list_, "ours": ours, "again": again, "lacks": lacks, "lines": lines, "loud": loud, "louder": louder, "try": trial}[sys.argv[1]](*sys.argv[2:])
+if __name__ == "__main__": {"count": count, "list": list_, "ours": ours, "again": again, "lacks": lacks, "lines": lines, "roles": roles, "loud": loud, "louder": louder, "try": trial}[sys.argv[1]](*sys.argv[2:])

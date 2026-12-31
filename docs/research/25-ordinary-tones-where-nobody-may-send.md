@@ -66,11 +66,13 @@ A tone would only ever get this answer from a measurement by their rule, not fro
 
 Counted once, on 2026-12-30, after the plan above was pushed (commit 6c92b0a). **The bar does not hold, so nobody can tell, and nothing is built.**
 
+**It fails only because of "twice the room".** The strict count, by rule 3 alone, stays below the bar of 0.2: 0.17 in L band, and 0.19 with the search in S band added. The plan asks for both. The strict count alone would not have been an honest pass either, for three reasons [below](#why-the-strict-count-alone-is-no-pass).
+
 What to take home:
 
-- **"In a protected band" is no proof that a tone is not made by us.** Nobody may send there. Yet lines near 1410.0, 1420.0 and 1426.62 MHz are in 78 to 87% of all scans, whichever way the telescope points.
+- **A tone in a protected band can still be made by us.** Nobody may send there, and still there are lines near 1410.0, 1420.0 and 1426.62 MHz in 78 to 87% of all scans. They are there as often when the telescope points at a star as when it points elsewhere. The one at 1420.0 MHz is not the line of hydrogen, which is at 1420.406 MHz (ITU-R RA.314).
 - **How often such a line seems to be only at the star, nobody can say well enough.** So a loud tone in a protected band gets no number for how many ordinary cases to expect.
-- **A list of known lines could help.** It would need its own plan, and other scans than these.
+- **Whoever takes this up again needs a new plan.** It has to settle beforehand how broad a line may be, how much room a tone gets on both sides, and how S band can be tested. It could also bring a list of known lines, and it needs other scans than these.
 
 One sentence of the plan says more than we have measured: "In a whole band no tone can pass the check `lookalikes`". What we know is that none passed of 930 SIMULATED tones in the whole band of Barnard's star, and none of 902 in that of Ross 128.
 
@@ -90,13 +92,45 @@ L band, 1400 to 1427 MHz, 1,000 searches of 905 stars, from January 2016 to 2018
 - The limit for S/N 15 is close to the bar. That is no reason to look for another strength: the plan says that there is none.
 - **Searches or tones?** For the two rows at the star each search has one tone, so both counts are the same. With twice the room it is 0.38 and 0.23 if tones are counted.
 
-**S band, 2690 to 2700 MHz, gets no limit.** None of the 478 searches has such a tone, but the plan asks for 20 hits of our own to test the list with, and there are 6. Another 584 searches were left out, because one of their six lists has no hit above 2700 MHz. That does not mean that they were not searched there: hits are rare in this part. The rule
+**S band, 2690 to 2700 MHz, gets no limit.** None of the 478 searches has such a tone, but the plan asks for 20 hits of our own to test the list with, and there are 6. Another 584 searches were left out, because one of their six lists has no hit above 2700 MHz (two of them have an empty list). That does not mean that they were not searched there: hits are rare in this part. The rule
 was too strict, and since there is no limit it does not matter.
+
+## How hard the opponent was
+
+The plan gives a tone twice the room in the three scans of the star "and no more elsewhere". So a line that wanders, or a broad one, is counted if it lies a little off its track elsewhere. Our own program would hear it there, because it gives a broad line more room on both sides. Asked by the reviewer, after the count:
+
+| L band, 1,000 searches | From S/N 10: searches, limit | From S/N 15: searches, limit |
+|---|---:|---:|
+| By the rule | 15, 0.17 | 1, 0.05 |
+| Twice the room at the star only, as the plan has it | 52, 0.37 | 26, 0.23 |
+| Twice the room on both sides | 12, 0.15 | 3, 0.08 |
+
+So 40 of the 52 searches, and 23 of the 26, are there only because the scans elsewhere got less room. The opponent was a hard one, and the plan's wording made it so. We do not change it now that we know the numbers.
+
+## Why the strict count alone is no pass
+
+- **S band has no limit.** A release is four searches in L band and one in S band. So there is no limit for a release, whatever L band says.
+- **The strict room is that of a thin line, and some of these lines are broad.** In our own scans the line near 1426.62 MHz is typically 2 channels broad for Ross 128 and 10 for Barnard's star. Our program then gives it about 12 and 40 channels of room, and rule 3 gives 9. The list does not say how broad a line is. If a search counts as soon as it has a
+  tone for any breadth from 1 to 10 channels, with the room of our program on both sides, it is 50 searches from S/N 10 and 28 from S/N 15, with limits of 0.37 and 0.21. The reviewer measured and counted this, after seeing the numbers above. **So it is a reason, and not a new bar.**
+- **From S/N 10 it is close.** With a quarter more room at the star the limit is already 0.200. From S/N 15 there is more to spare: 0.07 with a quarter more, and 0.10 with half more.
 
 ## Is the list to be trusted there?
 
 - **It is complete.** By their rule our 24 scans in L band have 180 hits with S/N 10.5 or more there. The list has all 180, each with the same S/N to 1%, and no other. In S band it is 6 of 6.
-- **With the roles swapped** 14 searches have a tone from S/N 10 on, and 15 at the star. From 15 on it is 6 and 1. Chance gives as uneven a pair once in 8 times. So the list does not prefer the star.
+- **It does not prefer the star, but it is uneven.** The same count with the roles swapped, tones heard only elsewhere:
+
+  | L band | Only at the star | Only elsewhere | As uneven by chance | The same if whole days are swapped |
+  |---|---:|---:|---:|---:|
+  | By the rule, from S/N 10 | 15 searches | 14 | always | always |
+  | By the rule, from S/N 15 | 1 | 6 | 13 in 100 | 13 in 100 |
+  | Twice the room, from S/N 10 | 52 | 81 | 1.5 in 100 | 2.4 in 100 |
+  | Twice the room, from S/N 15 | 26 | 52 | **0.4 in 100** | 1.5 in 100 |
+
+- **So one of the two rows that decide may be no count at all.** The plan says that below 1 in 100 we do not understand the list, and there is no count. The last row is below it if searches are swapped, and above it if days are. We first left this out, and the reviewer found it. What follows:
+  - From S/N 15 on we have no count that we can rely on. Without one the bar cannot hold there, because it asks for both rows.
+  - From S/N 10 on the row with twice the room stands by that rule, though not by much, and it is far above the bar by itself.
+  - So the answer is the same. But the 0.23 is not to be used as a limit on anything.
+  - There are more such tones elsewhere than at the star, so this is no sign of anything at the stars. Why it is so uneven, we do not know.
 - **The scans are like ours:** Green Bank, 16 spectra of 18 s, 2.8 Hz. 839 of the L band searches are from 2016, 150 from 2017 and 11 from 2018.
 
 ## What these tones are
@@ -109,6 +143,7 @@ was too strict, and since there is no limit it does not matter.
 | 1419.98 to 1420.02 | 7 | 0 | 5 | 81% |
 | 1426.62 | 0 | 6 | 1 | 87% |
 | 1403.94 to 1404.14, four lines 64 kHz apart | 0 | 6 | 1 | 7% |
+| 1400.000 | 0 | 0 | 0 | 97% |
 | 1400.04 | 1 | 0 | 0 | 74% |
 | 1419.00 | 1 | 1 | 0 | 37% |
 | 1425.00 | 1 | 0 | 0 | 12% |
@@ -116,7 +151,7 @@ was too strict, and since there is no limit it does not matter.
 
 For comparison: from 1405.98 to 1406.04 MHz, where none of these lines is, it is 0% of the scans.
 
-So these are lines that Green Bank hears wherever it points. They wander, and now and then the three scans elsewhere miss them. Thirteen of the 15 tones lie within 40 kHz of a multiple of 5 MHz, so we think that they come from the observatory's own equipment. Nobody has shown that.
+So these are lines that Green Bank hears wherever it points. In the 1,000 searches the three most frequent of those with tones are in 77, 81 and 87% of the scans at the star, and in 77, 81 and 87% of those elsewhere. They wander, and now and then the three scans elsewhere miss them. Thirteen of the 15 tones lie within 40 kHz of a multiple of 5 MHz, so we think that they come from the observatory's own equipment. Nobody has shown that.
 
 It is tempting to leave these places out and count again. **We did not, because we would choose the places after seeing the tones.** Another set of scans could test such a list of known lines. It needs a plan of its own.
 
@@ -133,7 +168,7 @@ Asked in the plan, and measured although the bar does not hold. 320 SIMULATED to
 | 500 | 64% | 99% | 58% | 99% |
 | 1000 | 91% | 99% | 73% | 99% |
 
-- **How loud:** to be sure of S/N 10 on their scale in 95 of 100 cases a tone needs S/N 150 of ours, and S/N 200 for their 15. In flux that is 1.1e-24 and 1.4e-24 W/m² (10 Jy, 2.8 Hz, 288 s), and 0.88 of the signal is left in scans of two bits, so there it takes a seventh more.
+- **How loud:** to be sure of S/N 10 on their scale in 95 of 100 cases, a tone that drifts by at most 0.16 Hz/s needs S/N 150 of ours, and S/N 200 for their 15. In flux that is 1.1e-24 and 1.4e-24 W/m² (10 Jy, 2.8 Hz, 288 s), and 0.88 of the signal is left in scans of two bits, so there it takes a seventh more.
 - **How fast:** up to 0.16 Hz/s, one channel per spectrum. Of 160 tones with a drift of 0.16 to 4 Hz/s only 6% reach S/N 10 at our S/N 200, and 29% at 500.
 - These are the shares that reach the strength. That they also pass every other check but `lookalikes` was measured up to S/N 70 only: 167 of 168.
 
@@ -146,7 +181,8 @@ The slow tones are those that `lookalikes` holds back most, so the count would h
     python3 -I tools/check/where_nobody_sends.py again ours.json radio/bands.blood SCAN.h5... > again.json
     python3 -I tools/check/where_nobody_sends.py lacks again.json
     python3 -I tools/check/where_nobody_sends.py count FOLDER radio/bands.blood
-    python3 -I tools/check/where_nobody_sends.py lines FOLDER
+    python3 -I tools/check/where_nobody_sends.py roles FOLDER radio/bands.blood
+    python3 -I tools/check/where_nobody_sends.py lines FOLDER radio/bands.blood
     python3 -I tools/check/where_nobody_sends.py loud 1 radio/bands.blood SCAN1.h5 SCAN3.h5 SCAN5.h5 > loud.json
     python3 -I tools/check/where_nobody_sends.py louder loud.json
 
