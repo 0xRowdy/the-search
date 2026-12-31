@@ -48,6 +48,13 @@ test "report: finds the one dip, stays quiet otherwise, and measures what it mis
     assert rate_of(r, "star gone for the last 60 days") == -1.0
 }
 
+// The review of #263: nothing noticed if a control that ran and found none was left out.
+test "report: a control that ran and found none is in the report" {
+    let r = provide { std.tasks.PoolTasks } { report(simulated(3, 120).slice(1, 3), Limits.published(), About { searched: "", terms: [], sources: [] }).0 }
+    assert r.targets == 2 && r.detections.is_empty()
+    for name in ["dips upside down", "fades upside down", "dips with the nights shuffled, in 50 rounds together"] { assert passed(r, name) == 0 }
+}
+
 test "report: a flare counts in the control, and made-up signals go only into quiet stars" {
     let stars = simulated(6, 120)
     // Star 1 flares, star 2 is a known galaxy, star 3 has too few nights.
@@ -159,7 +166,20 @@ test "control: the first exposure of a night is searched against the others of t
     assert passed(bad, name) == 3
     // With one exposure a night there is nothing to compare, and the report does not say that nothing was found.
     let (single, _) = provide { std.tasks.PoolTasks } { found(exposures(0, 0.5), Limits.published(), about) }
-    assert single.controls.len() == 2
+    assert single.controls.len() == 2 && passed(single, "dips upside down") == 0
+    assert single.searched.contains(". The control for dips within a night, one of 4, could not be run, because none of the 3 light curves has enough nights with two exposures. No change is")
+    assert !good.searched.contains("could not be run")
+    // One star that has them is enough.
+    let mixed = exposures(0, 0.0)
+    mixed[0] = exposures(2, 0.0)[0].clone()
+    let (some, _) = provide { std.tasks.PoolTasks } { found(mixed, Limits.published(), about) }
+    assert some.controls.len() == 3 && some.controls[2].what.contains(" 1 of the 3 light curves have enough nights with two exposures") && !some.searched.contains("could not be run")
+    // Where nothing was searched, a control that finds nothing says nothing.
+    let short = exposures(2, 0.0)
+    for i in 0..short.len() { short[i].points = short[i].points[0..6].to_vec() }
+    let (none, _) = provide { std.tasks.PoolTasks } { found(short, Limits.published(), about) }
+    assert none.targets == 0 && none.controls.is_empty()
+    assert none.searched.contains(" None of the 4 controls could be run, because no star was searched. No change is")
 }
 
 // Issue 128. On three nights in a row the first exposure in either band failed. A minute later the star is there. Less

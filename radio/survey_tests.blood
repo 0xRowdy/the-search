@@ -300,6 +300,51 @@ test "the report says if scans cannot be added up, and nothing of it if there is
     }
 }
 
+test "the report says which controls could not be run, and why" {
+    provide { std.tasks.PoolTasks } {
+        let swap = "could be run, because they swap the roles of target and elsewhere, and that takes two or more scans of the target and one or more of other places."
+        let sums = " Two of the 4 controls could not be run, those for tones that only the scans added up show, because they take exactly three scans of other places too, all equally long."
+        let cases: Vec<(Vec<bool>, u64, str)> = [
+            ([true], 0, " None of the 2 controls $swap"), ([true, false], 0, " None of the 2 controls $swap"), ([true, true, true], 0, " None of the 4 controls $swap"),
+            ([true, false, true, false, true], 2, sums.clone()), ([true, false, true, false, true, false, false], 2, sums), ([true, false, true, false], 2, ""), ([true, false, true, false, true, false], 4, ""),
+        ]
+        for (on, ran, says) in cases {
+            let files = [recording(1420.0, 320.0 * i.to_f64(), [], 60 + i) for i in 0..on.len()]
+            let r = survey_measuring([f.view_of() for f in files], on, [source() for _ in on], .Real, EASY, [], .None, 0)?.0
+            assert r.controls.len() == ran && r.searched.contains(says)
+            assert says != "" || !r.searched.contains(" controls could")
+        }
+    }
+}
+
+test "a control that has nothing to look at was not run, and the report says why" {
+    provide { std.tasks.PoolTasks } {
+        // Six scans: all of them empty, only those of the target, or only those of other places. In the last case a tone is found all the same.
+        let tone: Vec<(f64, f64, f64)> = [(30_000.0, 9.0, 60.0)]
+        let (target, others) = ("in all scans of the target, so nothing was searched.", "in all scans of other places.")
+        for (here, there, targets, says) in [(true, true, 0u64, target.clone()), (true, false, 0, target), (false, true, 1, others)] {
+            let files: Vec<std.bytes.Bytes> = []
+            for i in 0..6 {
+                let f = recording(1420.0, 320.0 * i.to_f64(), if i % 2 == 0 { tone.view_of() } else { tone.view_of()[0..0] }, 1 + i)
+                files.push(if (if i % 2 == 0 { here } else { there }) { cut_short(f, 16)? } else { f })
+            }
+            let r = surveyed(files, .Real)?
+            assert r.targets == targets && r.detections.len() == targets && r.controls.is_empty()
+            assert r.searched.contains(" None of the 4 controls could be run, because no part of the band has usable data $says")
+            assert !r.searched.contains("With the roles of target and elsewhere swapped")
+        }
+        // One channel with data everywhere is enough for them to look at something.
+        let files = [recording(1420.0, 320.0 * i.to_f64(), [], 1 + i) for i in 0..6]
+        files[1] = holed(files[1].clone(), 16, 0, SMALL / 2)?
+        let half = surveyed(files, .Real)?
+        assert half.controls.len() == 4 && !half.searched.contains("could be run") && half.searched.contains("With the roles of target and elsewhere swapped")
+        // So it is if the target lacks the other half: neither side lacks all of the band.
+        files[0] = holed(files[0].clone(), 16, SMALL / 2, SMALL)?
+        let halves = surveyed(files, .Real)?
+        assert halves.controls.len() == 4 && !halves.searched.contains("could be run")
+    }
+}
+
 test "the report says if the turning Earth bends a tone more than the search follows" {
     provide { std.tasks.PoolTasks } {
         // docs/adr/0007: a step is 16 * 0.67 / 85.1^2 = 1.480e-3 channels a spectrum each spectrum for scans that take 85.1 spectra in all, and one and a half are

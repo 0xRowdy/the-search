@@ -287,7 +287,7 @@ priv fn lacks_answer(around: heat.Surroundings) -> bool {
 /// What the report says of it, so that nobody takes stars without a check for an excess. `found` is how many stars were looked at.
 priv fn in_silence(s: Silence, found: u64) -> str {
     if s.stars == 0 { return "" }
-    " An archive gave no answer about ${s.stars} of the $found stars that the cuts left, so some checks could not run on them. ${s.open} of the stars that no check explains are among them. The same search again asks only for the answers that are missing."
+    " There is no usable answer from some archive about ${s.stars} of the $found stars that the cuts left, so some checks could not run on them. ${s.open} of the stars that no check explains are among them. The same search again asks only for the answers that are missing."
 }
 
 /// Completeness through the cuts and then the checks, for one kind of swarm. A true swarm behind bright dust
@@ -311,7 +311,7 @@ priv fn through_checks(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
     let back = [through for (through, _) in looked]
     let silent = back.count { b => b is .None }
     let fair = silent == 0 || enough(back, random, tools, usual)
-    let unsure = if silent == 0 { "" } else { "${if fair { ". The true share is probably higher" } else { "" }}. Not counted: $silent that the cuts found but an archive gave no answer about" }
+    let unsure = if silent == 0 { "" } else { "${if fair { ". The true share is probably higher" } else { "" }}. Not counted: $silent that the cuts found, but about which there is no usable answer from some archive" }
     let hits: u64 = 0
     let asked: u64 = 0
     for b in back { if b is .Some(through) { asked += 1; if through { hits += 1 } } }
@@ -387,11 +387,12 @@ priv fn in_words(stars: f64, error: f64, found: u64) -> (str, str) {
 /// The control for chance alignments: how many of the stars searched would look like a swarm because of light
 /// that AllWISE lists elsewhere, put beside them at random. `found` is what `by_place` says of the search. The
 /// control is put to the test with the stars whose heat is plainly beside them: hardly any of those can be a swarm.
-/// `None` if there is nothing to measure it with.
-priv fn chance_control(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, found: Places, mut sources: Vec<evidence.Source>) -> Option<evidence.Control>
+/// Or why it could not be run.
+priv fn chance_control(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, found: Places, mut sources: Vec<evidence.Source>) -> Result<evidence.Control, str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { archive.Error, heat.Bad }
 {
+    if random.is_empty() { return .Err(NONE_NEAR) }
     let n = std.num.min(CHECKED, random.len())
     let hazes = std.tasks.for_n_bounded(n, 5) { i =>
         let ignored: Vec<evidence.Source> = []
@@ -421,7 +422,12 @@ priv fn chance_control(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
         strays.push(move here)
         sources.push(a.source.clone())
     }
-    if many == 0 || fields < 2 || hosts.is_empty() { return .None }
+    if answered == 0 { return .Err("there is no usable answer from the dust map about any of the $n random stars it was asked about") }
+    // Fewer answers leave fewer places, so a silent map may be the reason too.
+    let silent = if answered == n { "" } else { ". About ${n - answered} more there is no usable answer from the dust map" }
+    if fields < 2 { return .Err("it takes two random stars where little dust glows, and the dust map shows $fields among the $answered that it knows$silent") }
+    if hosts.is_empty() { return .Err("the archive has the place of AllWISE's source for none of the random stars") }
+    if many == 0 { return .Err("AllWISE lists nothing that it sees in both W3 and W4 around the $fields random stars it was asked about$silent") }
     let hits = heat.chance_alignments(hosts, tools.templates, strays, tools.coarse, usual, PAIRS, 2024)
     let pairs: u64 = 0
     let shifted: u64 = 0
@@ -434,9 +440,11 @@ priv fn chance_control(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
     // The stars differ by 1.5 times their mean, so 100 of them leave an error of 15%, and 7 one of 57%: measured on 400 stars by the
     // review of https://github.com/0xRowdy/the-search/pull/65.
     let few = if hosts.len() < 100 { " So few stars cannot stand for all, so both ranges are narrower than they should be." } else { "" }
+    // The error of the share of the sky with little dust grows with every place that has no answer.
+    let unplaced = if answered == n { "" } else { " There is no usable answer from the dust map about ${n - answered} of the $n random stars it was asked about, and they are taken to be like the others." }
     let unknown = if found.unknown == 0 { "" } else { " ${found.unknown} more could not be placed, so either number may be too low." }
-    .Some(evidence.Control {
-        what: "the stars searched, with nothing beside them but light that AllWISE lists in other places: $many real sources from $fields places, put beside ${hosts.len()} real stars at random. $pairs of $PAIRS pairs look like a swarm, with no sign that the heat is beside the star. Where little dust glows, ${fixed(share, 0)}% of the sky, that makes $by_chance. Ours has ${found.hidden}, before the other checks. $luck. As a test, $shifted more pairs show their heat beside the star. That makes $by_chance_aside. Ours has ${found.beside}, and hardly any of these can be a swarm. $luck_aside.$few$unknown The control does not hold every kind of blend, so stars above its range are no sign of swarms",
+    .Ok(evidence.Control {
+        what: "the stars searched, with nothing beside them but light that AllWISE lists in other places: $many real sources from $fields places, put beside ${hosts.len()} real stars at random. $pairs of $PAIRS pairs look like a swarm, with no sign that the heat is beside the star. Where little dust glows, ${fixed(share, 0)}% of the sky, that makes $by_chance. Ours has ${found.hidden}, before the other checks. $luck. As a test, $shifted more pairs show their heat beside the star. That makes $by_chance_aside. Ours has ${found.beside}, and hardly any of these can be a swarm. $luck_aside.$few$unplaced$unknown The control does not hold every kind of blend, so stars above its range are no sign of swarms",
         passed: std.f64.round(stars).to_u64(),
     })
 }
@@ -447,12 +455,12 @@ const DRAWS: u64 = 50
 /// The control for noise at 22 micrometres: how many of the stars searched it alone brings through the cuts, and how many of those the
 /// checks leave. Each of the `random` stars stands for as many of those searched. We know how strong noise is only where little dust
 /// glows, so only stars there count: `found` is how many of them the search has after the cuts, and `left` how many no check explains.
-/// No control if nobody can say where dust glows, and no second count if no archive answers about the places of the stars. `silent_about` says
-/// what of `found` and `left` is due to archives that did not answer about the stars found.
-priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, tiles: Vec<heat.Tile>, found: u64, left: u64, silent_about: Silence) -> Vec<evidence.Control>
+/// Each of the two, or why it could not be run: neither can if nobody says where dust glows, and the second not if no archive answers about the
+/// places of the stars. `silent_about` says what of `found` and `left` is due to archives that did not answer about the stars found.
+priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, tiles: Vec<heat.Tile>, found: u64, left: u64, silent_about: Silence) -> (Result<evidence.Control, str>, Result<evidence.Control, str>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
 {
-    if random.is_empty() { return [] }
+    if random.is_empty() { return (.Err(NONE_NEAR), .Err(NONE_NEAR)) }
     let each = searched / random.len().to_f64()
     let all = heat.lifted_by_noise(random, tools.templates, tools.coarse, usual, DRAWS, 2024)
     let hazes = std.tasks.for_n_bounded(all.len(), 5) { i =>
@@ -467,16 +475,19 @@ priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
         placed.push(all[i].clone())
         if !heat.too_hazy(hazes[i]) { lifted.push(all[i].clone()) }
     }
-    if placed.is_empty() && !all.is_empty() { return [] }
+    if placed.is_empty() && !all.is_empty() {
+        let why = "there is no usable answer from the dust map about any of the ${all.len()} random stars that noise lifts over the cuts"
+        return (.Err(why.clone()), .Err(why))
+    }
     // Where little dust glows, stars that nobody could place are taken to be like the others.
     let (stars, error) = heat.by_noise(lifted, like_the_others(all, placed, each))
-    let unplaced = if all.len() == placed.len() { "" } else { " The dust map gave no answer about ${all.len() - placed.len()} of the stars, and they are taken to be like the others." }
-    let undusted = if silent_about.dust == 0 { "" } else { ", but the dust map gave no answer about ${silent_about.dust} of them" }
-    let unchecked = if silent_about.open == 0 { "" } else { ", but an archive gave no answer about ${silent_about.open} of them, so some checks could not run" }
-    let out: Vec<evidence.Control> = [evidence.Control {
+    let unplaced = if all.len() == placed.len() { "" } else { " There is no usable answer from the dust map about ${all.len() - placed.len()} of the stars, and they are taken to be like the others." }
+    let undusted = if silent_about.dust == 0 { "" } else { ", but there is no usable answer from the dust map about ${silent_about.dust} of them" }
+    let unchecked = if silent_about.open == 0 { "" } else { ", but there is no usable answer from some archive about ${silent_about.open} of them, so some checks could not run" }
+    let before = evidence.Control {
         what: "random stars that show nothing at 22 micrometres but their own light and made-up noise as strong as AllWISE's where little dust glows, sent through the same cuts. ${random.len()} stars stand for all, and noise can lift ${all.len()} of them over the cuts, ${lifted.len()} where little dust glows. These make ${in_words(stars, error, 0).0}. Ours has $found that bright dust does not explain$undusted. Dusty places are left out: noise is stronger there and lets more through.$unplaced A faint source beside the star that noise lifts over the cut is not in this number",
         passed: std.f64.round(stars).to_u64(),
-    }]
+    }
     // A place says the same about every spike of its star. The light at 12 micrometres is real, and so is its picture.
     let looks: Vec<Option<Vec<heat.Spike>>> = std.tasks.for_n_bounded(lifted.len(), 5) { i =>
         let s = lifted[i][0].found.star
@@ -492,15 +503,27 @@ priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
     let known: Vec<Vec<heat.Spike>> = []
     let through: Vec<Vec<heat.Spike>> = []
     for i in 0..lifted.len() { if looks[i] is .Some(t) { known.push(lifted[i].clone()); through.push(t.clone()) } }
-    if known.is_empty() && !lifted.is_empty() { return out }
+    if known.is_empty() && !lifted.is_empty() {
+        return (.Ok(before), .Err("the checks need a usable answer from every archive, and there is one from all of them about none of the ${lifted.len()} random stars that noise lifts where little dust glows"))
+    }
     // What the checks do to the stars nobody could look up is taken from the others.
     let (rest, rest_error) = heat.by_noise(through, like_the_others(all, placed, each) * like_the_others(lifted, known, 1.0))
     let silent = lifted.len() - known.len()
-    let unsure = if silent == 0 { "" } else { " An archive gave no answer about $silent of the stars, and they are taken to be like the others." }
-    out.push(evidence.Control {
+    let unsure = if silent == 0 { "" } else { " There is no usable answer from some archive about $silent of the stars, and they are taken to be like the others." }
+    let after = evidence.Control {
         what: "the same, and then the checks too. The picture at 22 micrometres is left out, for made-up noise is in none. Noise alone leaves ${in_words(rest, rest_error, 0).0}. Ours has $left that no check explains$unchecked. This says how many of them may be noise, and not which.$unsure",
         passed: std.f64.round(rest).to_u64(),
-    })
+    }
+    (.Ok(before), .Ok(after))
+}
+
+/// Why no control that needs random stars could be run.
+const NONE_NEAR: str = "none of the random stars is near enough for this search"
+
+/// A sentence for each of these controls that could not be run. Empty if all were.
+priv fn not_run(controls: Vec<(str, Result<evidence.Control, str>)>) -> str {
+    let out = ""
+    for (name, c) in controls { if c is .Err(why) { out.push(" The control for $name, one of ${controls.len()}, could not be run, because $why.") } }
     out
 }
 
@@ -592,12 +615,16 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
         if undusted { silence.dust += 1 }
         if lacks { silence.stars += 1; if !(look.0.status() is .Rejected) { silence.open += 1 } }
     }
-    let controls: Vec<evidence.Control> = [evidence.Control { what: CONTROL.clone(), passed: fooled }]
     let places = by_place(looks)
     let by_chance = chance_control(random, tools, usual, searched, places, mut sources)?
-    if by_chance is .Some(c) { controls.push(c.clone()) }
     let left = detections.count { d => !(d.status() is .Rejected) }
-    for c in noise_controls(random, tools, usual, searched, tiles, places.clear, left, silence) { controls.push(c.clone()) }
+    let (noise, noise_left) = noise_controls(random, tools, usual, searched, tiles, places.clear, left, silence)
+    let tried: Vec<(str, Result<evidence.Control, str>)> = [
+        ("magnitudes turned around", if stars.is_empty() { .Err("the archive has no star so near that WISE detects cleanly in W3 and W4") } else { .Ok(evidence.Control { what: CONTROL.clone(), passed: fooled }) }),
+        ("chance alignments", by_chance), ("noise at 22 micrometres", noise), ("noise at 22 micrometres that the checks leave", noise_left),
+    ]
+    let controls: Vec<evidence.Control> = []
+    for (_, c) in tried { if c is .Ok(x) { controls.push(x.clone()) } }
 
     let steps = "${stars.len()} are detected cleanly in W3 and W4. Dropped:"
     for (why, count) in first.dropped { if count > 0 { steps.push(" $count ${why.words()},") } }
@@ -610,7 +637,7 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
     let report = evidence.Report {
         channel: .Heat,
         origin: .Real,
-        searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. $stars_searched. Of these $steps. $gaps rows of Gaia's answers lack a value we need and were left out.${in_silence(silence, n)}${as_a_group(looks)}${if by_chance is .None { " There was nothing to measure chance alignments with." } else { "" }}${how_rare(left, searched, through.rate)}",
+        searched: "Gaia DR3 stars within ${fixed(max_pc, 0)} pc, matched with 2MASS and AllWISE, for light hidden from the star and sent out again as heat. $stars_searched. Of these $steps. $gaps rows of Gaia's answers lack a value we need and were left out.${in_silence(silence, n)}${as_a_group(looks)}${not_run(tried)}${if random.is_empty() { TOO_NEAR.clone() } else { how_rare(left, searched, through.rate) }}",
         targets: searched.to_u64(),
         detections: move detections,
         controls: move controls,
@@ -620,6 +647,9 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
     }
     (report, ceilings)
 }
+
+/// What it says instead of `how_rare` if there is no star to put a made-up swarm around.
+const TOO_NEAR: str = " This search does not say how rare swarms are, because none of the random stars is near enough to put a made-up one around it."
 
 /// What the search says about how rare swarms are, if it can say anything: the `left` stars that no check explains all count as real.
 priv fn how_rare(left: u64, searched: f64, through: evidence.Rate) -> str {
