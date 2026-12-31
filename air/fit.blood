@@ -18,6 +18,8 @@ pub struct Family {
     /// Takes the published error bars as all the noise there is, as most papers do. The search never does: see `ln_likelihood`.
     /// This is for comparing with such a paper.
     pub trusted: bool = false
+    /// An error inside each detector that the fit allows for. The search itself allows for none; the check "Detector slope or jump" does.
+    pub within: Option<Within> = .None
 }
 
 /// The published points as the model can use them: one segment for each detector on each visit, because those share
@@ -68,7 +70,7 @@ pub fn weigh(lib: Library, body: Body, data: Vec<Vec<Bin>>, f: Family) -> Eviden
 priv fn weigh_steps(lib: Library, body: Body, data: Vec<Vec<Bin>>, f: Family) -> (Evidence, Vec<Step>) {
     let view = sight_of(data)
     let gases = f.gases.map { i => lib.gases[i].clone() }
-    let errors = data.map { part => errors_with(part, f.trusted) }
+    let errors = errors_for(data, f)
     let depths = data.map { part => part.map { b => b.depth } }
     let dims = 2 + f.gases.len() + if f.haze { 2 } else { 0 } + if f.spots { 4 } else { 0 }
     nested_steps(dims, LIVE, 1) { u =>
@@ -160,6 +162,8 @@ priv struct Errors {
     /// For each extra noise.
     sum: Vec<f64>
     ln_norm: Vec<f64>
+    /// The error inside the detector that is allowed for beside the offset.
+    inside: Option<Inside>
 }
 
 priv fn errors_of(points: Vec<Bin>) -> Errors { errors_with(points, false) }
@@ -178,12 +182,22 @@ priv fn errors_with(points: Vec<Bin>, trusted: bool) -> Errors {
         }
     }
     for k in 0..EXTRAS { ln_norm[k] -= 0.5 * std.f64.ln(sum[k] / (2.0 * std.f64.PI)) }
-    Errors { weight, sum, ln_norm }
+    Errors { weight, sum, ln_norm, inside: .None }
+}
+
+/// The error bars of each segment, with all that the family allows for.
+priv fn errors_for(data: Vec<Vec<Bin>>, f: Family) -> Vec<Errors> {
+    Vec.from_fn(data.len()) { p =>
+        let e = errors_with(data[p], f.trusted)
+        if f.within is .Some(w) { e.inside = inside_of(data[p], e, w.jump, w.sizes[p]) }
+        e
+    }
 }
 
 /// Log likelihood of one segment, averaged over every offset and over the noise its error bars miss. Errors are often
 /// underestimated and no model is perfect. Without the extra noise, a poor fit makes any gas that helps a little look certain.
 priv fn ln_likelihood(e: Errors, depths: [f64], model: [f64]) -> f64 {
+    if e.inside is .Some(s) { return ln_likelihood_within(e, s, depths, model) }
     let r = [0.0f64; 40]
     let rr = [0.0f64; 40]
     for i in 0..depths.len() {

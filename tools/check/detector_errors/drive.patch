@@ -1,0 +1,334 @@
+diff --git a/air/drive.blood b/air/drive.blood
+new file mode 100644
+index 0000000..04817aa
+--- /dev/null
++++ b/air/drive.blood
+@@ -0,0 +1,239 @@
++namespace air
++
++/// An error inside a detector. `part` counts the detectors of all spectra in order, from 0.
++pub struct Fault { pub jump: bool, pub part: u64, pub at: f64, pub ppm: f64 }
++
++/// SIMULATED spectra of a planet without gas: a flat line at the points of the published spectra, with faults, plus noise as large as the published error bars. For
++/// each fault and each noise the ln B of each gas alone. With `full` every spectrum is fitted. Else the one without noise is, and its guesses are scored
++/// again for each noise, as `trial_run` does.
++pub fn false_gases(s: Subject, lib: Library, faults: Vec<Vec<Fault>>, noises: u64, seed: u64, full: bool) -> Vec<Vec<Vec<f64>>> needs { std.tasks.Tasks } {
++    let l = looks_of([s.clone()], lib)[0].clone()
++    let errors = l.data.map { part => errors_of(part) }
++    let rng = std.rand.seeded(seed)
++    let noise = Vec.from_fn(noises) { _ => l.data.map { part => part.map { b => b.err * rng.normal() } } }
++    let n = lib.gases.len() + 1
++    let got = std.tasks.par_map_dynamic(Vec.from_fn(faults.len() * n) { i => i }, 1) { i =>
++        let clean = faulty(l.data, faults[i / n])
++        let none: Vec<u64> = []
++        let gases = if i % n == 0 { none.clone() } else { plus(none, i % n - 1) }
++        if full {
++            noise.map { each =>
++                let data = Vec.from_fn(clean.len()) { p => Vec.from_fn(clean[p].len()) { k => Bin { depth: clean[p][k] + each[p][k], ..l.data[p][k] } } }
++                weigh(lib, l.body, data, Family { gases: gases.clone(), haze: false, spots: false }).ln_z
++            }
++        } else {
++            let guesses = guesses_for(l, gases, clean, lib)
++            noise.map { each =>
++                let data = Vec.from_fn(clean.len()) { p => Vec.from_fn(clean[p].len()) { k => clean[p][k] + each[p][k] } }
++                summed(errors, data, guesses)
++            }
++        }
++    }
++    Vec.from_fn(faults.len()) { f => Vec.from_fn(noises) { k => Vec.from_fn(n - 1) { g => got[f * n + g + 1][k] - got[f * n][k] } } }
++}
++
++priv fn faulty(data: Vec<Vec<Bin>>, faults: Vec<Fault>) -> Vec<Vec<f64>> {
++    Vec.from_fn(data.len()) { p =>
++        let part = data[p]
++        let (from, to) = (part[0].wave, part[part.len() - 1].wave)
++        part.map { b =>
++            let depth: f64 = 1000.0
++            for f in faults {
++                if p != f.part { continue }
++                depth += if !f.jump { f.ppm * ((b.wave - from) / (to - from) - 0.5) } else if b.wave > f.at { f.ppm } else { 0.0 }
++            }
++            depth
++        }
++    }
++}
++
++/// The same spectra through the search itself, at the line of the whole search for `tests` tests, and with `checked` through every check. One line for each spectrum: the
++/// best gas weighed alone, the gases found with their ln B, and what every check says. Each spectrum gets a planet of its own, so all fits go into one queue.
++pub fn false_finds(s: Subject, lib: Library, faults: Vec<Vec<Fault>>, names: Vec<str>, noises: u64, seed: u64, tests: u64, checked: bool) -> Vec<str> needs { std.tasks.Tasks } {
++    let l = looks_of([s.clone()], lib)[0].clone()
++    let rng = std.rand.seeded(seed)
++    let noise = Vec.from_fn(noises) { _ => l.data.map { part => part.map { b => b.err * rng.normal() } } }
++    let line = std.f64.ln(tests.to_f64() / evidence.NOISE_P)
++    let looks = Vec.from_fn(faults.len() * noises) { i =>
++        let clean = faulty(l.data, faults[i / noises])
++        let each = noise[i % noises]
++        let data = Vec.from_fn(clean.len()) { p => Vec.from_fn(clean[p].len()) { k => Bin { depth: clean[p][k] + each[p][k], ..l.data[p][k] } } }
++        let planet = Planet { target: evidence.Target { name: "SIMULATED $i", ..l.subject.planet.target.clone() }, ..l.subject.planet.clone() }
++        Look { data, subject: Subject { planet, versions: l.subject.versions.clone() }, ..l.clone() }
++    }
++    climb(mut looks, lib) { jobs => std.tasks.par_map_dynamic(jobs, 1) { j => weigh(lib, j.body, j.data, j.family) } }
++    let _ = counted(mut looks)
++    let found = strongest_looks(looks, line)
++    let said: Vec<evidence.Detection> = []
++    if checked { said = judge(looks, found, lib, tests, line) { jobs => std.tasks.par_map_dynamic(jobs, 1) { j => weigh(lib, j.body, j.data, j.family) } } }
++    Vec.from_fn(looks.len()) { i =>
++        let first = looks[i].rounds[0].ln_b
++        let best: u64 = 0
++        for g in 0..first.len() { if first[g] > first[best] { best = g } }
++        let out = "${names[i / noises]} alone ${lib.gases[best].name} ${fixed(first[best], 1)}"
++        for f in 0..found.len() {
++            if found[f].0 != i { continue }
++            out.push(" FOUND ${lib.gases[found[f].1].name} ${fixed(looks[i].ln_b[found[f].1], 1)}")
++            if !checked { continue }
++            for c in said[f].checks {
++                let how = match c.outcome { .Survived => "ok", .Explained => "EXPLAINED", .NotRun(_) => "open" }
++                out.push(" [${c.name}: $how]")
++            }
++        }
++        out
++    }
++}
++
++/// For plan 2 of docs/research/27: SIMULATED spectra as above, one for each entry of `faults`, each with noise of its own. The search runs on those in which one gas
++/// alone reaches ln B `from` by `draws` guesses from the whole range of each family. Then "Detector slope or jump" on each gas found.
++pub fn checked_finds(s: Subject, lib: Library, faults: Vec<Vec<Fault>>, names: Vec<str>, seed: u64, draws: u64, from: f64, tests: u64) -> Vec<str> needs { std.tasks.Tasks } {
++    let l = looks_of([s.clone()], lib)[0].clone()
++    let line = std.f64.ln(tests.to_f64() / evidence.NOISE_P)
++    let sight = sight_of(l.data)
++    // One family after another: no gas, then each gas.
++    let bank = std.tasks.par_map_dynamic(Vec.from_fn(lib.gases.len() + 1) { g => g }, 1) { g =>
++        let gases: Vec<u64> = if g == 0 { [] } else { [g - 1] }
++        let chosen = gases.map { i => lib.gases[i].clone() }
++        let rng = std.rand.seeded(1000 + g)
++        Vec.from_fn(draws) { _ =>
++            let u = Vec.from_fn(2 + gases.len()) { _ => rng.unit() }
++            seen_by(sight, l.body, guess(l.body, job(l, gases.clone()).family, u), chosen, lib.pairs)
++        }
++    }
++    let errors = l.data.map { part => errors_of(part) }
++    let spectra = Vec.from_fn(faults.len()) { i =>
++        let rng = std.rand.seeded(1000000 * seed + i)
++        let clean = faulty(l.data, faults[i])
++        Vec.from_fn(clean.len()) { p => Vec.from_fn(clean[p].len()) { k => Bin { depth: clean[p][k] + l.data[p][k].err * rng.normal(), ..l.data[p][k] } } }
++    }
++    let quick = std.tasks.par_map_dynamic(Vec.from_fn(faults.len()) { i => i }, 1) { i =>
++        let depths = spectra[i].map { part => part.map { b => b.depth } }
++        let ln_z = bank.map { models =>
++            let sum = -std.f64.INFINITY
++            for m in models {
++                let .Some(d) = m else { continue }
++                let ln_l: f64 = 0.0
++                for p in 0..depths.len() { ln_l += ln_likelihood(errors[p], depths[p], d[p]) }
++                sum = ln_add(sum, ln_l)
++            }
++            sum
++        }
++        let best = -std.f64.INFINITY
++        for g in 1..ln_z.len() { best = std.f64.max(best, ln_z[g] - ln_z[0]) }
++        best
++    }
++    let near = Vec.from_fn(faults.len()) { i => i }.filter { i => quick[i] >= from }
++    let looks = near.map { i =>
++        let planet = Planet { target: evidence.Target { name: "SIMULATED $i", ..l.subject.planet.target.clone() }, ..l.subject.planet.clone() }
++        Look { data: spectra[i].clone(), subject: Subject { planet, versions: l.subject.versions.clone() }, ..l.clone() }
++    }
++    climb(mut looks, lib) { jobs => std.tasks.par_map_dynamic(jobs, 1) { j => weigh(lib, j.body, j.data, j.family) } }
++    let _ = counted(mut looks)
++    let found = strongest_looks(looks, line)
++    let out: Vec<str> = ["SPECTRA ${faults.len()} NEAR ${near.len()} FINDS ${found.len()}"]
++    for i in 0..near.len() { out.push("QUICK ${names[near[i]]} ${fixed(quick[near[i]], 2)} ${if looks[i].used.is_empty() { "-" } else { std.text.join(looks[i].used.map { g => "${lib.gases[g].name}=${fixed(looks[i].ln_b[g], 2)}" }, ",") }}") }
++    for t in inside_said(looks, found, lib) { out.push(t.clone()) }
++    out
++}
++
++/// What "Detector slope or jump" says of each find, with the ln B of each of its fits.
++priv fn inside_said(looks: Vec<Look>, found: Vec<(u64, u64)>, lib: Library) -> Vec<str> needs { std.tasks.Tasks } {
++    let twists: Vec<(u64, Twist)> = []
++    for i in 0..found.len() {
++        let (l, g) = found[i]
++        for t in inside_twists(looks[l]) { twists.push((i, t.clone())) }
++    }
++    let jobs: Vec<Job> = []
++    for (i, t) in twists {
++        let (l, g) = found[i]
++        for gases in [looks[l].used.clone(), minus(looks[l].used, g)] {
++            jobs.push(Job { body: looks[l].body, data: t.data.clone(), family: Family { gases: gases.clone(), haze: false, spots: false, within: t.within.clone() } })
++        }
++    }
++    let got = std.tasks.par_map_dynamic(jobs, 1) { j => weigh(lib, j.body, j.data, j.family) }
++    Vec.from_fn(found.len()) { i =>
++        let (l, g) = found[i]
++        let seen: Vec<(str, str, f64)> = []
++        for k in 0..twists.len() { if twists[k].0 == i { seen.push((twists[k].1.check.clone(), twists[k].1.how.clone(), got[2 * k].ln_z - got[2 * k + 1].ln_z)) } }
++        let how = match slope_or_jump(seen, ENOUGH).outcome { .Survived => "SURVIVED", .Explained => "EXPLAINED", .NotRun(_) => "OPEN" }
++        let versions = names_of(looks[l], looks[l].versions)
++        "FIND ${looks[l].subject.planet.target.name} ${lib.gases[g].name} ${fixed(looks[l].ln_b[g], 2)} $how ${std.text.join(seen.map { t => fixed(t.2, 2) }, " ")} beside ${std.text.join(minus(looks[l].used, g).map { x => lib.gases[x].name.clone() }, ",")} | $versions"
++    }
++}
++
++/// The gases that the search finds on the real planet, and what the check says of them.
++pub fn real_finds(s: Subject, lib: Library, tests: u64) -> Vec<str> needs { std.tasks.Tasks } {
++    let looks = looks_of([s.clone()], lib)
++    climb(mut looks, lib) { jobs => std.tasks.par_map_dynamic(jobs, 1) { j => weigh(lib, j.body, j.data, j.family) } }
++    let _ = counted(mut looks)
++    inside_said(looks, strongest_looks(looks, std.f64.ln(tests.to_f64() / evidence.NOISE_P)), lib)
++}
++
++/// The count of the search with gases added, and what the check says of each that is found. `known` are the gases found on the planet, `gases` those to add, and none
++/// stands for the report's. The first `skip` noises are passed over: with 0 they are the report's. One line for each gas, height and air.
++pub fn added_finds(s: Subject, lib: Library, known: Vec<str>, gases: Vec<str>, noises: u64, skip: u64, more: u64, tests: u64) -> Vec<str> needs { std.tasks.Tasks } {
++    let line = std.f64.ln(tests.to_f64() / evidence.NOISE_P)
++    let l = looks_of([s.clone()], lib)[0].clone()
++    for name in known {
++        let .Some(g) = std.slice.find_index(lib.gases) { x => x.name == name } else { continue }
++        l.used.push(g)
++        l.ln_mean_b[g] = std.f64.INFINITY
++    }
++    let airs = airs_of(l, lib, line, more)
++    let jobs: Vec<(u64, u64, f64)> = []
++    for g in 0..lib.gases.len() {
++        if !(if gases.is_empty() { MEASURED.to_vec() } else { gases.clone() }).contains(lib.gases[g].name) { continue }
++        for height in ADDED { for a in 0..airs.len() { jobs.push((a, g, height)) } }
++    }
++    std.tasks.par_map_dynamic(jobs, 1) { j =>
++        let (a, g, height) = j
++        let l = airs[a]
++        let head = "ADDED ${lib.gases[g].name} ${fixed(height, 0)} air $a"
++        let .Some(clean) = mixed_in(l, g, height, lib) else { return "$head cannot" }
++        let noise = noises_of(l, lib, skip + noises)[skip..].to_vec()
++        let plain = strengths(l, g, clean, lib, noise, .None)
++        let hits = Vec.from_fn(noises) { i => i }.filter { i => plain[i] >= line }
++        if hits.is_empty() { return "$head found 0 explained 0 open 0" }
++        let twists = inside_twists(l)
++        let each = twists.map { t => strengths(l, g, clean, lib, noise, t.within) }
++        let explained: u64 = 0
++        let open: u64 = 0
++        let all: Vec<str> = []
++        for i in hits {
++            let seen = Vec.from_fn(twists.len()) { k => (twists[k].check.clone(), twists[k].how.clone(), each[k][i]) }
++            match slope_or_jump(seen, line).outcome { .Survived => {}, .Explained => { explained += 1 }, .NotRun(_) => { open += 1 } }
++            all.push("${fixed(plain[i], 1)}/${std.text.join(seen.map { t => fixed(t.2, 1) }, ",")}")
++        }
++        "$head found ${hits.len()} explained $explained open $open : ${std.text.join(all, " ")}"
++    }
++}
++
++/// The short-cut of `added_finds` beside full fits of the same spectra: for the first `few` noises in which the gas is found, ln B in the search and with each error inside a detector.
++pub fn compared(s: Subject, lib: Library, known: Vec<str>, gas: str, height: f64, noises: u64, few: u64, tests: u64) -> Vec<str> needs { std.tasks.Tasks } {
++    let line = std.f64.ln(tests.to_f64() / evidence.NOISE_P)
++    let l = looks_of([s.clone()], lib)[0].clone()
++    for name in known { for i in 0..lib.gases.len() { if lib.gases[i].name == name { l.used.push(i); l.ln_mean_b[i] = std.f64.INFINITY } } }
++    l = airs_of(l, lib, line, 0)[0].clone()
++    let .Some(g) = std.slice.find_index(lib.gases) { x => x.name == gas } else { return ["no such gas"] }
++    let .Some(clean) = mixed_in(l, g, height, lib) else { return ["cannot"] }
++    let noise = noises_of(l, lib, noises)
++    let ways: Vec<Option<Within>> = [Option.None]
++    for t in inside_twists(l) { ways.push(t.within.clone()) }
++    let quick = std.tasks.par_map_dynamic(ways.clone(), 1) { w => strengths(l, g, clean, lib, noise, w) }
++    let hits = Vec.from_fn(noises) { i => i }.filter { i => quick[0][i] >= line }
++    let jobs: Vec<(u64, u64, bool)> = []
++    for i in 0..std.num.min(few, hits.len()) { for w in 0..ways.len() { for with in [true, false] { jobs.push((hits[i], w, with)) } } }
++    let others = minus(l.used, g)
++    let got = std.tasks.par_map_dynamic(jobs, 1) { j =>
++        let (i, w, with) = j
++        let data = Vec.from_fn(clean.len()) { p => Vec.from_fn(clean[p].len()) { k => Bin { depth: clean[p][k] + noise[i][p][k], ..l.data[p][k] } } }
++        weigh(lib, l.body, data, Family { gases: if with { plus(others, g) } else { others.clone() }, haze: false, spots: false, within: ways[w].clone() }).ln_z
++    }
++    let out: Vec<str> = []
++    for i in 0..std.num.min(few, hits.len()) {
++        let row = "SIMULATED $gas ${fixed(height, 0)} noise ${hits[i]} (short-cut, full):"
++        for w in 0..ways.len() { let at = 2 * (i * ways.len() + w); row.push(" ${fixed(quick[w][hits[i]], 1)},${fixed(got[at] - got[at + 1], 1)}") }
++        out.push(row)
++    }
++    out
++}
+diff --git a/cli/drive.blood b/cli/drive.blood
+new file mode 100644
+index 0000000..5625194
+--- /dev/null
++++ b/cli/drive.blood
+@@ -0,0 +1,68 @@
++namespace cli
++
++/// drive PLANET VERSION+VERSION NOISES SEED quick|full|find|judge FAULT...|@FILE: false gases from SIMULATED errors, for docs/research/27. A FAULT is `none`,
++/// `jump:PART:WAVE:PPM` or `slope:PART:PPM`, and several are joined by commas. A file has the faults of one spectrum in each line.
++/// Four more ask the check "Detector slope or jump", and take other words in the same places. GASES are those found on the planet, joined by +, or `none`:
++///     PLANET VERSIONS GUESSES SEED errors @FILE      each spectrum of the file with noise of its own: what the search finds, and what the check says of it
++///     PLANET VERSIONS NOISES MORE_AIRS added GASES [ADD [SKIP]]   gases added as in the report, and what the check says of each that is found. ADD are the gases to
++///         add, joined by +, else the report's. SKIP passes over so many noises, else they are the report's
++///     PLANET VERSIONS NOISES FEW compare GASES GAS HEIGHT   the short-cut of `added` beside full fits
++///     PLANET x 0 0 real none                         the gases of the real planet, by all its versions
++priv fn driven(a: Vec<str>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { archive.Error, std.sys.IoError, air.Bad } {
++    let (lib, _) = load_library()?
++    let wanted = a[1].split("+")
++    let a = if a[5].starts_with("@") { with_lines(a)? } else { a.clone() }
++    for l in air.catalog() {
++        if l.planet.target.name != a[0] { continue }
++        let s = load(l)?
++        let one = air.Subject { planet: s.planet.clone(), versions: s.versions.filter { v => wanted.contains(v.name) } }
++        let faults: Vec<Vec<air.Fault>> = a.slice(5, a.len()).map { t => t.split(",").map { one => fault(one) } }
++        if a[4] == "errors" {
++            // Here the third word is how many guesses for each family.
++            for t in air.checked_finds(one, lib, faults, a.slice(5, a.len()), std.num.parse_u64(a[3]) ?? 0, std.num.parse_u64(a[2]) ?? 0, 6.0, 525) { std.sys.Stdio.write_out("$t\n")? }
++            return
++        }
++        if a[4] == "added" {
++            let add: Vec<str> = if a.len() > 6 { a[6].split("+") } else { [] }
++            let skip = if a.len() > 7 { std.num.parse_u64(a[7]) ?? 0 } else { 0 }
++            for t in air.added_finds(one, lib, a[5].split("+"), add, std.num.parse_u64(a[2]) ?? 0, skip, std.num.parse_u64(a[3]) ?? 0, 525) { std.sys.Stdio.write_out("$t\n")? }
++            return
++        }
++        if a[4] == "compare" {
++            for t in air.compared(one, lib, a[5].split("+"), a[6], std.num.parse_f64(a[7]) ?? 0.0, std.num.parse_u64(a[2]) ?? 0, std.num.parse_u64(a[3]) ?? 0, 525) { std.sys.Stdio.write_out("$t\n")? }
++            return
++        }
++        if a[4] == "real" {
++            for t in air.real_finds(s, lib, 525) { std.sys.Stdio.write_out("$t\n")? }
++            return
++        }
++        if a[4] == "judge" || a[4] == "find" {
++            for t in air.false_finds(one, lib, faults, a.slice(5, a.len()), std.num.parse_u64(a[2]) ?? 0, std.num.parse_u64(a[3]) ?? 0, 525, a[4] == "judge") { std.sys.Stdio.write_out("$t\n")? }
++            return
++        }
++        let got = air.false_gases(one, lib, faults, std.num.parse_u64(a[2]) ?? 0, std.num.parse_u64(a[3]) ?? 0, a[4] == "full")
++        for f in 0..got.len() {
++            // One line for each noise: the fault, then every gas with its ln B.
++            for each in got[f] {
++                let line = "${a[5 + f]}"
++                for g in 0..each.len() { line.push(" ${lib.gases[g].name}=${std.text.fmt_f64_fixed(each[g], 2)}") }
++                std.sys.Stdio.write_out("$line\n")?
++            }
++        }
++    }
++}
++
++/// The faults from a file, one spectrum in each line.
++priv fn with_lines(a: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
++    let out = a.slice(0, 5)
++    for l in std.text.from_utf8_lossy(std.sys.Fs.read(a[5].strip_prefix("@") ?? "")?).split("\n") { if !l.is_empty() { out.push(l.clone()) } }
++    out
++}
++
++priv fn fault(t: str) -> air.Fault {
++    let w = t.split(":")
++    let x = Vec.from_fn(w.len()) { i => std.num.parse_f64(w[i]) ?? 0.0 }
++    if w[0] == "jump" { air.Fault { jump: true, part: x[1].to_u64(), at: x[2], ppm: x[3] } }
++    else if w[0] == "slope" { air.Fault { jump: false, part: x[1].to_u64(), at: 0.0, ppm: x[2] } }
++    else { air.Fault { jump: false, part: 99, at: 0.0, ppm: 0.0 } }
++}
+diff --git a/cli/main.blood b/cli/main.blood
+index e3b6091..aec6c9c 100644
+--- a/cli/main.blood
++++ b/cli/main.blood
+@@ -64,8 +64,8 @@ const MAX_BYTES: u64 = 4_000_000_000
+ /// answer takes over a slow line does not matter, as long as it comes.
+ const ANSWER_SECONDS: u64 = 90
+ 
+-pub fn main() -> u8 {
+-    provide { std.sys.Host, std.tasks.PoolTasks } { started(std.os.args()) }
++pub fn main() fails { archive.Error, std.sys.IoError, air.Bad } {
++    provide { std.sys.Host, std.tasks.PoolTasks } { driven(std.os.args())? }
+ }
+ 
+ /// For how many minutes a search waits for an archive that cannot be reached. Ours: longer than most outages, and not so long that a

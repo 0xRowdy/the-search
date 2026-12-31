@@ -158,16 +158,25 @@ test "completeness is measured with each planet's own air and noise" {
     let lib = Library { gases: [Gas { name: "CO2", ..band("A", 100) }], ..toy()? }
     // A band of 100 ppm that was found on X b, and one that nobody found of 300 ppm on Y b: in the best model, but under the line.
     let found = Look { used: [0], ln_mean_b: [50.0], ..fitted_planet(lib, 100.0, 4) }
+    found.subject.versions[0].instrument = .G395H
     let missed = Look { data: [seen_with(300.0, 0.0, 4)], ln_mean_b: [2.5], ..found.clone() }
     missed.subject.planet.target.name = "Y b"
     provide { std.tasks.PoolTasks, Quiet } {
         let rows = found_again([found, missed.clone()], lib, 3.0, [60.0], 40, 1)
         // Beside noise of 3 ppm a band of 60 ppm is plain in any air.
-        assert rows.slice(0, 2).map { r => r.signal.clone() } == ["Any gas on X b, nothing added", "CO2 on X b, 60 ppm (1 other airs 100-100%)"]
+        assert rows.slice(0, 2).map { r => r.signal.clone() } == [
+            // The band is the last four of 12 points. So it is a step, and one of 60 ppm is not much more than 1 sigma of the measured size.
+            "Any gas on X b, nothing added", "CO2 on X b, 60 ppm (1 other airs 100-100%; of those found, a slope or jump inside a detector explains 40 and leaves 0 open)",
+        ]
         assert rows.slice(0, 2).map { r => (r.rate.hits, r.rate.n) } == [(0u64, 40u64), (40, 40)]
         // What was not found stays in the noise of its own planet, where it can look like a gas and hide one.
         assert rows.len() == 4 && rows[2].signal == "Any gas on Y b, nothing added" && rows[3].signal.starts_with("CO2 on Y b, 60 ppm (")
         assert rows[2].rate.hits > 0 && rows[3].rate.hits < 40
+        // A band in the middle of the detector is no step.
+        let middle = Library { gases: [Gas { name: "CO2", ..band("B", 104) }], ..lib.clone() }
+        let quiet = Look { used: [], ln_mean_b: [0.0], ..fitted_planet(lib, 0.0, 4) }
+        quiet.subject.versions[0].instrument = .G395H
+        assert found_again([quiet], middle, 3.0, [60.0], 40, 1)[1].signal == "CO2 on X b, 60 ppm (1 other airs 100-100%)"
         // A gas of another name gets no heights.
         let unnamed = Library { gases: [band("A", 100)], ..lib }
         assert found_again([Look { ln_mean_b: [8.5], ..missed }], unnamed, 9.0, [60.0], 1, 1).len() == 1
@@ -188,7 +197,7 @@ test "each gas is weighed in each air, against the line of the search" {
         let wave = (bin_edge(123 - k) + bin_edge(124 - k)) / 2.0
         Bin { wave, width: 0.0101 * wave, depth: 3000.0 - k.to_f64() / 24.0, err: 3.0 }
     }
-    let l = looking([version("a", "1", rising)], lib)[0].clone()
+    let l = looking([Version { instrument: .G395H, ..version("a", "1", rising) }], lib)[0].clone()
     let heavy = Look { body: Body { mass: 4.0 * l.body.mass, ..l.body }, ..l }
     // Half of the planet's temperature and `best[0]` more.
     let temps = airs_of(heavy, lib, 21.0, 1).map { a => 0.5 + a.whole.best[0] }
@@ -199,7 +208,7 @@ test "each gas is weighed in each air, against the line of the search" {
     provide { std.tasks.PoolTasks, Quiet } {
         let rows = found_again([heavy], lib, 21.0, [20.0], 10, 1)
         assert rows.map { r => (r.signal.clone(), r.rate.hits) } == [
-            ("Any gas on X b, nothing added", 0u64), ("CO2 on X b, 20 ppm (1 other airs 100-100%)", 0), ("CH4 on X b, 20 ppm (1 other airs 100-100%)", 10),
+            ("Any gas on X b, nothing added", 0u64), ("CO2 on X b, 20 ppm (1 other airs 100-100%)", 0), ("CH4 on X b, 20 ppm (1 other airs 100-100%; of those found, a slope or jump inside a detector explains 10 and leaves 0 open)", 10),
         ]
     }
 }

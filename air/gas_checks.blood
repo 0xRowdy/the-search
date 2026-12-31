@@ -9,6 +9,7 @@ priv struct Twist {
     data: Vec<Vec<Bin>>
     haze: bool
     spots: bool
+    within: Option<Within>
 }
 
 /// Tries to explain each found gas away. Every pair is (look, gas).
@@ -26,7 +27,7 @@ priv fn judge(looks: Vec<Look>, found: Vec<(u64, u64)>, lib: Library, tests: u64
     for (i, t) in twists {
         let (l, g) = found[i]
         for gases in [looks[l].used.clone(), minus(looks[l].used, g)] {
-            jobs.push(Job { body: looks[l].body, data: t.data.clone(), family: Family { gases: gases.clone(), haze: t.haze, spots: t.spots } })
+            jobs.push(Job { body: looks[l].body, data: t.data.clone(), family: Family { gases: gases.clone(), haze: t.haze, spots: t.spots, within: t.within.clone() } })
         }
     }
     for (i, other) in swaps {
@@ -114,12 +115,16 @@ priv fn detected(
 /// A made-up gas on this planet that every fit favours, in two transits and in another reduction, while no other gas fits in its place.
 priv fn at_best(p: Planet, gas: str, ppm: f64, tests: u64, line: f64, unsaid: str) -> evidence.Detection {
     let sure = std.f64.INFINITY
-    let seen: Vec<(str, str, f64)> = [(name.clone(), "made up", sure) for name in ["Another reduction", "Another transit", "Another transit", "One odd point", "Binning", "Star", "Cloud or haze"]]
+    let seen: Vec<(str, str, f64)> = [(name.clone(), "made up", sure) for name in ["Another reduction", "Another transit", "Another transit", "One odd point", "Binning", "Star", "Cloud or haze", INSIDE, INSIDE_WIDE]]
     evidence.Detection { origin: .Simulated, ..detected(p, gas, ppm, tests, sure, seen, [], line, unsaid, [], "Made up.") }
 }
 
 /// The check for spectra whose own noise is in dispute.
 const DOUBTED: str = "Doubted spectrum"
+
+/// The check that allows for an error inside each detector, and the name under which `seen` has the fits with the larger size.
+const INSIDE: str = "Detector slope or jump"
+const INSIDE_WIDE: str = "Detector slope or jump, wide"
 
 /// What the checks say. `seen` holds (check, how, ln B) for each twist, `rivals` how much better each other gas or pair of
 /// gases fits in the place of this one. `line` is the ln B it takes to tell a gas from none, and so from another gas. `unsaid` names the
@@ -153,10 +158,25 @@ priv fn gas_checks(gas: str, ln_b_flat: f64, seen: Vec<(str, str, f64)>, rivals:
     // `segments` cuts a spectrum where its detectors meet, so the fit that found the gas has an offset for each (docs/adr/0006). It takes one of which nobody
     // said that for a single detector.
     out.push(if unsaid.is_empty() {
-        check("Detector offset", .Survived, "The fit that found the gas lets each detector sit higher or lower by any amount. An error that changes within a detector, such as a slope or a jump, is not tested.")
+        check("Detector offset", .Survived, "The fit that found the gas lets each detector sit higher or lower by any amount.")
     } else { check("Detector offset", .NotRun("nobody said which detectors made $unsaid"), "") })
+    out.push(slope_or_jump(seen, line))
     out.push(another_gas(gas, rivals, line))
     out
+}
+
+/// What the small sizes of `error_inside` are.
+const SMALL: str = "50 ppm is an upper limit for NIRSpec's gratings and NIRISS, rounded up, and MIRI's 150 a best guess, both from differences between published spectra"
+
+/// Whether an error inside a detector could be mistaken for the gas (docs/research/27). `seen` and `line` are those of `gas_checks`.
+priv fn slope_or_jump(seen: Vec<(str, str, f64)>, line: f64) -> evidence.Check {
+    let small = seen.filter { t => t.0 == INSIDE }
+    let wide = seen.filter { t => t.0 == INSIDE_WIDE }
+    if wide.is_empty() { return check(INSIDE, .NotRun("nobody said which instrument took the spectrum"), "") }
+    let text = std.text.join(seen.filter { t => t.0 == INSIDE || t.0 == INSIDE_WIDE }.map { t => "${t.1}: ln B ${fixed(t.2, 1)}${said_of(t.0, t.2, line)}" }, "; ")
+    if small.any({ t => t.2 < ENOUGH }) { check(INSIDE, .Explained, "$text. $SMALL.") }
+    else if wide.any({ t => t.2 < ENOUGH }) { check(INSIDE, .NotRun("gone only if errors of 200 ppm (1 sigma; MIRI 370) are allowed. Too few spectra were compared to rule them out, and for PRISM no size could be measured: $text"), "") }
+    else { check(INSIDE, .Survived, "$text.") }
 }
 
 /// What to add to an ln B that is less than it seems. One transit alone is never expected to pass the line.
@@ -180,7 +200,7 @@ priv fn another_gas(gas: str, rivals: Vec<(str, f64)>, line: f64) -> evidence.Ch
 
 priv fn twists_of(looks: Vec<Look>, l: u64, g: u64, without: Evidence, lib: Library) -> Vec<Twist> {
     let look = looks[l]
-    let same = Twist { check: "", how: "", data: look.data.clone(), haze: false, spots: false }
+    let same = Twist { check: "", how: "", data: look.data.clone(), haze: false, spots: false, within: .None }
     let odd = most_helpful(look, g, without, lib)
     let out: Vec<Twist> = [
         Twist { check: "Cloud or haze", how: "with haze", haze: true, ..same.clone() },
@@ -188,6 +208,7 @@ priv fn twists_of(looks: Vec<Look>, l: u64, g: u64, without: Evidence, lib: Libr
         Twist { check: "Binning", how: "in points twice as wide", data: look.data.map { part => in_pairs(part) }, ..same.clone() },
         Twist { check: "One odd point", how: "without the point at ${fixed(look.data[odd.0][odd.1].wave, 3)} µm", data: drop_point(look.data, odd), ..same.clone() },
     ]
+    out.append_move(inside_twists(look))
     let others = Vec.from_fn(looks.len()) { k => k }.filter { k => k != l && looks[k].subject.planet.target.name == look.subject.planet.target.name }
     // A spectrum that was reduced only once would carry the gas through every comparison, so it stays out of this one.
     let once = look.versions.filter { v => others.all({ k => looks[k].versions.contains(v) }) }
@@ -205,6 +226,19 @@ priv fn twists_of(looks: Vec<Look>, l: u64, g: u64, without: Evidence, lib: Libr
         for v in sure {
             let one = look.subject.versions[v]
             out.push(Twist { check: "Another transit", how: "${one.name} alone", data: segments([one.clone()]), ..same.clone() })
+        }
+    }
+    out
+}
+
+/// The same points with an error allowed for inside each detector: a slope, then a jump, of the small size and then of the wide one (`error_inside`).
+priv fn inside_twists(look: Look) -> Vec<Twist> {
+    let chosen = look.versions.map { v => look.subject.versions[v].clone() }
+    let out: Vec<Twist> = []
+    for (check, wide) in [(INSIDE, false), (INSIDE_WIDE, true)] {
+        for (jump, kind) in [(false, "slopes"), (true, "jumps")] {
+            let within = within_of(chosen, jump, wide)
+            if within.is_some() { out.push(Twist { check: check.clone(), how: "with $kind of ${sizes_text(chosen, wide)}", data: look.data.clone(), haze: false, spots: false, within }) }
         }
     }
     out

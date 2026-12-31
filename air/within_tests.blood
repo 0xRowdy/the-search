@@ -1,0 +1,156 @@
+namespace air
+
+test "a slope or a jump inside a detector is averaged over as a dense covariance does it" {
+    // By tools/check/detector_errors/expected.py: for each of the 40 extra noises and each shape h the normal density with covariance diag(err² + extra²) + size² h hᵀ, integrated over a free offset,
+    // and then the mean of them all. Three points stand on each side of a jump, so there are two places.
+    let waves = [3.0f64, 3.1, 3.2, 3.35, 3.4, 3.5, 3.7]
+    let errs = [20.0f64, 25.0, 30.0, 20.0, 22.0, 28.0, 35.0]
+    let depths = [1010.0f64, 1030.0, 990.0, 1105.0, 1120.0, 1090.0, 1130.0]
+    let model = [1000.0f64, 1005.0, 1010.0, 1020.0, 1015.0, 1010.0, 1000.0]
+    let flat = [1000.0f64; 7]
+    let points = Vec.from_fn(7) { i => Bin { wave: waves[i], width: 0.05, depth: depths[i], err: errs[i] } }
+    let known = [(false, 50.0f64, -32.935527f64, -33.770266f64), (false, 200.0, -31.954629, -32.585921), (true, 50.0, -31.335140, -31.268179), (true, 200.0, -31.429598, -31.054953)]
+    for (jump, size, near, far) in known {
+        let e = errors_for([points.clone()], Family { gases: [], haze: false, spots: false, within: .Some(Within { jump, sizes: [size] }) })
+        assert_near(ln_likelihood(e[0], depths, model), near, 1.0e-5)
+        assert_near(ln_likelihood(e[0], depths, flat), far, 1.0e-5)
+    }
+    assert_near(ln_likelihood(errors_of(points), depths, model), -35.273768, 1.0e-5)
+    // Nothing to allow for: no size, or no room for a jump.
+    assert inside_of(points, errors_of(points), false, 0.0) is .None
+    assert inside_of(points[..5].to_vec(), errors_of(points[..5].to_vec()), true, 50.0) is .None
+}
+
+test "a step can stand in for a gas, and a band in the middle of a detector stays a gas" {
+    let lib = toy()?
+    // SIMULATED, noise of 3 ppm. The band of A is the last four of 12 points, so it is a step. The band of B is the four before them, with eight points around it.
+    // A step of 100 ppm is 2 sigma of the small size. One of 400 ppm is 8 sigma of it, which costs ln B 32, and 2 sigma of the wide size. With PRISM no size was
+    // measured, so nothing is ever explained. The numbers are ln B with a slope and a jump of each size, by tools/check/detector_errors/expected.py.
+    let table: Vec<(Instrument, f64, f64, u64, Vec<f64>, str)> = [
+        (.G395H, 100.0, 0.0, 0, [23.8, 1.1, 21.5, 0.0], "explained"),
+        (.G395H, 400.0, 0.0, 0, [41.3, 30.2, 37.0, 1.5], "not run"),
+        (.G395H, 0.0, 200.0, 1, [34.6, 34.1, 33.9, 33.1], "survived"),
+        (.Prism, 100.0, 0.0, 0, [21.5, 0.0], "not run"),
+        (.Prism, 0.0, 200.0, 1, [33.9, 33.1], "survived"),
+        (.Unknown, 100.0, 0.0, 0, [], "not run: nobody said which instrument took the spectrum"),
+    ]
+    for (instrument, a, b, gas, ln_b, want) in table {
+        let l = looking([Version { instrument, ..version("a", "1", seen_with(a, b, 3)) }], lib)[0].clone()
+        l.used = [gas]
+        let seen: Vec<(str, str, f64)> = []
+        for t in inside_twists(l) {
+            let family = Family { within: t.within.clone(), ..job(l, [gas]).family }
+            let with = weigh(lib, l.body, t.data, family)
+            let without = weigh(lib, l.body, t.data, Family { gases: [], ..family })
+            seen.push((t.check.clone(), t.how.clone(), with.ln_z - without.ln_z))
+        }
+        assert seen.len() == ln_b.len()
+        // Two fits, each good to about 0.4, and a mean over random guesses that is no better for the highest band.
+        for i in 0..seen.len() { assert_near(seen[i].2, ln_b[i], 2.5) }
+        let c = slope_or_jump(seen, 9.0)
+        if !told([c.clone()], INSIDE).starts_with(want) { std.test.fail_msg("$instrument $a $b: ${told([c], INSIDE)}, not $want") }
+    }
+}
+
+test "a gas that was found is fitted again with an error inside its detector" {
+    let lib = toy()?
+    // SIMULATED, as in the test above: a step of 100 ppm that passes for A. Only the fits with an error inside the detector are real ones. The others are made
+    // up so that the gas stands if any of them, with the gas or without it, takes the place of a real one.
+    let l = looking([Version { instrument: .G395H, ..version("a", "1", seen_with(100.0, 0.0, 3)) }], lib)[0].clone()
+    l.used = [0]
+    l.ln_mean_b[0] = 20.0
+    l.ln_b[0] = 20.0
+    l.whole = telling([job(l, [0])], lib, [])[0].clone()
+    let d = judge([l], [(0u64, 0u64)], lib, 24, 9.0) { jobs =>
+        jobs.map { j =>
+            if j.family.within is .Some(_) { return weigh(lib, j.body, j.data, j.family) }
+            Evidence { ln_z: if j.family.gases.contains(0) { 1000.0 } else { -1000.0 }, ..telling([j.clone()], lib, [])[0].clone() }
+        }
+    }
+    assert told(d[0].checks, INSIDE) == "explained"
+    assert told(d[0].checks, "Cloud or haze") == "survived"
+}
+
+test "the fits allow for errors only in the spectra that they are made of" {
+    let lib = toy()?
+    // Two reductions of one transit are fitted apart, so each look has one of them.
+    let looks = looking([Version { instrument: .G395H, ..version("a", "1", seen_with(0.0, 0.0, 1)) }, Version { instrument: .Miri, ..version("b", "1", seen_with(0.0, 0.0, 2)) }], lib)
+    assert looks.map { l => l.versions.clone() } == [[0u64], [1u64]]
+    // docs/research/27: 50 and 200 ppm, with MIRI 150 and 370.
+    for (l, small, wide) in [(0u64, 50.0f64, 200.0f64), (1, 150.0, 370.0)] {
+        let got = inside_twists(looks[l])
+        assert got.map { t => t.within.clone() } == [.Some(Within { jump: false, sizes: [small] }), .Some(Within { jump: true, sizes: [small] }), .Some(Within { jump: false, sizes: [wide] }), .Some(Within { jump: true, sizes: [wide] })]
+        assert got[0].how == "with slopes of ${fixed(small, 0)} ppm (1 sigma)"
+        assert got[3].how == "with jumps of ${fixed(wide, 0)} ppm (1 sigma)"
+    }
+}
+
+test "only gases that were found can be lost to an error inside a detector" {
+    let lib = toy()?
+    let l = fitted_planet(lib, 0.0, 4)
+    l.subject.versions[0].instrument = .G395H
+    // A step of 60 ppm, SIMULATED, in 10 noises. A slope or a jump explains it in each, but only three were found.
+    assert lost_inside(l, 0, 60.0, lib, Vec.from_fn(10) { i => i < 3 }) == (3u64, 0u64)
+    assert lost_inside(l, 0, 60.0, lib, Vec.from_fn(10) { _ => false }) == (0u64, 0u64)
+}
+
+test "what the fits with an error inside a detector say" {
+    let small = "Detector slope or jump"
+    let wide = "Detector slope or jump, wide"
+    // ln B with slopes and with jumps of the small size, then of the wide one. A gas is gone below ln 99 = 4.595.
+    let table: Vec<(Vec<f64>, Vec<f64>, str)> = [
+        ([9.0, 8.0], [7.0, 6.0], "survived"),
+        ([9.0, 4.5], [7.0, 6.0], "explained"),
+        ([4.5, 9.0], [3.0, 2.0], "explained"),
+        ([9.0, 8.0], [4.7, 4.5], "not run: gone only if errors of 200 ppm (1 sigma; MIRI 370) are allowed. Too few spectra were compared to rule them out, and for PRISM no size could be measured: way: ln B 9.0; way: ln B 8.0, too little to count as found (9.0); way: ln B 4.7, too little to count as found (9.0); way: ln B 4.5"),
+        // PRISM has no small size.
+        ([], [4.5, 9.0], "not run: gone only if errors of 200 ppm (1 sigma; MIRI 370) are allowed. Too few spectra were compared to rule them out, and for PRISM no size could be measured: way: ln B 4.5; way: ln B 9.0"),
+        ([], [], "not run: nobody said which instrument took the spectrum"),
+    ]
+    for (a, b, want) in table {
+        let seen = a.map { x => (small.clone(), "way", x) }
+        for x in b { seen.push((wide.clone(), "way", x)) }
+        assert told(gas_checks("CO2", 20.0, seen, [], 9.0, ""), small) == want
+    }
+    // It stands, but nobody would have found it with such an error.
+    let faint = gas_checks("CO2", 20.0, [(small.clone(), "way", 9.0), (wide.clone(), "way", 6.0)], [], 9.0, "").filter { c => c.name == small }
+    assert faint[0].detail == "way: ln B 9.0; way: ln B 6.0, too little to count as found (9.0)."
+    // What explains it is called what it is.
+    let gone = gas_checks("CO2", 20.0, [(small.clone(), "way", 3.0), (wide, "way", 2.0)], [], 9.0, "").filter { c => c.name == small }
+    assert gone[0].detail == "way: ln B 3.0; way: ln B 2.0. 50 ppm is an upper limit for NIRSpec's gratings and NIRISS, rounded up, and MIRI's 150 a best guess, both from differences between published spectra."
+}
+
+test "each segment gets the size of its own instrument" {
+    let v = seen_with(0.0, 0.0, 1)
+    let seam = bin_edge(106)
+    let some: Vec<Version> = [
+        Version { instrument: .G395H, detectors: .MeetAt { wave: seam }, ..version("a", "1", v) },
+        Version { instrument: .Prism, ..version("b", "2", v) },
+        Version { instrument: .Miri, ..version("c", "3", v) },
+        // One point beside a free offset says nothing, so `segments` leaves it out, and it gets no size.
+        Version { instrument: .Niriss, detectors: .MeetAt { wave: bin_edge(111) }, ..version("d", "4", v) },
+    ]
+    // docs/research/27: small 50, 50, none, 150, 50 ppm, and wide 200, 200, 200, 370, 200.
+    assert within_of(some, true, false) == .Some(Within { jump: true, sizes: [50.0, 50.0, 0.0, 150.0, 50.0] })
+    assert within_of(some, false, true) == .Some(Within { jump: false, sizes: [200.0, 200.0, 200.0, 370.0, 200.0] })
+    assert segments(some).len() == 5
+    assert within_of(some[1..2].to_vec(), true, false) is .None
+    assert sizes_text(some, false) == "50 ppm (1 sigma; none in PRISM; MIRI 150)"
+    assert sizes_text(some, true) == "200 ppm (1 sigma; MIRI 370)"
+    assert sizes_text(some[2..3].to_vec(), false) == "150 ppm (1 sigma)"
+}
+
+test "every listed spectrum says what took it" {
+    let named: u64 = 0
+    let bare: Vec<(str, Instrument)> = []
+    for l in catalog() {
+        for v in l.versions {
+            assert v.detectors != .Unknown
+            let said: Vec<Instrument> = [i for (word, i) in [("G395H", Instrument.G395H), ("G235H", .G235H), ("PRISM", .Prism), ("NIRISS", .Niriss), ("MIRI", .Miri)] if v.name.contains(word)]
+            if said.is_empty() { bare.push((l.planet.target.name.clone(), v.instrument)) } else { named += 1; assert said == [v.instrument] }
+        }
+    }
+    // Scarsdale et al. 2024 (arXiv:2409.07552) took both visits with G395H, and each was reduced twice.
+    assert bare == Vec.from_fn(4) { _ => ("L 98-59 c", Instrument.G395H) }
+    assert named == 30
+}
