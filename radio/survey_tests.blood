@@ -178,6 +178,36 @@ test "a tone too faint for each scan is found in three of them added up, and lis
     }
 }
 
+test "a tone of the sum that is also heard elsewhere does not count at the target" {
+    provide { std.tasks.PoolTasks } {
+        // SIMULATED: two tones in one band, both too faint for a single scan. One is only at the star, the other as faint on both sides.
+        let both: Vec<(f64, f64, f64)> = [(30_000.0, 9.0, 9.0)]
+        let star: Vec<(f64, f64, f64)> = [(8_000.0, 9.0, 9.0), (30_000.0, 9.0, 9.0)]
+        let r = surveyed([wider(1410.0, 187.5 / 64.0 / 16384.0, 320.0 * i.to_f64(), if i % 2 == 0 { star.view_of() } else { both.view_of() }, 1 + i) for i in 0..6], .Real)?
+        assert r.detections.len() == 1 && r.searched.contains(" show 2 more that no scan has to show by itself. 1 of those were also there when the telescope pointed elsewhere.")
+        assert details(r.detections[0], "false-alarms-nearby").contains(" pointed at the target: 1. ")
+    }
+}
+
+test "a band with a swapped tone that nobody can judge comes after a band without false alarms" {
+    provide { std.tasks.PoolTasks } {
+        // SIMULATED: 1427 MHz, a border of two bands, is 32768 channels in. The louder tone is above it, and so is the one that is only elsewhere, where the scans of the
+        // star lost their data. So nobody can tell whether that one is at the star too, and it may be a false alarm.
+        let foff = 187.5 / 64.0 / 16384.0
+        let star: Vec<(f64, f64, f64)> = [(8_000.0, 9.0, 8.2), (40_000.0, 9.0, 9.9)]
+        let there: Vec<(f64, f64, f64)> = [(52_000.0, -7.0, 9.0)]
+        let files: Vec<std.bytes.Bytes> = []
+        for i in 0..6 {
+            let f = wider(1427.0 - 32_768.5 * foff, foff, 320.0 * i.to_f64(), if i % 2 == 0 { star.view_of() } else { there.view_of() }, 1 + i)
+            files.push(if i % 2 == 0 { holed(f, 16, 50_500, 50_500 + 3072)? } else { move f })
+        }
+        let r = surveyed(files, .Real)?
+        assert [c.passed for c in r.controls] == [0u64, 0, 0, 1] && r.detections.len() == 2
+        let (first, second) = (numbers_in(r.detections[0].summary), numbers_in(r.detections[1].summary))
+        assert first.0 < 1427.0 && second.0 > 1427.0 && first.1 < second.1
+    }
+}
+
 test "what is as faint elsewhere is counted and not listed" {
     provide { std.tasks.PoolTasks } {
         let both = with_faint([FAINT_TONE], [FAINT_TONE])?
