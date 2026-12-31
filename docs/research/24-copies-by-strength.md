@@ -97,3 +97,38 @@ Chosen with `choose.py` on the whole band of Ross 128, 1.0 to 1.9 GHz, on 2026-1
 - **One pair decides that**, and it may be there by chance: with movements stretched by 0.7 to 1.4, 3 to 13 pairs are found where there can be none. The plan sets no limit for that in families of one clock. We do not take the pair out afterwards.
 - The ratio of two lines of one clock changes by 0.27 (ln) from scan to scan on the side where they were chosen, and by 0.46 on the other side. Between star and elsewhere it changes by 0.36, of which 0.31 comes from having only three scans on each side. So the side lobes add about 0.18.
 - For bar 2, copies are planted with these: 0.38 from scan to scan (both sides together), and 0.18 between star and elsewhere.
+
+## The answer: it fails at bar 5, and is not built
+
+Counted on 2026-12-30 with s = 0.85. All tones and copies here are SIMULATED and all lists of signals are real, except in bar 1 and 4, where the tones are real too.
+
+| Bar | Asked for | Found | |
+|---|---|---|---|
+| 1. blc1 | stays explained by both lookalikes | `Explained` by the one at 712 MHz, for every s from 0.4 on. The strengths of [note 06](06-blc1.md) allow the one at 856 MHz too, but the search does not find that line elsewhere, so it does not count today either | holds |
+| 2. Copies are noticed | 97 of 100 of the tones that would pass without one | no tone would pass without one | cannot be counted |
+| 3. `Explained` with no copy | about 1 in 100, at most 3% | Ross 128: 5 of 863 (0.6%, 0.2 to 1.3%), just as today | holds |
+| 4. The explained tones of results-5 | none becomes `Survived` | Barnard's star, 1.8 to 2.7 GHz: 10 of 11 stay explained, and the one at 2188.442 MHz becomes `NotRun`. The 6 of Lalande 21185 were not asked | holds as far as asked |
+| **5. It is worth it** | half of the slow and half of the fast tones with S/N 70 pass | **Ross 128: 0 of 79 slow and 0 of 81 fast** of those that pass every other check. With S/N 30 and 45 none either | **fails** |
+| 6. Other stars | the same | Barnard's star: 0 of 170 and 0 of 176 in its two bands. Wolf 359 and Lalande 21185 were not asked | fails |
+
+Bar 7, the open tones of results-5, was not asked, and will not be with this rule.
+
+**It is not the one odd pair.** These are the tones of Ross 128 with S/N 70 that no match holds back, if less scatter were allowed. We looked at this after the answer, to understand it:
+
+| Scatter | Slow, of 79 | Fast, of 81 | Slow, if only p = 1 counts | Fast, if only p = 1 counts | blc1 |
+|---:|---:|---:|---:|---:|---|
+| 0 (noise only) | 40 | 20 | 79 | 79 | lost |
+| 0.2 | 23 | 4 | 77 | 47 | lost |
+| 0.3 | 1 | 0 | 48 | 16 | lost |
+| 0.4 | 0 | 0 | 17 | 2 | kept |
+| 0.5, the least that the plan allows | 0 | 0 | 0 | 0 | kept |
+| 0.85 | 0 | 0 | 0 | 0 | kept |
+
+So no scatter both keeps blc1 and lets half of the tones through.
+
+**Why the piece misled us.** It holds 36 of 308 coarse channels, and quiet ones. There a slow tone had about 16 matches, all of them lines that last, and strengths do tell those from a tone that comes and goes. In the whole band a slow tone with S/N 70 matches at 3,516 places (median) and a fast one at 545. With s = 0.5
+159 and 240 are left. Most of them are not lines that last: they are found in three or four scans, and among so many some come and go with the tone by accident.
+
+**blc1 leaves less room than we thought.** With the S/N that the search itself measures, its ratio to the line at 712 MHz is 0.09, 0.49, 0.08 and 0.19. With the numbers of note 06 it was 0.10, 0.16, 0.07 and 0.18. So the least scatter that keeps it is 0.4, not 0.2.
+
+The check stays as it is. In a band this crowded it goes on saying that nobody can tell.
