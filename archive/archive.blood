@@ -10,8 +10,8 @@ pub enum Error {
     /// The file on the server is no longer the one that was being read in parts.
     Changed { url: str, want: str, got: str }
     /// This computer could not write down what it fetched: its disk is full, a quota is used up, or curl may not write there. `detail` is what curl or
-    /// the system said, and what to do. That is not the archive's fault, and nothing else can be kept either, so whoever gets this has to end and not
-    /// go on without the answer.
+    /// the system said, and what that means. That is not the archive's fault, and nothing else can be kept either, so whoever gets this has to end and
+    /// not go on without the answer.
     Full { url: str, detail: str }
 }
 
@@ -60,7 +60,9 @@ priv fn no_room_for(kind: std.sys.IoKind) -> Option<(str, str)> {
     .None
 }
 
-const NOT_WRITTEN_DOWN: str = "This computer could not write the answer down"
+const NOT_WRITTEN_DOWN: str = "This computer could not write an answer down"
+/// Curl does not say why it could not. It also ends with `NOT_WRITTEN` if it may not write there, and how much room an answer needs is not known either.
+const BY_CURL: str = "$NOT_WRITTEN_DOWN: there may be too little room for it on the disk or in your quota, or curl is not allowed to write to that folder"
 
 /// What came of writing a file of our own beside those that curl writes: every write of this package goes through here.
 priv fn written<T>(move done: std.Result<T, std.sys.IoError>, url: str) -> T fails { Error, std.sys.IoError } {
@@ -71,19 +73,6 @@ priv fn written<T>(move done: std.Result<T, std.sys.IoError>, url: str) -> T fai
             fail e
         }
     }
-}
-
-/// So much curl writes at a time (CURL_MAX_WRITE_SIZE, https://curl.se/libcurl/c/CURLOPT_WRITEFUNCTION.html).
-const AT_A_TIME: u64 = 16_384
-
-/// Why curl could not write to `to`. It does not say, and it also ends with `NOT_WRITTEN` if it may not write there, so the program tries it itself. It
-/// writes beside that file and not into it: at the end of a file there can be room on a full disk.
-priv fn why_not(to: str) -> str needs { std.sys.Fs } {
-    let beside = "$to-room"
-    let tried = try std.sys.Fs.write_atomic(beside, "0".repeat(AT_A_TIME))
-    let _ = try std.sys.Fs.remove(beside)
-    let .Err(e) = tried else { return "$NOT_WRITTEN_DOWN. The program itself can write to the same folder now, so either curl may not, or the disk was full for a moment" }
-    "$NOT_WRITTEN_DOWN: ${if no_room_for(e.kind) is .Some((_, why)) { why } else { "the program itself cannot write there either (${e.kind})" }}"
 }
 
 /// The lowercase hex SHA-256 of a file and its length, read a piece at a time to its end.
@@ -384,7 +373,7 @@ priv fn download(
 /// Runs curl, which writes the answer to the file `to`. Gives the status, Content-Range and ETag, a line each. `still_seconds` is as in `fetch_live`,
 /// and 0 for a file.
 priv fn transfer(url: str, to: str, max_bytes: u64, protocols: str, range: str, still_seconds: u64 = 0, agent: str = "", once: bool = false, question: str = "") -> Vec<str>
-    needs { std.sys.Fs, std.sys.Process }
+    needs { std.sys.Process }
     fails { Error, std.sys.IoError }
 {
     let cmd = std.sys.command("curl")
@@ -396,7 +385,7 @@ priv fn transfer(url: str, to: str, max_bytes: u64, protocols: str, range: str, 
         let said = [l.trim().clone() for l in all.split("\n") if l.starts_with("curl: (")]
         let why = if !said.is_empty() { said[said.len() - 1].clone() } else if !all.is_empty() { all.clone() } else { "curl ended with ${out.status}" }
         // By the number and not by the words: of a short answer curl 8.23.0 says "curl: curl: (23) Failed writing body".
-        if out.status is .Code(NOT_WRITTEN) { fail Error.Full { url: url.clone(), detail: "$why. ${why_not(to)}" } }
+        if out.status is .Code(NOT_WRITTEN) { fail Error.Full { url: url.clone(), detail: "$why. $BY_CURL" } }
         fail Error.Transfer { url: url.clone(), detail: if timed_out(why) { "$why. $SILENT_OR_SLOW" } else { why } }
     }
     let lines = out.stdout.split("\n")

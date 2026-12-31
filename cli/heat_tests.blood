@@ -342,9 +342,9 @@ test "an archive that takes the questions and says nothing costs a search a quar
     }
 }
 
-/// As curl 8.23.0 says it on Linux when the disk is full, and what the program adds if it can write there itself.
+/// As curl 8.23.0 says it on Linux when the disk is full, and what the program adds.
 const NO_ROOM: str = "curl: (23) Failure writing output to destination, passed 16384 returned 4096"
-const BUT_WE_CAN: str = ". This computer could not write the answer down. The program itself can write to the same folder now, so either curl may not, or the disk was full for a moment"
+const NOT_DOWN: str = ". This computer could not write an answer down: there may be too little room for it on the disk or in your quota, or curl is not allowed to write to that folder"
 
 /// One of the parts of a search that ask about stars, and what ended it.
 priv fn how_ended(which: str, stars: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, tiles: Vec<heat.Tile>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { archive.Error, std.sys.IoError, heat.Bad } {
@@ -383,13 +383,13 @@ test "a search ends at the first answer about a star that cannot be written down
         for (which, words, n) in cases {
             // One after the other: nothing more is asked.
             provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, KeepOutput, FakeCurl(and(web, [])), Failing(words.clone(), NO_ROOM.clone()) } {
-                assert how_ended(which, stars, tools, usual, tiles)? == "$NO_ROOM$BUT_WE_CAN" && Tried.times() == 1
+                assert how_ended(which, stars, tools, usual, tiles)? == "$NO_ROOM$NOT_DOWN" && Tried.times() == 1
                 // Nobody is said to be silent.
                 assert !std.sys.Fs.exists("out")?
             }
             // Five at a time: no more than were under way.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(and(web, [])), Failing(words.clone(), NO_ROOM.clone()) } {
-                assert how_ended(which, stars, tools, usual, tiles)? == "$NO_ROOM$BUT_WE_CAN" && Tried.times() <= 5
+                assert how_ended(which, stars, tools, usual, tiles)? == "$NO_ROOM$NOT_DOWN" && Tried.times() <= 5
             }
             // An archive that gives no answer ends nothing, as ever: it is asked about each star.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(and(web, [])), Failing(words.clone(), "curl: (22) The requested URL returned error: 404") } {
@@ -405,7 +405,7 @@ test "every command that cannot write an answer down ends there, says why and wh
             provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, KeepOutput, FakeCurl([]), Failing(words.clone(), NO_ROOM.clone()) } {
                 assert started([a.clone() for a in args.split(" ")]) == 1 && Tried.times() == 1
                 let out = std.sys.Fs.read_text("out")?
-                assert out.contains("the-search: cannot fetch https://") && out.ends_with(": $NO_ROOM$BUT_WE_CAN. What is complete is kept in the folder data, and a new run goes on from there\n")
+                assert out.contains("the-search: cannot fetch https://") && out.ends_with(": $NO_ROOM$NOT_DOWN. What is complete is kept in the folder data, and a new run goes on from there\n")
             }
         }
     }
@@ -421,12 +421,42 @@ layer FullOnce(): std.sys.Fs needs { std.sys.Fs } {
     ..
 }
 
-test "once the program itself finds no room, no other part of verify asks anybody" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl([]), std.tasks.PoolTasks } {
-        provide { Counted, FullOnce } { assert started(["verify"]) == 1 && Counts.questions() == 0 }
-        let out = std.sys.Fs.read_text("out")?
-        assert out.contains("data/part: No space left on device. This computer could not write the answer down: its disk is full. Make room first. What is complete is kept in the folder data, and a new run goes on from there\n")
-        for part in ["radio", "air", "roman", "heat"] { assert out.contains("failed: verify $part\n") }
+const GASES: str = "air/data/opacity"
+
+/// The lines that `verify --live` prints, and how many questions it puts, if nobody can be reached. But an address with `words` in it can, and curl cannot
+/// write its answer down. Or the program itself finds no room once, if it is `by_us`. The files that come with the program are where they should be.
+priv fn verified(words: str, by_us: bool) -> (Vec<str>, u64) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    let opacity = [("$GASES/${f.name}", std.sys.Fs.read("$GASES/${f.name}")?) for f in std.sys.Fs.list(GASES)?]
+    provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([]), Failing(words.clone(), NO_ROOM.clone()) } {
+        std.sys.Fs.make_dir_all(GASES)?
+        for (path, bytes) in opacity { std.sys.Fs.write_atomic(path, bytes)? }
+        provide { Counted } {
+            let args: Vec<str> = ["verify", "--live"]
+            assert (if by_us { provide { FullOnce } { started(args) } } else { started(args) }) == 1
+            ([l.clone() for l in std.sys.Fs.read_text("out")?.split("\n")], Counts.questions())
+        }
+    }
+}
+
+test "a part of verify that has no room for its data is named, and every other part does what it does without that" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let not_run = "not run: radio, because this computer could not write down the data that it needs"
+        let (usual, asked) = verified("nobody", false)?
+        // The first part that fetches anything is the one with the largest file.
+        for (words, by_us, says, fewer) in [
+            ("Voyager1.single_coarse", false, "$NO_ROOM$NOT_DOWN", 0u64),
+            ("nobody", true, "data/part: No space left on device. This computer could not write an answer down: its disk is full. Make room first", 1),
+        ] {
+            let (lines, questions) = verified(words, by_us)?
+            assert lines.len() == usual.len() && questions == asked - fewer
+            let differ = [i for i in 0..lines.len() if lines[i] != usual[i]]
+            assert differ.len() == 2 && lines[differ[0]].ends_with(": $says. What is complete is kept in the folder data, and a new run goes on from there")
+            assert usual[differ[1]] == "failed: verify radio" && lines[differ[1]] == not_run
+        }
+        // No known answer is said to have failed if all that is wrong is that there is no room. But `verify` does not end as if all were well.
+        let (lines, questions) = verified("http", false)?
+        assert !lines.any({ l => l.starts_with("fail") || l.starts_with("FAIL") }) && lines.contains(not_run)
+        assert [l.clone() for l in lines if l.starts_with("not run: ")].len() == questions && questions > 5
     }
 }
 
@@ -650,7 +680,7 @@ test "a question Gaia does not answer stops the search and no other is put, so n
     }
     // An answer that this computer cannot write down ends the search at once, and nobody calls it Gaia's fault. In this test, because alone it would use nothing real, and `blood test --release` refuses that with `Tasks.Deterministic`.
     provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([]), Failing(GAIA_HOST.clone(), NO_ROOM.clone()), SayUnreachable, archive.SkipUnreachable(WAIT_MINUTES) } {
-        provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..241]) == "full: $NO_ROOM$BUT_WE_CAN" }
+        provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..241]) == "full: $NO_ROOM$NOT_DOWN" }
         assert Tried.times() == 1 && !std.sys.Fs.exists("out")?
     }
 }
@@ -1222,7 +1252,7 @@ test "the whole search, from the archives' answers to what it reports" {
                 std.sys.write_text("picked", "$picked\n")?
                 let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
                 let why = try { let _ = search(tools_of(stars[0]), [answer], tiles, 40.0)?; "a report" } catch { archive.Error.Full { detail, .. } => detail.clone(), _ => ? }
-                assert why == "$NO_ROOM$BUT_WE_CAN" && Tried.times() == 1
+                assert why == "$NO_ROOM$NOT_DOWN" && Tried.times() == 1
             }
         }
     }
