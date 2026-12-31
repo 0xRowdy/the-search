@@ -233,7 +233,7 @@ Both files hold 32 random bytes that serve for nothing else. Without these someb
 
 **How to check this after the round.** Make the pictures from the seed and the two reports with [`pictures.py`](../../tools/pilot/pictures.py) and the versions that it names, numpy 2.4.0 and matplotlib 3.10.8. `key.json` then has the SHA-256 above. We tried it with two trial seeds: macOS on ARM and Linux on x86-64 gave the same `key.json`. The PNG files differ, because each system packs them in its own way. So the key holds the SHA-256 of the pixels: red, green and blue of each, row after row. About one seed in 340 makes no set, because no ordinary star of the right brightness is left ([review](https://github.com/0xRowdy/the-search/pull/249#issuecomment-8238140029)). The script says so and draws nothing.
 
-The pictures of this set were made twice on Linux, with the same bytes. In it none of the numbers above differs between the 75 open and the 22 SIMULATED dips: the smallest P is 0.17. Nobody has looked at the 120 pictures yet, only at the six that explain the choices.
+The pictures of this set were made twice on Linux, with the same bytes. In it none of the numbers above differs between the 75 open and the 22 SIMULATED dips: the smallest P is 0.17. Before the two judges looked at the 120 pictures, nobody had seen them, only the six that explain the choices.
 
 **This is the fourth set.** We threw the first away, because some of its dips had a side missing, and the second, because one of its examples had its bottom missing. The third was judged, and what the judges said led to this one. The first two seeds went with their sets. Of the 120 pictures in each, we had looked at one in the first set and at none in the second.
 
