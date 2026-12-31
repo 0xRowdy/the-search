@@ -51,7 +51,7 @@ have to be, if it knows the receiver.
 
 Real data, searched in December 2026. **[What these numbers mean, and what they do not](docs/results.md)** has the
 details: what chance alone gives, what would have been missed, and what was wrong in earlier versions. The [full
-reports](https://github.com/0xRowdy/the-search/releases/tag/results-5) list every check.
+reports](https://github.com/0xRowdy/the-search/releases/tag/results-6) list every check.
 
 | What it looks for | Searched | Found | Explained | Not fully checked | A person should look |
 |---|---|---:|---:|---:|---:|
@@ -106,8 +106,8 @@ The ten detections in air are five gases on three planets and one doubtful bump.
   likely a star that is too bright for the camera. One is no larger than such stars usually scatter, and one stays
   open ([note 16](docs/research/16-rubin-dips-by-hand.md)). Roman's open dips were not looked at one by one.
 - **A zero is not "nothing is there".** The program would have missed most weak signals, and many strong ones. Of the
-  simulated signals that it did find, none got to "a person should look" ([how far a signal could have
-  got](docs/results.md#how-far-could-a-signal-have-got)).
+  simulated signals that it did find, none got to "a person should look", not even radio tones where nobody may send
+  ([how far a signal could have got](docs/results.md#how-far-could-a-signal-have-got)).
 
 ## Why believe any of it
 

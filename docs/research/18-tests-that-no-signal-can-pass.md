@@ -11,6 +11,7 @@ changes nothing in the program. [ADR 0006](../adr/0006-a-check-that-needs-a-new-
 - **In four of five channels no signal can reach the top, however good it is.** That goes for all 4,930,568 stars of the heat search, all 10
   planets, all 3,278 stars of Rubin and all 203,334 of Roman. [The results](../results.md) already say so. New here are the proof, check by check, and the second reason below.
 - **In radio it is possible on paper on 118 of 4,359 MHz (2.7%)**, where nobody may transmit. A second check, `lookalikes`, let none of the 212 tones pass that it could be asked about.
+  *Added for results-6:* nor any of 4,578 simulated tones that were found there in five whole bands ([results](../results.md#how-far-could-a-signal-have-got)).
 - **There are two reasons, not one.** Some checks can only be `NotRun`. And heat, Rubin and the gas search give no chance that noise did it, and without one nothing gets past
   `Unvetted`. For Rubin the second reason is the one that counts: a made-up star passes all 16 checks and is still `Unvetted`.
 - **Letting such checks pass would be useless.** It lifts 221 Roman dips, which look like stars that eclipse each other ([note 14](14-roman-dips.md)). What tells a
