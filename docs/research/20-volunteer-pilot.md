@@ -130,7 +130,7 @@ faint dips nobody has an answer. A **judged picture** is a small one: at least f
 
 **What to expect from it:**
 
-- **It is little:** 75 judged pictures at most. We looked at 50 open dips once, and each was a V, a U or a part of one ([note 14](14-roman-dips.md#what-the-search-found)). So nearly all will probably be "one dip, the same on both sides", as an ordinary pair of stars makes it. The owner and the people who judge should know that before.
+- **It is little:** 75 judged pictures at most. We looked at 50 open dips once, and each was a V, a U or a part of one ([note 14](14-roman-dips.md#what-the-search-found)). So nearly all will probably be "one dip, the same on both sides", as an ordinary pair of stars makes it. The owner should know that before. The people who judge hear only that each dip most likely has an ordinary reason. More would push them towards A.
 - **It saves no time.** One person sees all 330 open dips in under three hours, at 30 s each **[e]**. Five votes for each picture cost five times that. What they give is a number for how far such a look can be trusted, on real and faint light. One person's look has no such number.
 - **The light curves are published as numbers, with the votes.** Nobody can test a check on a picture. Half of them are published, and half are kept back, so that a check can be tested on some that its author has not seen.
 
@@ -173,7 +173,7 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 - **The files give nothing away by themselves.** They have numbers for names, given by chance after mixing, and are shown in random order. Zooniverse gets no other data with them. They hold no text and no time, and all have the same date.
 - **Somebody who wants to cheat can.** The reports of [results-5](https://github.com/0xRowdy/the-search/releases/tag/results-5) have been public since before the pilot. They say when each open dip was, how long and how deep. The [reviewer](https://github.com/0xRowdy/the-search/pull/249#issuecomment-8238140029) read the points back from the pictures of eight trial sets and compared them with that list. 86% of the open dips and all real eclipses fit their own entry, and of the SIMULATED ones only 3 to 11% fit any. A SIMULATED dip has its time and depth from an open one, but noise moves them a little, and the list is precise enough to show it. We cannot take the list back. So it is a matter of trust, as with the light curves: we ask people not to look there. The round tests people, and nobody wins anything by cheating.
 - **Each picture says "Some pictures here are SIMULATED. This may be one."**, the real ones too. Zooniverse hosts the pictures of every project publicly ([its rules](https://help.zooniverse.org/getting-started/lab-policies/)), and somebody may pass one on without the page around it.
-- **Nobody hears during the round whether they were right.** Zooniverse can tell them at once, but then the answer must be in the data that the page loads, and anybody can read it there. So six other pictures explain the choices beforehand, two for each, with their answers. In place of "This may be one" each of them says whether it is Real or SIMULATED. The first A is SIMULATED and steady. The second is a real eclipse of a brighter pair, whose light also drifts slowly beside the dip. Both of C are SIMULATED, because we know no real one that is certain.
+- **Nobody hears during the round whether they were right.** Zooniverse can tell them at once, but then the answer must be in the data that the page loads, and anybody can read it there. So six other pictures explain the choices beforehand, two for each, with their answers. In place of "This may be one" each of them says whether it is Real or SIMULATED. The first A is SIMULATED and steady. The second is a real eclipse of a brighter pair, whose light also drifts slowly beside the dip. Both of C are SIMULATED, because we know no real one in our data that is certain. Real stars do both: [KIC 3542116](https://arxiv.org/abs/1708.06069) got faint fast and bright again slowly, and at [KOI-94](https://arxiv.org/abs/1209.4362) two planets overlapped in front of their star in the middle of a dip, so that they hid less of it.
 
 ### Can one tell a SIMULATED dip by anything but its shape?
 
@@ -206,9 +206,14 @@ We tried on the published reports of detectors 1 and 2 what the program can deci
 
 ### What the first judges told us
 
-Two agents without the list judged the 45 test pictures of the third set. **Both passed: 45 and 43 of 45 were right**, where 10 of 15 for each choice was asked. So the question works, for them. They also told us what had made them doubt. The mirror line, the narrower panel, the arrows and the rule about a weaker second dip come from that, and so do clearer words in the help. Because of these changes there is a new set, and two other agents judge it.
+Two agents without the list judged the 45 test pictures of the third set. **Both passed: 45 and 43 of 45 were right**, where 10 of 15 for each choice was asked. So the question works, for them. They also told us what had made them doubt. The mirror line, the narrower panel, the arrows and the rule about a weaker second dip come from that, and so do clearer words in the help.
 
-**Passing says that people know a clearly lopsided dip, and not from which strength on.** The SIMULATED dips of C are clear ones. Five fall in a fifth of their length and come back in four fifths, and five the other way round, so one side is four times as long as the other. In the last five the hill between the two bottoms is half as high as the dip is deep. Both agents saw all 15. A weakly lopsided dip may be called A, and nobody would notice. How fast the difference shrinks can be measured for the numbers, though not for the eye **[m]**:
+**Two other agents judged the fourth set, the valid one: both had 41 of 45 right**, 13 of A, 15 of B and 13 of C. They were told to be quick and to follow the help. Both missed the same four, two even and two lopsided dips, all SIMULATED and noisy, and gave the same answer to all 45. So two agents of one kind are hardly two independent people. **The two people who try the project out are still needed.** What made these agents doubt changed only words. The help now says in numbers what it means, and we checked that on our own dips **[m]**:
+
+- **A hill** is three points in a row or more, one and a half times as high as a whole error bar or more. All six SIMULATED hills of the set are, the lowest 1.8 times. Of 175 even dips made for a trial, one shows such a hill by chance.
+- **Blue and grey lie apart** if on one side about five blue points in a row are all above or all below the grey ones, and their bars do not reach them. That holds for none of the 15 test pictures of A and for 7 of the 10 lopsided ones. In trial dips it holds for 16 in 100 even and 89 in 100 lopsided ones. So it helps to decide, and is no proof.
+
+**Passing says that people know a clearly lopsided dip, and not from which strength on.** The SIMULATED dips of C are clear ones. Five fall in a fifth of their length and come back in four fifths, and five the other way round, so one side is four times as long as the other. In the last five the hill between the two bottoms is half as high as the dip is deep. The first two agents saw all 15, the other two 13. A weakly lopsided dip may be called A, and nobody would notice. How fast the difference shrinks can be measured for the numbers, though not for the eye **[m]**:
 
 | One side is as long as the other, times | 1 | 1.5 | 2 | 3 | 4 (ours) |
 |---|---:|---:|---:|---:|---:|
@@ -228,7 +233,7 @@ Both files hold 32 random bytes that serve for nothing else. Without these someb
 
 **How to check this after the round.** Make the pictures from the seed and the two reports with [`pictures.py`](../../tools/pilot/pictures.py) and the versions that it names, numpy 2.4.0 and matplotlib 3.10.8. `key.json` then has the SHA-256 above. We tried it with two trial seeds: macOS on ARM and Linux on x86-64 gave the same `key.json`. The PNG files differ, because each system packs them in its own way. So the key holds the SHA-256 of the pixels: red, green and blue of each, row after row. About one seed in 340 makes no set, because no ordinary star of the right brightness is left ([review](https://github.com/0xRowdy/the-search/pull/249#issuecomment-8238140029)). The script says so and draws nothing.
 
-The pictures of this set were made twice on Linux, with the same bytes. In it none of the numbers above differs between the 75 open and the 22 SIMULATED dips: the smallest P is 0.17. Nobody has looked at the 120 pictures yet, only at the six that explain the choices.
+The pictures of this set were made twice on Linux, with the same bytes. In it none of the numbers above differs between the 75 open and the 22 SIMULATED dips: the smallest P is 0.17. Before the two judges looked at the 120 pictures, nobody had seen them, only the six that explain the choices.
 
 **This is the fourth set.** We threw the first away, because some of its dips had a side missing, and the second, because one of its examples had its bottom missing. The third was judged, and what the judges said led to this one. The first two seeds went with their sets. Of the 120 pictures in each, we had looked at one in the first set and at none in the second.
 
@@ -253,8 +258,8 @@ What follows from this, if each person is right with a chance of `p`, and wrong 
 
 ### How many people does it take?
 
-120 pictures with five votes each are 600 looks. At 30 s for each **[e]** that is five hours for all together. In Planet Hunters a person looked at 68 light curves on average, and half of them at 5 or fewer ([Schwamb et al. 2012](https://arxiv.org/abs/1205.6769)) **[s]**. So it
-takes about nine people like those, or five who do all 120 in an hour each. We would ask 6 to 10 people, one by one, and that is why the pilot is so small. All 330 open dips would be 14 hours, and all dips of the 16 other detectors, by the same rule, about 110 hours more.
+120 pictures with five votes each are 600 looks, if five people do everything. With 6 to 20 people it is about 710, because pictures come by chance and most get a sixth vote before the last one has its fifth **[e]**. At 30 s for each **[e]** that is six hours for all together. In Planet Hunters a person looked at 68 light curves on average, and half of them at 5 or fewer ([Schwamb et al. 2012](https://arxiv.org/abs/1205.6769)) **[s]**. So it
+takes about ten people like those, or six who do all 120 in an hour each. We would ask 6 to 10 people, one by one, and that is why the pilot is so small. All 330 open dips would be 14 hours, and all dips of the 16 other detectors, by the same rule, about 110 hours more.
 
 ## Eyes: how others measure judging
 
@@ -265,6 +270,8 @@ takes about nine people like those, or five who do all 120 in an hour each. We w
 
 **[Zooniverse](https://help.zooniverse.org/getting-started/lab-policies/) can be used by anybody, free.** A "public" project that is not on its list needs no review, shows a banner that says so, and may hold 10,000 pictures for each user. It
 stops showing a picture after a number of votes. Its [feedback](https://help.zooniverse.org/next-steps/feedback/) keeps the right answer in the picture's data. We have not made an account, so we have tried none of this.
+From its [program](https://github.com/zooniverse/panoptes) we know three more things, read on 2026-12-30. A picture stops being shown after votes without an account too, so we set that number to six, and the first five votes with an account count. Only in a project that is "live" are pictures finished, but then the votes of the trial
+count towards the six as well. So the round gets a fresh copy of the workflow. Those who tried the project out have seen some of the pictures, so they do not vote. The texts and the steps are in [`tools/pilot/zooniverse`](../../tools/pilot/zooniverse/steps.md).
 
 ## Is a report the same everywhere?
 

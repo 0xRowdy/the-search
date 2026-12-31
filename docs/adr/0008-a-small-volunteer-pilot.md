@@ -33,7 +33,7 @@ real scans, and downloads by volunteers. The owner sends it. Only radio waits fo
 
 **A picture** shows the light of one star over 21 hours, with error bars, and beside it the lowest part with its mirror image in grey. Under it stands: "Some pictures here are SIMULATED. This may be one."
 
-**What we tell people first:** most pictures will probably show ordinary pairs of stars, and the pilot tests us and the question, not them.
+**What we tell people first:** each dip most likely has an ordinary reason, A, B and C all occur, and the pilot tests us and the question, not them.
 
 **One question: what does the light do?**
 
@@ -62,7 +62,7 @@ real scans, and downloads by volunteers. The owner sends it. Only radio waits fo
 
 ## When it has worked, and when we stop
 
-600 looks take about five hours for all together: an hour each for five people who do everything, or nine people like those of Planet Hunters, with 68 pictures on average.
+Five votes for each picture take 600 looks if five people do everything. With more people it is about 710, because pictures come by chance and most get a sixth vote. That is six hours for all together: an hour each for six people, or ten people like those of Planet Hunters, with 68 pictures on average.
 
 | It has worked if, four weeks after the start, | Why this number |
 |---|---|
@@ -103,5 +103,5 @@ Only the first two change the program, and what they add is in [note 14](../rese
 2. `roman`: a dip that the beginning or end of the observations cuts off is marked.
 3. A script draws the pictures and makes the SIMULATED ones.
 4. Two of us judge the 45 test pictures. If we are not right in 10 of 15 for each choice, the question is wrong.
-5. The Zooniverse project, tried by two people who do not know the program. Then the pilot.
+5. The Zooniverse project, tried by two people who do not know the program. Then the pilot. [How to build it](../../tools/pilot/zooniverse/steps.md).
 6. The numbers, the published half of the judged pictures, and an issue that asks for checks.
