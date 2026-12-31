@@ -307,7 +307,7 @@ class ByHand(unittest.TestCase):
     def test_a_weaker_second_dip_is_one_too_and_a_drift_or_the_edge_of_the_dip_is_none(self):
         # The dip loses 20%, so a second one has to lose more than 5%. Two times the scatter is 2%. The search itself would see nothing with a noise of 5%.
         hours, one = np.arange(40.0), np.ones(40); one[10:16] = 0.8
-        def second(places, light, base=one): 
+        def second(places, light, base=one):
             x = base.copy(); x[places] = light
             return pictures.second_dip(hours, x, 0.05, 0.01, 10, 15)
         self.assertTrue(second(slice(26, 31), 0.93)); self.assertTrue(second(slice(0, 5), 0.93), "one that has begun before")
