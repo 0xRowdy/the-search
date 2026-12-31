@@ -151,6 +151,7 @@ def one(mhz, drift, *paths):
         f = File(path)
         first = f.start if first is None else first
         c, a = divmod(round((float(mhz) + float(drift) * (f.start - first) * 1e-6 - f.first) / f.step), f.wide)
+        if not 0 <= c < f.many: sys.exit(f"{mhz} MHz is not in {os.path.basename(path)}")
         x = f.coarse(c)
         mid, spread = theirs(x.sum(0, dtype="f8"))
         lo, hi = max(0, a - 1500), min(f.wide, a + 1500)
