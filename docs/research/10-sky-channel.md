@@ -33,8 +33,8 @@ apart are one night, and rows that measured nothing are left out before anything
 if all its exposures together are, not if one of forty is. If a check
 explains the change in either band, it explains it. If either band has fewer than three nights that can
 answer, the check is "not run". It is never "passed" on the strength of the other band. Only the dust check
-looks at the two bands together, since it compares colours. For stars that are too bright for the camera two nights can
-be enough, and other bands are looked at too ([below](#stars-too-bright-for-the-camera)).
+looks at the two bands together, since it compares colours. The check for stars that are too bright for the camera looks at
+other bands too ([below](#stars-too-bright-for-the-camera)).
 
 No change is given a chance of being noise. Ordinary stars drift for months, so their nights are not
 independent, and a chance worked out as if they were is absurdly small. The upside-down control cannot give
@@ -559,8 +559,10 @@ of them sent an alert, and of 3,391 alerts of stars this bright 9 have the flag 
   - On every faint night the star could fill a pixel.
   - On two or more of them another band, at most 15 minutes away, in which the star was too faint for that, lost less than a quarter as
     much and shows no clear loss of its own. "Clear" is what the search asks of a faint night: three times the error and the scatter.
-  - Without those nights fewer than three are left in this band. The search asks for three nights, over both bands. So two nights can be
-    enough here, while every other check needs three that can answer.
+  - Three or more nights are faint in this band, and without those two or more fewer than three are left. With only two faint nights in
+    the band the check is not run, because the search asks for three over both bands and the check for three in one. That is why LSST
+    170032912155541564 stays open: it is faint on two nights in i and on one in z
+    ([issue 126](https://github.com/0xRowdy/the-search/issues/126)).
   - On no faint night did another band lose at least half as much.
   - No other band shows a clear loss, of a quarter as much or more, on any night of the change, unless the star could fill a pixel in it
     that night. The camera is no reason for such a loss. A star just below the limit counts here, and so does an image of unknown

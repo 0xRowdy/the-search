@@ -275,8 +275,10 @@ way into and out of eclipse on several nights.
   bands are searched together.
 - **Four of 11 are faults of the measurement.** Each could have been seen in the same data: from stars as bright in the same
   exposure, from another band minutes away, or from the place on the chip. Stars 1 and 7 are undecided.
-- **The edges of the chips and four amplifiers make most of the failed exposures.** The program knows nothing of them ([issue
-  128](https://github.com/0xRowdy/the-search/issues/128)).
+- **The edges of the chips and four amplifiers make most of the failed exposures.** The program does not know these places
+  ([issue 128](https://github.com/0xRowdy/the-search/issues/128)). When this was written it used such exposures like any others. Since
+  [#135](https://github.com/0xRowdy/the-search/pull/135) it leaves out most of them, because another exposure minutes away shows the
+  star: 242 of the 252 above ([note 10](10-sky-channel.md#exposures-that-failed)).
 - **For each of the 11, 10 to 12 of the 16 checks could not run.** Six of the 16 need three nights that are faint as a whole (the
   camera, satellites, too few points, seeing, an off-centre measurement and the reference image), and most of these dips have fewer.
   Others need alerts from those nights, or many more nights. That is why the dips are open, and not that they stand out.
