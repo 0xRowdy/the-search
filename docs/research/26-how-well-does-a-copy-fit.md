@@ -222,7 +222,7 @@ need numpy and scipy, and `rule.py` and `outcome.py` of note 24.
   what passes nobody can say whether the rule would see a real copy.**
 - **A scan that gives only a limit counts as a full one** in the degrees of freedom. That is not right, and it makes the rule milder. The review found that it changes no result here.
 - **A known line was missing: the one near 1426.62 MHz**, in the protected band ([note 25](25-ordinary-tones-where-nobody-may-send.md)). It is loud, it is there nearly always, and at times it is faster than 0.44 nHz. What the rule does with it is in the next part.
-- **Bar 1 can be counted now.** The cuts with blc1 were not at hand when the plan was written. They are kept by us, and their SHA-256 are those that `the-search verify radio-blc1` asks for. It was not counted, and it should be the first thing that is.
+- **Bar 1 can be counted now.** The cuts with blc1 were not at hand when the plan was written. They are kept by us, and their SHA-256 are those that `the-search verify radio-blc1` asks for (`cli/verify_blc1.blood`). Anybody can make them from the original files with `tools/cut_blc1.py`. It was not counted, and it should be the first thing that is.
 
 **What held:** the review repeated all scripts, and its own code gives the same answer for each of the 254 fast tones. The smear, which was changed after a count, describes the errors well without that count too. It is a little too wide above 8 channels in a spectrum, and without it 49, 67 and 64 tones would pass and not 42, 57 and 56.
 
@@ -240,9 +240,11 @@ of our scans of them, and the others of ours. This is the most useful part of th
 | Slow, with less steady lines | 2,657 | 0.80, 1.06 | 98.0 | **96.3** | 75 | 130 | 1 of 47 |
 | Fast (up to 1.05 nHz), with less steady lines | 255 | 1.29, 1.95 | 91.0 | **82.2** | 37 | 82 | 1 of 11 |
 
-- **Steady lines** keep to 4 channels from scan to scan. The review followed lines with nearly the same limits, so its numbers are of the same kind. **They flatter the rule**, which likes steady lines. The last two rows allow twice as much. What comes in with them are the same lines and not others: of 15,710 fast lines followed through five scans, 836 more are there
-  in the sixth with twice the room, and at eight places beside them, where they cannot be, 46 in all.
-- **The truth lies between the rows.** The list does not say how broad a line is, and both checks give a broad line more room. So the last two rows may be too low.
+- **Steady lines** keep to 4 channels from scan to scan. The review followed lines with nearly the same limits, so its numbers are of the same kind. **They flatter the rule**, which likes steady lines. The last two rows allow twice as much.
+- **Most of what comes in with them are the same lines, and up to about one in six could be chance.** Of 15,710 fast lines followed through five scans, 836 more are there in the sixth with twice the room. By chance it is 130 at each place 2,000 to 5,000 channels away, 73 at 700 to 1,400 and 33 at 9,000 to 12,000. Nearer by nobody can
+  tell: within about 575 channels the list keeps only the loudest hit (note 22). Our first control looked just there, 40 to 100 channels away, and so it could not fail. The review found that.
+- **For fast lines, plan with the lower row: 82 of 100.** Steady lines are little more than half of the fast ones, 8,660 against 15,338 with twice the room. With three times the room it is 16,706, so twice catches nearly all, and the rule then sees 79 of 100.
+- **It may be too low for broad lines**, because the rule gives those more room and the list does not say how broad a line is. The review asked three fast satellite families in our own L bands. Two are about 30 channels broad, and 94 to 100 of 100 copies are seen. The third is thin, and it is 38 to 53.
 - **The fast families are few cases:** 137 in 104 searches on 72 days, all of them in the bands of navigation satellites (1164 to 1300 and 1559 to 1610 MHz). With odd spacings instead of a kilohertz the largest groups have 382 to 433 lines in all, and with a kilohertz 4,039. So these families are real. At multiples of three frequencies that nobody uses there are 28 slow families, against 2,164, and even these follow each other like copies.
 - **The lead of issue 30** sees even less here than in our own bands.
 
@@ -282,7 +284,7 @@ A new rule should bring this:
 
 1. **Slow and fast tones apart**, in the rule, in each bar, and in each sentence about it. Most signals would be slow, and for slow ones we have nothing yet.
 2. **Real families from the list, and not only ours.** The 2,164 slow ones are a good base for a rule that helps slow tones. That would be worth more than this rule. Choose on some days and test on others, because a clock is often there again in the next search.
-3. **Steady lines and wandering ones**, each with its own number.
+3. **Steady lines and wandering ones**, each with its own number. For fast lines plan with that of all.
 4. **Errors as they are.** Place and drift in one scan go together, and the scatter of the strengths decides most. Above 0.8 nHz there are hardly any real lines, so there no rule can be tested on real copies.
 5. **A bar that is no coin toss.** Ask only about tones that the rule is for, well below the share that is known, and say beforehand how often a good rule would fail.
 6. **Fixed random numbers and 100 planted copies for each tone**, so that the bar does not hang on chance.

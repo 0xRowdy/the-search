@@ -1,7 +1,7 @@
 """published look FOLDER [LOOSER], then published say FOLDER [LOOSER]: the rule of note 26 on real interference in the published list of Price et al. 2020, L band. FOLDER is what `ordinary_tones.py read` writes.
 In each search of another star: how lines of one sender follow each other, whether the rule still sees one of them as a copy of the other (SIMULATED as in kept.py), and whether a line fits each fast tone that is
 heard only elsewhere. `look` takes a minute with 4 processors and 4 GB, and writes FOLDER/published-LOOSER.json. LOOSER: how many times as much room a line gets from scan to scan, 1 if not given.
-It decides much. With 1 only steady lines are followed, and with 2, which takes two minutes, those too that wander more. They are the same lines and not others (control).
+It decides much. With 1 only steady lines are followed, and with 2, which takes two minutes, those too that wander more. Most of what comes in are the same lines (control).
 Wolf 359, Lalande 21185 and all that was observed within 12 hours of our scans of them is dropped before anything is looked at, and so are the other scans that we searched ourselves."""
 import sys, os, re, json, copy, collections
 import numpy as np
@@ -12,6 +12,7 @@ UNASKED = {"GJ406": (164.12, 7.01), "GJ411": (165.83, 35.97)}   # degrees, J2000
 WRONG = tuple(x * 1.00713 for x in (1.5625, 10, 10.23))         # nothing sends at multiples of these, so a family found there is chance
 CODE, ODD, ALIKE = 1000., (937., 971., 1033., 1063., 1151.), 6. # Hz. The code of a navigation satellite repeats each millisecond (IS-GPS-200), so its lines lie whole kilohertz apart. The odd ones are for chance
 LINE = (1426.55, 1426.70)                                       # MHz, the known line in the protected band (note 25)
+BESIDE = ((40, 60, 80, 100), (700, 930, 1170, 1400), (2000, 3000, 4000, 5000), (9000, 10000, 11000, 12000))   # channels to each side, for `control`
 LOOSER = 1.
 def degrees(ra, dec): part = lambda t: sum(float(x) / 60 ** i for i, x in enumerate(re.findall(r"[\d.]+", t)[:3])); return 15 * part(ra), part(dec) * (-1 if dec.strip().startswith("-") else 1)
 def dropped(scans):
@@ -39,14 +40,15 @@ def follow(D):
     way = way[np.unique(way[:, 1], return_index=True)[1]]; moved = abs(H[5]["chan"][way[:, 5]] - H[0]["chan"][way[:, 0]]) >= S.MOVED
     return [{k: np.array([H[q][k][i] for q, i in enumerate(w)]) for k in R.KEYS} for w in way[moved]]
 def control(D, L):
-    """Are these lines or swapped ones? What lies in the sixth scan where a line that was followed through five should be: within the close limits, and only within twice as wide ones. Then the same 40 to 100 channels beside it."""
-    H, s, t = D["heard"], np.array(D["starts"]), 15 * D["tsamp"]; g = H[5]; dt = (s[5] - s[4]) / t; out = [0, 0, 0, 0, 0]
+    """Are these lines or swapped ones? How many were followed through five scans, and how many are in the sixth where they should be: within the close limits, and only within twice as wide ones.
+    Then the same at places beside them, for each ring of BESIDE all eight together. The nearest ring cannot tell: within about 575 channels the list keeps only the loudest hit (note 22), so nothing else is there."""
+    H, s, t = D["heard"], np.array(D["starts"]), 15 * D["tsamp"]; g = H[5]; dt = (s[5] - s[4]) / t; out = np.zeros((1 + len(BESIDE), 2), int)
     for x in L:
-        c, v = x["chan"][4], x["steps"][4]; turn = 4 + .1 * abs(v); out[0] += 1
-        for shift in (0, -100, -80, -60, -40, 40, 60, 80, 100):
+        c, v = x["chan"][4], x["steps"][4]; turn = 4 + .1 * abs(v)
+        for q, shift in [(0, 0)] + [(q, side * b) for q, ring in enumerate(BESIDE, 1) for b in ring for side in (-1, 1)]:
             a, b = np.searchsorted(g["chan"], [c + v * dt + shift - 30, c + v * dt + shift + 30]); off = abs(g["chan"][a:b] - shift - c - (v + g["steps"][a:b]) / 2 * dt); dv = abs(g["steps"][a:b] - v)
-            near = bool(((off <= 4) & (dv <= turn)).any()); q = 1 if shift == 0 else 3; out[q] += near; out[q + 1] += bool(((off <= 8) & (dv <= 2 * turn)).any()) and not near
-    return out
+            near = bool(((off <= 4) & (dv <= turn)).any()); out[q] += near, bool(((off <= 8) & (dv <= 2 * turn)).any()) and not near
+    return [len(L)] + out.ravel().tolist()
 def quiet(six, role):
     """How many fast tones are only at the star (role 0) or only elsewhere (1) from 1400 to 1427 MHz, where nobody may send. Only their number."""
     cut = []
@@ -119,7 +121,7 @@ def say(all_):
         t = [(i, *e[1:]) for i, x in enumerate(all_) for e in x["elsewhere"] if e[0] == way]; low = [[e for e in t if e[q] < F.LIMIT] for q in (4, 5, 6)]
         print(f"fast tones only elsewhere, by {way}: {len(t)} in {len({e[0] for e in t})} searches on {len({all_[e[0]]['day'] for e in t})} days, S/N {np.median([e[3] for e in t]):.0f}, up to {max(e[2] for e in t):.2f} nHz; no line fits, if at most 4.5, 8 and 10 at the star: {', '.join(f'{len(x)} in {len({e[0] for e in x})} searches' for x in low)}; near {dict(collections.Counter(int(e[1]) for e in low[0]))} MHz")
     print("fast tones from 1400 to 1427 MHz, only at the star:", sum(x["quiet"][0] for x in all_), ", only elsewhere:", sum(x["quiet"][1] for x in all_))
-    c = np.sum([x["control"] for x in all_], 0); print(f"fast lines followed through five scans: {c[0]}; in the sixth within the close limits {c[1]}, only within twice as wide ones {c[2]}; at eight places 40 to 100 channels beside it, together {c[3]} and {c[4]}")
+    c = np.sum([x["control"] for x in all_], 0); print(f"fast lines followed through five scans: {c[0]}; in the sixth within the close limits {c[1]}, only within twice as wide ones {c[2]}; by chance, at one place so many channels beside it:", "; ".join(f"{b[0]} to {b[-1]}: {c[3 + 2 * q] / 8:.1f} and {c[4 + 2 * q] / 8:.1f}" for q, b in enumerate(BESIDE)))
     p = [x["protected"] for x in all_ if x["protected"]]; q = [x for x in p if x[0] > F.SLOW and x[1]]; print(f"the line near 1426.62 MHz: in all six scans of {len(p)} searches, faster than 0.44 nHz in {sum(x[0] > F.SLOW for x in p)}, and on a track that our search follows in {len(q)}; how well another line fits then: {[f'{x[2]:.1e}' for x in q]}, by place and drift alone {[f'{x[3]:.1e}' for x in q]}, S/N {[f'{x[4]:.0f} to {x[5]:.0f}' for x in q]}")
     clocks = [(f["at"], f["name"].split(" ")[0], float(f["name"].split(" ")[2])) for f in real if not f["name"].startswith("10.23") and f["lines"] > 2]; when = np.array(sorted(x["at"] for x in all_))
     for a, b, words in ((0, 2400, "less than 40 minutes later"), (2400, 86400, "up to a day later"), (100 * 86400, 1e9, "more than 100 days later")):
