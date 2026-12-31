@@ -66,6 +66,12 @@ A tone would only ever get this answer from a measurement by their rule, not fro
 
 Counted once, on 2026-12-30, after the plan above was pushed (commit 6c92b0a). **The bar does not hold, so nobody can tell, and nothing is built.**
 
+What to take home:
+
+- **"In a protected band" is no proof that a tone is not made by us.** Nobody may send there. Yet lines near 1410.0, 1420.0 and 1426.62 MHz are in 78 to 87% of all scans, whichever way the telescope points.
+- **How often such a line seems to be only at the star, nobody can say well enough.** So a loud tone in a protected band gets no number for how many ordinary cases to expect.
+- **A list of known lines could help.** It would need its own plan, and other scans than these.
+
 One sentence of the plan says more than we have measured: "In a whole band no tone can pass the check `lookalikes`". What we know is that none passed of 930 SIMULATED tones in the whole band of Barnard's star, and none of 902 in that of Ross 128.
 
 ## The count
