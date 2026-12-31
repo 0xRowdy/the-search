@@ -560,8 +560,9 @@ of them sent an alert, and of 3,391 alerts of stars this bright 9 have the flag 
   - On two or more of them another band, at most 15 minutes away, in which the star was too faint for that, lost less than a quarter as
     much and shows no clear loss of its own. "Clear" is what the search asks of a faint night: three times the error and the scatter.
   - Three or more nights are faint in this band, and without those two or more fewer than three are left. With only two faint nights in
-    the band the check is not run, because the search asks for three over both bands and the check for three in one. That is why LSST
-    170032912155541564 stays open: it is faint on two nights in i and on one in z
+    the band the check is not run, because the search asks for three over both bands and the check for three in one. This is
+    so for LSST 170032912155541564, which is still open: it is faint on two nights in i and on one in z. More faint nights alone would
+    not change that, because on one of the two in i the images were not surely sharp enough for it to fill a pixel
     ([issue 126](https://github.com/0xRowdy/the-search/issues/126)).
   - On no faint night did another band lose at least half as much.
   - No other band shows a clear loss, of a quarter as much or more, on any night of the change, unless the star could fill a pixel in it
