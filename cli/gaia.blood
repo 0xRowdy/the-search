@@ -29,28 +29,36 @@ const QUESTION: str = "?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY="
 /// How often we ask, 5 seconds apart, whether a question is answered: 10 minutes in all.
 const PATIENCE: u64 = 120
 
+/// How many questions are being asked again now, and how many are waited for because Gaia takes long. Several are asked at one time, and the user is told
+/// of the first only.
+priv struct GaiaWaits { again: std.sync.Atomic<u64>, slow: std.sync.Atomic<u64> }
+priv fn no_waits() -> GaiaWaits { GaiaWaits { again: std.sync.Atomic.new(0u64), slow: std.sync.Atomic.new(0u64) } }
+
 /// Asks the ESA Gaia archive a question and gives its CSV answer. The quick `sync` service refuses most
 /// questions, so this starts a job and waits for it. Answers are kept, so a run can be repeated offline; with
 /// `fresh`, the question is asked again. If Gaia cannot be reached, `archive.SkipUnreachable` waits for it and says so. If it answers with an error,
 /// or a question has no answer in its time, this asks up to five times more.
 /// `source.url` is the `sync` form of the question: a job's own address expires after a day or so.
-priv fn ask_gaia(sql: str, fresh: bool = false) -> archive.Fetched
+priv fn ask_gaia(sql: str, waits: GaiaWaits, fresh: bool = false) -> archive.Fetched
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
     fails { archive.Error, std.sys.IoError }
 {
     let url = gaia_url(sql)
     let tries: u64 = 0
-    let said = false
+    let again = false
+    defer { if again { let _ = std.sync.Atomic.fetch_sub(waits.again, 1, .AcqRel) } }
     let patience = PATIENCE
     loop {
-        let got = try { gaia_job("${url.replace("/sync?", "/async?")}&PHASE=RUN", tries == 0 && !fresh, mut patience)? } catch {
+        let got = try { gaia_job("${url.replace("/sync?", "/async?")}&PHASE=RUN", tries == 0 && !fresh, waits.slow, mut patience)? } catch {
             archive.Error.Transfer { url, detail } => {
                 tries += 1
                 if tries == 6 || patience == 0 { fail archive.Error.Transfer { url, detail } }
                 // Then the next question waits, or it fails at once because the wait is over.
                 if archive.out_of_reach(detail) { continue }
-                if !said { std.sys.Stdio.eprintln(harmless(flat("  Gaia has not answered a question: $detail. It is asked again, up to ${6 - tries} times and 15 seconds apart"))) }
-                said = true
+                if !again && std.sync.Atomic.fetch_add(waits.again, 1, .AcqRel) == 0 {
+                    std.sys.Stdio.eprintln(harmless(flat("  Gaia has not answered a question: $detail. It is asked again, up to ${6 - tries} times and 15 seconds apart, and so are others like it")))
+                }
+                again = true
                 std.time.sleep(std.time.seconds(15))
                 continue
             }
@@ -61,7 +69,7 @@ priv fn ask_gaia(sql: str, fresh: bool = false) -> archive.Fetched
 }
 
 /// One job, from its start or from wherever an earlier run left it.
-priv fn gaia_job(start: str, reuse: bool, mut patience: u64) -> archive.Fetched
+priv fn gaia_job(start: str, reuse: bool, waits: std.sync.Atomic<u64>, mut patience: u64) -> archive.Fetched
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
     fails { archive.Error, std.sys.IoError }
 {
@@ -70,10 +78,15 @@ priv fn gaia_job(start: str, reuse: bool, mut patience: u64) -> archive.Fetched
     let end = job.find_from("]]>", at) ?? fail archive.Error.Transfer { url: start.clone(), detail: "no job id in the answer" }
     let here = "$GAIA/async/${job[at + 20..end]}"
     let phase = text_at("$here/phase", true)?
+    let slow = false
+    defer { if slow { let _ = std.sync.Atomic.fetch_sub(waits, 1, .AcqRel) } }
     while phase == "PENDING" || phase == "QUEUED" || phase == "EXECUTING" {
         if patience == 0 { fail archive.Error.Transfer { url: here, detail: "no answer in 10 minutes" } }
         // After three minutes. Ours.
-        if patience == PATIENCE - 36 { std.sys.Stdio.eprintln("  Gaia still works on a question ($phase). Waiting for it, for up to 7 minutes more") }
+        if patience == PATIENCE - 36 {
+            slow = true
+            if std.sync.Atomic.fetch_add(waits, 1, .AcqRel) == 0 { std.sys.Stdio.eprintln("  Gaia still works on a question ($phase). Waiting for it, for up to 7 minutes more, and for others like it") }
+        }
         patience -= 1
         std.time.sleep(std.time.seconds(5))
         phase = text_at("$here/phase", false)?
