@@ -239,7 +239,8 @@ The pictures of this set were made twice on Linux, with the same bytes. In it no
 
 ### When is a picture settled?
 
-**Five people look at it, and at least four of them choose the same of A, B and C.** If four say "I cannot tell", it is not settled. Only votes with an account count, and only one for each person and picture.
+**Five people look at it, and at least four of them choose the same of A, B and C.** If four say "I cannot tell", it is not settled. Only votes with an account count, and only one for each person and picture, the first five within four weeks, in the order in which they came. Who saw a picture in the trial does not vote on it again.
+[`count.py`](../../tools/pilot/count.py) counts them from the file that Zooniverse exports. During the round it says only how many are in and which pictures lack some, and afterwards it writes the result. A row of the file that is broken is left out, and the result says how many and why. Nothing that it writes holds a name.
 
 What follows from this, if each person is right with a chance of `p`, and wrong answers spread evenly over the other three **[e]**:
 
