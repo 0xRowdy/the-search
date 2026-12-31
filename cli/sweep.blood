@@ -83,11 +83,11 @@ struct Asked {
     since: u64
 }
 
-/// Why no other page can be asked for, or "".
-priv fn stop_after(a: Asked) -> str needs { std.sys.Clock } {
-    if a.questions + 2 > MOST_QUESTIONS { return "not asked for: one run asks no more than $MOST_QUESTIONS questions" }
-    if std.sys.Clock.now() - a.since >= MOST_MINUTES * 60_000_000_000 { return "not asked for: one run asks for no more than $MOST_MINUTES minutes" }
-    ""
+/// Why no other page can be asked for, if that is so.
+priv fn stop_after(a: Asked) -> Option<str> needs { std.sys.Clock } {
+    if a.questions + 2 > MOST_QUESTIONS { return .Some("not asked for: one run asks no more than $MOST_QUESTIONS questions") }
+    if std.sys.Clock.now() - a.since >= MOST_MINUTES * 60_000_000_000 { return .Some("not asked for: one run asks for no more than $MOST_MINUTES minutes") }
+    .None
 }
 
 /// Searches the light curves of recent public Rubin alerts. ALeRCE says which stars there are, and Fink
@@ -115,29 +115,30 @@ priv fn rubin_report(sweep: Sweep) -> (evidence.Report, Vec<ceiling.Ceiling>, bo
     while next < chosen.len() {
         let page = [f.id for f in chosen[next..std.num.min(next + PAGE, chosen.len())]]
         next = std.num.min(next + PAGE, chosen.len())
+        // Why this page is missing, if it is.
         let why = stop_after(asked)
-        if failures == MAX_FAILURES { why = "not asked for, after $failures failures in a row" }
-        let ask = why.is_empty()
+        if failures == MAX_FAILURES { why = .Some("not asked for, after $failures failures in a row") }
+        let ask = why is .None
         if ask { std.sys.Stdio.eprintln("  asking Fink for light curves, up to number $next of ${chosen.len()}") }
         // A broker can send an error page as if it were data. Such an answer is not used again.
         let reuse = true
         for again in [false, true] {
-            if !ask || (again && (why.is_empty() || !stop_after(asked).is_empty())) { break }
+            if !ask || (again && (why is .None || stop_after(asked) is .Some(_))) { break }
             why = try {
                 let (got, by) = fink_page(cache, std.text.join(["$id" for id in page], ","), reuse, mut asked)?
                 let absent = ["LSST $id" for id in page if !got.any({ s => s.id == "LSST $id" })]
                 if !absent.is_empty() { not_run.push("${std.text.join(absent, ", ")} (not in its answer)") }
                 stars.append_move(move got)
                 sources.append_move(move by)
-                ""
+                std.Option<str>.None
             } catch {
-                sky.Bad { why } => { reuse = false; why.clone() }
-                archive.Error.Transfer { detail, .. } => detail.clone()
+                sky.Bad { why } => { reuse = false; .Some(why.clone()) }
+                archive.Error.Transfer { detail, .. } => .Some(detail.clone())
                 _ => ?
             }
         }
-        if ask { failures = if why.is_empty() { 0 } else { failures + 1 } }
-        if !why.is_empty() {
+        if ask { failures = if why is .None { 0 } else { failures + 1 } }
+        if why is .Some(why) {
             complete = false
             not_run.push("${std.text.join(["LSST $id" for id in page], ", ")} ($why)")
         }
