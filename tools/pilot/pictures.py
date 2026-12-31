@@ -362,7 +362,8 @@ def mirror(hours, light, middle, half):
 
 def panel(hours, light):
     """The middle of the second panel, and how far it reaches to both sides. A star that goes up and down has several low parts. The panel shows the lowest
-    of those that are at least three quarters as deep and whose surroundings were measured. If there is none, it is narrower, so that nothing in it is cut."""
+    of those that are at least three quarters as deep and whose surroundings were measured. If there is none, it is narrower, but it always shows the low part and a
+    quarter more. So a few still reach past the first or the last measurement."""
     five, parts = fives(light), []
     left = five.copy()
     while 1 - left.min() >= 0.75 * (1 - five.min()):
