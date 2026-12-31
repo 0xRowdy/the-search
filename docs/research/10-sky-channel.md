@@ -40,7 +40,7 @@ No change is given a chance of being noise. Ordinary stars drift for months, so 
 independent, and a chance worked out as if they were is absurdly small. The upside-down control cannot give
 one either: with as many control stars as stars searched, it can never show that a false alarm somewhere
 is unlikely. It also turns every fault that only takes light away into a brightening, which the search does
-not look for.
+not look for. [Note 23](23-chance-of-noise-for-rubin.md) measured both for Rubin.
 
 ## All 81 published stars
 
