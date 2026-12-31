@@ -109,12 +109,12 @@ def bend(mhz, width): return 8.25e-15 * mhz * 1e6 / width
 def reach(mhz, width, seconds): return (3 + 2 * abs(seconds) / 270 + .5 * bend(mhz, width) * seconds ** 2) * width * 1e-6  # MHz
 
 
-def on_track(scan, mhz, drift, seconds, step, moved=0):
-    """The hits of a scan that a tone at this frequency reaches after so many seconds, with a drift within 4 steps"""
+def on_track(scan, mhz, drift, seconds, step, moved=0, room=1):
+    """The hits of a scan that a tone at this frequency reaches after so many seconds, with a drift within 4 steps, or `room` times as far off in both"""
     at = mhz + drift * seconds * 1e-6 + moved
-    far = reach(mhz, scan.width, seconds)
+    far = room * reach(mhz, scan.width, seconds)
     a, b = np.searchsorted(scan.mhz, (at - far, at + far))
-    return [k for k in range(a, b) if abs(scan.drift[k] - drift) <= 4.01 * step]
+    return [k for k in range(a, b) if abs(scan.drift[k] - drift) <= 4.01 * step * room]
 
 
 def off_middle(mhz, middle):
@@ -122,24 +122,25 @@ def off_middle(mhz, middle):
     return np.abs((np.asarray(mhz) - middle + COARSE / 2) % COARSE - COARSE / 2)
 
 
-def only_there(six, role=0, moved=0, middle=0):
+def only_there(six, role=0, moved=0, middle=0, room=1):
     """The tones in three scans of a search that are in none of the other three: frequency, drift, S/N in the weakest of the three, how many channels it moves, and how many channels from the middle
-    of a coarse channel its nearest hit lies. `moved` shifts the second and third scan, MHz, so that what is left is chance."""
+    of a coarse channel its nearest hit lies. `moved` shifts the second and third scan, MHz, so that what is left is chance.
+    `room`: how many times as much room the tone gets in the three scans in which it is heard, and only there."""
     on, off, out = six[role::2], six[1 - role::2], []
     first = on[0]
     step = first.width / ((ROWS - 1) * first.tsamp)
     t1, t2 = on[1].at - first.at, on[2].at - on[1].at
     # Only hits with something on their track in the second scan, whatever its drift
     at = first.mhz + first.drift * t1 * 1e-6 + moved
-    far = reach(first.mhz, first.width, t1)
+    far = room * reach(first.mhz, first.width, t1)
     some = np.flatnonzero(np.searchsorted(on[1].mhz, at + far) > np.searchsorted(on[1].mhz, at - far))
     for i in some:
         f, d = float(first.mhz[i]), float(first.drift[i])
         best = None
-        for j in on_track(on[1], f, d, t1, step, moved):
+        for j in on_track(on[1], f, d, t1, step, moved, room):
             g = float(on[1].mhz[j]) - moved
             mean = (g - f) * 1e6 / t1
-            for k in on_track(on[2], g, mean, t2, step, moved):
+            for k in on_track(on[2], g, mean, t2, step, moved, room):
                 h = float(on[2].mhz[k]) - moved
                 s = min(first.snr[i], on[1].snr[j], on[2].snr[k])
                 if best is None or s > best[2]: best = (f, d, float(s), abs(h - f) * 1e6 / first.width, (f, g, h))
