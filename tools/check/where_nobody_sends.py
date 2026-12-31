@@ -6,6 +6,8 @@
     python3 -I where_nobody_sends.py ours FOLDER radio/bands.blood       what the list has there of the 30 scans that we searched too. Writes FOLDER/ours.json
     python3 -I where_nobody_sends.py again ours.json radio/bands.blood SCAN.h5...   searches these scans again there by their rule, and says which hits the list lacks. Two minutes and a line of JSON for each
     python3 -I where_nobody_sends.py lacks FILE...                       adds up what `again` printed
+    python3 -I where_nobody_sends.py loud SEED radio/bands.blood SCAN1.h5 SCAN3.h5 SCAN5.h5   hides SIMULATED tones there in the three scans of the star. A line of JSON, about a minute
+    python3 -I where_nobody_sends.py louder FILE...                      which share of them has S/N 10, or 15, by their rule in all three scans
     python3 -I where_nobody_sends.py try                                 a made-up list with a known answer. Needs nothing
 
     pip install numpy==2.5.5, and h5py==3.16.0 hdf5plugin==7.1.0 for `again`
@@ -177,6 +179,35 @@ def lacks(*paths):
         print("   not in the list:", [x[:2] for s in those for x in s["hits"] if x[1] >= 10.5 and x[2] is None][:20]); print("   only in the list:", [x for s in those for x in s["only in the list"]][:20])
 
 
+def loud(seed, bands, *paths):
+    """`hide` of two_scales.py, in the coarse channels that lie wholly in the band and nowhere else: ten tones in each, at seven strengths of ours"""
+    import tempfile
+    spec = importlib.util.spec_from_file_location("two_scales", os.path.join(os.path.dirname(os.path.abspath(__file__)), "two_scales.py")); T = importlib.util.module_from_spec(spec); spec.loader.exec_module(T)
+    free = kept_free(bands)
+
+    class Part(T.File):
+        def __init__(self, path):
+            super().__init__(path); lo, hi = free["L" if self.first < 2000 else "S"]; wide = -self.step * self.wide
+            self.from_ = math.ceil((self.first - hi) / wide); self.many = math.floor((self.first - lo) / wide) - self.from_; self.first -= self.from_ * wide
+        def coarse(self, c): return super().coarse(c + self.from_)
+
+    T.File, many = Part, Part(paths[0]).many
+    with tempfile.TemporaryDirectory() as folder:
+        with open(os.path.join(folder, "quiet.json"), "w") as f: json.dump({b: list(range(int(lo), int(hi))) for b, (lo, hi) in free.items()}, f)
+        T.hide(folder, 10 * many, seed, *paths)
+
+
+def louder(*paths):
+    levels = (70, 100, 150, 200, 300, 500, 1000); kinds = ("up to 0.04 Hz/s", "0.04 to 0.16 Hz/s", "0.16 to 4 Hz/s")
+    lines = [json.loads(x) for p in paths for x in open(p) if x.startswith("{")]; tones = [t for x in lines for t in x["tones"] if t[2] is not None]
+    assert all(t[1] for t in tones)
+    print(len(lines), "sets of three scans,", len(tones), "SIMULATED tones;", sum(t[2] is None for x in lines for t in x["tones"]), "more left their coarse channel")
+    for bar in BARS:
+        for kind in (None, 0, 1, 2):
+            those = [t[2] for t in tones if kind in (None, t[0])]
+            print(f"S/N {bar} by their rule, {'all' if kind is None else kinds[kind]}, {len(those)}:", "; ".join(f"ours {q}: {sum(v[i] >= bar for v in those)} ({100 * sum(v[i] >= bar for v in those) / len(those):.0f}%)" for i, q in enumerate(levels)))
+
+
 def trial():
     """Made-up searches, with answers worked out by hand"""
     assert abs(O.poisson_limit(0, SURE) - math.log(80)) < 1e-6  # nothing seen: e^-m = 1/80
@@ -201,4 +232,4 @@ def trial():
     print("all as it should be")
 
 
-if __name__ == "__main__": {"count": count, "list": list_, "ours": ours, "again": again, "lacks": lacks, "try": trial}[sys.argv[1]](*sys.argv[2:])
+if __name__ == "__main__": {"count": count, "list": list_, "ours": ours, "again": again, "lacks": lacks, "loud": loud, "louder": louder, "try": trial}[sys.argv[1]](*sys.argv[2:])
