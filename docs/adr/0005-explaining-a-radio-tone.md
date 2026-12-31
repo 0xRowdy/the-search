@@ -363,7 +363,12 @@ real tone loses nothing by it outside the protected bands, because it cannot rea
 
 - *Simulated cadences*, 240 of each kind, with lines that go on and off at random (`tools/check/false_alarms.py`). With 0.3, 1 and 3
   expected, 64, 160 and 223 cadences had a false tone on the target, and 55, 58 and 11 had one that still survived. Both counts were those put in for 64, 152 and
-  197 of them. In the rest the search missed some of the lines.
+  197 of them. In the rest the search missed some of the lines. These are six runs of 40 for each kind, with seeds 1 to 6:
+  `python3 -I tools/check/false_alarms.py bin/the-search FOLDER EXPECTED 40 SEED`.
+- *The same cadences, counted again* on 2026-12-31 ([issue 60](https://github.com/0xRowdy/the-search/issues/60)). The program of then (927c53a in [#56](https://github.com/0xRowdy/the-search/pull/56)) gives these nine numbers again. Commit 8b10871, with the
+  radio search of 0.7.0, gives 64, 159 and 223 with a false tone, 55, 58 and 11 with one that still survives, and 64, 152 and 202 with both counts as put in.
+- *A new draw* of 240 each with 1 and 3 expected, seeds 11 to 16 and 31 to 36, and the same commit 8b10871: 159 and 231 with a false tone, 57 and 9 with one that still survives, 152 and 215 with both counts as put in. That is within chance of the first
+  draw: the smallest of the six p-values is 0.026 (Fisher's exact test).
 - *Simulated tones in the real scans of Ross 128.* In the protected band, 1400 to 1427 MHz, 161 of 240 with S/N 20 were followed and quiet elsewhere. There is
   no false alarm in either role, and all 161 survived with the limit of then, S/N 8 in the weakest scan elsewhere. Among the satellite phones, 1617.8 to 1626.4 MHz, it was 52 of 240, and with S/N 40 109 of 240. All of them
   get `NotRun`, and none is rejected by the count.
