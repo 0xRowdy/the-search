@@ -120,6 +120,7 @@ test "answers that are not the file are errors that say why" {
     provide { std.sys.MemFs } {
         provide { FakeCurl("", "") } { assert trouble("c", URL, ABC)? == "curl: (6) Could not resolve host" }
         provide { FakeCurl("abc", "300") } { assert trouble("c", URL, ABC)? == "unexpected HTTP status 300" }
+        provide { FakeCurl("", "200") } { assert trouble("c", URL, ABC)? == "the answer is empty" }
         provide { FakeCurl("a".repeat(101), "200") } { assert trouble("c", URL, ABC)? == "larger than 100 bytes" }
         assert files("c")? == 0 && std.sys.Fs.list("c/part")?.is_empty()
     }
@@ -163,6 +164,21 @@ test "a damaged record of the last answer stops a replay" {
             }
             assert msg == "the record of its last answer is damaged; delete $index to ask again"
         }
+    }
+}
+
+test "an empty answer is not kept, and one that an earlier version kept is asked for again" {
+    provide { std.sys.MemFs } {
+        for reuse in [false, true] {
+            let said = provide { FakeCurl("", "200") } { try { let _ = fetch_live("c", URL, 100, reuse, 100)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), _ => ? } }
+            assert said == "the answer is empty" && !has_answer("c", URL)? && files("c")? == 0
+        }
+        // SHA-256 of nothing: `printf "" | shasum -a 256`.
+        let nothing = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        std.sys.write_text("c/$nothing", "")?
+        std.sys.write_text("c/url-${hex(std.crypto.sha256(URL))}", "$nothing $URL")?
+        provide { FakeCurl("abc", "200") } { assert fetch_live("c", URL, 100, true, 100)?.source.sha256 == ABC }
+        provide { FakeCurl("", "") } { assert fetch_live("c", URL, 100, true, 100)?.source.sha256 == ABC }
     }
 }
 
@@ -503,9 +519,9 @@ test "a NASA spectrum is read from the folder its page names, and cites the page
 }
 
 test "a NASA page that names no folder is an error" {
-    for page in ["", "sorry", "/workspace/TMP_", "/workspace/TMP_../../etc"] {
+    for (page, why) in [("", "the answer is empty"), ("sorry", "the page names no folder"), ("/workspace/TMP_", "the page names no folder"), ("/workspace/TMP_../../etc", "the page names no folder")] {
         provide { std.sys.MemFs, FakeNasa(page.clone()) } {
-            assert nasa_trouble("1/x.tbl", ABC)? == "the page names no folder"
+            assert nasa_trouble("1/x.tbl", ABC)? == why
         }
     }
 }

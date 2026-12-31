@@ -38,6 +38,8 @@ const STILL_BYTES: u64 = 1000
 /// For files. The slowest of 108 parts of STScI's catalogues, of up to 4 MB, took 13 seconds from its start to its end on 2026-12-30.
 const STILL_SECONDS: u64 = 60
 const RETRIES: u64 = 4
+/// Curl does not say why.
+const NOT_WRITTEN: str = "This computer could not write the answer down: its disk may be full"
 
 /// The lowercase hex SHA-256 of a file and its length, read a piece at a time to its end.
 pub fn digest_file(path: str) -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -93,8 +95,11 @@ pub fn fetch_live(
     let want: Option<str> = .None
     if reuse && std.sys.Fs.exists(index)? {
         let (sha, "") = recall(index, url, url)? else { fail damaged(index, url) }
-        if cached(cache, url, sha) is .Some(got) { return got }
-        want = .Some(sha.clone())
+        // Older versions kept empty answers too. Such a one is as good as none.
+        if sha != hex(std.crypto.sha256("")) {
+            if cached(cache, url, sha) is .Some(got) { return got }
+            want = .Some(sha.clone())
+        }
     }
     let got = download(cache, url, max_bytes, want, "=https", "", still_seconds, agent, once, question)?.file
     std.sys.Fs.write_atomic(index, "${got.source.sha256} $url")?
@@ -314,6 +319,8 @@ priv fn download(
             ?? fail Error.Transfer { url: url.clone(), detail: "a part without its place" }
     }
     let (sha, bytes) = digest_file(part)?
+    // Kept, it would stop every later run.
+    if bytes == 0 { fail Error.Transfer { url: url.clone(), detail: "the answer is empty" } }
     // Some curl versions stop late when the server gives no length.
     if bytes > max_bytes { fail Error.Transfer { url: url.clone(), detail: "larger than $max_bytes bytes" } }
     if want is .Some(w) && w != sha { fail Error.Digest { url: url.clone(), want: w.clone(), got: sha } }
@@ -338,7 +345,7 @@ priv fn transfer(url: str, to: str, max_bytes: u64, protocols: str, range: str, 
         let all = out.stderr.trim()
         let said = [l.trim().clone() for l in all.split("\n") if l.starts_with("curl: (")]
         let why = if !said.is_empty() { said[said.len() - 1].clone() } else if !all.is_empty() { all.clone() } else { "curl ended with ${out.status}" }
-        fail Error.Transfer { url: url.clone(), detail: if timed_out(why) { "$why. $SILENT_OR_SLOW" } else { why } }
+        fail Error.Transfer { url: url.clone(), detail: if timed_out(why) { "$why. $SILENT_OR_SLOW" } else if not_written(why) { "$why. $NOT_WRITTEN" } else { why } }
     }
     let lines = out.stdout.split("\n")
     // `--fail` lets odd answers such as "300 Multiple Choices" through, and a server that cannot send
