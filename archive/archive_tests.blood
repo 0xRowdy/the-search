@@ -674,13 +674,23 @@ priv fn way(k: u64) -> str needs { std.sys.Fs, std.sys.Process } {
     }
 }
 
+const NOT_DOWN: str = ". This computer could not write the answer down"
+const DISK_FULL: str = "$NOT_DOWN: its disk is full. Make room first"
+const QUOTA_USED_UP: str = "$NOT_DOWN: your quota on its disk is used up. Delete some of your files first, or ask for a larger quota"
+/// If curl could not write, and the program can.
+const EITHER: str = "$NOT_DOWN. The program itself can write to the same folder now, so either curl may not, or the disk was full for a moment"
+
 // Counted by hand. Each download makes the folder `part`, a file in it, and gives that its last name: 3. A note about it is a file, its text and its
 // name: 3 more. The end of a file has two notes. Pieces are joined in a file of their own, so there the last name of the part is not needed.
-test "if the disk is full, that is what is said, whichever write it stops, and any other trouble with a file stays what it is" {
+test "if there is no room, that is what is said, whichever write it stops, and any other trouble with a file stays what it is" {
     for (k, writes) in [(0u64, 9u64), (1, 6), (2, 3), (3, 5), (4, 3), (5, 6)] {
         for room in 0..writes + 1 {
-            // What the system says, in the words of strerror(3), after the name of a file in the folder c.
-            for (code, starts, ends) in [(std.os.ENOSPC, "full: $URL: c/", ": No space left on device. This computer could not write the answer down: its disk is full"), (std.os.EIO, "file: c/", ": Input/output error")] {
+            // What the system says, in the words of strerror(3), after the name of a file in the folder c. And EDQUOT, a used-up quota: 122 in Linux's
+            // asm-generic/errno.h, 69 in macOS's sys/errno.h.
+            for (code, starts, ends) in [
+                (std.os.ENOSPC, "full: $URL: c/", ": No space left on device$DISK_FULL"), (std.os.EIO, "file: c/", ": Input/output error"),
+                (122, "full: $URL: c/", ": disk quota exceeded (error 122)$QUOTA_USED_UP"), (69, "full: $URL: c/", ": disk quota exceeded (error 69)$QUOTA_USED_UP"),
+            ] {
                 provide { std.sys.MemFs } {
                     let got = if k < 4 { provide { FakeServer("abcdefxyz", "\"v1\""), NoRoom(room, code) } { way(k) } } else { provide { FakeCurl("abc", "200"), NoRoom(room, code) } { way(k) } }
                     if room < writes { assert got.starts_with(starts) && got.ends_with(ends) } else { assert got == "" }
@@ -703,14 +713,26 @@ layer Ends(code: u8, move why: str): std.sys.Process {
     fn exit(code: u8) { () }
 }
 
-// As curl 8.23.0 says it on Linux when the disk is full. 23 is "write error" in its manual.
+// As curl 8.23.0 says it on Linux when the disk is full, of a long answer and of one that is shorter than 16 kB. 23 is "write error" in its manual.
 const NO_ROOM: str = "curl: (23) Failure writing output to destination, passed 16384 returned 4096"
+const NO_ROOM_SHORT: str = "curl: curl: (23) Failed writing body"
 
-test "if curl cannot write an answer down the disk is named, as what may be the reason, and no other error of curl is taken for that" {
+// Counted by hand: the folder `part` and a file in it are made before curl is run. Then the program tries it itself, with a file, what is in it and its name.
+test "if curl cannot write an answer down, that goes by its number and not by its words, and the program finds out why" {
     for k in 0..6 {
-        provide { std.sys.MemFs } {
-            provide { Ends(23, NO_ROOM.clone()) } { assert way(k) == "full: $URL: $NO_ROOM. This computer could not write the answer down: its disk may be full" }
-            provide { Ends(22, "curl: (22) The requested URL returned error: 404") } { assert way(k) == "curl: (22) The requested URL returned error: 404" }
+        for says in [NO_ROOM, NO_ROOM_SHORT] {
+            for (room, code, why) in [
+                (2u64, std.os.ENOSPC, DISK_FULL), (3, std.os.ENOSPC, DISK_FULL), (4, std.os.ENOSPC, DISK_FULL), (2, 122, QUOTA_USED_UP), (2, 69, QUOTA_USED_UP),
+                (2, std.os.EIO, "$NOT_DOWN: the program itself cannot write there either (Input/output error)"), (5, std.os.ENOSPC, EITHER),
+            ] {
+                provide { std.sys.MemFs } {
+                    provide { Ends(23, "$says"), NoRoom(room, code) } { assert way(k) == "full: $URL: $says$why" }
+                    // Not even what it tried is left.
+                    assert std.sys.Fs.list("c/part")?.is_empty()
+                }
+            }
         }
+        // No other error of curl is taken for that.
+        provide { std.sys.MemFs, Ends(22, "curl: (22) The requested URL returned error: 404") } { assert way(k) == "curl: (22) The requested URL returned error: 404" }
     }
 }

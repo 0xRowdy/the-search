@@ -9,8 +9,9 @@ pub enum Error {
     Digest { url: str, want: str, got: str }
     /// The file on the server is no longer the one that was being read in parts.
     Changed { url: str, want: str, got: str }
-    /// This computer has no room to write down what it fetched. `detail` is what curl or the system said. That is not the archive's fault, and
-    /// nothing else can be kept either, so whoever gets this has to end and not go on without the answer.
+    /// This computer could not write down what it fetched: its disk is full, a quota is used up, or curl may not write there. `detail` is what curl or
+    /// the system said, and what to do. That is not the archive's fault, and nothing else can be kept either, so whoever gets this has to end and not
+    /// go on without the answer.
     Full { url: str, detail: str }
 }
 
@@ -44,18 +45,45 @@ const RETRIES: u64 = 4
 /// Curl's exit code if it could not write down what it got (CURLE_WRITE_ERROR, https://curl.se/libcurl/c/libcurl-errors.html).
 const NOT_WRITTEN: u8 = 23
 
-/// Whether a file could not be written because the disk is full. This and `NOT_WRITTEN` are all that decides it, for every command.
-priv fn is_full(kind: std.sys.IoKind) -> bool { if kind is .Other(code) { code == std.os.ENOSPC } else { false } }
+/// The system's numbers for a used-up quota, EDQUOT, which `std.os` does not name: 122 on Linux (asm-generic/errno.h) and 69 on macOS (sys/errno.h).
+/// Each is looked for on both systems: 69 on Linux is ESRMNT, which has nothing to do with a file, and the numbers of macOS end at 107.
+const EDQUOT_LINUX: i32 = 122
+const EDQUOT_MACOS: i32 = 69
+
+/// What the system says about a file for which there is no room, and what to do. Nothing if anything else is wrong with it. This and `NOT_WRITTEN` are all
+/// that decides it, for every command.
+priv fn no_room_for(kind: std.sys.IoKind) -> Option<(str, str)> {
+    let .Other(code) = kind else { return .None }
+    if code == std.os.ENOSPC { return .Some(("$kind", "its disk is full. Make room first")) }
+    // The library knows no words for these.
+    if code == EDQUOT_LINUX || code == EDQUOT_MACOS { return .Some(("disk quota exceeded (error $code)", "your quota on its disk is used up. Delete some of your files first, or ask for a larger quota")) }
+    .None
+}
+
+const NOT_WRITTEN_DOWN: str = "This computer could not write the answer down"
 
 /// What came of writing a file of our own beside those that curl writes: every write of this package goes through here.
 priv fn written<T>(move done: std.Result<T, std.sys.IoError>, url: str) -> T fails { Error, std.sys.IoError } {
     match move done {
         .Ok(x) => x
         .Err(e) => {
-            if is_full(e.kind) { fail Error.Full { url: url.clone(), detail: "${e.path}: ${e.kind}. This computer could not write the answer down: its disk is full" } }
+            if no_room_for(e.kind) is .Some((says, why)) { fail Error.Full { url: url.clone(), detail: "${e.path}: $says. $NOT_WRITTEN_DOWN: $why" } }
             fail e
         }
     }
+}
+
+/// So much curl writes at a time (CURL_MAX_WRITE_SIZE, https://curl.se/libcurl/c/CURLOPT_WRITEFUNCTION.html).
+const AT_A_TIME: u64 = 16_384
+
+/// Why curl could not write to `to`. It does not say, and it also ends with `NOT_WRITTEN` if it may not write there, so the program tries it itself. It
+/// writes beside that file and not into it: at the end of a file there can be room on a full disk.
+priv fn why_not(to: str) -> str needs { std.sys.Fs } {
+    let beside = "$to-room"
+    let tried = try std.sys.Fs.write_atomic(beside, "0".repeat(AT_A_TIME))
+    let _ = try std.sys.Fs.remove(beside)
+    let .Err(e) = tried else { return "$NOT_WRITTEN_DOWN. The program itself can write to the same folder now, so either curl may not, or the disk was full for a moment" }
+    "$NOT_WRITTEN_DOWN: ${if no_room_for(e.kind) is .Some((_, why)) { why } else { "the program itself cannot write there either (${e.kind})" }}"
 }
 
 /// The lowercase hex SHA-256 of a file and its length, read a piece at a time to its end.
@@ -356,7 +384,7 @@ priv fn download(
 /// Runs curl, which writes the answer to the file `to`. Gives the status, Content-Range and ETag, a line each. `still_seconds` is as in `fetch_live`,
 /// and 0 for a file.
 priv fn transfer(url: str, to: str, max_bytes: u64, protocols: str, range: str, still_seconds: u64 = 0, agent: str = "", once: bool = false, question: str = "") -> Vec<str>
-    needs { std.sys.Process }
+    needs { std.sys.Fs, std.sys.Process }
     fails { Error, std.sys.IoError }
 {
     let cmd = std.sys.command("curl")
@@ -367,8 +395,8 @@ priv fn transfer(url: str, to: str, max_bytes: u64, protocols: str, range: str, 
         let all = out.stderr.trim()
         let said = [l.trim().clone() for l in all.split("\n") if l.starts_with("curl: (")]
         let why = if !said.is_empty() { said[said.len() - 1].clone() } else if !all.is_empty() { all.clone() } else { "curl ended with ${out.status}" }
-        // Curl does not say why.
-        if out.status is .Code(NOT_WRITTEN) { fail Error.Full { url: url.clone(), detail: "$why. This computer could not write the answer down: its disk may be full" } }
+        // By the number and not by the words: of a short answer curl 8.23.0 says "curl: curl: (23) Failed writing body".
+        if out.status is .Code(NOT_WRITTEN) { fail Error.Full { url: url.clone(), detail: "$why. ${why_not(to)}" } }
         fail Error.Transfer { url: url.clone(), detail: if timed_out(why) { "$why. $SILENT_OR_SLOW" } else { why } }
     }
     let lines = out.stdout.split("\n")

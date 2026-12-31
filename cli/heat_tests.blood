@@ -276,10 +276,11 @@ test "an archive that stays out of reach is waited for once and not once per sta
             }
             // Five stars at a time, in whatever order: both things are said once, and not every star's question is put. Before the first is noted,
             // five questions have taken 500 seconds at most, so nobody has given up by then. How often they are put hangs on the order: made-up time
-            // goes on for all while one asks, and those that wait take that for a stop, which does not count.
+            // goes on for all while one asks, and those that wait take that for a stop, which does not count. For the same reason the ten minutes of one
+            // question can be over a moment before those of the archive. Then it ends as curl said, and its star is named, as it should be.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable(10) } {
                 assert through_checks(stars, tools, usual, 5.0e6, [])?.0.rate.n == 0 && Tried.different() < 20
-                let out = [l.clone() for l in std.sys.Fs.read_text("out")?.split("\n") if !l.starts_with("  $host is still waited for, now until about ")]
+                let out = [l.clone() for l in std.sys.Fs.read_text("out")?.split("\n") if !l.starts_with("  $host is still waited for, now until about ") && !l.starts_with("  no usable answer from https://$host/")]
                 assert out.len() == 3 && out[0].starts_with("  $host cannot be reached, or this computer is offline: $NO_CONNECTION. Waiting for it, for up to 10 minutes: from ")
                 assert out[1] == "  $host is still out of reach. $OR_ENDS"
             }
@@ -341,9 +342,9 @@ test "an archive that takes the questions and says nothing costs a search a quar
     }
 }
 
-/// As curl 8.23.0 says it on Linux when the disk is full, and what the program adds to that.
+/// As curl 8.23.0 says it on Linux when the disk is full, and what the program adds if it can write there itself.
 const NO_ROOM: str = "curl: (23) Failure writing output to destination, passed 16384 returned 4096"
-const MAY_BE_FULL: str = ". This computer could not write the answer down: its disk may be full"
+const BUT_WE_CAN: str = ". This computer could not write the answer down. The program itself can write to the same folder now, so either curl may not, or the disk was full for a moment"
 
 /// One of the parts of a search that ask about stars, and what ended it.
 priv fn how_ended(which: str, stars: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, tiles: Vec<heat.Tile>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { archive.Error, std.sys.IoError, heat.Bad } {
@@ -382,13 +383,13 @@ test "a search ends at the first answer about a star that cannot be written down
         for (which, words, n) in cases {
             // One after the other: nothing more is asked.
             provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, KeepOutput, FakeCurl(and(web, [])), Failing(words.clone(), NO_ROOM.clone()) } {
-                assert how_ended(which, stars, tools, usual, tiles)? == "$NO_ROOM$MAY_BE_FULL" && Tried.times() == 1
+                assert how_ended(which, stars, tools, usual, tiles)? == "$NO_ROOM$BUT_WE_CAN" && Tried.times() == 1
                 // Nobody is said to be silent.
                 assert !std.sys.Fs.exists("out")?
             }
             // Five at a time: no more than were under way.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(and(web, [])), Failing(words.clone(), NO_ROOM.clone()) } {
-                assert how_ended(which, stars, tools, usual, tiles)? == "$NO_ROOM$MAY_BE_FULL" && Tried.times() <= 5
+                assert how_ended(which, stars, tools, usual, tiles)? == "$NO_ROOM$BUT_WE_CAN" && Tried.times() <= 5
             }
             // An archive that gives no answer ends nothing, as ever: it is asked about each star.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(and(web, [])), Failing(words.clone(), "curl: (22) The requested URL returned error: 404") } {
@@ -404,10 +405,42 @@ test "every command that cannot write an answer down ends there, says why and wh
             provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, KeepOutput, FakeCurl([]), Failing(words.clone(), NO_ROOM.clone()) } {
                 assert started([a.clone() for a in args.split(" ")]) == 1 && Tried.times() == 1
                 let out = std.sys.Fs.read_text("out")?
-                assert out.contains("the-search: cannot fetch https://") && out.ends_with(": $NO_ROOM$MAY_BE_FULL. What is complete is kept in the folder data. Make room, and a new run goes on from there\n")
+                assert out.contains("the-search: cannot fetch https://") && out.ends_with(": $NO_ROOM$BUT_WE_CAN. What is complete is kept in the folder data, and a new run goes on from there\n")
             }
         }
     }
+}
+
+/// The first folder that the program makes finds no room, and after that there is some again.
+layer FullOnce(): std.sys.Fs needs { std.sys.Fs } {
+    let made: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn make_dir_all(path: str) fails { std.sys.IoError } {
+        if std.sync.Atomic.fetch_add(made, 1, .AcqRel) == 0 { fail std.sys.IoError { path: path.clone(), kind: .Other { code: std.os.ENOSPC } } }
+        std.sys.Fs.make_dir_all(path)?
+    }
+    ..
+}
+
+test "once the program itself finds no room, no other part of verify asks anybody" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl([]), std.tasks.PoolTasks } {
+        provide { Counted, FullOnce } { assert started(["verify"]) == 1 && Counts.questions() == 0 }
+        let out = std.sys.Fs.read_text("out")?
+        assert out.contains("data/part: No space left on device. This computer could not write the answer down: its disk is full. Make room first. What is complete is kept in the folder data, and a new run goes on from there\n")
+        for part in ["radio", "air", "roman", "heat"] { assert out.contains("failed: verify $part\n") }
+    }
+}
+
+service Counts { fn questions() -> u64 }
+
+layer Counted(): std.sys.Process, Counts needs { std.sys.Process } {
+    let n: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } { let _ = std.sync.Atomic.fetch_add(n, 1, .AcqRel); std.sys.Process.run_status(cmd)? }
+    fn questions() -> u64 { std.sync.Atomic.load(n, .Acquire) }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
 }
 
 /// For so many seconds of made-up time this computer is offline, and no name can be looked up: curl's five tries, with 15 seconds between them in all, end so.
@@ -570,9 +603,9 @@ test "an answer that is missing is never left out in silence" {
     let f = archive.Fetched { path: "a", source: evidence.Source { url: "", sha256: "", bytes: 0 } }
     assert all_of([.Answer(f.clone()), .Answer(f.clone())])?.len() == 2 && all_of([])?.is_empty()
     // The one that was not put stands before the one that was lost, or no reason came with it, or none is known.
-    let cases: Vec<(Vec<Reply>, str)> = [([.NotPut, .Lost(.Transfer { url: "b", detail: "why" })], "why"), ([.Answer(f.clone()), .Lost(.Transfer { url: "", detail: "" })], ""), ([.Answer(f), .NotPut], "only 1 of 2 questions have an answer")]
+    let cases: Vec<(Vec<Reply>, str)> = [([.NotPut, .Lost(.Transfer { url: "b", detail: "why" })], "why"), ([.Answer(f.clone()), .Lost(.Transfer { url: "", detail: "" })], ""), ([.Lost(.Transfer { url: "b", detail: "why" }), .Lost(.Full { url: "c", detail: "full" })], "full"), ([.Answer(f), .NotPut], "only 1 of 2 questions have an answer")]
     for (replies, want) in cases {
-        assert (try { "${all_of(replies)?.len()} answers" } catch { archive.Error.Transfer { detail, .. } => detail, _ => ? }) == want
+        assert (try { "${all_of(replies)?.len()} answers" } catch { archive.Error.Transfer { detail, .. } | archive.Error.Full { detail, .. } => detail.clone(), _ => ? }) == want
     }
 }
 
@@ -617,7 +650,7 @@ test "a question Gaia does not answer stops the search and no other is put, so n
     }
     // An answer that this computer cannot write down ends the search at once, and nobody calls it Gaia's fault. In this test, because alone it would use nothing real, and `blood test --release` refuses that with `Tasks.Deterministic`.
     provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([]), Failing(GAIA_HOST.clone(), NO_ROOM.clone()), SayUnreachable, archive.SkipUnreachable(WAIT_MINUTES) } {
-        provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..241]) == "full: $NO_ROOM$MAY_BE_FULL" }
+        provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..241]) == "full: $NO_ROOM$BUT_WE_CAN" }
         assert Tried.times() == 1 && !std.sys.Fs.exists("out")?
     }
 }
@@ -1189,7 +1222,7 @@ test "the whole search, from the archives' answers to what it reports" {
                 std.sys.write_text("picked", "$picked\n")?
                 let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
                 let why = try { let _ = search(tools_of(stars[0]), [answer], tiles, 40.0)?; "a report" } catch { archive.Error.Full { detail, .. } => detail.clone(), _ => ? }
-                assert why == "$NO_ROOM$MAY_BE_FULL" && Tried.times() == 1
+                assert why == "$NO_ROOM$BUT_WE_CAN" && Tried.times() == 1
             }
         }
     }
