@@ -1,7 +1,7 @@
-"""Note 27: SIMULATED errors for `drive`, one spectrum in each line. In every detector of a planet a slope, or a jump at a random place, of normal size. The seed is the same
-for each size, so only the size grows.
+"""Note 27: SIMULATED errors for `drive`, one spectrum in each line. In every detector of a planet a slope, or a jump at a random place, of normal size. Without SEED all
+sizes have the same random numbers, so only the size grows. With it each file has its own.
 
-    python3 -I tools/check/detector_errors/faults.py DATA OUT COUNT     needs numpy; writes OUT/PLANET_KIND_PPM
+    python3 -I tools/check/detector_errors/faults.py DATA OUT COUNT [SEED]     needs numpy; writes OUT/PLANET_KIND_PPM
 """
 import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from spectra import *
@@ -14,7 +14,7 @@ for name, versions in SETS.items():
     parts = [m for v in versions for m in segments(S[planet, v][3], S[planet, v][2])]
     for kind in ("slope", "jump"):
         for tau in (25, 50, 100, 200):
-            rng = np.random.default_rng(254); lines = []
+            rng = np.random.default_rng([int(sys.argv[4]), sum(map(ord, name)), kind == "jump", tau] if len(sys.argv) > 4 else 254); lines = []
             for _ in range(int(sys.argv[3])):
                 one = []
                 for i, m in enumerate(parts):

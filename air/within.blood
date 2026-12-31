@@ -1,0 +1,108 @@
+namespace air
+
+/// An error that changes inside a detector, for a fit to allow for beside the offset. Its size is normal around zero, and the fit averages over it.
+@derive(Eq, Show)
+pub struct Within {
+    /// A jump at one place, all places alike. Else a slope, linear in wavelength.
+    pub jump: bool
+    /// For each segment 1 sigma of the jump, or of the slope from the first point to the last, ppm. 0 allows for no error.
+    pub sizes: Vec<f64>
+}
+
+/// 1 sigma in ppm of the errors inside a detector, from docs/research/27: what was measured between published spectra, and what too few of them were compared to
+/// rule out. PRISM has no measured size, because no two of its transits are free of the star's own changes. `None` if nobody said what took the spectrum.
+priv fn error_inside(i: Instrument) -> Option<(f64, f64)> {
+    match i {
+        .G395H | .G235H | .Niriss => .Some((50.0, 200.0))
+        .Miri => .Some((150.0, 370.0))
+        .Prism => .Some((0.0, 200.0))
+        .Unknown => .None
+    }
+}
+
+/// What a fit of `segments(versions)` allows for, or `None` if that is nothing in any of them.
+priv fn within_of(versions: Vec<Version>, jump: bool, wide: bool) -> Option<Within> {
+    let sizes: Vec<f64> = []
+    for v in versions {
+        let (measured, most) = error_inside(v.instrument) ?? (0.0, 0.0)
+        for _ in segments([v.clone()]) { sizes.push(if wide { most } else { measured }) }
+    }
+    if sizes.all({ s => s == 0.0 }) { return .None }
+    .Some(Within { jump, sizes })
+}
+
+/// So many points at least on each side of a jump. A step beside fewer is an odd point, which is another check.
+const BESIDE: u64 = 3
+
+/// The error inside one segment, ready to be used many times. A shape is the slope, or a jump at one place.
+priv struct Inside {
+    jump: bool
+    /// How many shapes there are, and what the slope adds to each point for 1 ppm.
+    shapes: u64
+    slope: Vec<f64>
+    /// For each shape, then for each extra noise: its weighted mean, σ² / 2(1 + σ² I) and ln(1 + σ² I) / 2, where I is what the points say of its size.
+    mean: Vec<f64>
+    gain: Vec<f64>
+    cost: Vec<f64>
+}
+
+/// `None` if there is nothing to allow for.
+priv fn inside_of(points: Vec<Bin>, e: Errors, jump: bool, size: f64) -> Option<Inside> {
+    let n = points.len()
+    if size == 0.0 || (jump && n < 2 * BESIDE) { return .None }
+    let (from, to) = (points[0].wave, points[n - 1].wave)
+    let slope = points.map { b => (b.wave - from) / (to - from) - 0.5 }
+    let out = Inside { jump, shapes: if jump { n + 1 - 2 * BESIDE } else { 1 }, slope, mean: [], gain: [], cost: [] }
+    for s in 0..out.shapes {
+        for k in 0..EXTRAS {
+            let first: f64 = 0.0
+            let second: f64 = 0.0
+            for i in 0..n {
+                let h = if !jump { out.slope[i] } else if i >= s + BESIDE { 1.0 } else { 0.0 }
+                let w = e.weight[i * EXTRAS + k]
+                first += w * h
+                second += w * h * h
+            }
+            let mean = first / e.sum[k]
+            let known = 1.0 + size * size * (second - first * mean)
+            out.mean.push(mean)
+            out.gain.push(0.5 * size * size / known)
+            out.cost.push(0.5 * std.f64.ln(known))
+        }
+    }
+    .Some(out)
+}
+
+/// `ln_likelihood`, averaged also over the size of the error and, for a jump, over its place.
+priv fn ln_likelihood_within(e: Errors, s: Inside, depths: [f64], model: [f64]) -> f64 {
+    let r = [0.0f64; 40]
+    let rr = [0.0f64; 40]
+    let each: Vec<f64> = Vec.from_fn(s.shapes * EXTRAS) { _ => 0.0 }
+    let n = depths.len()
+    for back in 1..n + 1 {
+        let i = n - back
+        let off = depths[i] - model[i]
+        let weight = e.weight.view_of()[i * EXTRAS..(i + 1) * EXTRAS]
+        for k in 0..EXTRAS {
+            let w = weight[k] * off
+            r[k] += w
+            rr[k] += w * off
+            if !s.jump { each[k] += w * s.slope[i] }
+        }
+        // From the last point back to here: what a jump at this place lifts.
+        if s.jump && i >= BESIDE && i < BESIDE + s.shapes { for k in 0..EXTRAS { each[(i - BESIDE) * EXTRAS + k] = r[k] } }
+    }
+    for k in 0..EXTRAS { rr[k] = e.ln_norm[k] - 0.5 * (rr[k] - r[k] * r[k] / e.sum[k]) }
+    let top = -std.f64.INFINITY
+    for h in 0..s.shapes {
+        for k in 0..EXTRAS {
+            let at = h * EXTRAS + k
+            let lean = each[at] - s.mean[at] * r[k]
+            each[at] = rr[k] + s.gain[at] * lean * lean - s.cost[at]
+            top = std.f64.max(top, each[at])
+        }
+    }
+    let total: f64 = 0.0
+    for x in each { if x > top - 40.0 { total += std.f64.exp(x - top) } }
+    top + std.f64.ln(total / each.len().to_f64())
+}

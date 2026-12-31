@@ -182,3 +182,118 @@ python3 -I tools/check/detector_errors/rates.py .
 ```
 
 An error is `jump:DETECTOR:WAVELENGTH:PPM` or `slope:DETECTOR:PPM`, and several are joined by commas. The detectors of all spectra count from 0. The spectra of the other planets are in `faults.py`.
+
+---
+
+**Everything below was written after the plan.** Nothing above this line was changed after [its first commit](https://github.com/0xRowdy/the-search/commit/81f42cb98d965cf6e302cef6d93068e2786e74dc), which was on GitHub before the first of these counts began. Counted on 2026-12-31.
+
+**In short: all bars hold, and the check is in the program.**
+
+- **No false find from an error of 50 ppm survives,** 0 of 55. From errors of 100 ppm it is 1 of 58, and from the issue's table 0 of 157.
+- **It costs little.** Of 2,485 added gases that the search finds, 6 are `Explained` and 19 become `NotRun`.
+- **All five gases in the report of December survive it.** CO2 on WASP-39 b keeps ln B 112 with the wide size.
+- **CH4 on K2-18 b keeps much less:** 7.9 of 29.7. It stands, but with such errors nobody would have found it.
+- **PRISM stays a gap.** A gas on PRISM alone is never `Explained`, because nobody could measure how large its errors are.
+
+## Bars 1 and 2: false finds
+
+SIMULATED errors on a flat line, each with noise of its own. The search runs, and the check looks at each gas that it finds:
+
+| Error in every detector | Spectra | False finds | `Explained` | `NotRun` | `Survived` | Do not survive (bar: 90%) |
+|---|---:|---:|---:|---:|---:|---:|
+| 50 ppm (1 sigma) | 2,500 | 55 | 51 (93%, bar: 50%) | 4 | 0 | 100%, at least 95% |
+| of these, slopes | 1,250 | 11 | 10 | 1 | 0 | 100%, at least 80% |
+| of these, jumps | 1,250 | 44 | 41 | 3 | 0 | 100%, at least 94% |
+| 100 ppm | 500 | 58 | 46 (79%) | 11 | 1 | 98%, at least 93% |
+| of these, slopes | 250 | 27 | 24 | 3 | 0 | 100%, at least 91% |
+| of these, jumps | 250 | 31 | 22 | 8 | 1 | 97%, at least 87% |
+| **The issue's table** | 400 | 157 | 119 (76%) | 38 | 0 | 100%, at least 98% |
+| of these, points of Felix et al. | 200 | 136 | 104 | 32 | 0 | 100%, at least 98% |
+| of these, points of Holmberg et al. | 200 | 21 | 15 | 6 | 0 | 100%, at least 89% |
+
+"At least" is the lower end of a 90% interval (Wilson).
+
+- **Both bars hold.** Slopes of 50 ppm alone rest on 11 finds, so that row says little by itself.
+- **The two false gases that the issue asks about:** the NH3 of the jump of -200 ppm is `Explained` in 17 of 17 finds. The slope of -400 ppm makes NH3 and H2O: 20 are `Explained` and 11 `NotRun`.
+- **The slope of +400 ppm** makes H2CO that is never `Explained`, only `NotRun`, 21 of 21. That slope is eight times the measured size.
+- **One false find survives:** C2H4 on TOI-270 d, ln B 29.6 in the search, and 18.1, 6.5, 15.4 and 5.0 with the four errors allowed for. It comes from three jumps at once, of 61, 41 and 75 ppm. The check allows for a jump in each detector, but a jump far from 0 costs something in each.
+- **On WASP-39 b no false find is `Explained`,** and all 12 are `NotRun`. PRISM is most of what we have there, and it has no measured size.
+
+**How it was counted.** The plan says at least 50 finds. So no new round of 50 spectra for each planet and kind began once the rounds before it had 50. That rule was set while the count ran, and it looks only at the number of finds and not at what the check says of them. The quick count that chooses the spectra
+for the search takes 2,000 guesses for each gas in the first parts and 500 later. For one part (L 98-59 c, jumps) both choose the same 9 spectra, with the same 5 finds.
+
+## Bars 3 and 4: added gases
+
+SIMULATED: each gas is added to the air that fits the planet best, with 100 draws of the planet's own noise. The check then looks at each one that the search finds:
+
+| Planet | Found | `Explained` (bar: 10% of all) | `NotRun` | `Survived` |
+|---|---:|---:|---:|---:|
+| K2-18 b | 115 | 4 (3.5%) | 8 (7.0%) | 103 |
+| LHS 1140 b | 503 | 2 (0.4%) | 6 (1.2%) | 495 |
+| WASP-39 b | 183 | 0 | 3 (1.6%) | 180 |
+| TOI-270 d | 481 | 0 | 2 (0.4%) | 479 |
+| L 98-59 c | 879 | 0 | 0 | 879 |
+| TRAPPIST-1 b, c, d, e, f | 14, 5, 0, 286, 19 | 0 | 0 | 324 |
+| **All ten** | **2,485** | **6 (0.2%)** | **19 (0.8%)** | **2,460 (99%)** |
+
+| Gas | Found | `Explained` | `NotRun` |
+|---|---:|---:|---:|
+| CO2 | 423 | 0 | 0 |
+| CH4 | 836 | 6 | 15 |
+| DMS | 614 | 0 | 1 |
+| DMDS | 612 | 0 | 3 |
+
+- **Both bars hold.** The worst single cases are CH4 at 120 ppm on LHS 1140 b, 2 of 66, and on K2-18 b, 3 of 97: 3% each, where the bar allows 25%.
+- **Why it probably costs so little:** a slope or one step does not look like several bands at once, and in most of these spectra two detectors or two transits have to agree. A gas that shows one band at the end of one detector would fare worse. In a test with 12 points a band there is a step, and it is explained every time.
+- **A gas just under the line of a find** is not in this count. The check only looks at what was found.
+
+**Is the short-cut good enough?** As in the report, the spectrum without noise is fitted once, and its guesses are scored again for each noise. Full fits of 40 such spectra on four planets, 200 values of ln B, differ from it by 0.2 in the middle, by 0.5 or less in nine of ten and by 1.1 at most. And without the check it
+finds as many as results-6 does in each of the 111 cases.
+
+## Bar 5: the real gases, once
+
+Every gas that the search finds in the published spectra, in the look that shows it best. ln B in the search, and with each error allowed for:
+
+| Gas | Search | Slope, measured size | Jump, measured | Slope, wide | Jump, wide | The check |
+|---|---:|---:|---:|---:|---:|---|
+| CO2 on WASP-39 b | 120.1 | 122.7 | 122.0 | 119.3 | **112.4** | `Survived` |
+| H2O on WASP-39 b | 88.3 | 85.1 | 83.4 | 71.2 | 70.8 | `Survived` |
+| SO2 on WASP-39 b | 15.0 | 18.2 | 19.3 | 16.7 | 12.6 | `Survived` |
+| CH4 on K2-18 b | 29.7 | 10.3 | 9.7 | 7.9 | 8.4 | `Survived` |
+| CH4 on TOI-270 d | 23.9 | 23.8 | 21.9 | 23.3 | 21.8 | `Survived` |
+
+- **The bar holds.** It asks for 4.6 for CO2 on WASP-39 b with the wide size.
+- **CH4 on K2-18 b** is above 4.6 in all four fits and below the line of a find, 10.9, in all four. So a slope or a jump of 50 ppm in every detector could do much of what CH4 does there, and not all. The check says that in its text. Why so much on this planet and so little on TOI-270 d, we did not
+  look into.
+- **`Survived` does not mean that a gas is there.** It means that this one explanation does not do. PRISM gets no error at the measured size, and on WASP-39 b much rests on PRISM. The columns with the wide size have one for PRISM too.
+- **Nothing else changes for these gases.** The ln B of the search are those of results-6. `Star` stays open for all five.
+
+One sentence of the check was changed after this run: it now says when an ln B is too little to count as found, as the other checks do. No outcome depends on it.
+
+## What was built
+
+The check is `Detector slope or jump` in `air/within.blood` and `air/gas_checks.blood`. It stands behind `Detector offset` in the list of each gas that the search finds. The search for single bands does not have it.
+
+- Each find gets eight more fits: a slope and a jump, two sizes, with and without the gas. On PRISM alone it is four.
+- The report says for each gas that was added how many of those found the check would explain or leave open, if there are any.
+- The instrument of each spectrum is part of the list of spectra now. If it is not known, the check is `NotRun`.
+
+## How to get these numbers again
+
+`drive.patch` has the commands. `faults.py` draws the errors, here with seed 255 and 400 for each planet, kind and size:
+
+```
+python3 -I tools/check/detector_errors/faults.py DATA FAULTS 400 255
+split -l 50 -d -a 1 FAULTS/L-98-59-c_jump_50 PART_                                                 # 50 spectra in each file
+./drive "L 98-59 c" "Visit 1, ExoTiC-JEDI, Scarsdale 2024+Visit 2, ExoTiC-JEDI, Scarsdale 2024" 500 100 errors @PART_0 > ERRORS/L-98-59-c_jump_50_0
+python3 -I tools/check/detector_errors/outcomes.py errors ERRORS                                   # bars 1 and 2
+./drive "L 98-59 c" "Visit 1, ExoTiC-JEDI, Scarsdale 2024+Visit 2, ExoTiC-JEDI, Scarsdale 2024" 100 0 added none > ADDED/L-98-59-c
+./drive "K2-18 b" "G395H, three transits, Hu 2025+G235H, two transits, Hu 2025+NIRISS, Madhusudhan 2023+MIRI, JExoRES, Madhusudhan 2025" 100 0 added CH4 > ADDED/K2-18-b
+python3 -I tools/check/detector_errors/outcomes.py added ADDED                                     # bars 3 and 4
+./drive "L 98-59 c" "Visit 1, ExoTiC-JEDI, Scarsdale 2024+Visit 2, ExoTiC-JEDI, Scarsdale 2024" 100 2 compare none DMS 60   # the short-cut beside full fits
+./drive "WASP-39 b" x 0 0 real none                                                                # bar 5
+python3 -I tools/check/detector_errors/expected.py                                                 # the numbers in the tests, without the program
+```
+
+The number before the mode is the seed of the noise, 100 and the number of the part. The word after `added` and `compare` names the gases that were found on the planet: CO2+H2O+SO2 on WASP-39 b, CH4 on K2-18 b and TOI-270 d. A file for the issue's table has its eight errors in turn, `jump:0:3.3:200`, `jump:0:3.3:-200`,
+`jump:1:4.4:200`, `jump:1:4.4:-200`, `slope:0:200`, `slope:0:400`, `slope:0:-200` and `slope:0:-400`, and is called `issue-felix_0` or `issue-holmberg_0`.
