@@ -440,7 +440,7 @@ priv fn chance_control(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
     // The stars differ by 1.5 times their mean, so 100 of them leave an error of 15%, and 7 one of 57%: measured on 400 stars by the
     // review of https://github.com/0xRowdy/the-search/pull/65.
     let few = if hosts.len() < 100 { " So few stars cannot stand for all, so both ranges are narrower than they should be." } else { "" }
-    // The error of the share of the sky with little dust grows with every place that has no answer.
+    // Fewer answers make the error of the share of the sky with little dust larger, but it is 0 if little glows at every place that has one.
     let unplaced = if answered == n { "" } else { " There is no usable answer from the dust map about ${n - answered} of the $n random stars it was asked about, and they are taken to be like the others." }
     let unknown = if found.unknown == 0 { "" } else { " ${found.unknown} more could not be placed, so either number may be too low." }
     .Ok(evidence.Control {
@@ -479,13 +479,14 @@ priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
         let why = "there is no usable answer from the dust map about any of the ${all.len()} random stars that noise lifts over the cuts"
         return (.Err(why.clone()), .Err(why))
     }
-    // Where little dust glows, stars that nobody could place are taken to be like the others.
-    let (stars, error) = heat.by_noise(lifted, like_the_others(all, placed, each))
-    let unplaced = if all.len() == placed.len() { "" } else { " There is no usable answer from the dust map about ${all.len() - placed.len()} of the stars, and they are taken to be like the others." }
+    // Stars that nobody could place are taken to be like the others.
+    let everywhere = placed.len() == all.len()
+    let (stars, error) = if everywhere { heat.by_noise(lifted, each) } else { heat.part_of(heat.by_noise(all, each), placed, lifted) }
+    let unplaced = if everywhere { "" } else { " There is no usable answer from the dust map about ${all.len() - placed.len()} of the ${all.len()} that noise can lift, and they are taken to be like the others." }
     let undusted = if silent_about.dust == 0 { "" } else { ", but there is no usable answer from the dust map about ${silent_about.dust} of them" }
     let unchecked = if silent_about.open == 0 { "" } else { ", but there is no usable answer from some archive about ${silent_about.open} of them, so some checks could not run" }
     let before = evidence.Control {
-        what: "random stars that show nothing at 22 micrometres but their own light and made-up noise as strong as AllWISE's where little dust glows, sent through the same cuts. ${random.len()} stars stand for all, and noise can lift ${all.len()} of them over the cuts, ${lifted.len()} where little dust glows. These make ${in_words(stars, error, 0).0}. Ours has $found that bright dust does not explain$undusted. Dusty places are left out: noise is stronger there and lets more through.$unplaced A faint source beside the star that noise lifts over the cut is not in this number",
+        what: "random stars that show nothing at 22 micrometres but their own light and made-up noise as strong as AllWISE's where little dust glows, sent through the same cuts. ${random.len()} stars stand for all, and noise can lift ${all.len()} of them over the cuts, ${lifted.len()} where little dust glows. These make ${in_words(stars, error, 0).0}.$unplaced Ours has $found that bright dust does not explain$undusted. Dusty places are left out: noise is stronger there and lets more through. A faint source beside the star that noise lifts over the cut is not in this number",
         passed: std.f64.round(stars).to_u64(),
     }
     // A place says the same about every spike of its star. The light at 12 micrometres is real, and so is its picture.
@@ -507,11 +508,11 @@ priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
         return (.Ok(before), .Err("the checks need a usable answer from every archive, and there is one from all of them about none of the ${lifted.len()} random stars that noise lifts where little dust glows"))
     }
     // What the checks do to the stars nobody could look up is taken from the others.
-    let (rest, rest_error) = heat.by_noise(through, like_the_others(all, placed, each) * like_the_others(lifted, known, 1.0))
     let silent = lifted.len() - known.len()
-    let unsure = if silent == 0 { "" } else { " There is no usable answer from some archive about $silent of the stars, and they are taken to be like the others." }
+    let (rest, rest_error) = if everywhere && silent == 0 { heat.by_noise(through, each) } else { heat.part_of((stars, error), known, through) }
+    let unsure = if silent == 0 { "" } else { " There is no usable answer from some archive about $silent of the ${lifted.len()} where little dust glows, and they are taken to be like the others." }
     let after = evidence.Control {
-        what: "the same, and then the checks too. The picture at 22 micrometres is left out, for made-up noise is in none. Noise alone leaves ${in_words(rest, rest_error, 0).0}. Ours has $left that no check explains$unchecked. This says how many of them may be noise, and not which.$unsure",
+        what: "the same, and then the checks too. The picture at 22 micrometres is left out, for made-up noise is in none. Noise alone leaves ${in_words(rest, rest_error, 0).0}.$unplaced$unsure Ours has $left that no check explains$unchecked. This says how many of them may be noise, and not which.",
         passed: std.f64.round(rest).to_u64(),
     }
     (.Ok(before), .Ok(after))
@@ -525,11 +526,6 @@ priv fn not_run(controls: Vec<(str, Result<evidence.Control, str>)>) -> str {
     let out = ""
     for (name, c) in controls { if c is .Err(why) { out.push(" The control for $name, one of ${controls.len()}, could not be run, because $why.") } }
     out
-}
-
-/// For how many stars each of the `known` stands if `each` of all of them stands for that many, and the others are like the known.
-priv fn like_the_others(all: Vec<Vec<heat.Spike>>, known: Vec<Vec<heat.Spike>>, each: f64) -> f64 {
-    if known.is_empty() || known.len() == all.len() { each } else { heat.by_noise(all, each).0 / heat.by_noise(known, 1.0).0 }
 }
 
 /// Searches every star closer than `max_pc`, with the recorded answers about ordinary stars.
