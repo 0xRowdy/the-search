@@ -775,6 +775,7 @@ test "the control for chance alignments scales what it tried to the stars search
             (and([("locstr=50.0", CUT.clone())], and([clouds.clone()], sky)), "it takes two random stars where little dust glows, and the dust map shows 0 among the 20 that it knows. About 10 more there is no usable answer from the dust map"),
             (and([clouds], sky), "it takes two random stars where little dust glows, and the dust map shows 0 among the 30 that it knows"),
             (and(nowhere, [dust.clone()]), "the archive has the place of AllWISE's source for none of the random stars"),
+            (and(empty, [("locstr=50.0", CUT.clone()), dust.clone()]), "AllWISE lists nothing that it sees in both W3 and W4 around the 20 random stars it was asked about. About 10 more there is no usable answer from the dust map"),
             (and(empty, [dust]), "AllWISE lists nothing that it sees in both W3 and W4 around the 30 random stars it was asked about"),
         ] {
             provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(answers.clone()) } { assert chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7, clear: 0 }, mut sources)? == .Err(why.clone()) }
@@ -900,7 +901,7 @@ test "the whole search, from the archives' answers to what it reports" {
         let whole = std.sys.Fs.read_text(VIZIER)?
         // ASTRON comes first, because its questions hold a circle too.
         let web = and([("vo.astron.nl", LOTSS_SILENT.clone())], gaia_says([
-            ("g.parallax>=24.0000", near_half), ("g.parallax<800.0000", far_half),
+            ("g.parallax>=24.0000", near_half), ("g.parallax<800.0000", far_half.clone()),
             ("in (${FIRST + 1},", again), ("in (${FIRST + 15})", "$COLUMNS${sun_row(FIRST + 15, 16.0, faint)}\n"),
             ("random_index>=0 and", places), ("random_index>=1000000 and", PLACES),
             ("circle('ICRS',30.000000,20.000000,", "$STRAYS${WARM.repeat(2000)}\n"),
@@ -980,6 +981,14 @@ test "the whole search, from the archives' answers to what it reports" {
             let (none, _) = search(tools_of(stars[0]), [archive.Fetched { path: "distant", source: evidence.Source { url: "https://example.org/distant", sha256: "", bytes: 0 } }], tiles, 2.0)?
             assert none.targets == 0 && none.controls.is_empty()
             assert none.searched.contains(". The control for magnitudes turned around, one of 4, could not be run, because the archive has no star so near that WISE detects cleanly in W3 and W4. The control for chance alignments, one of 4, $far")
+        }
+        // Nearly always no star passes for a swarm when it is turned around. That control has run, and found none.
+        let ordinary = far_half.replace(sun_row(FIRST + 15, 16.0, faint), "")
+        assert ordinary != far_half
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl([if w.1 == far_half { (w.0.clone(), ordinary.clone()) } else { w.clone() } for w in web]) } {
+            std.sys.write_text("distant", "$distant\n")?
+            let (r, _) = search(tools_of(stars[0]), [archive.Fetched { path: "distant", source: evidence.Source { url: "https://example.org/distant", sha256: "", bytes: 0 } }], tiles, 40.0)?
+            assert r.controls == [evidence.Control { what: CONTROL.clone(), passed: 0 }] && !r.searched.contains("magnitudes turned around")
         }
         // One question of the sample is lost, for a reason that names no file. Then there is no report.
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(web.clone()), Loses(coded("g.parallax<800.0000"), 0) } {
