@@ -114,9 +114,12 @@ Counted on 2026-12-30 with s = 0.85. All tones and copies here are SIMULATED and
 
 Bar 7, the open tones of results-5, was not asked, and will not be with this rule.
 
-**It is not the one odd pair.** These are the tones of Ross 128 with S/N 70 that no match holds back, if less scatter were allowed. We looked at this after the answer, to understand it:
+**For slow tones the bar was lost when s was chosen**, before any whole band was asked. A SIMULATED tone with S/N 70 in the longest scan has about 38 in one scan of the star, and at most 4.6 or so elsewhere (medians). With s = 0.85 a line that is equally loud in all six scans fits that: the reviewer took one of S/N 30, and it fits each of the 160
+such tones of Ross 128. From s = 0.67 on it fits half of them. That is the very line the rule was made to tell apart. So in the quiet piece, too, s = 0.85 changes nothing. With S/N 70 no slow tone of 81 passes and 76 of 82 fast ones do, with S/N 45 it is 29 of 160, and with S/N 30 5 of 156, all as today.
 
-| Scatter | Slow, of 79 | Fast, of 81 | Slow, if only p = 1 counts | Fast, if only p = 1 counts | blc1 |
+**It is not the one odd pair.** A smaller s does not help either, because whole bands are crowded. These are the tones of Ross 128 with S/N 70 that no match holds back, if less scatter were allowed. We looked at this after the answer, to understand it:
+
+| Scatter | Slow SIMULATED tones, of 79 | Fast ones, of 81 | Slow, if only p = 1 counts | Fast, if only p = 1 counts | blc1 |
 |---:|---:|---:|---:|---:|---|
 | 0 (noise only) | 40 | 20 | 79 | 79 | lost |
 | 0.2 | 23 | 4 | 77 | 47 | lost |
@@ -125,17 +128,35 @@ Bar 7, the open tones of results-5, was not asked, and will not be with this rul
 | 0.5, the least that the plan allows | 0 | 0 | 0 | 0 | kept |
 | 0.85 | 0 | 0 | 0 | 0 | kept |
 
-So no scatter both keeps blc1 and lets half of the tones through.
+For Barnard's star it is nearly the same. At 0.4, the least that keeps blc1, 13 of 167 pass in the lower band, all of them slow, and 3 of 176 in the upper one, all fast. At 0.5 it is 0 and 2. So in all three bands 16 of 503 pass at 0.4, and no scatter both keeps blc1 and lets half of the tones through.
 
-**Why the piece misled us.** It holds 36 of 308 coarse channels, and quiet ones. There a slow tone had about 16 matches, all of them lines that last, and strengths do tell those from a tone that comes and goes. In the whole band a slow tone with S/N 70 matches at 3,516 places (median) and a fast one at 545. With s = 0.5
-159 and 240 are left. Most of them are not lines that last: they are found in three or four scans, and among so many some would come and go with the tone by accident. That is the likely reason. We did not test it by moving the scans against each other, as we did for the piece.
+The plan says that every factor f is tried. `rule.py` tries those from e^-6 to e^6. With all of them fewer tones pass, 13 and not 22 of the slow ones at 0.2, and from 0.4 on nothing changes (counted by the reviewer).
+
+**Why the piece misled us.** We had looked at it with s = 0.5, where the rule does help. It holds 36 of 308 coarse channels, and quiet ones. There a slow tone had about 16 matches, all of them lines that last, and strengths do tell those from a tone that comes and goes. In the whole band a slow tone with S/N 70 matches at 3,516 places (median) and a fast one at 545. With s = 0.5
+159 and 240 are left. Most of them are not lines that last: they are found in three or four scans, and among so many some come and go with the tone by accident. The reviewer measured that. They moved the scans against each other by up to 60,000 channels, twice, and counted the places that still match, strengths included, with s = 0.5 (medians):
+
+| SIMULATED tones with S/N 70 | As they are | Moved | Moved again |
+|---|---:|---:|---:|
+| Ross 128, 10 slow ones | 185 | 291 | 455 |
+| Ross 128, 11 fast ones | 372 | 230 | 199 |
+| Barnard's star, lower band, 17 slow ones | 73 | 84 | 115 |
+| Barnard's star, lower band, 17 fast ones | 51 | 17 | 24 |
+
+So accident gives as many for slow tones, and about half as many for fast ones.
 
 **blc1 leaves less room than we thought.** With the S/N that the search itself measures, its ratio to the line at 712 MHz is 0.09, 0.49, 0.08 and 0.19. With the numbers of note 06 it was 0.10, 0.16, 0.07 and 0.18. So the least scatter that keeps it is 0.4, not 0.2.
 
 ## Could one copy stand out instead?
 
 Then a tone could pass if the band follows its drift no better than it follows 400 other drifts, as the check asks today before it says `Explained`, provided that a copy would have been noticed that way. **It would not.** For 80 of the hidden tones of Ross 128 with S/N 70 (39 slow, 41 fast) we planted one SIMULATED copy in the
-real lists of the whole band. In no case did the band then follow this drift better than nearly all others. Nor did it with a copy of S/N 100 in all six scans, exactly on the track. That is not even close: of the first five to eight other
-drifts that were tried (medians), four were already followed as well, and the check allows three of 400 (`stands_out.py`). So nothing is left to build here.
+real lists of the whole band. For 5 of the 80, all of them slow, nothing was compared: they move too little for the check to try other drifts. In none of the other 75 did the band then follow this drift better than nearly all others. Nor did it with a copy of S/N 100 in all six scans, exactly on the track. That is not even close: of the first five to eight other
+drifts that were tried (medians), four were already followed as well, and the check allows three of 400 (`stands_out.py`). So this way is closed too.
 
 **The check stays as it is.** In a band this crowded it goes on saying that nobody can tell.
+
+## What was not tried
+
+This note is about one rule, in one form, and about one copy that stands out. It does not say that no fair rule exists. The reviewer found a lead: places must agree more closely than today. It was found after seeing these numbers, on the same three bands, so it proves nothing yet. It stands with its numbers in
+[issue 30](https://github.com/0xRowdy/the-search/issues/30), and needs its own plan, its own bar and other stars.
+
+**The scans** are those of results-5. Their addresses and SHA-256 are in its reports ([docs/results.md](../results.md)).
