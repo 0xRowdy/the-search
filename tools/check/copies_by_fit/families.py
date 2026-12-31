@@ -23,9 +23,9 @@ def lines(D):
         c = np.array([[H[q]["chan"][i] for q, i in enumerate(w)] for w in ways]); b = abs(np.diff(np.diff(c, axis=1) / np.diff(S), axis=1)).sum(1).argmin()   # the smoothest way
         if abs(c[b][-1] - c[b][0]) >= MOVED: out.append({k: np.array([H[q][k][i] for q, i in enumerate(ways[b])]) for k in R.KEYS})
     first = {}; [first.setdefault(x["chan"][1], x) for x in out]; return list(first.values())
-def families(D, bases=(1.5625, 10., 10.23)):
+def families(D, bases=(1.5625, 10., 10.23), L=None):
     """Name and lines of each. A line in a crowd (CROWD others within 20 kHz) may fit by chance and is left out, and so is one that moves LOOSE channels unlike the others: far more than the scatter."""
-    L = lines(D); at = np.array([D["f0"] + D["foff"] * x["chan"][0] for x in L]); ok = [i for i in range(len(L)) if (abs(at - at[i]) < .02).sum() <= CROWD]; out = []; used = set()
+    L = lines(D) if L is None else L; at = np.array([D["f0"] + D["foff"] * x["chan"][0] for x in L]); ok = [i for i in range(len(L)) if (abs(at - at[i]) < .02).sum() <= CROWD]; out = []; used = set()
     for base in bases:
         n = np.maximum(np.round(at / base), 1); off = (at / base / n - 1) * 1e6; o = sorted((i for i in ok if abs(off[i]) <= MOST and i not in used), key=lambda i: off[i]); i = 0
         while i < len(o):

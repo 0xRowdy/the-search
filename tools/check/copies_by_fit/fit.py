@@ -36,9 +36,9 @@ def matches(own, heard, on, path, freq, turns=None):
                 off[:, j], snr[:, j], st, br = seek(others[j], g, r * (path[j][0] - path[i][0]), far); drift[:, j] = (st - r * path[j][1]) / (1 + br / 4); still += ~np.isnan(seek(others[j], g, np.zeros(k), far)[0])
             found = (~np.isnan(snr)).sum(1); ok = (found >= 3) & (found > still); out.append((snr[ok], off[ok], drift[ok], r[ok], breadth[ok]))
     return [np.concatenate(x) for x in zip(*out)] if out else [np.zeros((0, n))] * 3 + [np.zeros(0)] * 2
-def strengths(tone_on, limit_off, on, a, power, ratio=RATIO):
+def strengths(tone_on, limit_off, on, a, power, ratio=None):
     """The least sum of squares for one factor, as in note 24, and how many scans say something."""
-    on = np.array(on); t = np.zeros(len(on)); t[on] = tone_on; t[~on] = limit_off; there = ~np.isnan(a); A = np.where(there, a, R.FOUND); x = np.log(t) - power * np.log(A); s2 = ratio ** 2 + power ** 2 / A ** 2 + np.where(on, 1 / t ** 2, 0)
+    ratio = RATIO if ratio is None else ratio; on = np.array(on); t = np.zeros(len(on)); t[on] = tone_on; t[~on] = limit_off; there = ~np.isnan(a); A = np.where(there, a, R.FOUND); x = np.log(t) - power * np.log(A); s2 = ratio ** 2 + power ** 2 / A ** 2 + np.where(on, 1 / t ** 2, 0)
     kind = np.where(on & there, 0, np.where(on, 1, np.where(there, -1, 9))); up, down, says = kind != -1, kind != 1, kind != 9; grid = np.linspace(-25, 7, 641)
     def squares(i): d = x - grid[i][:, None]; return np.where(says & np.where(d > 0, up, down), d * d / s2, 0).sum(1)
     lo, hi = np.zeros(len(a), int), np.full(len(a), 640)
@@ -60,9 +60,9 @@ def lead(tone_on, limit_off, on, M, near=1.5, scatter=.4):
     """The lead of issue 30, for comparison: places agree to `near` channels, strength follows the tone itself. Which matches count."""
     a = np.where(abs(M[1]) <= near, M[0], np.nan); ok = (~np.isnan(a)).sum(1) >= 3; q, k = strengths(tone_on, limit_off, on, a, 1, scatter); return ok & (q <= np.array(R.CHI99)[np.clip(k - 1, 1, 8)])
 class Band:
-    """The lists of one search, and what the program takes from them."""
-    def __init__(self, name):
-        D = R.load(name); self.D = D; self.on = D["on"]; over = O.steps_over(D["rows"]); self.t = over * D["tsamp"]; self.turns = [over / (n - 1) for n in D["rows"]]; self.mhz = O.width(D) if "Of the band" in json.dumps(D["report"]) else 0.; self.freq = lambda c: D["f0"] + D["foff"] * c; self.starts = np.array(D["starts"])
+    """The lists of one search, and what the program takes from them. `lists` is a file, or what `load` makes of one."""
+    def __init__(self, lists):
+        D = lists if isinstance(lists, dict) else R.load(lists); self.D = D; self.on = D["on"]; over = O.steps_over(D["rows"]); self.t = over * D["tsamp"]; self.turns = [over / (n - 1) for n in D["rows"]]; self.mhz = O.width(D) if "Of the band" in json.dumps(D["report"]) else 0.; self.freq = lambda c: D["f0"] + D["foff"] * c; self.starts = np.array(D["starts"])
     def path(self, own): return R.path_of(own, self.on, self.D["starts"], self.t)
     def speed(self, own): c, s = own["chan"], self.starts[np.array(self.on)]; return abs(c[-1] - c[0]) / (s[-1] - s[0]) * self.D["tsamp"]
     def bend(self, own): return bend(own, self.on, self.starts)
