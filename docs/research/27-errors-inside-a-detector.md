@@ -9,7 +9,7 @@ check. Done on 2026-12-31 by an AI agent, with program 0.7.0.
 - **Between transits, the slopes and jumps of NIRSpec's gratings are about as large as noise makes them.** If each detector has an error of its own, its 1 sigma is most likely 16 ppm, and below 39 ppm at 95%. Nothing like the 200 ppm of the issue is seen.
 - **That is 14 cases.** They cannot rule out a rare large error, in up to 19% of detectors.
 - **50 ppm is enough to matter.** SIMULATED errors of that size (1 sigma) in every detector make a false gas in up to 4% of the searches of one planet. The search promises 1%, for all planets together.
-- **Jumps are the gap.** The false gases of a slope of -400 ppm are explained by `Star` already. A gas made by a jump passes nearly every check that ran.
+- **Jumps are the gap, and some slopes.** Of the false gases of a slope of -400 ppm, `Star` explains the NH3 already, but seldom the H2O beside it. A gas made by a jump passes nearly every check that ran.
 - **MIRI is worse, and PRISM cannot be measured.** Five reductions of one MIRI transit differ by slopes of 150 ppm (1 sigma). The only planets of which we have two or more PRISM transits orbit TRAPPIST-1, and that star puts slopes into its spectra by itself.
 
 ## How the errors were measured
@@ -90,7 +90,7 @@ One gas alone is not all: the search joins gases. With ten draws each it finds a
 
 1. **Rising slopes do make false gases.** The issue says "not found", from one draw. +200 ppm makes H2CO in two of three draws.
 2. **`Binning` does not explain the H2CO** of the jump of +200 ppm. It did in the one draw of the issue, and in none of the 4 finds here.
-3. **`Star` already explains the slope of -400 ppm,** in all 6 finds of 4 draws. A star with spots makes slopes too.
+3. **`Star` already explains the NH3 of the slope of -400 ppm, but seldom the H2O beside it.** In our 4 draws it explained all 6 finds, 4 of NH3 and 2 of H2O. In 22 draws of [the review](https://github.com/0xRowdy/the-search/pull/276#issuecomment-8265591397) it explains 21 of 22 finds of NH3 and 1 of 13 of H2O. A star with spots makes slopes too.
 
 The finds from jumps of 200 ppm went through all checks as well: 6 of NH3, 4 of H2CO, 4 of CO. All pass `Flat line`, `One odd point` and `Cloud or haze`. `Binning` explains one NH3, and `Another gas` leaves one CO open. The other 12 pass every check that ran.
 
@@ -185,15 +185,28 @@ An error is `jump:DETECTOR:WAVELENGTH:PPM` or `slope:DETECTOR:PPM`, and several 
 
 ---
 
-**Everything below was written after the plan.** Nothing above this line was changed after [its first commit](https://github.com/0xRowdy/the-search/commit/81f42cb98d965cf6e302cef6d93068e2786e74dc), which was on GitHub before the first of these counts began. Counted on 2026-12-31.
+**Everything below was written after the plan,** which was on GitHub before the first of these counts began ([its first commit](https://github.com/0xRowdy/the-search/commit/81f42cb98d965cf6e302cef6d93068e2786e74dc)). Above this line only two sentences have changed since: the fourth point of "In short" and
+the third correction. They said that `Star` explains every false gas of the slope of -400 ppm, and [the review](https://github.com/0xRowdy/the-search/pull/276#issuecomment-8265591397) showed that this is not so for H2O. Counted on 2026-12-31.
 
 **In short: all bars hold, and the check is in the program.**
 
 - **No false find from an error of 50 ppm survives,** 0 of 55. From errors of 100 ppm it is 1 of 58, and from the issue's table 0 of 157.
-- **It costs little.** Of 2,485 added gases that the search finds, 6 are `Explained` and 19 become `NotRun`.
+- **It costs little for the four gases that the report adds,** CO2, CH4, DMS and DMDS: of 2,485 that the search finds, 6 are `Explained` and 19 become `NotRun`.
+- **It costs more for others, above all for a faint H2CO.** On L 98-59 c the search finds 77 with a band of 60 ppm, and 75 of them are `Explained`. Bar 3 was written for the report's four gases. With H2CO among them it would have failed.
 - **All five gases in the report of December survive it.** CO2 on WASP-39 b keeps ln B 112 with the wide size.
 - **CH4 on K2-18 b keeps much less:** 7.9 of 29.7. It stands, but with such errors nobody would have found it.
 - **PRISM stays a gap.** A gas on PRISM alone is never `Explained`, because nobody could measure how large its errors are.
+
+## What the plan says too strongly about the sizes
+
+The plan calls the small size "measured", and says of an error as large as the wide one that it "was not seen". Neither is right, and the program says it otherwise now. The sizes are those of the plan.
+
+- **The small size is three things.** For the gratings and NIRISS 50 ppm is an upper limit, rounded up; the best guess is 16 to 25. For MIRI 150 ppm is a best guess. PRISM has none. And no two transits with NIRISS were compared: its 50 rests on four differences from G235H, for which the review gets 60 as the
+  likeliest size and 226 as the limit.
+- **Large differences were seen.** Two PRISM transits of TRAPPIST-1 e differ by a slope of -489 ± 72 ppm, two reductions of one MIRI transit by -352 ± 111, and NIRISS and G235H on LHS 1140 b by -193 ± 55. Noise, and for TRAPPIST-1 the star, are in these numbers.
+- **A wide size does not mean a large error.** 200 ppm is the width of a distribution. The error that takes the gas away may be much smaller, and the fits do not say how large it is.
+
+So `NotRun` means: the gas is gone only if errors of 200 ppm (1 sigma; MIRI 370) are allowed. Too few spectra were compared to rule them out, and for PRISM no size could be measured.
 
 ## Bars 1 and 2: false finds
 
@@ -214,17 +227,17 @@ SIMULATED errors on a flat line, each with noise of its own. The search runs, an
 "At least" is the lower end of a 90% interval (Wilson).
 
 - **Both bars hold.** Slopes of 50 ppm alone rest on 11 finds, so that row says little by itself.
-- **The two false gases that the issue asks about:** the NH3 of the jump of -200 ppm is `Explained` in 17 of 17 finds. The slope of -400 ppm makes NH3 and H2O: 20 are `Explained` and 11 `NotRun`.
-- **The slope of +400 ppm** makes H2CO that is never `Explained`, only `NotRun`, 21 of 21. That slope is eight times the measured size.
+- **The two false gases that the issue asks about:** the NH3 of the jump of -200 ppm is `Explained` in 17 of 17 finds. The slope of -400 ppm makes NH3, of which 18 are `Explained` and 1 is `NotRun`, and H2O, 2 and 10. With the points of Holmberg et al. it makes only NH3, 2 and 1.
+- **The slope of +400 ppm** makes H2CO that is never `Explained`, only `NotRun`, 21 of 21. That slope is 8 sigma of the small size.
 - **One false find survives:** C2H4 on TOI-270 d, ln B 29.6 in the search, and 18.1, 6.5, 15.4 and 5.0 with the four errors allowed for. It comes from three jumps at once, of 61, 41 and 75 ppm. The check allows for a jump in each detector, but a jump far from 0 costs something in each.
-- **On WASP-39 b no false find is `Explained`,** and all 12 are `NotRun`. PRISM is most of what we have there, and it has no measured size.
+- **On WASP-39 b no false find is `Explained`,** and all 12 are `NotRun`. PRISM is most of what we have there, and it has no small size.
 
 **How it was counted.** The plan says at least 50 finds. So no new round of 50 spectra for each planet and kind began once the rounds before it had 50. That rule was set while the count ran, and it looks only at the number of finds and not at what the check says of them. The quick count that chooses the spectra
 for the search takes 2,000 guesses for each gas in the first parts and 500 later. For one part (L 98-59 c, jumps) both choose the same 9 spectra, with the same 5 finds.
 
 ## Bars 3 and 4: added gases
 
-SIMULATED: each gas is added to the air that fits the planet best, with 100 draws of the planet's own noise. The check then looks at each one that the search finds:
+SIMULATED: each of the report's four gases, CO2, CH4, DMS and DMDS, is added to the air that fits the planet best, with 100 draws of the planet's own noise. The check then looks at each one that the search finds:
 
 | Planet | Found | `Explained` (bar: 10% of all) | `NotRun` | `Survived` |
 |---|---:|---:|---:|---:|
@@ -244,17 +257,62 @@ SIMULATED: each gas is added to the air that fits the planet best, with 100 draw
 | DMDS | 612 | 0 | 3 |
 
 - **Both bars hold.** The worst single cases are CH4 at 120 ppm on LHS 1140 b, 2 of 66, and on K2-18 b, 3 of 97: 3% each, where the bar allows 25%.
-- **Why it probably costs so little:** a slope or one step does not look like several bands at once, and in most of these spectra two detectors or two transits have to agree. A gas that shows one band at the end of one detector would fare worse. In a test with 12 points a band there is a step, and it is explained every time.
+- **Why it probably costs so little:** a slope or one step does not look like several bands at once, and in most of these spectra two detectors or two transits have to agree. A gas that shows one band at the end of one detector fares worse, as the next table shows. In a test with 12 points a band there is a step, and it is explained every time.
 - **A gas just under the line of a find** is not in this count. The check only looks at what was found.
 
 **Is the short-cut good enough?** As in the report, the spectrum without noise is fitted once, and its guesses are scored again for each noise. Full fits of 40 such spectra on four planets, 200 values of ln B, differ from it by 0.2 in the middle, by 0.5 or less in nine of ten and by 1.1 at most. And without the check it
 finds as many as results-6 does in each of the 111 cases.
 
+### The gases that the report does not add
+
+"It costs little" was counted for CO2, CH4, DMS and DMDS only. [The review](https://github.com/0xRowdy/the-search/pull/276#issuecomment-8265591397) counted six more on three planets: H2CO, CO, NH3, SO2, HCN and H2O. Here are all 16 others of the library, on every planet but WASP-39 b, where one count had not ended after 27 minutes. SIMULATED, in the same way as above. We
+counted twice: with the noise of the report, as the review did, and then with 100 other draws.
+
+| The six gases of the review | Found | `Explained` | `NotRun` | With other noise: found | `Explained` | `NotRun` |
+|---|---:|---:|---:|---:|---:|---:|
+| L 98-59 c | 1,256 | 107 (8.5%) | 70 (5.6%) | 1,230 | 88 (7.2%) | 77 (6.3%) |
+| LHS 1140 b | 857 | 9 (1.1%) | 22 (2.6%) | 867 | 14 (1.6%) | 22 (2.5%) |
+| TOI-270 d | 183 | 5 (2.7%) | 5 (2.7%) | 206 | 7 (3.4%) | 12 (5.8%) |
+| **Who counted** | the review and we, the same in every number | | | we | | |
+
+All 16, on nine planets. Only we counted these:
+
+| Gas | Found | `Explained` | `NotRun` | With other noise: found | `Explained` | `NotRun` |
+|---|---:|---:|---:|---:|---:|---:|
+| H2CO | 589 | 92 (16%) | 38 (6%) | 574 | 83 (14%) | 42 (7%) |
+| CO | 405 | 19 (5%) | 34 (8%) | 410 | 10 (2%) | 39 (10%) |
+| O3 | 427 | 17 (4%) | 45 (11%) | 439 | 16 (4%) | 48 (11%) |
+| H2S | 641 | 15 (2%) | 50 (8%) | 638 | 21 (3%) | 46 (7%) |
+| NH3 | 625 | 6 (1%) | 24 (4%) | 623 | 11 (2%) | 20 (3%) |
+| OCS | 396 | 4 (1%) | 29 (7%) | 395 | 3 (1%) | 24 (6%) |
+| H2O | 467 | 4 (1%) | 9 (2%) | 465 | 5 (1%) | 20 (4%) |
+| C2H2, C2H4, C2H6, CH3F, HCN, N2O, PH3, SO2 | 3,837 | 3 (0.1%) | 14 (0.4%) | 3,870 | 2 (0.1%) | 18 (0.5%) |
+| **All** | **7,387** | **160 (2.2%)** | **243 (3.3%)** | **7,414** | **151 (2.0%)** | **257 (3.5%)** |
+
+CH3Cl is not in the table, because none of these airs can show 60 ppm of it. The worst cases with at least 20 of 100 found:
+
+| Gas, height, planet | Found | `Explained` | `NotRun` | With other noise: found | `Explained` | `NotRun` | Counted by |
+|---|---:|---:|---:|---:|---:|---:|---|
+| H2CO, 60 ppm, L 98-59 c | 77 | **75** | 2 | 59 | **59** | 0 | the review and we |
+| H2CO, 120 ppm, LHS 1140 b | 38 | 9 | 20 | 40 | **14** | 20 | the review and we |
+| H2S, 60 ppm, L 98-59 c | 91 | 15 | 49 | 84 | 20 | 46 | we |
+| O3, 120 ppm, L 98-59 c | 98 | 13 | 31 | 95 | 13 | 31 | we |
+| CO, 120 ppm, L 98-59 c | 98 | 12 | 24 | 98 | 5 | 29 | the review and we |
+| NH3, 120 ppm, L 98-59 c | 99 | 5 | 22 | 97 | 7 | 17 | the review and we |
+
+"With other noise" was counted by us alone.
+
+- **With H2CO in it bar 3 would have failed.** It allows 25% `Explained` in any one case, and here are 97 and 100% on L 98-59 c and, with other noise, 35% on LHS 1140 b. The bar was written for the four gases of the report and is not changed, and those four hold it with other noise too: 5 of 2,309, 3% in the worst case. But whoever
+  reads "all bars hold" should know this: by bar 6 there would have been no check.
+- **It is the faint ones that are lost.** Of all that have a band of 60 ppm 18 and 17% are `Explained`, at 120 ppm 2 and 3%, and at 240 ppm 2 of 9,012.
+- **The check is not wrong there.** H2CO is also the gas that random errors make most often: 40 of our 113 false finds behind bar 1, and 64 of 171 with those of the review. So a faint H2CO cannot be told from such an error, and the check says that.
+- **The report does not measure this.** It adds four gases, so for any other gas it says nothing about how many this check would take away. No gas of this table but H2O and SO2 on WASP-39 b was found in the published spectra, and both survive the check.
+
 ## Bar 5: the real gases, once
 
 Every gas that the search finds in the published spectra, in the look that shows it best. ln B in the search, and with each error allowed for:
 
-| Gas | Search | Slope, measured size | Jump, measured | Slope, wide | Jump, wide | The check |
+| Gas | Search | Slopes, 50 ppm (MIRI 150) | Jumps, the same | Slopes, 200 ppm (MIRI 370) | Jumps, the same | The check |
 |---|---:|---:|---:|---:|---:|---|
 | CO2 on WASP-39 b | 120.1 | 122.7 | 122.0 | 119.3 | **112.4** | `Survived` |
 | H2O on WASP-39 b | 88.3 | 85.1 | 83.4 | 71.2 | 70.8 | `Survived` |
@@ -263,12 +321,12 @@ Every gas that the search finds in the published spectra, in the look that shows
 | CH4 on TOI-270 d | 23.9 | 23.8 | 21.9 | 23.3 | 21.8 | `Survived` |
 
 - **The bar holds.** It asks for 4.6 for CO2 on WASP-39 b with the wide size.
-- **CH4 on K2-18 b** is above 4.6 in all four fits and below the line of a find, 10.9, in all four. So a slope or a jump of 50 ppm in every detector could do much of what CH4 does there, and not all. The check says that in its text. Why so much on this planet and so little on TOI-270 d, we did not
-  look into.
-- **`Survived` does not mean that a gas is there.** It means that this one explanation does not do. PRISM gets no error at the measured size, and on WASP-39 b much rests on PRISM. The columns with the wide size have one for PRISM too.
+- **CH4 on K2-18 b** is above 4.6 in all four fits and below the line of a find, 10.9, in all four. So a slope or a jump of 50 ppm in every detector could do much of what CH4 does there, and not all. The check says that in its text. No single detector does it: in the
+  review ln B stays between 20 and 31 if only one of them may have such an error. And 50 ppm is an upper limit. With the best guess, 16 ppm, and 75 for MIRI, the review gets 21.6 with slopes and 17.4 with jumps, so then it would be found.
+- **`Survived` does not mean that a gas is there.** It means that this one explanation does not do. PRISM gets no error of the small size, and on WASP-39 b much rests on PRISM. The columns with the wide size have one for PRISM too.
 - **Nothing else changes for these gases.** The ln B of the search are those of results-6. `Star` stays open for all five.
 
-One sentence of the check was changed after this run: it now says when an ln B is too little to count as found, as the other checks do. No outcome depends on it.
+Two things in its words were changed after this run: it now says when an ln B is too little to count as found, as the other checks do, and it gives the sizes in ppm. No outcome depends on them.
 
 ## What was built
 
@@ -290,10 +348,13 @@ python3 -I tools/check/detector_errors/outcomes.py errors ERRORS                
 ./drive "L 98-59 c" "Visit 1, ExoTiC-JEDI, Scarsdale 2024+Visit 2, ExoTiC-JEDI, Scarsdale 2024" 100 0 added none > ADDED/L-98-59-c
 ./drive "K2-18 b" "G395H, three transits, Hu 2025+G235H, two transits, Hu 2025+NIRISS, Madhusudhan 2023+MIRI, JExoRES, Madhusudhan 2025" 100 0 added CH4 > ADDED/K2-18-b
 python3 -I tools/check/detector_errors/outcomes.py added ADDED                                     # bars 3 and 4
+OTHERS=C2H2+C2H4+C2H6+CH3Cl+CH3F+CO+H2CO+H2O+H2S+HCN+N2O+NH3+O3+OCS+PH3+SO2                        # the gases that the report does not add
+./drive "L 98-59 c" "Visit 1, ExoTiC-JEDI, Scarsdale 2024+Visit 2, ExoTiC-JEDI, Scarsdale 2024" 100 0 added none $OTHERS > OTHERS/L-98-59-c         # with the noise of the report
+./drive "L 98-59 c" "Visit 1, ExoTiC-JEDI, Scarsdale 2024+Visit 2, ExoTiC-JEDI, Scarsdale 2024" 100 0 added none $OTHERS 100 > AGAIN/L-98-59-c      # with other noise
 ./drive "L 98-59 c" "Visit 1, ExoTiC-JEDI, Scarsdale 2024+Visit 2, ExoTiC-JEDI, Scarsdale 2024" 100 2 compare none DMS 60   # the short-cut beside full fits
 ./drive "WASP-39 b" x 0 0 real none                                                                # bar 5
 python3 -I tools/check/detector_errors/expected.py                                                 # the numbers in the tests, without the program
 ```
 
-The number before the mode is the seed of the noise, 100 and the number of the part. The word after `added` and `compare` names the gases that were found on the planet: CO2+H2O+SO2 on WASP-39 b, CH4 on K2-18 b and TOI-270 d. A file for the issue's table has its eight errors in turn, `jump:0:3.3:200`, `jump:0:3.3:-200`,
+The number before the mode is the seed of the noise, 100 and the number of the part. The word after `added` and `compare` names the gases that were found on the planet: CO2+H2O+SO2 on WASP-39 b, CH4 on K2-18 b and TOI-270 d. The gases after it are added in place of the report's four, and the last number is how many draws of noise are passed over first. A file for the issue's table has its eight errors in turn, `jump:0:3.3:200`, `jump:0:3.3:-200`,
 `jump:1:4.4:200`, `jump:1:4.4:-200`, `slope:0:200`, `slope:0:400`, `slope:0:-200` and `slope:0:-400`, and is called `issue-felix_0` or `issue-holmberg_0`.

@@ -1,9 +1,9 @@
 diff --git a/air/drive.blood b/air/drive.blood
 new file mode 100644
-index 0000000..cda10be
+index 0000000..04817aa
 --- /dev/null
 +++ b/air/drive.blood
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,239 @@
 +namespace air
 +
 +/// An error inside a detector. `part` counts the detectors of all spectra in order, from 0.
@@ -175,8 +175,9 @@ index 0000000..cda10be
 +    inside_said(looks, strongest_looks(looks, std.f64.ln(tests.to_f64() / evidence.NOISE_P)), lib)
 +}
 +
-+/// The count of the search with gases added, and what the check says of each that is found. `known` are the gases found on the planet. One line for each gas, height and air.
-+pub fn added_finds(s: Subject, lib: Library, known: Vec<str>, noises: u64, more: u64, tests: u64) -> Vec<str> needs { std.tasks.Tasks } {
++/// The count of the search with gases added, and what the check says of each that is found. `known` are the gases found on the planet, `gases` those to add, and none
++/// stands for the report's. The first `skip` noises are passed over: with 0 they are the report's. One line for each gas, height and air.
++pub fn added_finds(s: Subject, lib: Library, known: Vec<str>, gases: Vec<str>, noises: u64, skip: u64, more: u64, tests: u64) -> Vec<str> needs { std.tasks.Tasks } {
 +    let line = std.f64.ln(tests.to_f64() / evidence.NOISE_P)
 +    let l = looks_of([s.clone()], lib)[0].clone()
 +    for name in known {
@@ -187,7 +188,7 @@ index 0000000..cda10be
 +    let airs = airs_of(l, lib, line, more)
 +    let jobs: Vec<(u64, u64, f64)> = []
 +    for g in 0..lib.gases.len() {
-+        if !MEASURED.any({ name => name == lib.gases[g].name }) { continue }
++        if !(if gases.is_empty() { MEASURED.to_vec() } else { gases.clone() }).contains(lib.gases[g].name) { continue }
 +        for height in ADDED { for a in 0..airs.len() { jobs.push((a, g, height)) } }
 +    }
 +    std.tasks.par_map_dynamic(jobs, 1) { j =>
@@ -195,7 +196,7 @@ index 0000000..cda10be
 +        let l = airs[a]
 +        let head = "ADDED ${lib.gases[g].name} ${fixed(height, 0)} air $a"
 +        let .Some(clean) = mixed_in(l, g, height, lib) else { return "$head cannot" }
-+        let noise = noises_of(l, lib, noises)
++        let noise = noises_of(l, lib, skip + noises)[skip..].to_vec()
 +        let plain = strengths(l, g, clean, lib, noise, .None)
 +        let hits = Vec.from_fn(noises) { i => i }.filter { i => plain[i] >= line }
 +        if hits.is_empty() { return "$head found 0 explained 0 open 0" }
@@ -244,17 +245,18 @@ index 0000000..cda10be
 +}
 diff --git a/cli/drive.blood b/cli/drive.blood
 new file mode 100644
-index 0000000..9e79d79
+index 0000000..5625194
 --- /dev/null
 +++ b/cli/drive.blood
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,68 @@
 +namespace cli
 +
 +/// drive PLANET VERSION+VERSION NOISES SEED quick|full|find|judge FAULT...|@FILE: false gases from SIMULATED errors, for docs/research/27. A FAULT is `none`,
 +/// `jump:PART:WAVE:PPM` or `slope:PART:PPM`, and several are joined by commas. A file has the faults of one spectrum in each line.
 +/// Four more ask the check "Detector slope or jump", and take other words in the same places. GASES are those found on the planet, joined by +, or `none`:
 +///     PLANET VERSIONS GUESSES SEED errors @FILE      each spectrum of the file with noise of its own: what the search finds, and what the check says of it
-+///     PLANET VERSIONS NOISES MORE_AIRS added GASES   gases added as in the report, and what the check says of each that is found
++///     PLANET VERSIONS NOISES MORE_AIRS added GASES [ADD [SKIP]]   gases added as in the report, and what the check says of each that is found. ADD are the gases to
++///         add, joined by +, else the report's. SKIP passes over so many noises, else they are the report's
 +///     PLANET VERSIONS NOISES FEW compare GASES GAS HEIGHT   the short-cut of `added` beside full fits
 +///     PLANET x 0 0 real none                         the gases of the real planet, by all its versions
 +priv fn driven(a: Vec<str>) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { archive.Error, std.sys.IoError, air.Bad } {
@@ -272,7 +274,9 @@ index 0000000..9e79d79
 +            return
 +        }
 +        if a[4] == "added" {
-+            for t in air.added_finds(one, lib, a[5].split("+"), std.num.parse_u64(a[2]) ?? 0, std.num.parse_u64(a[3]) ?? 0, 525) { std.sys.Stdio.write_out("$t\n")? }
++            let add: Vec<str> = if a.len() > 6 { a[6].split("+") } else { [] }
++            let skip = if a.len() > 7 { std.num.parse_u64(a[7]) ?? 0 } else { 0 }
++            for t in air.added_finds(one, lib, a[5].split("+"), add, std.num.parse_u64(a[2]) ?? 0, skip, std.num.parse_u64(a[3]) ?? 0, 525) { std.sys.Stdio.write_out("$t\n")? }
 +            return
 +        }
 +        if a[4] == "compare" {
