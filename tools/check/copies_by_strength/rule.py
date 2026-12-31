@@ -24,8 +24,9 @@ def path_of(o, on, starts, t):
         b = min(seen, len(when) - 1); a = max(seen - 1, 0); rate = o["steps"][a] / t if a == b else (o["chan"][b] - o["chan"][a]) / (when[b] - when[a])
         p.append((o["chan"][a] + rate * (starts[i] - when[a]), rate * t))
     return p
-def matches(own, heard, on, path, freq):
-    """One row for each signal elsewhere that fits: its channel, and the S/N of what fits in each scan (NaN: nothing). As the program counts them."""
+def matches(own, heard, on, path, freq, turns=None):
+    """One row for each signal elsewhere that fits: its channel, and the S/N of what fits in each scan (NaN: nothing). As the program counts them.
+    `turns`: how many steps over the time in which drifts are counted make one step in each scan, if they are not equally long."""
     wide = own["wide"][0]; others = []; seen = 0
     for i, s in enumerate(heard):
         if on[i]: s = pick(s, (s["high"] < own["low"][seen]) | (s["low"] > own["high"][seen])); seen += 1
@@ -33,7 +34,7 @@ def matches(own, heard, on, path, freq):
     rows = []; places = []
     for i, s in enumerate(others):
         if on[i]: continue
-        same = freq(s["chan"]) / freq(own["chan"][0]); turn = 1 + wide + s["high"] - s["low"] + s["wide"]
+        same = freq(s["chan"]) / freq(own["chan"][0]); turn = (1 + wide + s["high"] - s["low"] + s["wide"]) * (turns[i] if turns else 1)
         for r in (np.ones(len(same)), same, -np.ones(len(same)), -same):
             m = np.flatnonzero(abs(s["steps"] - r * path[i][1]) <= turn)
             if not len(m): continue

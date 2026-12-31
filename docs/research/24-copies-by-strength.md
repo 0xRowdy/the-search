@@ -87,3 +87,13 @@ The scripts share no code with the program. The search is `the-search radio SCAN
 - **The scripts say what the program says.** `outcome.py now` is the whole check of today, written again without a look at strengths. It gives the outcome of the program for all 991 SIMULATED tones of the piece, for 148 of 148 and 158 of 158 in the two whole bands of Barnard's star, and for the 11 real tones there that are called explained.
 - **`rule.py` is faster and says the same.** It looks for the best factor by halving, not one by one: the same answer for 360,000 drawn matches and for all 891 tones of the piece.
 - **On the piece with s = 0.5, and no copy planted,** 8 of 856 tones that move enough are called `Explained` (0.9%, 0.5 to 1.8%). This is not yet bar 3, because the piece helped to shape the rule.
+
+## s = 0.85
+
+Chosen with `choose.py` on the whole band of Ross 128, 1.0 to 1.9 GHz, on 2026-12-30, before the rule was asked about any tone of a whole band.
+
+- 375 lines are loud enough and move enough: 308 chosen at the star and 67 elsewhere. 40 of them have a partner of the same clock. That is more than 30, so only these pairs count.
+- With s = 0.30 the rule keeps 39 of the 40 pairs, and so it does up to 0.80. The last one needs 0.85. 99 of 100 means all 40 here, so **s is 0.85**.
+- **One pair decides that**, and it may be there by chance: with movements stretched by 0.7 to 1.4, 3 to 13 pairs are found where there can be none. The plan sets no limit for that in families of one clock. We do not take the pair out afterwards.
+- The ratio of two lines of one clock changes by 0.27 (ln) from scan to scan on the side where they were chosen, and by 0.46 on the other side. Between star and elsewhere it changes by 0.36, of which 0.31 comes from having only three scans on each side. So the side lobes add about 0.18.
+- For bar 2, copies are planted with these: 0.38 from scan to scan (both sides together), and 0.18 between star and elsewhere.

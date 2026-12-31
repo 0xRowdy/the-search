@@ -26,8 +26,8 @@ def nearest(s, g, by):
         at += 1; more = at < hi[live]; live, at = live[more], at[more]
     return out, snr
 class Trail:
-    def __init__(self, own, movers, on, path, freq, strength=None):
-        wide = own["wide"][0]; self.on, self.path, self.wide, self.strength = on, path, wide, strength; self.m = []; seen = 0
+    def __init__(self, own, movers, on, path, freq, strength=None, turns=None):
+        wide = own["wide"][0]; self.on, self.path, self.wide, self.strength = on, path, wide, strength; self.turns = turns or [1] * len(on); self.m = []; seen = 0
         for i, s in enumerate(movers):
             if on[i]: s = R.pick(s, (s["high"] < own["low"][seen]) | (s["low"] > own["high"][seen])); seen += 1
             s = dict(s); s["broad"] = s["high"] - s["low"] + s["wide"]; s["play"] = 2 + wide + s["wide"] + np.minimum((s["high"] - s["low"]) // 8, 8); s["same"] = freq(s["chan"]) / freq(own["chan"][0]); self.m.append(s)
@@ -35,7 +35,7 @@ class Trail:
         n = len(self.path); looked = 0; P, S = [], []
         for way in range(4):
             ratio = lambda g: (np.ones(len(g["same"])) if way < 2 else g["same"]) * (1 if way % 2 == 0 else -1); half = lambda x: np.sign(x) * np.floor(abs(x) + .5); lanes = []
-            for j in range(n): g = self.m[j]; lanes.append(R.pick(g, abs(g["steps"] - half(ratio(g) * s * self.path[j][1])) <= 1 + self.wide + g["broad"]))
+            for j in range(n): g = self.m[j]; lanes.append(R.pick(g, abs(g["steps"] - half(ratio(g) * s * self.path[j][1])) <= (1 + self.wide + g["broad"]) * self.turns[j]))
             for i in range(n):
                 if self.on[i]: continue
                 g = lanes[i]; looked += len(g["chan"])

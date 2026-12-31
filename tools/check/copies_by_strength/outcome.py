@@ -6,6 +6,7 @@ import numpy as np
 sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); sys.dont_write_bytecode = True
 import rule as R, chance as C
 KEEN, ONCE_IN_300 = 0.9, 2.713
+def steps_over(rows): return 2 ** math.ceil(math.log2(max(rows))) - 1   # drifts are counted over the length padded to a power of two
 def med(a, b, c): return sorted((a, b, c))[1]
 def moved(on): d = [on[q][-1] - on[q][0] for q in ("chan", "low", "high")]; return abs(med(*d))
 def turns(on):
@@ -40,12 +41,12 @@ def width(D):
     text = json.dumps(D["report"]); assert "weaker than S/N 8.0 in a scan" in text; return float(re.search(r"Of the band ([\d.]+) MHz", text)[1])
 def outcome(k, D, M, could, most, mhz):
     """The outcome, its reason, the matches that count, and what the comparison with other drifts said. `could(k, rows)`: which matches agree in strength; None: all do."""
-    on, rows = D["on"], D["rows"]; assert len(set(rows)) == 1; F = lambda c: D["f0"] + D["foff"] * c
+    on, rows = D["on"], D["rows"]; over = steps_over(rows); turns = [over / (n - 1) for n in rows]; F = lambda c: D["f0"] + D["foff"] * c
     if moved(k["on"]) <= 3 + k["on"]["wide"][0]: return "N", "it moves too little", 0, None
-    path = R.path_of(k["on"], on, D["starts"], (rows[0] - 1) * D["tsamp"]); c, a = R.matches(k["on"], D["heard"], on, path, F); strength = could and (lambda x: could(k, x))
+    path = R.path_of(k["on"], on, D["starts"], over * D["tsamp"]); c, a = R.matches(k["on"], D["heard"], on, path, F, turns); strength = could and (lambda x: could(k, x))
     left = len(c) if could is None or not len(c) else int(strength(a).sum())
     if left:
-        own, tried, well = o = C.odds(C.Trail(k["on"], M, on, path, F, strength), most); return ("E", "", left, o) if tried and well + 1 <= .01 * (C.OTHERS + 1) else ("N", "they could be there by chance", left, o)
+        own, tried, well = o = C.odds(C.Trail(k["on"], M, on, path, F, strength, turns), most); return ("E", "", left, o) if tried and well + 1 <= .01 * (C.OTHERS + 1) else ("N", "they could be there by chance", left, o)
     why = open_still(k, D, path, mhz); return ("N", why, 0, None) if why else ("S", "", 0, None)
 def explained(D):
     """The real tones that the report lists and calls explained by `lookalikes`, with their outcomes there."""
