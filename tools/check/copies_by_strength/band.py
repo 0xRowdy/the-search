@@ -4,7 +4,7 @@ from scan to scan, and another change SIDE between star and elsewhere, both in l
 import sys, math, json
 import numpy as np
 sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0]); sys.dont_write_bytecode = True
-import rule as R
+import rule as R, outcome as O
 def plant(k, D, path, rng, true, side):
     """The signals of a copy in each scan: at a random place, by one of the four rules, places known to 0.4 channel, strengths as those of the tone but for the scatter. It is found elsewhere."""
     on = np.array(D["on"]); lo, hi = D["edges"]; F = D["F"]; own = k["on"]; lim = np.maximum([o[0] for o in k["off"]], 0) + 2.33; t = np.zeros(6); t[on] = own["snr"]
@@ -30,11 +30,11 @@ def with_copy(heard, copy, wide):
     return out
 if __name__ == "__main__":
     D = R.load(sys.argv[1]); scatter, true, side = map(float, sys.argv[2:5]); first, step = int(sys.argv[5]), int(sys.argv[6]); on = D["on"]; t = 15 * D["tsamp"]; D["F"] = F = lambda c: D["f0"] + D["foff"] * c
-    D["edges"] = (min(h["chan"][0] for h in D["heard"]), max(h["chan"][-1] for h in D["heard"])); rng = np.random.default_rng(1000 + first); rows = []
+    D["edges"] = (min(h["chan"][0] for h in D["heard"]), max(h["chan"][-1] for h in D["heard"])); rng = np.random.default_rng(1000 + first); rows = []; mhz = O.width(D)
     others = lambda k: all(v == "S" for q, v in k["checks"].items() if q != "lookalikes"); T = [k for k in D["tones"] if k["kind"] != 9 and k["level"] >= 20 and others(k)][first::step]
     for k in T:
         p = R.path_of(k["on"], on, D["starts"], t); lim = np.maximum([o[0] for o in k["off"]], 0) + 2.33; c, a = R.matches(k["on"], D["heard"], on, p, F); could = lambda a: np.any([R.could_be(k["on"]["snr"], lim, on, a, scatter, q) for q in (1, 2, 3)], axis=0) if len(a) else np.zeros(0, bool)
-        ok = could(a); r = dict(level=k["level"], kind=k["kind"], fits=len({int(x) // 1000 for x in c}), left=len({int(x) // 1000 for x in c[ok]}), said=k["checks"]["lookalikes"][:12], snr=float(k["on"]["snr"].mean()))
+        ok = could(a); r = dict(free=not ok.any() and not O.open_still(k, D, p, mhz), level=k["level"], kind=k["kind"], fits=len({int(x) // 1000 for x in c}), left=len({int(x) // 1000 for x in c[ok]}), said=k["checks"]["lookalikes"][:12], snr=float(k["on"]["snr"].mean()))
         for name, much in (("alike", 1.0), ("more", 1.5)):
             g = plant(k, D, p, rng, true * much, side * much)
             if g is None: continue

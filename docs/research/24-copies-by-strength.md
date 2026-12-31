@@ -75,3 +75,15 @@ empty band. What is left against it is what is left against any transmitter that
 
 `lists.patch` changes the program of pull request 260 so that it also writes out every signal of every scan with its place, drift and S/N, and the track and the outcomes of each hidden and each listed tone. It changes nothing else but for the number of places where completeness is measured, one and not eight, which saves time.
 The scripts share no code with the program. The search is `the-search radio SCANS --json`.
+
+---
+
+**Everything below was written after the plan.** Nothing above this line was changed after its first commit.
+
+## Before the numbers of a whole band
+
+- **One number above is wrong.** On the quiet piece, 74 of the 81 slow tones with S/N 70 pass the check, not 80. The other seven get `NotRun` from older conditions of the check, which the first count left out: three move too little, and for four a copy could not be found in three scans. The rule and the
+  bar stay as they are. Bar 5 is counted with the whole check, and "would pass without the copy" in bar 2 too.
+- **The scripts say what the program says.** `outcome.py now` is the whole check of today, written again without a look at strengths. It gives the outcome of the program for all 991 SIMULATED tones of the piece, for 148 of 148 and 158 of 158 in the two whole bands of Barnard's star, and for the 11 real tones there that are called explained.
+- **`rule.py` is faster and says the same.** It looks for the best factor by halving, not one by one: the same answer for 360,000 drawn matches and for all 891 tones of the piece.
+- **On the piece with s = 0.5, and no copy planted,** 8 of 856 tones that move enough are called `Explained` (0.9%, 0.5 to 1.8%). This is not yet bar 3, because the piece helped to shape the rule.

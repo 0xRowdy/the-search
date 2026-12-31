@@ -49,9 +49,12 @@ def could_be(tone_on, limit_off, on, a, sigma, power=1, tone_there=None):
     x = np.log(t) - power * np.log(A); s2 = sigma ** 2 + power ** 2 / A ** 2 + np.where(tt, 1 / t ** 2, 0)
     # +1: at least this much (the line was not heard, so it was fainter), -1: at most (the tone was not heard), 0: as measured. Neither heard: says nothing.
     kind = np.where(tt & there, 0, np.where(tt, 1, np.where(there, -1, 9)))
-    grid = np.linspace(-6, 6, 241); Q = np.full(len(a), np.inf)
-    for mu in grid:
-        d = x - mu; d = np.where(kind == 1, np.maximum(d, 0), np.where(kind == -1, np.minimum(d, 0), np.where(kind == 9, 0, d))); Q = np.minimum(Q, (d * d / s2).sum(1))
+    # The sum of squares has one valley only, so of the 241 factors tried only those on the way down to it have to be worked out.
+    grid = np.linspace(-6, 6, 241); up, down = kind != -1, kind != 1; says = kind != 9
+    def squares(i): d = x - grid[i][:, None]; return np.where(says & np.where(d > 0, up, down), d * d / s2, 0).sum(1)
+    lo, hi = np.zeros(len(a), int), np.full(len(a), 240)
+    while (lo < hi).any(): m = (lo + hi) // 2; right = squares(np.minimum(m + 1, 240)) < squares(m); lo, hi = np.where(right & (lo < hi), m + 1, lo), np.where(right, hi, np.minimum(m, hi))
+    Q = squares(lo)
     k = (kind != 9).sum(1); return Q <= np.array(CHI99)[np.clip(k - 1, 1, 8)]
 def load(name):
     j = json.load(open(name)); D = [c["signals"][5:] for c in j["ceilings"] if c["signals"].startswith("DIAG ")]; b = D[0].split(" "); f0, foff, tsamp = map(float, b[1:4])
