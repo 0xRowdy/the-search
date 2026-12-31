@@ -165,14 +165,17 @@ priv fn gas_checks(gas: str, ln_b_flat: f64, seen: Vec<(str, str, f64)>, rivals:
     out
 }
 
+/// What the small sizes of `error_inside` are.
+const SMALL: str = "50 ppm is an upper limit for NIRSpec's gratings and NIRISS, rounded up, and MIRI's 150 a best guess, both from differences between published spectra"
+
 /// Whether an error inside a detector could be mistaken for the gas (docs/research/27). `seen` and `line` are those of `gas_checks`.
 priv fn slope_or_jump(seen: Vec<(str, str, f64)>, line: f64) -> evidence.Check {
     let small = seen.filter { t => t.0 == INSIDE }
     let wide = seen.filter { t => t.0 == INSIDE_WIDE }
     if wide.is_empty() { return check(INSIDE, .NotRun("nobody said which instrument took the spectrum"), "") }
     let text = std.text.join(seen.filter { t => t.0 == INSIDE || t.0 == INSIDE_WIDE }.map { t => "${t.1}: ln B ${fixed(t.2, 1)}${said_of(t.0, t.2, line)}" }, "; ")
-    if small.any({ t => t.2 < ENOUGH }) { check(INSIDE, .Explained, "$text.") }
-    else if wide.any({ t => t.2 < ENOUGH }) { check(INSIDE, .NotRun("gone only with an error larger than any that was measured, which too few spectra were compared to rule out: $text"), "") }
+    if small.any({ t => t.2 < ENOUGH }) { check(INSIDE, .Explained, "$text. $SMALL.") }
+    else if wide.any({ t => t.2 < ENOUGH }) { check(INSIDE, .NotRun("gone only if errors of 200 ppm (1 sigma; MIRI 370) are allowed. Too few spectra were compared to rule them out, and for PRISM no size could be measured: $text"), "") }
     else { check(INSIDE, .Survived, "$text.") }
 }
 
@@ -228,14 +231,14 @@ priv fn twists_of(looks: Vec<Look>, l: u64, g: u64, without: Evidence, lib: Libr
     out
 }
 
-/// The same points with an error allowed for inside each detector: a slope, then a jump, as large as measured, then as large as cannot be ruled out.
+/// The same points with an error allowed for inside each detector: a slope, then a jump, of the small size and then of the wide one (`error_inside`).
 priv fn inside_twists(look: Look) -> Vec<Twist> {
     let chosen = look.versions.map { v => look.subject.versions[v].clone() }
     let out: Vec<Twist> = []
-    for (check, wide, size) in [(INSIDE, false, "the measured size"), (INSIDE_WIDE, true, "the wide size")] {
-        for (jump, kind) in [(false, "slope"), (true, "jump")] {
+    for (check, wide) in [(INSIDE, false), (INSIDE_WIDE, true)] {
+        for (jump, kind) in [(false, "slopes"), (true, "jumps")] {
             let within = within_of(chosen, jump, wide)
-            if within.is_some() { out.push(Twist { check: check.clone(), how: "with a $kind of $size", data: look.data.clone(), haze: false, spots: false, within }) }
+            if within.is_some() { out.push(Twist { check: check.clone(), how: "with $kind of ${sizes_text(chosen, wide)}", data: look.data.clone(), haze: false, spots: false, within }) }
         }
     }
     out

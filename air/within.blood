@@ -9,8 +9,9 @@ pub struct Within {
     pub sizes: Vec<f64>
 }
 
-/// 1 sigma in ppm of the errors inside a detector, from docs/research/27: what was measured between published spectra, and what too few of them were compared to
-/// rule out. PRISM has no measured size, because no two of its transits are free of the star's own changes. `None` if nobody said what took the spectrum.
+/// 1 sigma in ppm of the errors inside a detector, from docs/research/27: a small size, and a wide one that too few published spectra were compared to rule out.
+/// With gratings and NIRISS the small one is an upper limit, 46 ppm at 95% for all pairs of spectra together, rounded up. With MIRI it is the best guess from five
+/// reductions of one transit. PRISM has none, because no two of its transits are free of the star's own changes. `None` if nobody said what took the spectrum.
 priv fn error_inside(i: Instrument) -> Option<(f64, f64)> {
     match i {
         .G395H | .G235H | .Niriss => .Some((50.0, 200.0))
@@ -20,12 +21,31 @@ priv fn error_inside(i: Instrument) -> Option<(f64, f64)> {
     }
 }
 
+/// 0 if the fits allow for no such error in this spectrum.
+priv fn size_in(v: Version, wide: bool) -> f64 {
+    let (small, most) = error_inside(v.instrument) ?? (0.0, 0.0)
+    if wide { most } else { small }
+}
+
+/// The sizes of `within_of` in words, such as "50 ppm (1 sigma; MIRI 150)".
+priv fn sizes_text(versions: Vec<Version>, wide: bool) -> str {
+    let least = std.f64.INFINITY
+    for v in versions { if size_in(v, wide) > 0.0 { least = std.f64.min(least, size_in(v, wide)) } }
+    let more: Vec<str> = ["1 sigma"]
+    for v in versions {
+        let size = size_in(v, wide)
+        let took = match v.instrument { .Miri => "MIRI", .Prism => "PRISM", .Niriss => "NIRISS", .G395H | .G235H => "gratings", .Unknown => "an unnamed instrument" }
+        let said = if size == 0.0 { "none in $took" } else { "$took ${fixed(size, 0)}" }
+        if size != least && !more.contains(said) { more.push(said) }
+    }
+    "${fixed(least, 0)} ppm (${std.text.join(more, "; ")})"
+}
+
 /// What a fit of `segments(versions)` allows for, or `None` if that is nothing in any of them.
 priv fn within_of(versions: Vec<Version>, jump: bool, wide: bool) -> Option<Within> {
     let sizes: Vec<f64> = []
     for v in versions {
-        let (measured, most) = error_inside(v.instrument) ?? (0.0, 0.0)
-        for _ in segments([v.clone()]) { sizes.push(if wide { most } else { measured }) }
+        for _ in segments([v.clone()]) { sizes.push(size_in(v, wide)) }
     }
     if sizes.all({ s => s == 0.0 }) { return .None }
     .Some(Within { jump, sizes })
