@@ -232,31 +232,39 @@ priv fn standing_out(jobs: Vec<Job>) -> Vec<Evidence> {
     }
 }
 
+priv fn turned_over(looks: Vec<Look>, lib: Library, line: f64) -> evidence.Control {
+    let got = upside_down(looks, lib, line) { jobs => standing_out(jobs) }
+    let .Ok(c) = got else { assert false }
+    c
+}
+
 test "gas on a spectrum turned upside down is a false alarm" {
     let lib = toy()?
     // A dip where A absorbs: turned over, it is a band.
     let looks = looking([version("a", "1", seen_with(-200.0, 0.0, 1))], lib)
-    let c = upside_down(looks, lib, 9.0) { jobs => standing_out(jobs) }
-    assert c == [evidence.Control { what: "gases found, of 4 tried on each of 1 spectra turned upside down, where no gas can be", passed: 1 }]
+    assert turned_over(looks, lib, 9.0) == evidence.Control { what: "gases found, of 4 tried on each of 1 spectra turned upside down, where no gas can be", passed: 1 }
     // A planet on which a gas was found is left out by name. One with a gas that did not pass the line is not.
     let other = looks[0].clone()
     other.subject.planet.target.name = "Y b"
     other.used = [0]
     other.ln_mean_b[0] = 9.5
-    let both = upside_down([looks[0].clone(), other.clone()], lib, 9.0) { jobs => standing_out(jobs) }
-    assert both[0].what.contains("on each of 1 spectra") && both[0].what.ends_with(". Left out, because gas was found there: Y b")
-    assert upside_down([looks[0].clone(), other.clone()], lib, 9.6) { jobs => standing_out(jobs) }[0].what.contains("on each of 2 spectra")
+    let both = turned_over([looks[0].clone(), other.clone()], lib, 9.0)
+    assert both.what.contains("on each of 1 spectra") && both.what.ends_with(". Left out, because gas was found there: Y b")
+    assert turned_over([looks[0].clone(), other.clone()], lib, 9.6).what.contains("on each of 2 spectra")
     // Found in another look and not in this one, which has the most points, is found all the same.
     let elsewhere = other.clone()
     elsewhere.used = []
-    assert upside_down([looks[0].clone(), elsewhere], lib, 9.0) { jobs => standing_out(jobs) }[0].what.ends_with(": Y b")
+    assert turned_over([looks[0].clone(), elsewhere], lib, 9.0).what.ends_with(": Y b")
     // Each planet is compared with its own fit without gas, here one of 11 points and one of 12.
     let short = looks[0].clone()
     short.subject.planet.target.name = "Z b"
     short.data = [short.data[0][1..12].to_vec()]
-    assert upside_down([short, looks[0].clone()], lib, 9.0) { jobs => standing_out(jobs) }[0].passed == 2
-    // No planet left: no control, instead of none found in none.
-    assert upside_down([other], lib, 9.0) { jobs => standing_out(jobs) }.is_empty()
+    assert turned_over([short, looks[0].clone()], lib, 9.0).passed == 2
+    // No planet left: no control, instead of none found in none, and it says why.
+    let last = looks[0].clone()
+    last.ln_mean_b[1] = 9.5
+    let none = upside_down([other, last], lib, 9.0) { jobs => standing_out(jobs) }
+    assert none == .Err("a gas was found on every planet that was fitted: Y b, X b")
 }
 
 test "a point is dropped, and a segment of two with it" {
