@@ -149,7 +149,7 @@ priv fn suns(n: u64) -> str {
 }
 
 test "rows that lack a value are counted, and a star that comes twice counts once" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         std.sys.write_text("a", "${suns(3)}\n${suns(1).replace(COLUMNS, "").trim()}\n${suns(1).replace(COLUMNS, "").trim().replace(",8.27,8.26,", ",,8.26,")}\n")?
         let answer = archive.Fetched { path: "a", source: evidence.Source { url: "https://example.org/a", sha256: "", bytes: 0 } }
         let (stars, gaps) = stars_within([answer.clone(), answer.clone()], 300.0)?
@@ -157,7 +157,9 @@ test "rows that lack a value are counted, and a star that comes twice counts onc
         assert stars_within([answer.clone()], 99.0)?.0.is_empty()
         // A file that cannot be read is named. It is not one that lacks a column.
         std.sys.Fs.remove("a")?
-        let why = try { "${stars_within([answer], 300.0)?.0.len()} stars" } catch { std.sys.IoError { path, kind } => at_file(path, kind), _ => ? }
+        let why = try { "${stars_within([answer.clone()], 300.0)?.0.len()} stars" } catch { std.sys.IoError { path, kind } => at_file(path, kind), _ => ? }
+        assert why == "a: ${std.sys.IoKind.NotFound}"
+        let why = try { "${tools_from(answer)?.known.len()} candidates" } catch { std.sys.IoError { path, kind } => at_file(path, kind), _ => ? }
         assert why == "a: ${std.sys.IoKind.NotFound}"
     }
 }
@@ -537,10 +539,8 @@ test "a question Gaia does not answer stops the search and no other is put, so n
             assert std.sys.Fs.read_text("out")? == out
         }
     }
-}
-
-test "an answer that this computer cannot write down ends the search at once, and is not called Gaia's fault" {
-    // As curl 8.23.0 says it when the disk is full.
+    // An answer that this computer cannot write down ends the search at once, and nobody calls it Gaia's fault. As curl 8.23.0 says it when the disk
+    // is full. In this test, because alone it would use nothing real, and `blood test --release` refuses that with `Tasks.Deterministic`.
     let full = "curl: (23) Failure writing output to destination, passed 16384 returned 4096"
     provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([]), Failing(GAIA_HOST.clone(), full.clone()), SayUnreachable, archive.SkipUnreachable(WAIT_MINUTES) } {
         provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..241]) == "$full. This computer could not write the answer down: its disk may be full" }
@@ -747,6 +747,21 @@ test "how rare swarms are: said with two digits that never promise too much, and
     assert how_rare(4, 40.0, through) == "" && how_rare(0, 1.0e6, evidence.Rate.of(0, 300)) == ""
 }
 
+/// Somebody tidies up while the search runs: the kept answer that says `body` is gone once a question with `words` is put.
+layer TidiedUp(move words: str, move body: str): std.sys.Process needs { std.sys.Process, std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.args[cmd.args.len() - 1].contains(words) {
+            for e in std.sys.Fs.list(CACHE)? { if (std.sys.Fs.read_text("$CACHE/${e.name}") ?? "") == body { std.sys.Fs.remove("$CACHE/${e.name}")? } }
+        }
+        std.sys.Process.run_status(cmd)?
+    }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
 test "the control for chance alignments scales what it tried to the stars searched, and is absent without data" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         // Ten stars in a clear place, ten in a dusty one, and ten about which the dust map says nothing.
@@ -784,6 +799,17 @@ test "the control for chance alignments scales what it tried to the stars search
             assert between(control.what, "other checks. Chance alone gives that many or more in ", "%") == 0.0
             assert between(control.what, "be a swarm. Chance alone gives that many or more in ", "%") == 100.0
             assert sources.len() == 12
+        }
+        // An answer that cannot be read any more is named, be it one of the two about places or one about the light around a star: here the second
+        // clear place has another. The archive did send it.
+        for (words, body, ends) in [("nothing", "", "it ran"), ("random_index>=1000000 and", places.clone(), "${std.sys.IoKind.NotFound}"), ("circle('ICRS',50.000000,20.000000,", "$STRAYS$WARM$WARM\n", "${std.sys.IoKind.NotFound}")] {
+            let two = and([("locstr=50.0", DUST.clone())], and(gaia_says([("random_index>=0 and", places.clone()), ("random_index>=1000000 and", more_places.clone()), ("circle('ICRS',10.000000,20.000000,", "$STRAYS$WARM$WARM\n"), ("circle('ICRS',50.000000,20.000000,", "$STRAYS$WARM\n")]), sky))
+            provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(two), TidiedUp(coded(words), body.clone()) } {
+                provide { std.tasks.Tasks.Deterministic } {
+                    let end = try { if chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7, clear: 0 }, mut [])? is .Ok(_) { "it ran" } else { "it did not run" } } catch { std.sys.IoError { path, kind } => if path.starts_with("$CACHE/") { "$kind" } else { "$path: $kind" }, _ => ? }
+                    assert end == ends
+                }
+            }
         }
         // Whatever is missing, it says what.
         let nowhere = gaia_says([("random_index>=0 and", PLACES), ("random_index>=1000000 and", PLACES), ("circle(", "$STRAYS$WARM\n")])
