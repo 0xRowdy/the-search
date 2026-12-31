@@ -314,8 +314,8 @@ reasons for each choice:
   two places in a row. There the check is `NotRun`. If it said nothing instead, a tone would gain by the loss of the last scan.
 - *How wide.* The band of the FCC's table that `known-transmitters` uses, or the gap between two of them. That was fixed before any scan was
   searched, and who may transmit decides what comes and goes there. `FollowUp` can only be reached in a protected band, and a false tone
-  could turn up anywhere in one, so all of it counts. The simulated tones of a search may all lie outside such a band, so a report can say that none of them
-  got to `FollowUp` where a tone inside could have ([issue 162](https://github.com/0xRowdy/the-search/issues/162)). Width matters: within 0.1 MHz of the 14 satellite-phone tones below there is
+  could turn up anywhere in one, so all of it counts. The search hides simulated tones in these bands on purpose, and its ceiling says how many of
+  them got to `FollowUp` (below). Width matters: within 0.1 MHz of the 14 satellite-phone tones below there is
   no false alarm at all, and within 1 MHz there is one near each of them.
 - *One band was added later.* 1920 to 1930 MHz, for cordless phones, was cut out of the gap from 1710 to 2170 MHz after we had seen what comes and goes there. Its limits are those of the regulation and not of the tones ("Cordless phones", above).
 - *How many.* One is enough. Where fewer than one in 100 cadences has a false alarm, as `evidence.NOISE_P` asks of noise, seeing one is
@@ -456,6 +456,50 @@ For tones that only the sum shows such parts are much larger, because far more o
 
 **A finer rule that we did not take.** It would count a tone that nobody can judge only if at least one scan of the target shows that it is quiet there. In the scans of results-5 tones could pass again from 1164 to 1300 MHz for Wolf 359, and from 1559 to 1610 MHz for
 Lalande 21185. In the two other bands still none could. Nobody has shown that this rule lets no interference through: where no scan of the target can say anything about a tone, it may have been gone in all of them.
+
+**How far a tone gets where nobody may send.** Only there can a tone reach `FollowUp`, because `known-transmitters` clears none anywhere else. The places where completeness is measured are spread evenly over the band and can all miss these stretches. In results-5 they did: none
+of the 500 simulated tones that the checks looked at lay in one. So the search hides more SIMULATED tones there on purpose ([issue 162](https://github.com/0xRowdy/the-search/issues/162)), and its ceiling has a line for each strength in each stretch.
+
+- *Where.* In every band of the FCC's table in which all transmission is prohibited, as far as it was searched and the receiver hears it. If that is only a part, tones begin in that part only, and the report names its borders. If the scans do not take turns, no tone can
+  reach `FollowUp` anywhere. The report says so, and none are hidden.
+- *How many.* As many of each strength as completeness hides at one of its places: about 160 to 180 in scans like those of results-5. The 95% limits of a share are then at most 8 points away from it, if the places are alike. Four times as many would halve that, and take four times as long. They are spread over
+  about ten windows of the stretch, not put into one, because interference differs from place to place. If a stretch has fewer windows, each gets more of them.
+- *Which.* The same strengths and the same mixture of drifts as in completeness, so that the two can be compared. Every tone goes through every check like the others, against the real scans.
+- *What is counted.* How many pass every check of all that were hidden, found or not. The 95% limits are those of completeness: they are wider if the places differ.
+- *What is not.* These tones never count in the completeness, because their places were chosen for what they are.
+
+Measured so far on a piece of the scans of Ross 128: 36 coarse channels, 1369.6 to 1475.1 MHz, with tones hidden from 1400 to 1427 MHz. As a check, a script that shares no code with the program put 180 SIMULATED tones of each strength into copies of the same scans, and the program searched those.
+
+| S/N | Hidden | Found | Pass every check | Put in by the script | Pass every check |
+|---:|---:|---:|---:|---:|---:|
+| 5, 6.5, 8 | 164 each | 1, 27, 70 | 0 | 180 (S/N 8 only) | 0 |
+| 11 | 164 | 88 | 0 (0 to 2%) | 180 | 0 (0 to 2%) |
+| 15 | 164 | 101 | 0 (0 to 2%) | 180 | 0 (0 to 2%) |
+| 20 | 164 | 125 | 0 (0 to 2%) | 180 | 1 (0 to 3%) |
+| 30 | 164 | 156 | 5 (1 to 7%) | 180 | 3 (1 to 5%) |
+| 45 | 162 | 160 | 29 (12 to 26%) | 180 | 35 (14 to 26%) |
+| 70 | 164 | 163 | 76 (39 to 54%) | 180 | 77 (36 to 50%) |
+
+**It is `lookalikes` that holds the loud ones back, and in two whole bands none of them passed.** In this piece, of the 87 with S/N 70 that were found and do not pass, it was that check for all 87, and for 80 of them because matches "could be there by chance". One match in three of the six scans is enough for that. If such
+matches held nothing back, at most 156 of the 164 would pass (91 to 98%). In this quiet piece every slow tone has matches: none of 81 that drift by less than 0.16 Hz/s passes, and 76 of 82 faster ones do. In the five reports of results-5 no listed tone that could be compared is without
+matches: each of the 600 has at least 10, and in four of the reports at least 45.
+
+So a whole band was searched too: Barnard's star, 1126 to 1876 MHz, with 1,520 SIMULATED tones hidden from 1400 to 1427 MHz. **None of them passes every check**, at any strength.
+
+| S/N | Hidden | Found | Pass every check but `lookalikes` | Pass every check | Fewest matches of one that moves enough |
+|---:|---:|---:|---:|---:|---:|
+| 20 | 169 | 130 | 82 | 0 (0 to 2%) | 46 |
+| 30 | 169 | 159 | 85 | 0 (0 to 2%) | 37 |
+| 45 | 169 | 167 | 124 | 0 (0 to 2%) | 42 |
+| 70 | 168 | 168 | 167 | 0 (0 to 2%) | 44 |
+
+The whole band of Ross 128, 1024 to 1926 MHz, gives the same: 1,474 were hidden there, 902 were found, and none passes, so none of the 161 with S/N 70 that were found.
+
+Here fast tones are held back as well as slow ones. So we have no sign that any tone could have reached `FollowUp` in results-5, also where nobody may send. That none did says little about the sky. [Note 09](../research/09-copies-by-chance.md#how-many-tones-chance-holds-back) says what the matches are.
+The check is not changed by this. What a fair rule would be is a question of its own ([issue 30](https://github.com/0xRowdy/the-search/issues/30)).
+
+In that piece the hidden tones made the search 8% longer (499 s, not 462 s, with three threads; 7% more processor time) and its own memory 4% larger (3.17 GB, not 3.04 GB). In the whole band of Barnard's star, with five threads, it took 11% more processor time (3,438 s, not 3,086 s) and 9% more memory of its own (5.10 GB, not 4.66 GB). By the clock the two cannot be compared, because other jobs ran beside the second. Nothing else in the report changed: not the
+tones, their checks and statuses, the controls or the completeness.
 
 **Scans need not be alike.** The scans of Proxima Centauri with blc1 last 30 minutes and those of other places 5.
 Two other places come in a row, and each band is a file of its own ([Sheikh et al.

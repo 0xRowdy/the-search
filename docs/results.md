@@ -26,8 +26,9 @@ how many of them got to "a person should look":
 | Roman's stars | 3,543 | 0 | a star that pulsates, or a pair of stars that eclipse each other |
 
 - **In radio the zero was certain before we began.** The program never lets a tone pass where others may send, and we
-  hid all 500 there. In these scans only 1400 to 1427 and 2690 to 2700 MHz are kept free of senders. We hid none in
-  those two bands, so for them we do not know ([issue 162](https://github.com/0xRowdy/the-search/issues/162)).
+  hid all 500 there. In these scans only 1400 to 1427 and 2690 to 2700 MHz are kept free of senders. In results-5 we
+  hid none in those two bands, so these reports do not say how far a tone gets there. Since then the program hides some
+  there too ([ADR 0005](adr/0005-explaining-a-radio-tone.md)), and the next reports will say it.
 - **In heat and air it is the best case.** For heat the check that looks at the pictures was not run, because a
   simulated swarm is in none. For 2,485 of the 4,083 in air the checks that need another fit were not run, and count
   as passed.

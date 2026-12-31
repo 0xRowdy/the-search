@@ -529,6 +529,47 @@ test "tones where the receiver is not known to hear come after all others, and t
     assert !has_room(heard, standing(1301.0, 99.0, alarms, filtered)) && has_room(heard, standing(1355.0, 9.5, alarms, filtered))
 }
 
+test "a tone hidden where nobody may send counts as not found if the list has no room for it" {
+    let h = Header { foff: 1.0e-3, ..band(1500.0) }
+    let full = in_order([sum(1501.0 + 0.1 * i.to_f64(), 20.0, false) for i in 0..100], [], h, .None)
+    // Whether it is found again, if only the sum shows it (`added`) and if each scan does. The second kind has a list of its own.
+    for (snr, added, seen) in [(19.0f64, true, false), (21.0, true, true), (19.0, false, true)] {
+        let x = Hidden { level: 11.0, kind: 1, found: .Some(Track { added, ..sum(1505.05, snr, false) }) }
+        assert seen_in_list(x, full, [], h, .None).found.is_some() == seen
+        assert seen_in_list(x, full.slice(0, 99), [], h, .None).found.is_some()
+    }
+    assert seen_in_list(Hidden { level: 11.0, kind: 1, found: .None }, [], [], h, .None).found is .None
+}
+
+priv fn tone(level: f64, found: bool) -> Hidden { Hidden { level, kind: 0, found: if found { .Some(sum(1505.0, level, false)) } else { .None } } }
+
+/// Strong enough, and with one check that said this.
+priv fn one_check_said(outcome: evidence.Outcome) -> evidence.Detection {
+    evidence.Detection {
+        id: "x", channel: .Radio, origin: .Simulated, target: evidence.Target { name: "x", ra: .None, dec: .None }, summary: "x", ln_p_local: .Some(-50.0), trials: 100.0,
+        checks: [evidence.Check { name: "a", outcome: outcome.clone(), detail: "" }], refute: "x", sources: [],
+    }
+}
+
+test "each tone hidden where nobody may send keeps its own strength, place and outcome" {
+    // Worked out by hand: two places, and tones of S/N 20 and 70. The first of those checked belongs to another kind.
+    let first: Vec<Hidden> = [tone(20.0, true), tone(70.0, true), tone(70.0, false)]
+    let second: Vec<Hidden> = [tone(70.0, true), tone(20.0, false), tone(70.0, true)]
+    let checked: Vec<evidence.Detection> = [one_check_said(x) for x in [evidence.Outcome.Explained, .NotRun("no list"), .Survived, .Explained, .Survived]]
+    let free = Free { parts: [(1400.0, 1405.0), (1410.0, 1427.0)], windows: [3, 4], times: 1 }
+    let got = where_free(free, [first, second], [20.0, 45.0, 70.0], checked, 1)
+    let named = "in the longest scan, hidden from 1400.0 to 1405.0, from 1410.0 to 1427.0 MHz, where nobody may send"
+    // Of S/N 70 one of two got there at each place. Nothing of S/N 45 was hidden, so that is no kind.
+    assert got == [
+        ceiling.Ceiling { signals: "steady tones, S/N 20 $named", checked: 1, passed: 0, held: [ceiling.Held { by: "a", explained: 0, open: 1 }], share: .Some(evidence.Rate.of(0, 2)) },
+        ceiling.Ceiling { signals: "steady tones, S/N 70 $named", checked: 3, passed: 2, held: [ceiling.Held { by: "a", explained: 1, open: 0 }], share: .Some(evidence.Rate.of(2, 4)) },
+    ]
+    // Where one place lets all through and the other none, 20 tones say less than 20 at places that are alike: the limits are farther apart than Wilson's.
+    let mixed = where_free(free, [[tone(70.0, true) for _ in 0..10], [tone(70.0, false) for _ in 0..10]], [70.0], [one_check_said(.Survived) for _ in 0..10], 0)
+    let (alike, share) = (evidence.Rate.of(10, 20), mixed[0].share ?? evidence.Rate.of(0, 0))
+    assert share.hits == 10 && share.n == 20 && share.lo < alike.lo && share.hi > alike.hi
+}
+
 test "a simulated tone that the list has no room for counts as missed, and the report says so" {
     // Three kinds of drift for each strength, from S/N 5 and 6.5 on.
     let left = without_unlisted([came_back("a", 5), came_back("b", 6), came_back("c", 7), came_back("d", 8)], [1, 3, 3])
