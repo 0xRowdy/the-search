@@ -148,7 +148,7 @@ scans together. The whole band had 934,739 when the tables above were made. Thes
 | Faster, up to 4 Hz/s | 82 | 0 (0 to 3) | 76 | 76 | 82 |
 
 - **Here the matches are not accidents.** We moved the scans against each other by 30 to 1000 channels, after taking out the lines that stand still. Of 1,630 such trials with these tones, fewer than one in a hundred had a match left.
-- **They are lines that last.** About 16 lines in this piece are there in all six scans and move by 4 to 30 channels from the first to the last. The slowest tones move no farther, and a match may lie at least five channels off. So these tones fit the same few lines each time,
+- **They are lines that last.** About 16 lines in this piece are there in all six scans and move by 4 to 30 channels from the first to the last. The slowest tones move no farther, and a match may lie four channels off, or more for a broad signal. So these tones fit the same few lines each time,
   among them those at 1374.98, 1436.75, 1438.22 and 1446.45 MHz. Each of the four rules (as many hertz or in proportion to the frequency, the same way or mirrored) finds some for each of the 40 slowest tones.
 - **More scans would not tell them apart.** Each of the 40 slowest has a match in all six scans. Of the 41 others that are slow, 14 do, and none of the fast ones.
 - **A closer fit alone would not either.** A place is known to about 0.4 channel. If a match with a thin line had to lie within 1.5 channels, still only 3 of the 81 slow tones had none.
