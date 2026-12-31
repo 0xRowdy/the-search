@@ -69,7 +69,7 @@ We tell nobody during the round, because then you would look at the next picture
 
 ## I am not sure. What now?
 
-If you would have to guess between two choices, choose "I cannot tell". That helps too: it tells us that the picture or our question is not good enough.
+If you lean clearly to one choice, choose it. If it is a coin toss, choose "I cannot tell". That helps too: it tells us that the picture or our question is not good enough.
 
 ## Can I find something new?
 
@@ -99,9 +99,9 @@ Main text:
 ```
 **What does the light of this star do?**
 
-**First look left, at all 21 hours.** Does the light go up and down all the time, or is there one dip?
+**First look left, at all 21 hours.** Does the light go up and down all the time (B), or is there one dip?
 
-**Only if there is one dip, look right.** Blue is its lowest part, grey the mirror image. If they lie on each other, both sides are the same. If they lie apart, the dip is lopsided.
+**Only if there is one dip, look right.** Blue is its lowest part, grey the mirror image. If they lie on each other, both sides are the same (A). If they lie apart, the dip is lopsided (C). Are there two bottoms? Then choose C.
 ```
 
 The four choices, in this order, letter by letter. The script that counts the votes looks for exactly these.
@@ -125,23 +125,17 @@ I cannot tell
 Help text:
 
 ```
-**First look left.** Does the light go up and down all the time? Then choose **B**, and do not look right.
+**First look left.** Is there no stretch where the light stays the same or drifts slowly? Then choose **B**, even if you see only one full low part.
 
-Is there one clear dip? The light may also rise and fall slowly beside it. That is still one dip.
+If one low part is much deeper than all others, that is one dip, even if the light wobbles beside it. **Only then look right.**
 
-**Only if there is one dip, look right.**
+- Blue and grey lie on each other, with one bottom, pointed or flat: **A**.
+- They lie apart: **C**. On one side about five blue points in a row are then all above or all below grey, and their bars do not reach it. A few points apart is normal.
+- Two bottoms with a hill between them: **C**, even if blue and grey lie on each other. The hill has at least three points in a row and is at least one and a half whole bars high.
 
-- Blue and grey lie on each other, and there is one bottom, pointed or flat: **A**.
-- One side is steeper than the other, so blue and grey lie apart: **C**.
-- There are two bottoms with a hill between them: **C**. Then blue and grey can lie on each other too.
+**Stray points and gaps are normal.** The bars show how uncertain each point is. A small arrow at the edge is a point outside of the picture.
 
-**A hill counts** if several points in a row form it, and if it is clearly higher than the bars are long.
-
-**The points never lie on a perfect line.** The bars show how uncertain each one is. Stray points, gaps and few points are normal. Judge the points that are there. A small arrow at the edge is a stray point far outside of the picture.
-
-**Would you have to guess between two choices?** Then choose **I cannot tell**.
-
-The tutorial shows two examples of each.
+**If you lean clearly to one choice, choose it.** If it is a coin toss, choose **I cannot tell**.
 ```
 
 ## 7. The tutorial
@@ -201,7 +195,7 @@ Step 6, picture `C1.png`:
 ```
 **C. One dip of another shape: lopsided**
 
-This one is SIMULATED. The light drops fast and comes back slowly. On the right blue and grey lie apart.
+This one is SIMULATED, but real stars can do this too. The light drops fast and comes back slowly. On the right blue and grey lie apart.
 
 It can also be the other way round.
 ```
@@ -211,7 +205,7 @@ Step 7, picture `C2.png`:
 ```
 **C. One dip of another shape: with two bottoms**
 
-This one is SIMULATED. Several points in a row form a hill in the middle of the dip, much higher than the bars are long. Here blue and grey lie on each other, but it is not A, because it has two bottoms.
+This one is SIMULATED, but real stars can do this too. Several points in a row form a hill in the middle of the dip, much higher than the bars are long. Here blue and grey lie on each other, but it is not A, because it has two bottoms.
 ```
 
 Step 8, no picture:
@@ -219,7 +213,7 @@ Step 8, no picture:
 ```
 # Now you
 
-First left, and right only if there is one dip. If you would have to guess between two choices, choose "I cannot tell". Then click "Done", not "Done & Talk".
+First left, and right only if there is one dip. If it is a coin toss, choose "I cannot tell". Then click "Done", not "Done & Talk".
 
 **Are you logged in?** We can only count answers from people with an account.
 
