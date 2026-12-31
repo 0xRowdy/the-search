@@ -51,18 +51,25 @@ priv fn reference(live: bool) -> archive.Fetched
     got
 }
 
+/// What is in a file, or why it cannot be read. An empty text in its place would be blamed on the archive that the file came from.
+priv fn content_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) }
+
 priv fn heat_tools(live: bool) -> HeatTools
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, heat.Bad }
 {
-    let got = reference(live)?
-    let (stars, _) = heat.read_stars(std.sys.Fs.read_text(got.path) ?? "")?
+    tools_from(reference(live)?)?
+}
+
+/// The same from an answer about the template stars and the candidates.
+priv fn tools_from(got: archive.Fetched) -> HeatTools needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, heat.Bad } {
+    let (stars, _) = heat.read_stars(content_of(got.path)?)?
     let templates: Vec<heat.Star> = []
     let known: Vec<heat.Star> = []
     for s in stars { if (std.slice.any(CANDIDATES) { c => c == s.id }) { known.push(s.clone()) } else { templates.push(s.clone()) } }
     let coarse = heat.build(templates, heat.coarse_grid())
     let fine = heat.build(templates, heat.fine_grid())
-    HeatTools { templates: move templates, known: move known, coarse: move coarse, fine: move fine, source: got.source }
+    HeatTools { templates: move templates, known: move known, coarse: move coarse, fine: move fine, source: got.source.clone() }
 }
 
 /// What came of one of several questions.
@@ -113,13 +120,13 @@ priv fn all_of(replies: Vec<Reply>) -> Vec<archive.Fetched> fails { archive.Erro
 /// entries and come back twice. Also counts the rows that lack a value we need, at whatever distance.
 priv fn stars_within(answers: Vec<archive.Fetched>, max_pc: f64) -> (Vec<heat.Star>, u64)
     needs { std.sys.Fs }
-    fails { heat.Bad }
+    fails { heat.Bad, std.sys.IoError }
 {
     let out: Vec<heat.Star> = []
     let seen: std.Set<i64> = std.Set.new()
     let gaps: u64 = 0
     for a in answers {
-        let (stars, lacking) = heat.read_stars(std.sys.Fs.read_text(a.path) ?? "")?
+        let (stars, lacking) = heat.read_stars(content_of(a.path)?)?
         gaps += lacking
         for s in stars { if s.pc < max_pc && seen.insert(s.id) { out.push(s.clone()) } }
     }
@@ -145,7 +152,7 @@ const TILES: str = "https://irsa.ipac.caltech.edu/TAP/sync?FORMAT=csv&QUERY=sele
 const TILES_SHA: str = "9c35faf3a92024ebb5e780fe87f9a92454adfc592dbe52083b2f14d58d89d546"
 
 priv fn all_tiles() -> Vec<heat.Tile> needs { std.sys.Fs, std.sys.Process } fails { archive.Error, std.sys.IoError, heat.Bad } {
-    heat.read_tiles(std.text.from_utf8_lossy(std.sys.Fs.read(archive.fetch_pinned(CACHE, TILES, TILES_SHA, 2_000_000)?.path)?))?
+    heat.read_tiles(content_of(archive.fetch_pinned(CACHE, TILES, TILES_SHA, 2_000_000)?.path)?)?
 }
 
 /// Asks IRSA for pictures and dust, and two copies of VizieR for catalogued sources, at a star's place.
@@ -390,7 +397,7 @@ priv fn in_words(stars: f64, error: f64, found: u64) -> (str, str) {
 /// Or why it could not be run.
 priv fn chance_control(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, found: Places, mut sources: Vec<evidence.Source>) -> Result<evidence.Control, str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
-    fails { archive.Error, heat.Bad }
+    fails { archive.Error, std.sys.IoError, heat.Bad }
 {
     if random.is_empty() { return .Err(NONE_NEAR) }
     let n = std.num.min(CHECKED, random.len())
@@ -408,7 +415,7 @@ priv fn chance_control(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
     }
     let places: std.Map<i64, heat.Place> = std.Map.new()
     for a in ask_all([heat.query_places(0, 1_000_000), heat.query_places(1_000_000, 2_000_000)])? {
-        for (id, p) in heat.read_places(std.sys.Fs.read_text(a.path) ?? "")? { places.insert(id, p) }
+        for (id, p) in heat.read_places(content_of(a.path)?)? { places.insert(id, p) }
         sources.push(a.source.clone())
     }
     let hosts: Vec<(heat.Star, heat.Place)> = []
@@ -417,7 +424,7 @@ priv fn chance_control(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
     let strays: Vec<Vec<heat.Stray>> = []
     let many: u64 = 0
     for a in ask_all([heat.query_strays(s.ra, s.dec) for s in clear.slice(0, fields)])? {
-        let here = heat.read_strays(std.sys.Fs.read_text(a.path) ?? "")?
+        let here = heat.read_strays(content_of(a.path)?)?
         many += here.len()
         strays.push(move here)
         sources.push(a.source.clone())
@@ -483,7 +490,7 @@ priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
     let everywhere = placed.len() == all.len()
     let whole = heat.by_noise(all, each)
     let (stars, error) = if everywhere { heat.by_noise(lifted, each) } else { heat.part_of(whole, placed, 1.0, lifted) }
-    let clear = if everywhere { ", ${lifted.len()} where little dust glows. These make" } else { ". Little dust glows at ${lifted.len()} of the ${placed.len()} with an answer. By that share all ${all.len()} make" }
+    let clear = if everywhere { ", ${lifted.len()} where little dust glows. These make" } else { ". Little dust glows at ${lifted.len()} of the ${placed.len()} with an answer. By that share, with two more stars of each kind so that it is not taken for certain, all ${all.len()} make" }
     let unplaced = if everywhere { "" } else { " There is no usable answer from the dust map about ${all.len() - placed.len()} of the ${all.len()} that noise can lift, and they are taken to be like the others." }
     let undusted = if silent_about.dust == 0 { "" } else { ", but there is no usable answer from the dust map about ${silent_about.dust} of them" }
     let unchecked = if silent_about.open == 0 { "" } else { ", but there is no usable answer from some archive about ${silent_about.open} of them, so some checks could not run" }
@@ -554,7 +561,7 @@ priv fn how_many(random: u64, detected: u64) -> (f64, str) {
 /// Download, cuts, control, completeness, checks. `picked` holds the answers about `RANDOM_ROWS` random sources.
 priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.Tile>, max_pc: f64) -> (evidence.Report, Vec<ceiling.Ceiling>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
-    fails { archive.Error, heat.Bad }
+    fails { archive.Error, std.sys.IoError, heat.Bad }
     requires max_pc > 0.0 && max_pc <= 300.0
 {
     let sources: Vec<evidence.Source> = [tools.source.clone()]

@@ -149,12 +149,18 @@ priv fn suns(n: u64) -> str {
 }
 
 test "rows that lack a value are counted, and a star that comes twice counts once" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
         std.sys.write_text("a", "${suns(3)}\n${suns(1).replace(COLUMNS, "").trim()}\n${suns(1).replace(COLUMNS, "").trim().replace(",8.27,8.26,", ",,8.26,")}\n")?
         let answer = archive.Fetched { path: "a", source: evidence.Source { url: "https://example.org/a", sha256: "", bytes: 0 } }
         let (stars, gaps) = stars_within([answer.clone(), answer.clone()], 300.0)?
         assert stars.len() == 3 && gaps == 2
-        assert stars_within([answer], 99.0)?.0.is_empty()
+        assert stars_within([answer.clone()], 99.0)?.0.is_empty()
+        // A file that cannot be read is named. It is not one that lacks a column.
+        std.sys.Fs.remove("a")?
+        let why = try { "${stars_within([answer.clone()], 300.0)?.0.len()} stars" } catch { std.sys.IoError { path, kind } => at_file(path, kind), _ => ? }
+        assert why == "a: ${std.sys.IoKind.NotFound}"
+        let why = try { "${tools_from(answer)?.known.len()} candidates" } catch { std.sys.IoError { path, kind } => at_file(path, kind), _ => ? }
+        assert why == "a: ${std.sys.IoKind.NotFound}"
     }
 }
 
@@ -197,16 +203,20 @@ test "a swarm counts as found only if the checks do not explain it away, and not
     }
 }
 
-/// How often questions with certain words in them were put.
-service Tried { fn times() -> u64 }
+/// How often questions with certain words in them were put, and how many of them were not the same.
+service Tried {
+    fn times() -> u64
+    fn different() -> u64
+}
 
 /// Every question with `words` in its address goes wrong as `says`, which is what curl says about one of its five tries of 20
 /// seconds. If it says that the answer stood still, there is only one, as long as the question allows. All others are passed on.
 layer Failing(move words: str, move says: str): std.sys.Process, Tried needs { std.sys.Process, std.sys.Clock } {
-    let tried: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    let tried: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
     fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
-        if !cmd.args[cmd.args.len() - 1].contains(words) { return std.sys.Process.run_status(cmd)? }
-        std.sync.Shared.with_mutex<u64, ()>(tried) { n => n += 1 }
+        let url = cmd.args[cmd.args.len() - 1].clone()
+        if !url.contains(words) { return std.sys.Process.run_status(cmd)? }
+        std.sync.Shared.with_mutex<Vec<str>, ()>(tried) { all => all.push(url.clone()) }
         let seconds: i64 = 100
         let tries: u64 = 5
         if says.contains("Operation too slow") {
@@ -216,7 +226,8 @@ layer Failing(move words: str, move says: str): std.sys.Process, Tried needs { s
         std.sys.Clock.sleep(std.time.seconds(seconds))
         std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr: "$says\n".repeat(tries) }
     }
-    fn times() -> u64 { std.sync.Shared.with_mutex<u64, u64>(tried) { n => n } }
+    fn times() -> u64 { std.sync.Shared.with_mutex<Vec<str>, u64>(tried) { all => all.len() } }
+    fn different() -> u64 { std.sync.Shared.with_mutex<Vec<str>, u64>(tried) { all => [i for i in 0..all.len() if all.find_index { u => u == all[i] } == .Some(i)].len() } }
     fn pid() -> u32 { 7 }
     fn self_path() -> str fails { std.sys.IoError } { "" }
     fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
@@ -233,7 +244,7 @@ priv fn all_answer(vizier: str) -> Vec<(str, str)> {
 priv fn waits(from: str, until: str) -> str { "Waiting for it, for up to 10 minutes: from $from until about $until. What is complete is kept, and a new run goes on from there" }
 
 /// What is said once it is over. The next line says whether the search ended.
-const OR_ENDS: str = "The search ends if it cannot do without it. If it can, it goes on, and asks now and then whether it is back"
+const OR_ENDS: str = "If the search needs it, the search ends here. If not, it goes on without it"
 
 const NO_CONNECTION: str = "curl: (28) Failed to connect to a host port 443 after 20002 ms: Timeout was reached"
 
@@ -261,10 +272,10 @@ test "an archive that stays out of reach is waited for once and not once per sta
                 assert out.split("$host is still out of reach. ").len() == 2 && !out.contains("no usable answer")
             }
             // Five stars at a time, in whatever order: both things are said once, and not every star's question is put. Before the first is noted,
-            // five questions have taken 500 seconds at most, so nobody has given up by then.
+            // five questions have taken 500 seconds at most, so nobody has given up by then. How often they are put hangs on the order: made-up time
+            // goes on for all while one asks, and those that wait take that for a stop, which does not count.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable(10) } {
-                assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.times() < 20
-                // In this made-up time every question of another task takes 100 seconds from those that wait, which look like a stop to them.
+                assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.different() < 20
                 let out = [l.clone() for l in std.sys.Fs.read_text("out")?.split("\n") if !l.starts_with("  $host is still waited for, now until about ")]
                 assert out.len() == 3 && out[0].starts_with("  $host cannot be reached, or this computer is offline: $NO_CONNECTION. Waiting for it, for up to 10 minutes: from ")
                 assert out[1] == "  $host is still out of reach. $OR_ENDS"
@@ -313,9 +324,10 @@ test "an archive that takes the questions and says nothing costs a search a quar
                 // The three stars whose question was put are named, and the others are not.
                 assert out.split("$service is still out of reach. ").len() == 2 && out.split("no usable answer").len() == 4
             }
-            // Five stars at a time, in whatever order.
+            // Five stars at a time, in whatever order. In real time that takes about 12 questions: five at once, two for the stars that come after the first
+            // two, and then one at a time. In made-up time it is up to 25, for the same reason as above. But most stars are never asked about.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(service.clone(), NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable(10) } {
-                assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.times() < 20
+                assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.different() < 20
             }
         }
         // Each copy of VizieR is asked about three stars, and once about each. No star is told from one without sources near it.
@@ -527,6 +539,13 @@ test "a question Gaia does not answer stops the search and no other is put, so n
             assert std.sys.Fs.read_text("out")? == out
         }
     }
+    // An answer that this computer cannot write down ends the search at once, and nobody calls it Gaia's fault. As curl 8.23.0 says it when the disk
+    // is full. In this test, because alone it would use nothing real, and `blood test --release` refuses that with `Tasks.Deterministic`.
+    let full = "curl: (23) Failure writing output to destination, passed 16384 returned 4096"
+    provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([]), Failing(GAIA_HOST.clone(), full.clone()), SayUnreachable, archive.SkipUnreachable(WAIT_MINUTES) } {
+        provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..241]) == "$full. This computer could not write the answer down: its disk may be full" }
+        assert Tried.times() == 1 && !std.sys.Fs.exists("out")?
+    }
 }
 
 /// How many questions were under way at one time, at most.
@@ -577,6 +596,7 @@ layer FirstJobFails(): std.sys.Process, Tried needs { std.sys.Fs } {
         std.sys.Output { status: .Code(0), stdout: "200", stderr: "" }
     }
     fn times() -> u64 { std.sync.Shared.with_mutex<u64, u64>(jobs) { n => n } }
+    fn different() -> u64 { std.sync.Shared.with_mutex<u64, u64>(jobs) { n => n } }
     fn pid() -> u32 { 7 }
     fn self_path() -> str fails { std.sys.IoError } { "" }
     fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
@@ -727,6 +747,21 @@ test "how rare swarms are: said with two digits that never promise too much, and
     assert how_rare(4, 40.0, through) == "" && how_rare(0, 1.0e6, evidence.Rate.of(0, 300)) == ""
 }
 
+/// Somebody tidies up while the search runs: the kept answer that says `body` is gone once a question with `words` is put.
+layer TidiedUp(move words: str, move body: str): std.sys.Process needs { std.sys.Process, std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.args[cmd.args.len() - 1].contains(words) {
+            for e in std.sys.Fs.list(CACHE)? { if (std.sys.Fs.read_text("$CACHE/${e.name}") ?? "") == body { std.sys.Fs.remove("$CACHE/${e.name}")? } }
+        }
+        std.sys.Process.run_status(cmd)?
+    }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
 test "the control for chance alignments scales what it tried to the stars searched, and is absent without data" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         // Ten stars in a clear place, ten in a dusty one, and ten about which the dust map says nothing.
@@ -764,6 +799,17 @@ test "the control for chance alignments scales what it tried to the stars search
             assert between(control.what, "other checks. Chance alone gives that many or more in ", "%") == 0.0
             assert between(control.what, "be a swarm. Chance alone gives that many or more in ", "%") == 100.0
             assert sources.len() == 12
+        }
+        // An answer that cannot be read any more is named, be it one of the two about places or one about the light around a star: here the second
+        // clear place has another. The archive did send it.
+        for (words, body, ends) in [("nothing", "", "it ran"), ("random_index>=1000000 and", places.clone(), "${std.sys.IoKind.NotFound}"), ("circle('ICRS',50.000000,20.000000,", "$STRAYS$WARM$WARM\n", "${std.sys.IoKind.NotFound}")] {
+            let two = and([("locstr=50.0", DUST.clone())], and(gaia_says([("random_index>=0 and", places.clone()), ("random_index>=1000000 and", more_places.clone()), ("circle('ICRS',10.000000,20.000000,", "$STRAYS$WARM$WARM\n"), ("circle('ICRS',50.000000,20.000000,", "$STRAYS$WARM\n")]), sky))
+            provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(two), TidiedUp(coded(words), body.clone()) } {
+                provide { std.tasks.Tasks.Deterministic } {
+                    let end = try { if chance_control(stars, tools, usual, 1.0e9, Places { hidden: 3, beside: 4, unknown: 7, clear: 0 }, mut [])? is .Ok(_) { "it ran" } else { "it did not run" } } catch { std.sys.IoError { path, kind } => if path.starts_with("$CACHE/") { "$kind" } else { "$path: $kind" }, _ => ? }
+                    assert end == ends
+                }
+            }
         }
         // Whatever is missing, it says what.
         let nowhere = gaia_says([("random_index>=0 and", PLACES), ("random_index>=1000000 and", PLACES), ("circle(", "$STRAYS$WARM\n")])
@@ -822,7 +868,7 @@ test "the control for noise counts the stars it lifts, and those that the checks
         provide { std.sys.MemFs, KeepOutput } {
             provide { FakeCurl(sky.clone()) } {
                 let got = those_run(noise_controls(stars, tools, usual, 1.25e6, tiles, 700, 300, ALL_SAID))
-                assert got.len() == 2 && got[0].passed == 107 && got[0].what.contains("5 stars stand for all, and noise can lift 4 of them over the cuts. Little dust glows at 2 of the 3 with an answer. By that share all 4 make 0 to ")
+                assert got.len() == 2 && got[0].passed == 107 && got[0].what.contains("5 stars stand for all, and noise can lift 4 of them over the cuts. Little dust glows at 2 of the 3 with an answer. By that share, with two more stars of each kind so that it is not taken for certain, all 4 make 0 to ")
                 assert got[0].what.contains("Ours has 700 that bright dust does not explain. Dusty places are left out")
                 // Nobody can read either range without the star that has no answer.
                 let unplaced = " in a single search (95% ranges). There is no usable answer from the dust map about 1 of the 4 that noise can lift, and they are taken to be like the others. Ours has "
@@ -1055,7 +1101,7 @@ test "the whole search, from the archives' answers to what it reports" {
             let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
             let (r, _) = search(tools_of(stars[0]), [answer], tiles, 40.0)?
             for i in [0u64, 3] {
-                assert [k.name.clone() for k in r.detections[i].checks if k.outcome == .NotRun("the DESI Legacy Surveys did not answer")] == ["galaxy in sharper pictures"]
+                assert [k.name.clone() for k in r.detections[i].checks if k.outcome == .NotRun("there is no usable answer from the DESI Legacy Surveys")] == ["galaxy in sharper pictures"]
                 assert [k.name.clone() for k in r.detections[i].checks if k.name == "heat beside the star" && k.outcome is .Survived].len() == 1
             }
             // Four stars with a made-up swarm lie behind bright dust and need no survey. All that do need it have no answer.
