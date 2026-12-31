@@ -198,6 +198,24 @@ class Drawn(unittest.TestCase):
                 self.assertEqual(self.secret[2].encode() in data, n == "key.json")
         for part in self.secret: self.assertNotIn(part, self.said)
 
+    def test_no_number_has_digits_that_differ_from_system_to_system(self):
+        # Two systems agree in about 15 digits. The key keeps 6, and the light 9.
+        def numbers(x): return [x] if isinstance(x, float) else [n for y in (x.values() if isinstance(x, dict) else x if isinstance(x, list) else ()) for n in numbers(y)]
+        for some, digits in ((self.key, 6), (self.light, 9)):
+            self.assertGreater(len(numbers(some)), 100)
+            self.assertEqual([n for n in numbers(some) if n != float(f"{n:.{digits}g}")], [])
+
+    def test_a_run_that_ends_early_says_only_why(self):
+        # Whoever knew the seed, or the state of the random numbers, could make the key.
+        with open(self.reports[0]) as f: d = json.load(f)
+        d["stars"]["ordinary"] = d["stars"]["ordinary"][:60] + d["stars"]["ordinary"][-60:]     # none of AB 20.2 to 21.8
+        with open(f"{self.d}/few.json", "w") as f: json.dump(d, f)
+        with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said), self.assertRaises(SystemExit) as end:
+            pictures.main(f"{self.d}/one.txt", [f"{self.d}/few.json"], f"{self.d}/early")
+        self.assertRegex(str(end.exception), r"^no ordinary star is left of AB \d\d\.\d\. Nothing was drawn\. Take another seed$")
+        self.assertRegex(said.getvalue(), r"^\d+ open dips and \d+ at pairs of stars, whole and without a second one, \d+ RR Lyrae stars that swing, 120 ordinary stars\n$")
+        self.assertFalse(os.path.exists(f"{self.d}/early"))
+
     def test_no_dip_is_made_with_a_side_missing_or_with_a_second_one(self):
         opened, _, _, ordinary = pictures.read(self.reports)
         make, donor = pictures.Maker(1, ordinary), min(opened, key=lambda s: abs(s.ab - 21))
@@ -308,9 +326,10 @@ class ByHand(unittest.TestCase):
         for _ in range(40):
             light = 1 - 0.2 * pictures.even((hours - 10.03) / 2) + random.normal(size=145) * 0.02
             middle, half, _ = pictures.lowest_part(hours, light)
-            off.append([abs(x - 10.03) for x in (middle, pictures.mirror(hours, light, middle, half))])
-        old, new = np.median(off, axis=0)
+            off.append([abs(x - 10.03) for x in (middle, pictures.mirror(hours, light, middle, half), pictures.panel(hours, light)[0])])
+        old, new, shown = np.median(off, axis=0)
         self.assertLess(new, 0.05); self.assertLess(new, 0.8 * old)
+        self.assertEqual(shown, new, "the panel has its middle at this line")
         # A lopsided one has no such line: blue and grey lie apart wherever it is.
         light = 1 - 0.2 * pictures.fast_then_slow((hours - 10) / 2)
         at = pictures.mirror(hours, light, *pictures.lowest_part(hours, light)[:2])
