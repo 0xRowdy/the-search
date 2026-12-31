@@ -11,7 +11,7 @@ const BLOCK_CHANNELS: u64 = 1024
 /// Windows in which completeness is measured, about: enough to cover the band's quiet and busy parts.
 const SAMPLED: u64 = 8
 
-/// Simulated tones that the checks look at. Each is compared with every signal in all scans, which takes a while in a crowded band.
+/// Simulated tones spread over the band that the checks look at. Each is compared with every signal in all scans, which takes a while in a crowded band.
 const JUDGED: u64 = 100
 
 /// The most interference to list in a report. Hundreds of thousands of lines help nobody.
@@ -35,7 +35,7 @@ pub fn survey(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, or
     survey_with_ceiling(files, on, sources, origin, limits, orbits, parsecs)?.0
 }
 
-/// `survey`, and how far the strongest simulated tones get that it finds.
+/// `survey`, and how far simulated tones get that it finds: the strongest all over the band, and those of every strength where nobody may send.
 pub fn survey_with_ceiling(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Source>, origin: evidence.Origin, limits: Limits, orbits: Vec<Orbits> = [], parsecs: Option<f64> = .None) -> (evidence.Report, Vec<ceiling.Ceiling>)
     needs { std.tasks.Tasks }
     fails { Bad }
@@ -99,25 +99,34 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     let audible: Vec<(u64, f64)> = []
     // The window in the middle of Iridium's band. It is measured as well, but told apart: these eight or so places seldom lie there. If one does, it stays one of them.
     let bursts: Option<(u64, f64)> = .None
+    // The lowest and the highest frequency of each window, MHz.
+    let spans: Vec<(f64, f64)> = []
     let (from_iridium, to_iridium) = iridium_band()
     let middle = (from_iridium + to_iridium) / 2.0
     for i in 0..windows.len() {
         let (b, index) = windows[i]
         let from = index * plans[b].window
         let (lo, hi) = edges(heads[b][0], from, std.num.min(from + plans[b].window, plans[b].nchans))
+        spans.push((lo, hi))
         if receiver is .Some(r) && !hears(r, lo, hi) { continue }
         audible.push((i, (lo + hi) / 2.0))
         if places_measured > 0 && lo <= middle && middle < hi { bursts = .Some((i, (lo + hi) / 2.0)) }
     }
     let apart = std.num.max(audible.len() / std.num.max(places_measured, 1), 1)
     let sampled = [audible[j] for j in 0..audible.len() if places_measured > 0 && j % apart == apart / 2]
+    let adds = are_addable(on, rows)
+    let levels = strengths(adds)
+    // Where nobody may send a tone can get to the top, and the places above can all miss that. So tones are hidden there too, and told apart: these places are chosen for
+    // what they are, so they do not count in the completeness. In scans that do not take turns no tone gets to the top anywhere, and the report says so (`closed_text`).
+    let free = if places_measured > 0 && take_turns(on, rows) { [free_places(parts, spans, levels.len()) for parts in kept_free(ends, receiver)] } else { [] }
     let order = Vec.from_fn(windows.len()) { i => i }
     let parts = std.tasks.par_map_dynamic(order, 1) { i =>
         let (b, index) = windows[i]
         let seed: Option<u64> = if sampled.any({ x => x.0 == i }) || (bursts is .Some(x) && x.0 == i) { .Some(1 + i) } else { .None }
-        try search_window(files, plans[b], index, seed)
+        try search_window(files, plans[b], index, seed, free, i)
     }
     let among: Option<(f64, Vec<evidence.Recovery>, Vec<Summed>)> = .None
+    let hidden: Vec<Vec<Vec<Hidden>>> = [[] for _ in free]
     for p in 0..parts.len() {
         let w = match parts[p] { .Ok(w) => w.clone(), .Err(e) => { fail e.clone() } }
         for i in 0..n { heard[i].append_copy(w.heard[i]) }
@@ -128,6 +137,7 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
         for k in w.swapped { swapped.push(k.clone()) }
         for k in w.added { added.push(k.clone()) }
         for k in w.added_swapped { added_swapped.push(k.clone()) }
+        for s in 0..free.len() { if !w.hidden[s].is_empty() { hidden[s].push(w.hidden[s].clone()) } }
         if bursts is .Some(x) && x.0 == p && !w.recovered.is_empty() { among = .Some((x.1, w.recovered.clone(), w.summed.clone())) }
         if !sampled.any({ x => x.0 == p }) { continue }
         if !w.recovered.is_empty() { places.push(w.recovered.clone()); summed.push(w.summed.clone()) }
@@ -145,7 +155,6 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     for i in 0..n { if on[i] { longest = std.num.max(longest, rows[i]) } }
     let seconds = longest.to_f64() * h.tsamp
     let kept = if sources.any({ s => s.url.contains("_2bit_") }) { TWO_BITS } else { 1.0 }
-    let adds = are_addable(on, rows)
     // With the roles swapped each scan can show a false alarm, or only the sum. For a tone that only the sum shows either is one.
     let alarms = places_of(swapped, h)
     for f in places_of(added_swapped, h) { alarms.push(f) }
@@ -157,9 +166,10 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
         for e in out { unlisted.push(e) }
         places[p] = without_unlisted(places[p], out)
     }
+    // Nor would anybody see one of these, so it counts as not found.
+    for s in 0..hidden.len() { hidden[s] = [[seen_in_list(x, quiet, alarms, h, receiver) for x in place] for place in hidden[s]] }
     let in_bursts = if among is .Some(x) && by_place(places) != "" { in_bursts_text(without_unlisted(x.1, no_room(x.2, quiet, alarms, h, receiver)), over_places(places), x.0, bursts is .Some(y) && sampled.any({ z => z.0 == y.0 })) } else { "" }
     let recovered = over_places(places)
-    let levels = strengths(adds)
     if receiver is .Some(r) {
         for i in 0..recovered.len() {
             if recovered[i].rate.n == 0 { continue }
@@ -191,7 +201,7 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     let report = evidence.Report {
         channel: .Radio,
         origin,
-        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${added_text(on, rows, Axis { freq: highest * 1.0e6, ..axis }, starts, heads[0][target[0]], added, quiet.len(), added_swapped.len(), !alarms.is_empty(), unheard, untold)}${closed_text(ends, on, rows, nearby.there, nearby.untold, if adds { .Some(alarms) } else { .None })}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}$in_bursts${left_out(adds, unlisted)}",
+        searched: "${describe([x[0].clone() for x in heads], names_elsewhere(heads[0], on), plans[0], heard, tracks, deaf, dead, gaps)}${added_text(on, rows, Axis { freq: highest * 1.0e6, ..axis }, starts, heads[0][target[0]], added, quiet.len(), added_swapped.len(), !alarms.is_empty(), unheard, untold)}${closed_text(ends, on, rows, nearby.there, nearby.untold, if adds { .Some(alarms) } else { .None })}${reception(receiver, ends, recovered.any({ x => x.rate.n > 0 }), axis.width, seconds, kept, parsecs)}${by_place(places)}$in_bursts${hidden_text(free, hidden)}${left_out(adds, unlisted)}",
         targets: if deaf == nchans { 0 } else { 1 },
         detections: found,
         controls,
@@ -202,13 +212,90 @@ fn survey_measuring(files: Vec<[u8]>, on: Vec<bool>, sources: Vec<evidence.Sourc
     // One tone at a time beside what is really there: they do not count as copies of each other.
     let judged = std.num.min(tones.len(), JUDGED)
     let some = [tones[i * tones.len() / judged].clone() for i in 0..judged]
+    for of_stretch in hidden { for place in of_stretch { for x in place { if x.found is .Some(k) { some.push(k.clone()) } } } }
     let judged_alone = detections(some, Nearby { here: passing(some, on, rows, h), all_here: places_of([k.clone() for k in some if k.is_told()], h), ..nearby }, heard, on, starts, rows, sources, .Simulated, h, whole, limits, receiver)
     let checked = with_echoes(judged_alone, some, recorded, last, limits.min_snr)?
     // Nobody asks which satellites were overhead: that can explain a tone and never clears one, so just as many pass.
     let around = std.text.join([fixed(x.1, 1) for x in sampled], ", ")
-    let ceilings: Vec<ceiling.Ceiling> = if !(report.recovered.any { x => x.rate.n > 0 }) { [] } else { [ceiling.of("steady tones, S/N ${fixed(LEVELS[LEVELS.len() - 1], 0)} in the longest scan, hidden around $around MHz and nowhere else", checked)] }
+    let where = if hidden.all({ x => x.is_empty() }) { " and nowhere else" } else { ", spread over the band" }
+    let ceilings: Vec<ceiling.Ceiling> = if !(report.recovered.any { x => x.rate.n > 0 }) { [] } else { [ceiling.of("steady tones, S/N ${level_text(LEVELS[LEVELS.len() - 1])} in the longest scan, hidden around $around MHz$where", [checked[i].clone() for i in 0..judged])] }
+    let next = judged
+    for s in 0..free.len() {
+        for c in where_free(free[s], hidden[s], levels, checked, next) { ceilings.push(c.clone()) }
+        for place in hidden[s] { next += place.count { x => x.found.is_some() } }
+    }
     let told = with_satellites(move report, listed, recorded, last, limits.min_snr, orbits)?
     (among_bursts(move told, listed, h, axis.width / (last.to_f64() * axis.tsamp), limits.max_steps), ceilings)
+}
+
+/// Where nobody may send, and where tones are hidden there.
+priv struct Free {
+    /// The parts of one protected band that were searched and heard, MHz.
+    parts: Vec<(f64, f64)>
+    /// The windows in which tones are hidden, and how many rounds of them in each.
+    windows: Vec<u64>
+    times: u64
+}
+
+/// The numbers of the rounds in this window: they are counted through all windows, and then again.
+priv fn rounds_in(f: Free, window: u64) -> Vec<u64> {
+    let .Some(at) = f.windows.find_index({ w => w == window }) else { return [] }
+    [at + turn * f.windows.len() for turn in 0..f.times]
+}
+
+/// Where to hide tones in these `parts`. `spans` are the edges of all windows, MHz. Each window gets one round of tones in which all strengths take turns, and as many
+/// windows as there are strengths together have as many tones as completeness hides in one of its windows. That is some 180 of each strength in scans like Green Bank's of
+/// 2016, and takes about as long. Fewer windows get more rounds, and of many more only so many are taken, spread evenly.
+priv fn free_places(parts: Vec<(f64, f64)>, spans: Vec<(f64, f64)>, strengths: u64) -> Free requires strengths > 0 {
+    let all = [i for i in 0..spans.len() if parts.any({ p => common(spans[i].0, spans[i].1, p.0, p.1) > 0.0 })]
+    let apart = std.num.max(all.len() / strengths, 1)
+    let windows = [all[j] for j in 0..all.len() if j % apart == apart / 2]
+    Free { parts: parts.clone(), times: (strengths + windows.len()).saturating_sub(1) / std.num.max(windows.len(), 1), windows }
+}
+
+/// What the report says of the tones `hidden` where nobody may send, place by place.
+priv fn hidden_text(free: Vec<Free>, hidden: Vec<Vec<Vec<Hidden>>>) -> str {
+    let each: Vec<str> = []
+    for s in 0..free.len() {
+        let n = hidden[s].fold(0u64, { sum, place => sum + place.len() })
+        if n > 0 { each.push("$n ${stretches(free[s].parts)}") }
+    }
+    if each.is_empty() { return "" }
+    " Simulated tones were also hidden where nobody may send: ${std.text.join(each, ", ")}. These places were chosen because known-transmitters clears a tone only there, so they do not count in the completeness of the report. How far these tones got is said where it is said of the others."
+}
+
+/// The same, but not found if only the sum shows it and the list with these `quiet` ones has no room for it.
+priv fn seen_in_list(x: Hidden, quiet: Vec<(Standing, Track)>, alarms: Vec<f64>, h: Header, receiver: Option<Receiver>) -> Hidden {
+    if x.found is .Some(k) && k.added && !has_room(quiet, standing(h.freq(k.on[0].line.chan), k.snr, alarms, receiver)) { return Hidden { found: .None, ..x.clone() } }
+    x.clone()
+}
+
+/// How far the tones got that were hidden where nobody may send: a kind for each strength, the weakest first. `checked` has those that were found, in the same order, from `first` on.
+priv fn where_free(free: Free, hidden: Vec<Vec<Hidden>>, levels: Vec<f64>, checked: Vec<evidence.Detection>, first: u64) -> Vec<ceiling.Ceiling> {
+    let out: Vec<ceiling.Ceiling> = []
+    for level in levels {
+        let next = first
+        let found: Vec<evidence.Detection> = []
+        // Interference differs from place to place, so tones at one place count for less (`clustered`).
+        let rates: Vec<evidence.Rate> = []
+        for place in hidden {
+            let here: Vec<evidence.Detection> = []
+            let n: u64 = 0
+            for x in place {
+                if x.level == level { n += 1 }
+                if x.found.is_none() { continue }
+                if x.level == level { here.push(checked[next].clone()) }
+                next += 1
+            }
+            rates.push(evidence.Rate.of(ceiling.of("", here).passed, n))
+            for d in here { found.push(d.clone()) }
+        }
+        let all = clustered(rates)
+        if all.n == 0 { continue }
+        let signals = "steady tones, S/N ${level_text(level)} in the longest scan, hidden ${stretches(free.parts)}, where nobody may send"
+        out.push(ceiling.Ceiling { share: .Some(all), ..ceiling.of(signals, found) })
+    }
+    out
 }
 
 /// The entries of the simulated tones for which the list with these `quiet` ones has no room.
@@ -281,10 +368,12 @@ priv struct Window {
     /// The strongest of the simulated tones that were found, and those of all strengths that only the scans added up show.
     tones: Vec<Track>
     summed: Vec<Summed>
+    /// The simulated tones that were hidden here in each of the stretches where nobody may send.
+    hidden: Vec<Vec<Hidden>>
 }
 
-/// Searches one window. Completeness is measured there if there is a `seed` for its random tones.
-priv fn search_window(files: Vec<[u8]>, plan: Plan, index: u64, seed: Option<u64>) -> Window needs { std.tasks.Tasks } fails { Bad } {
+/// Searches one window. Completeness is measured there if there is a `seed` for its random tones. It is window `number` of all, by which `free` says where else to hide some.
+priv fn search_window(files: Vec<[u8]>, plan: Plan, index: u64, seed: Option<u64>, free: Vec<Free>, number: u64) -> Window needs { std.tasks.Tasks } fails { Bad } {
     let (on, limits) = (plan.on.clone(), plan.limits)
     let from = index * plan.window
     let to = std.num.min(from + plan.window, plan.nchans)
@@ -323,9 +412,17 @@ priv fn search_window(files: Vec<[u8]>, plan: Plan, index: u64, seed: Option<u64
             if k.is_quiet() && within(k.on[0], from - lo, to - lo) { added_swapped.push(shifted(k, by)) }
         }
     }
-    let m = if seed is .Some(n) { completeness_and_tones(looks, seen, all, sums, axis, limits, n) } else { Measured { recovered: [], tones: [], summed: [] } }
+    let real = all.clone()
+    for k in sums { real.push(k.clone()) }
+    let m = if seed is .Some(n) { completeness_and_tones(looks, seen, real, axis, limits, n) } else { Measured { recovered: [], tones: [], summed: [] } }
+    let hidden: Vec<Vec<Hidden>> = []
+    for f in free {
+        // Other seeds than those of completeness, or tones hidden in one of its windows would be the same as there.
+        let some = hidden_in(f.parts, rounds_in(f, number), looks, seen, real, axis, limits, std.u64.MAX - number)
+        hidden.push([Hidden { found: if x.found is .Some(k) { .Some(shifted(k, by)) } else { .None }, ..x.clone() } for x in some])
+    }
     let (deaf, dead, gaps) = missing(looks, from - lo, to - lo)
-    Window { heard, tracks, deaf, dead, gaps, swapped, added, added_swapped, recovered: m.recovered.clone(), tones: [shifted(k, by) for k in m.tones], summed: [Summed { chan: x.chan + by, ..x } for x in m.summed] }
+    Window { heard, tracks, deaf, dead, gaps, swapped, added, added_swapped, recovered: m.recovered.clone(), tones: [shifted(k, by) for k in m.tones], summed: [Summed { chan: x.chan + by, ..x } for x in m.summed], hidden }
 }
 
 /// Channels `lo..hi` and what is missing to whole blocks, counted from the first of a file with `nchans` channels. So it does not hang on what

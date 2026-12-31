@@ -84,6 +84,41 @@ test "completeness in clean noise is nothing far below the threshold and everyth
     }
 }
 
+test "tones hidden in a part of the band are as many of each strength, drift as those of completeness do, and come back as often" {
+    provide { std.tasks.PoolTasks } {
+        // The noise, the threshold and the axis of the test above, where there is room for 253 tones at a time.
+        let rng = std.rand.seeded(5)
+        let n: u64 = 260_000
+        let power: Vec<f32> = Vec.from_fn(16 * n) { _ => (1000.0 + 30.0 * rng.normal()).to_f32() }
+        let s = Spectra { rows: 16, width: n, power }
+        let looks: Vec<Look> = [Look { on: true, start: 0.0, s, noise: local_noise(total_power(s), 1024) }]
+        let axis = Axis { freq: 8.42e9, width: 2.7939677, tsamp: 18.253611, channels: n.to_f64() }
+        let limits = Limits { max_steps: 60, min_snr: 14.0, method: .Full }
+        let seen = listen_to_all(looks, limits)
+        let whole = hidden_in([(8420.0, 8421.0)], [0, 1, 2, 3, 4, 5, 6], looks, seen, [], axis, limits, 9)
+        assert whole.len() == 7 * 253
+        for level in LEVELS {
+            let some = whole.filter { x => x.level == level }
+            assert some.len() >= 252 && some.len() <= 254
+            for (kind, most) in [(0u64, 65u64), (1, 65), (2, 128)] { let k = some.count { x => x.kind == kind }; assert k <= most && k + 4 >= most }
+        }
+        // Nothing passes 14 with S/N 8, and nearly all do with 70. Of S/N 20 the other program (`tools/check/recovery.py`) finds these shares of the slowest and of slow ones.
+        assert whole.all { x => x.level > 8.0 || x.found.is_none() } && whole.count({ x => x.level == 70.0 && x.found.is_some() }) > 240
+        for (kind, right) in [(0u64, 0.531f64), (1, 0.339)] {
+            let some = whole.filter { x => x.level == 20.0 && x.kind == kind }
+            let r = evidence.Rate.of(some.count { x => x.found.is_some() }, some.len())
+            assert r.lo < right && r.hi > right
+        }
+        // 0.2 of the 0.7264 MHz in two parts: 70 of 253 places, and each tone that is found is in one of them.
+        let parts: Vec<(f64, f64)> = [(8420.1, 8420.2), (8420.5, 8420.6)]
+        let some = hidden_in(parts, [0, 1, 2, 3, 4, 5, 6], looks, seen, [], axis, limits, 10)
+        assert some.len() > 6 * 70 && some.len() < 8 * 70
+        for x in some { if x.found is .Some(k) { let mhz = 8420.0 + 2.7939677e-6 * k.on[0].line.chan.to_f64(); assert parts.any { p => mhz > p.0 - 1.0e-5 && mhz < p.1 + 1.0e-5 } } }
+        // Where only one tone fits, each round has another strength.
+        assert [x.level for x in hidden_in([(8420.0, 8420.003)], [7, 8, 9, 10, 11, 12, 13], looks, seen, [], axis, limits, 9)] == LEVELS.to_vec()
+    }
+}
+
 test "tones too faint for one scan come back from three added up as often as they should" {
     provide { std.tasks.PoolTasks } {
         let n: u64 = 120_000
@@ -100,7 +135,7 @@ test "tones too faint for one scan come back from three added up as often as the
             looks.push(Look { on: true, start: 640.0 * k.to_f64(), s, noise: local_noise(total_power(s), 1024) })
         }
         let seen = listen_to_all(looks, limits)
-        let m = completeness_and_tones(looks, seen, [], [], axis, limits, 9)
+        let m = completeness_and_tones(looks, seen, [], axis, limits, 9)
         let r = m.recovered.clone()
         assert r.len() == 27
         assert r[0].signal.starts_with(slowest_tones(5.0)) && r[3].signal.contains(", S/N 6.5 in the longest scan, drift up to") && r[6].signal.starts_with(slowest_tones(8.0))
@@ -140,7 +175,7 @@ test "a real tone in the place of a simulated one does not count as that one, no
         let tracks = follow(looks, seen, axis, limits)
         let sums = follow_added(looks, seen, tracks, axis, limits)
         // The first that are added have S/N 8, and the same places and drifts as above.
-        let r = completeness_and_tones(looks, seen, tracks, sums, axis, limits, 9).recovered
+        let r = completeness_and_tones(looks, seen, sums, axis, limits, 9).recovered
         assert tracks.is_empty() && sums.len() == theirs.len() && r[6].rate.hits + r[7].rate.hits == 0
         // Without being told, it finds the same real tones itself.
         assert completeness(looks, seen, axis, limits, 9) == r
