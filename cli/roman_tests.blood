@@ -589,12 +589,25 @@ priv fn same(n: i64) -> (Vec<archive.Remote>, Vec<(str, Vec<u8>)>) needs { std.s
 // Worked out by hand: 5 seconds for the end of the first catalogue, and twice 315 for its next part. With all 16 it would be 16 times that, which is 169 minutes.
 test "roman: once a part is lost for good no other catalogue is begun, and the user reads why it takes so long and that the run cannot succeed" {
     let (files, web) = provide { std.sys.Host } { same(20)? }
-    provide { std.sys.MemFs, std.sys.Clock.Test, Printed, FakeStsci(web), std.tasks.Tasks.Deterministic, OnlyEnds, SayUnreachable, archive.SkipUnreachable("", WAIT_MINUTES) } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Printed, FakeStsci(web), std.tasks.Tasks.Deterministic, OnlyEnds, SayUnreachable, archive.SkipUnreachable(WAIT_MINUTES) } {
         let why = try { let _ = roman_join(files, "F146")?; "" } catch { RomanFailure { what } => what }
         assert why.starts_with("cannot fetch ${files[0].url}: curl: (28) Operation too slow.") && why.ends_with(". What is complete is kept in the folder data, and the next run does not fetch it again")
         assert Parts.asked() == 3 && std.sys.Clock.now() == 635_000_000_000
         let name = "r01018010010010010100_0001_wfi01_f146_cat.parquet"
         assert std.sys.Fs.read_text("err")? == "${told_again(name)}${told_lost(name)}"
+    }
+}
+
+test "roman: a lost catalogue ends the search with its address and its reason, whatever went wrong and whichever it was" {
+    let (files, web) = provide { std.sys.Host } { same(20)? }
+    let whys = ["a file could not be read or written: Input/output error", "data/part/1: No such file or directory", "curl ended with ", "curl: (22) The requested URL returned error: 404"]
+    for how in 0..4 {
+        for i in [0u64, 7, 19] {
+            provide { std.sys.MemFs, Printed, FakeStsci(spoiled(web, "", "")), Loses(files[i].url.clone(), how), std.tasks.Tasks.Deterministic } {
+                let why = try { "${roman_join(files, "F146")?.files.len()} read" } catch { RomanFailure { what } => what }
+                assert why.contains(files[i].url) && why.contains(whys[how])
+            }
+        }
     }
 }
 

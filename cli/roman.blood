@@ -31,7 +31,16 @@ priv fn roman_join(files: Vec<archive.Remote>, filter: str) -> RomanRun
     run
 }
 
-/// The search cannot do without any of them. So once one is lost, no other is begun.
+/// What came of one of several catalogues.
+priv enum CatalogueRead {
+    /// The exposure, or why it cannot be used, and the parts that were read.
+    Done(Result<roman.Exposure, str>, Vec<evidence.Source>)
+    Lost(RomanFailure)
+    /// It was not begun, because another was lost.
+    NotBegun
+}
+
+/// The search cannot do without any of them. So once one is lost, no other is begun, and this fails.
 priv fn roman_add(mut run: RomanRun, files: Vec<archive.Remote>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
     fails { RomanFailure }
@@ -42,16 +51,17 @@ priv fn roman_add(mut run: RomanRun, files: Vec<archive.Remote>)
     while from < files.len() {
         let batch = files.slice(from, std.num.min(from + 16, files.len()))
         let read = std.tasks.par_map_dynamic(batch, 1) { of =>
-            if std.sync.Atomic.load(lost, .Acquire) { return std.Result<(Result<roman.Exposure, str>, Vec<evidence.Source>), RomanFailure>.Err(RomanFailure { what: "" }) }
-            let r = try roman_read(of, again)
-            if r is .Err(_) { roman_lost(lost, of.url) }
-            r
+            if std.sync.Atomic.load(lost, .Acquire) { return CatalogueRead.NotBegun }
+            match try roman_read(of, again) {
+                .Ok((e, sources)) => CatalogueRead.Done(e, sources)
+                .Err(e) => { roman_lost(lost, of.url); CatalogueRead.Lost(e) }
+            }
         }
-        // Those that were not begun have no reason.
-        for r in read { if r is .Err(e) && !e.what.is_empty() { fail RomanFailure { what: e.what.clone() } } }
+        // One that was not begun can stand before the one that was lost.
+        for r in read { if r is .Lost(e) { fail RomanFailure { what: e.what.clone() } } }
         for k in 0..read.len() {
             match read[k] {
-                .Ok((e, sources)) => {
+                .Done(e, sources) => {
                     for s in sources { run.sources.push(s.clone()) }
                     match e {
                         .Ok(e) => {
@@ -62,7 +72,7 @@ priv fn roman_add(mut run: RomanRun, files: Vec<archive.Remote>)
                         .Err(why) => run.skipped.push(why.clone())
                     }
                 }
-                .Err(e) => fail RomanFailure { what: e.what.clone() }
+                .Lost(_) | .NotBegun => fail RomanFailure { what: "${batch[k].url} was not read" }
             }
         }
         from += batch.len()
@@ -98,7 +108,7 @@ priv fn roman_read(of: archive.Remote, again: std.sync.Atomic<u64>) -> (Result<r
         archive.Error.Transfer { url, detail } => fail RomanFailure { what: "cannot fetch $url: $detail. What is complete is kept in the folder $CACHE, and the next run does not fetch it again" }
         archive.Error.Digest { url, want, got } => fail RomanFailure { what: "$url has SHA-256 $got, expected $want" }
         archive.Error.Changed { url, want, got } => fail RomanFailure { what: "$url changed: $got, not $want" }
-        std.sys.IoError { path, kind } => fail RomanFailure { what: "$path: $kind" }
+        std.sys.IoError { path, kind } => fail RomanFailure { what: "${of.url}: ${at_file(path, kind)}" }
     }
     (e, sources)
 }
