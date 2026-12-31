@@ -84,6 +84,10 @@ the same. And in one of the three the track has to be more than five channels, f
 until then a copy looks like something that stands still. If there are no such scans, the check is `NotRun` and says how strong a copy
 would have to be, if any strength would do.
 
+**How a copy comes and goes is not compared with the tone.** We tried it: a line that stays as loud elsewhere cannot be the source of a tone that is there only at the star. But two lines of one clock change so much against each other that the rule has to allow a scatter of 0.85 (ln),
+and then a steady line still fits a SIMULATED tone with S/N 70. In whole bands none of 503 such tones would pass. With 0.4, the least that keeps blc1 explained, only 16 would, because so many signals are there that some come and go in the same way. The rule had its bar before it had its numbers, failed it, and is
+not built ([note 24](../research/24-copies-by-strength.md)).
+
 **A tone too weak cannot rule copies out.** Each of those three scans has to find a copy that is as loud as the tone, 99 times in
 100 for all three. With equally long scans that takes S/N 11.1 in each. Below that the check is `NotRun` and gives the numbers. The first version asked only
 for the 0.9, which is a ratio. So a tone of S/N 9 in each scan could survive beside a copy just as loud, and in 4.6 of 100 SIMULATED cases it did
