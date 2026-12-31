@@ -153,10 +153,14 @@ scans together. The whole band had 934,739 when the tables above were made. Thes
 - **More scans would not tell them apart.** Each of the 40 slowest has a match in all six scans. Of the 41 others that are slow, 14 do, and none of the fast ones.
 - **A closer fit alone would not either.** A place is known to about 0.4 channel. If a match with a thin line had to lie within 1.5 channels, still only 3 of the 81 slow tones had none.
 - **The slow ones matter most.** The turning Earth alone gives a steady tone at 1.42 GHz a drift of at most 0.13 Hz/s at Green Bank (ω² R cos φ · f / c). So a tone from a sender that allows for its own motion, and does not know ours, is a slow one.
+- **Some are explained away.** That is worse than `NotRun`, because nobody looks at a tone that is `Explained`. In this piece it is 15 of the 891 hidden tones that were found. All 15 drift by 0.05 to 0.16 Hz/s. Of the 285 that move a quarter of a channel to one channel per spectrum,
+  0.04 to 0.16 Hz/s, that is 5% (3 to 9%). The text of the check speaks of "about one such tone in 100 like this, and more where many lines drift alike". The review of this work found it. Another set of SIMULATED tones, put into the same scans by a script, says the same: 16 of 777, all of them at 0.15 or 0.16 Hz/s. In whole bands it is rarer: 2 of 930 for Barnard's star
+  and 5 of 902 for Ross 128.
 
 In a whole band fast tones have matches as well. Of the 1,026 tones listed in the five reports of results-5, 600 move enough to be compared, and each of these has matches: at least 386 for Ross 128, 58 for Wolf 359, 45 for Lalande 21185, and 47 and 10 for the two bands of Barnard's star. The typical number is 570 to 4,942. No listed tone passed
 this check, and none of the 500 simulated ones that the checks looked at. Then we hid SIMULATED tones from 1400 to 1427 MHz in the whole band of Barnard's star, 1126 to 1876 MHz. Of those with S/N 20 or more, 624 were found and 600 move enough to be compared. Each of the 600 has at least 37 matches. Two are called
-explained, and for the others the matches could be there by chance. So in a whole band this check says that the band is crowded, whatever the tone is. That is right as far as it goes: it does not call these tones explained. But no tone can pass it there.
+explained, and for the others the matches could be there by chance. So in a whole band this check says that the band is crowded, whatever the tone is. That is right as far as it goes: it does not call these tones explained. But of all 930 that were found, of every strength, none passed it.
+Nor did any of the 902 in the whole band of Ross 128, 1024 to 1926 MHz, where 1,474 were hidden.
 
 How it was counted: a build that also writes out all signals and tracks, and a script that shares no code with the program. For all 590 tones with S/N 20 or more that were found, the script gives the number of matches that the program gives.
 

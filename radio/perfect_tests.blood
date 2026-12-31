@@ -89,6 +89,64 @@ test "one false alarm where nobody may send keeps every tone hidden there from t
     }
 }
 
+test "each protected band keeps its own outcomes" {
+    provide { std.tasks.PoolTasks } {
+        // SIMULATED: two files a scan, 105 MHz each, upward from 1366.0 and 2646.3 MHz. At 1410 MHz a tone is only in the scans elsewhere, so none passes there. The other band is quiet.
+        let foff = 187.5 / 64.0 / 1024.0
+        let files: Vec<std.bytes.Bytes> = []
+        for i in 0..6 {
+            let alarm: Vec<(f64, f64, f64)> = if i % 2 == 1 { [(15_379.0, -12.0, 60.0)] } else { [] }
+            files.push(wider(1366.0, foff, 320.0 * i.to_f64(), alarm, 1 + i, 36_864, 6))
+            files.push(wider(1366.0 + 447_488.0 * foff, foff, 320.0 * i.to_f64(), [], 11 + i, 36_864, 6))
+        }
+        let (_, c) = survey_with_ceiling([f.view_of() for f in files], [i % 2 == 0 for i in 0..6], [source() for _ in 0..12], .Real, FEW)?
+        let (first, second) = (0u64, 0u64)
+        for x in c[1..] {
+            if x.signals.contains("from 1400.0 to 1427.0 MHz") { first += x.passed } else { assert x.signals.contains("from 2690.0 to 2700.0 MHz"); second += x.passed }
+        }
+        assert c.len() == 19 && first == 0 && second >= 6
+    }
+}
+
+/// SIMULATED: 1405 to 1416.7 MHz, all of it where nobody may send, searched as one window. `tones` are only in the scans of the target. All strengths are hidden there,
+/// as often as in the completeness of that window, which is measured if it has a `seed`.
+priv fn one_free_window(tones: Vec<(f64, f64, f64)>, seed: Option<u64>) -> Window needs { std.tasks.Tasks } fails { Bad } {
+    let n: u64 = 16_384
+    let foff = 187.5 / 16.0 / n.to_f64()
+    let on = [i % 2 == 0 for i in 0..6]
+    let files = [wider(1405.0, foff, 320.0 * i.to_f64(), if on[i] { tones.view_of() } else { tones.view_of()[0..0] }, 1 + i, n) for i in 0..6]
+    let axis = Axis { freq: 1405.0e6, width: foff * 1.0e6, tsamp: 18.253611, channels: n.to_f64(), falls: false }
+    let plan = Plan { on, starts: [320.0 * i.to_f64() for i in 0..6], limits: FEW, axis, bands: 1, band: 0, rows: [16u64 for _ in 0..6], nchans: n, first: 0, coarse: n / 4, window: n }
+    search_window([f.view_of() for f in files], plan, 0, seed, [Free { parts: [(1400.0, 1427.0)], windows: [0], times: 9 }], 0)?
+}
+
+test "tones are hidden in other places than those of completeness, and a real one there is not taken for one of them" {
+    provide { std.tasks.PoolTasks } {
+        let empty = one_free_window([], .Some(1))?
+        let loud: Vec<Track> = []
+        for x in empty.hidden[0] { if x.level == 70.0 && x.found is .Some(k) { loud.push(k.clone()) } }
+        assert loud.len() > 8 && empty.tones.len() > 8
+        // Both begin at the same few places of the window, but two with the same channel and drift would be an accident. With the same random numbers there would be four.
+        let same = loud.count { k => empty.tones.any { t => t.on[0].line.chan == k.on[0].line.chan && t.on[0].line.steps == k.on[0].line.steps } }
+        assert same == 0
+        // A real tone, as loud, where every fourth of them was found.
+        let taken = [loud[i].clone() for i in 0..loud.len() if i % 4 == 0]
+        let full = one_free_window([(k.on[0].line.chan.to_f64(), k.on[0].line.steps.to_f64(), 70.0) for k in taken], .None)?
+        for k in taken {
+            let at = empty.hidden[0].find_index({ x => x.found is .Some(f) && f.on[0].line.chan == k.on[0].line.chan && f.on[0].line.steps == k.on[0].line.steps }) ?? 0
+            assert full.hidden[0][at].level == 70.0 && full.hidden[0][at].found is .None
+        }
+    }
+}
+
+test "the report says how many tones were hidden in each protected band, not in how many places" {
+    let x = Hidden { level: 20.0, kind: 0, found: .None }
+    let free: Vec<Free> = [Free { parts: [(1400.0, 1427.0)], windows: [3, 4], times: 1 }, Free { parts: [(2690.0, 2700.0)], windows: [9], times: 2 }]
+    let text = hidden_text(free, [[[x.clone(), x.clone(), x.clone()], [x.clone(), x.clone()]], [[x.clone()]]])
+    assert text.starts_with(" Simulated tones were also hidden where nobody may send: 5 from 1400.0 to 1427.0 MHz, 1 from 2690.0 to 2700.0 MHz. ")
+    assert hidden_text(free, [[], []]) == ""
+}
+
 test "where tones are hidden because nobody may send there changes nothing in the completeness" {
     provide { std.tasks.PoolTasks } {
         // The same made-up scans, once with 1400 to 1427 MHz in them and once 74 MHz above it.

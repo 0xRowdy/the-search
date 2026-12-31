@@ -480,7 +480,7 @@ Measured so far on a piece of the scans of Ross 128: 36 coarse channels, 1369.6 
 | 45 | 162 | 160 | 29 (12 to 26%) | 180 | 35 (14 to 26%) |
 | 70 | 164 | 163 | 76 (39 to 54%) | 180 | 77 (36 to 50%) |
 
-**It is `lookalikes` that holds the loud ones back, and in a whole band it holds back all of them.** In this piece, of the 87 with S/N 70 that were found and do not pass, it was that check for all 87, and for 80 of them because matches "could be there by chance". One match in three of the six scans is enough for that. If such
+**It is `lookalikes` that holds the loud ones back, and in two whole bands none of them passed.** In this piece, of the 87 with S/N 70 that were found and do not pass, it was that check for all 87, and for 80 of them because matches "could be there by chance". One match in three of the six scans is enough for that. If such
 matches held nothing back, at most 156 of the 164 would pass (91 to 98%). In this quiet piece every slow tone has matches: none of 81 that drift by less than 0.16 Hz/s passes, and 76 of 82 faster ones do. In the five reports of results-5 no listed tone that could be compared is without
 matches: each of the 600 has at least 10, and in four of the reports at least 45.
 
@@ -493,10 +493,12 @@ So a whole band was searched too: Barnard's star, 1126 to 1876 MHz, with 1,520 S
 | 45 | 169 | 167 | 124 | 0 (0 to 2%) | 42 |
 | 70 | 168 | 168 | 167 | 0 (0 to 2%) | 44 |
 
+The whole band of Ross 128, 1024 to 1926 MHz, gives the same: 1,474 were hidden there, 902 were found, and none passes, so none of the 161 with S/N 70 that were found.
+
 Here fast tones are held back as well as slow ones. So we have no sign that any tone could have reached `FollowUp` in results-5, also where nobody may send. That none did says little about the sky. [Note 09](../research/09-copies-by-chance.md#how-many-tones-chance-holds-back) says what the matches are.
 The check is not changed by this. What a fair rule would be is a question of its own ([issue 30](https://github.com/0xRowdy/the-search/issues/30)).
 
-In that piece the hidden tones made the search 8% longer (499 s, not 462 s, with three threads; 7% more processor time) and its own memory 4% larger (3.17 GB, not 3.04 GB). In the whole band of Barnard's star it was 13% longer (1,351 s, not 1,192 s, but both ran at the same time; 7% more processor time). An earlier state of the branch gave this number. It hid as many tones. Nothing else in the report changed: not the
+In that piece the hidden tones made the search 8% longer (499 s, not 462 s, with three threads; 7% more processor time) and its own memory 4% larger (3.17 GB, not 3.04 GB). In the whole band of Barnard's star, with five threads, it took 11% more processor time (3,438 s, not 3,086 s) and 9% more memory of its own (5.10 GB, not 4.66 GB). By the clock the two cannot be compared, because other jobs ran beside the second. Nothing else in the report changed: not the
 tones, their checks and statuses, the controls or the completeness.
 
 **Scans need not be alike.** The scans of Proxima Centauri with blc1 last 30 minutes and those of other places 5.
