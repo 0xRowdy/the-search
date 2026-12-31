@@ -3,9 +3,12 @@
     python3 -I ordinary_tones.py read sband2019.tar.gz FOLDER            as for docs/research/22: writes FOLDER/hits.npz and scans.json
     python3 -I where_nobody_sends.py count FOLDER radio/bands.blood      the searches with such a tone, their upper limits, and whether the bar holds. Writes FOLDER/where.json
     python3 -I where_nobody_sends.py list FOLDER radio/bands.blood       whether the list is there at all in these bands: hits in each scan, and in the bands beside them
+    python3 -I where_nobody_sends.py ours FOLDER radio/bands.blood       what the list has there of the 30 scans that we searched too. Writes FOLDER/ours.json
+    python3 -I where_nobody_sends.py again ours.json radio/bands.blood SCAN.h5...   searches these scans again there by their rule, and says which hits the list lacks. Two minutes and a line of JSON for each
+    python3 -I where_nobody_sends.py lacks FILE...                       adds up what `again` printed
     python3 -I where_nobody_sends.py try                                 a made-up list with a known answer. Needs nothing
 
-    pip install numpy==2.5.5
+    pip install numpy==2.5.5, and h5py==3.16.0 hdf5plugin==7.1.0 for `again`
 
 The bands come from the program's own table, and nothing else does. The rule for a tone is that of ordinary_tones.py, which lies beside this file."""
 import collections, importlib.util, json, math, os, re, sys
@@ -133,6 +136,47 @@ def list_(folder, bands):
             print(f"{band} {name:8} {a:.0f} to {b:.0f} MHz, {n} scans: {one / n:.2f} hits a scan, in {100 * some / n:.1f}% of them at least one; in the middle of coarse channels {mid / n:.2f}")
 
 
+def ours(folder, bands):
+    free, out = kept_free(bands), {}
+    for s in O.load(folder):
+        if s.key in O.OURS:
+            lo, hi = free[s.band]; a, b = np.searchsorted(s.mhz, (lo - MARGIN, hi + MARGIN)); out[str(round(s.at))] = {"scan": s.name, "mhz": s.mhz[a:b].tolist(), "snr": [round(float(x), 3) for x in s.snr[a:b]]}
+    with open(os.path.join(folder, "ours.json"), "w") as f: json.dump(out, f)
+    print(len(out), "scans;", {x["scan"][:48]: len(x["mhz"]) for x in out.values()})
+
+
+def again(listed, bands, *paths):
+    """The most power on any path from each channel, by their rule and their noise (two_scales.py). A hit is what is loudest within 575 channels to each side, as in the list."""
+    spec = importlib.util.spec_from_file_location("two_scales", os.path.join(os.path.dirname(os.path.abspath(__file__)), "two_scales.py")); T = importlib.util.module_from_spec(spec); spec.loader.exec_module(T)
+    free = kept_free(bands)
+    with open(listed) as f: known = json.load(f)
+    for path in paths:
+        f = T.File(path); lo, hi = free["L" if f.first < 2000 else "S"]
+        has = next(known[str(round(f.start) + d)] for d in (0, -1, 1) if str(round(f.start) + d) in known)
+        # The list has frequencies 4 Hz too low (docs/research/12)
+        there = np.rint((np.array(has["mhz"]) + 4e-6 - f.first) / f.step).astype(int); strong = np.array(has["snr"]); hits, extra = [], []
+        for c in range(max(int((hi - f.first) / f.step) // f.wide, 0), min(int((lo - f.first) / f.step) // f.wide, f.many - 1) + 1):
+            x = f.coarse(c); mid, spread = T.theirs(x.sum(0, dtype="f8")); best, _ = T.loudest(x, f.last); s = (best - mid) / spread; found = set()
+            for a in np.flatnonzero(s[1500:-1500] >= 10) + 1500:
+                if s[a] < s[a - T.HIDDEN:a + T.HIDDEN + 1].max() or abs(a - f.wide // 2) <= 5 or not lo <= f.mhz(c, a) < hi: continue
+                near = np.flatnonzero(np.abs(there - c * f.wide - a) <= 5); found.add(int(a))
+                hits.append([round(f.mhz(c, int(a)), 6), round(float(s[a]), 3), round(float(strong[near].max()), 3) if len(near) else None])
+            # And the other way round: what the list has there and we do not find
+            for a, q in zip(there - c * f.wide, strong):
+                if 1500 <= a < f.wide - 1500 and abs(a - f.wide // 2) > 5 and lo <= f.mhz(c, int(a)) < hi and not any(abs(a - b) <= 5 for b in found): extra.append([round(f.mhz(c, int(a)), 6), round(float(q), 3)])
+        print(json.dumps({"scan": has["scan"], "band": "L" if f.first < 2000 else "S", "hits": hits, "only in the list": extra}), flush=True)
+
+
+def lacks(*paths):
+    lines = [json.loads(x) for p in paths for x in open(p) if x.startswith("{")]
+    for band in SETS:
+        those = [x for x in lines if x["band"] == band]
+        for least in (10.5, 15):
+            h = [x for s in those for x in s["hits"] if x[1] >= least]; has = [x for x in h if x[2] is not None]
+            print(f"{band}, {len(those)} scans: {len(h)} hits with S/N {least} or more by their rule, the list has {len(has)}" + (f" ({100 * len(has) / len(h):.1f}%), {sum(abs(x[2] / x[1] - 1) < .01 for x in has)} of them with the same S/N to 1%" if h else ""))
+        print("   not in the list:", [x[:2] for s in those for x in s["hits"] if x[1] >= 10.5 and x[2] is None][:20]); print("   only in the list:", [x for s in those for x in s["only in the list"]][:20])
+
+
 def trial():
     """Made-up searches, with answers worked out by hand"""
     assert abs(O.poisson_limit(0, SURE) - math.log(80)) < 1e-6  # nothing seen: e^-m = 1/80
@@ -157,4 +201,4 @@ def trial():
     print("all as it should be")
 
 
-if __name__ == "__main__": {"count": count, "list": list_, "try": trial}[sys.argv[1]](*sys.argv[2:])
+if __name__ == "__main__": {"count": count, "list": list_, "ours": ours, "again": again, "lacks": lacks, "try": trial}[sys.argv[1]](*sys.argv[2:])
