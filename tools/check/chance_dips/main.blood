@@ -1,0 +1,243 @@
+namespace chance_dips
+
+// How often do Rubin's ordinary stars look as if they dimmed, and are their nights independent? For docs/research/23. It asks nobody.
+//
+//     blood run --release chance_dips.main -- data/rubin-61402 WAY FIRST LAST > lines.txt
+//
+// The folder holds the brokers' answers that `the-search sky --strip N` keeps, for N from 1 to 16. WAY is what becomes of the light curves in each of the rounds
+// FIRST to LAST:
+//
+//     order          nothing. One round is enough
+//     shuffled       the nights in another order
+//     blocks-L       blocks of L days in another order. Inside of a block the nights keep theirs
+//     drift-F-T      SIMULATED: the nights in another order, and then a share F of the scatter is a slow drift that the star forgets after T days
+//     dip-D-W        SIMULATED: a dip that takes a share D of the light, W days wide at half depth, deepest on a night with data
+//     sides          nothing, and it prints only how many nights of each star and band are 3 and 5 deviations too faint, and too bright
+//     up-...         one of these, but the light curves are turned upside down first, so that no real dip is left in them
+//
+// It prints a line for each dip, fade and vanished star that the search finds, and for dips that miss only the search's limit for the score. With `memory-` before
+// WAY it prints for each star whether nights that are close in time are alike.
+
+pub fn main() fails { std.sys.IoError, sky.Bad, std.Malformed } { provide { std.sys.Host, std.tasks.PoolTasks } { count()? } }
+
+priv fn count() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, sky.Bad, std.Malformed } {
+    let args = std.os.args()
+    let how = args[1].strip_prefix("memory-") ?? args[1].clone()
+    let up = how.starts_with("up-")
+    let way = (how.strip_prefix("up-") ?? how).split("-")
+    let (from, to) = (std.num.parse_u64(args[2]) ?? 0, std.num.parse_u64(args[3]) ?? 0)
+    let limits = sky.Limits.rubin()
+    let all = kept(args[0])?
+    let searched: u64 = 0
+    for strip in 0..sky.STRIPS {
+        // As `sky.report` does with the stars of one strip.
+        let field = [s.without_failed() for s in sky.with_seeing([s.clone() for s in all if strip_of(s.dec) == strip])]
+        let stars = [s.clone() for s in field if limits.can_search(s)]
+        searched += stars.len()
+        let lines = std.tasks.par_map_dynamic(Vec.from_fn(stars.len()) { i => i }, 1) { i =>
+            let s = if up { stars[i].flipped() } else { stars[i].clone() }
+            let out = ""
+            if args[1] == "sides" {
+                for band in sky.BANDS {
+                    let ns = s.nights(band)
+                    if ns.mjd.len() < limits.min_nights { continue }
+                    let faint = [[d for d in ns.dev if d >= t].len() for t in [3.0f64, 5.0]]
+                    let bright = [[d for d in ns.dev if d <= -t].len() for t in [3.0f64, 5.0]]
+                    out.push("sides 1 ${strip + 1} ${s.id.replace("LSST ", "")} ${band.name()} ${faint[0]} ${faint[1]} ${bright[0]} ${bright[1]}\n")
+                }
+                return out
+            }
+            for round in from..to + 1 {
+                // Another stream for each star and round, whatever the way.
+                let r = std.rand.seeded(1_000_003 * round + 97 * i + 7_919 * strip)
+                let tried = changed(s, way, mut r)
+                if how != args[1] { out.push("${args[1]} $round ${strip + 1} ${s.id.replace("LSST ", "")}${memory(tried, limits, mut r)}\n") }
+                else { push_dips(mut out, "${args[1]} $round ${strip + 1}", tried, field, limits, mut r) }
+            }
+            out
+        }
+        for l in lines { std.sys.Stdio.write_out(l)? }
+    }
+    std.sys.Stdio.write_out("# $searched stars searched, ${args[1]}, rounds $from to $to\n")?
+}
+
+priv fn changed(s: sky.Star, way: [str], mut r: std.rand.Rng) -> sky.Star {
+    let numbers = [std.num.parse_f64(w) ?? 0.0 for w in way]
+    match way[0] {
+        "order" => s.clone()
+        "blocks" => in_blocks(s, numbers[1], mut r)
+        "dip" => sky.inject(s, sky.Signal { kind: .Dip, depth: numbers[1], days: numbers[2] }, s.points[r.below(s.points.len())].mjd, mut r)
+        "drift" => drifting(in_blocks(s, 0.0, mut r), numbers[1], numbers[2], mut r)
+        _ => in_blocks(s, 0.0, mut r)
+    }
+}
+
+/// The strip of a star, counted from 0, as `sky.star_query` cuts them.
+priv fn strip_of(dec: f64) -> u64 {
+    let turn = dec / (0.3 * sky.STRIPS.to_f64())
+    ((turn - std.f64.floor(turn)) * sky.STRIPS.to_f64()).to_u64()
+}
+
+/// The star with its blocks of nights in another order. A block begins with a night that is `days` or more after the first of the block before, so 0 makes each
+/// night a block. Each block keeps its nights in their order, with all bands, but they get the dates at the new
+/// place, so the days between them change.
+priv fn in_blocks(s: sky.Star, days: f64, mut r: std.rand.Rng) -> sky.Star {
+    let nights = nights_of(s)
+    let blocks: Vec<Vec<u64>> = []
+    for i in 0..nights.len() {
+        if blocks.is_empty() || nights[i][0].mjd - nights[blocks[blocks.len() - 1][0]][0].mjd >= days { blocks.push([]) }
+        blocks[blocks.len() - 1].push(i)
+    }
+    // The dates of all nights stay. The blocks fill them in their new order.
+    let order = Vec.from_fn(blocks.len()) { k => k }
+    r.shuffle(mut order)
+    let points: Vec<sky.Point> = []
+    let at: u64 = 0
+    for k in order {
+        for i in blocks[k] {
+            for p in nights[i] { points.push(sky.Point { mjd: nights[at][0].mjd + (p.mjd - nights[i][0].mjd), ..p }) }
+            at += 1
+        }
+    }
+    sky.Star { points: move points, ..s.clone() }
+}
+
+/// The measurements night by night, as `sky.Star.shuffled` cuts them.
+priv fn nights_of(s: sky.Star) -> Vec<Vec<sky.Point>> {
+    let sorted = [p for p in s.points if p.usable()]
+    sorted.sort_by { a, b => a.mjd.cmp(b.mjd) }
+    let nights: Vec<Vec<sky.Point>> = []
+    for i in 0..sorted.len() {
+        if i == 0 || sorted[i].mjd - sorted[i - 1].mjd >= 0.5 { nights.push([]) }
+        nights[nights.len() - 1].push(sorted[i])
+    }
+    nights
+}
+
+/// The dip with the highest score, whatever the score, if its star's scatter leans to the faint side as the search asks. Then the fade and the vanished star.
+/// Whether a check explains it is told only of what the search would list.
+priv fn push_dips(mut out: str, how: str, s: sky.Star, field: [sky.Star], limits: sky.Limits, mut r: std.rand.Rng) {
+    let best: Option<sky.Search> = .None
+    for bands in limits.pairs(s) {
+        let .Some(found) = sky.search(s, sky.Limits { bands: .Some(bands), ..limits }) else { continue }
+        if found.dips.is_empty() || !(found.skew > sky.MIN_SKEW) { continue }
+        if best is .Some(b) && b.score >= found.score { continue }
+        best = .Some(found)
+    }
+    let events = if best is .Some(b) && b.passes() { sky.look(s, limits) } else { [e.clone() for e in sky.look(s, limits) if !(e.kind is .Dip)] }
+    if best is .Some(b) && b.strongest() is .Some(d) {
+        let said = if events.any({ e => e.kind is .Dip }) { left(s, [e.clone() for e in events if e.kind is .Dip][0], field) } else { "-" }
+        out.push("$how ${s.id.replace("LSST ", "")} dip ${std.f64.log10(b.score)} ${d.dev} ${d.depth} ${d.to - d.from} ${d.faint.0.len()} ${d.faint.1.len()} ${b.dips.len()} ${b.first.name()}${b.second.name()} $said${if said == "-" { "" } else { "${memory(s, limits, mut r)} ${d.fwhm}" }}\n")
+    }
+    for e in events {
+        if e.kind is .Dip { continue }
+        out.push("$how ${s.id.replace("LSST ", "")} ${e.kind.name()} 0 0 ${e.depth} ${e.to - e.from} ${e.faint.0.len()} ${e.faint.1.len()} 1 ${e.first.name()}${e.second.name()} ${left(s, e, field)}\n")
+    }
+}
+
+/// The checks that explain it, or "open".
+priv fn left(s: sky.Star, e: sky.Event, field: [sky.Star]) -> str {
+    let by = [c.name.replace(" ", "_") for c in sky.checks(s, e, field) if c.outcome is .Explained]
+    if by.is_empty() { "open" } else { std.text.join(by, "+") }
+}
+/// The stars in the answers that Fink gave. Each question is kept as "SHA-256 of the answer, address" in a file `url-...`.
+priv fn kept(folder: str) -> Vec<sky.Star> needs { std.sys.Fs } fails { std.sys.IoError, sky.Bad, std.Malformed } {
+    let answers = Map.new<str, str>()
+    for f in std.sys.Fs.list(folder)? {
+        if !f.name.starts_with("url-") { continue }
+        let line = std.sys.Fs.read_text(std.path.join(folder, f.name))?
+        let words = line.trim().split(" ")
+        // The question for the alerts and that for the forced photometry name the same stars.
+        for kind in ["/sources?diaObjectId=", "/fp?diaObjectId="] {
+            let parts = words[1].split(kind)
+            if parts.len() == 2 { answers.insert("$kind${parts[1].split("&")[0]}", words[0].clone()) }
+        }
+    }
+    let out: Vec<sky.Star> = []
+    for (question, sha) in answers.entries() {
+        let ids = question.strip_prefix("/sources?diaObjectId=") ?? continue
+        let forced = answers.lookup("/fp?diaObjectId=$ids") ?? continue
+        out.append_move(sky.read_fink(std.sys.Fs.read(std.path.join(folder, sha))?, std.sys.Fs.read(std.path.join(folder, forced))?)?)
+    }
+    // The order of the questions is that of their hashes, and the counts should not hang on it.
+    out.sort_by { a, b => a.id.cmp(b.id) }
+    out
+}
+
+/// Whether nights that are close in time are alike, apart from the star's dips: how many nights there are, and how many of 999 other orders of the same nights make pairs up
+/// to 3.5, 10.5 and 30.5 days apart at least as alike. A night counts with the mean deviation of its bands, at most 3 either way, so that no single night decides.
+priv fn memory(s: sky.Star, limits: sky.Limits, mut r: std.rand.Rng) -> str {
+    let dips: Vec<(f64, f64)> = [(e.from - 2.0, e.to + 2.0) for e in sky.look(s, limits) if e.kind is .Dip]
+    let nights: Vec<(f64, f64)> = []
+    for band in sky.BANDS {
+        let ns = s.nights(band)
+        if ns.mjd.len() < limits.min_nights { continue }
+        for i in 0..ns.mjd.len() { if !(dips.any { d => ns.mjd[i] >= d.0 && ns.mjd[i] <= d.1 }) { nights.push((ns.mjd[i], ns.dev[i])) } }
+    }
+    nights.sort_by { a, b => a.0.cmp(b.0) }
+    let t: Vec<f64> = []
+    let x: Vec<f64> = []
+    let n: Vec<f64> = []
+    for (at, dev) in nights {
+        if t.is_empty() || at - t[t.len() - 1] >= 0.5 { t.push(at); x.push(0.0); n.push(0.0) }
+        let last = t.len() - 1
+        x[last] += dev
+        n[last] += 1.0
+    }
+    let sum: f64 = 0.0
+    for i in 0..x.len() {
+        x[i] = std.f64.clamp(x[i] / n[i], -3.0, 3.0)
+        sum += x[i]
+    }
+    for i in 0..x.len() { x[i] -= sum / x.len().to_f64() }
+    let seen = alike(t, x)
+    let more: [u64; 3] = [0, 0, 0]
+    for _ in 0..999 {
+        r.shuffle(mut x)
+        let now = alike(t, x)
+        for k in 0..3 { if now[k] >= seen[k] { more[k] += 1 } }
+    }
+    " ${t.len()} ${more[0]} ${more[1]} ${more[2]}"
+}
+
+/// The sum of the products of all pairs of nights up to 3.5, 10.5 and 30.5 days apart.
+priv fn alike(t: [f64], x: [f64]) -> [f64; 3] {
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..t.len() {
+        for j in i + 1..t.len() {
+            let gap = t[j] - t[i]
+            if gap > 30.5 { break }
+            let both = x[i] * x[j]
+            if gap <= 3.5 { out[0] += both }
+            if gap <= 10.5 { out[1] += both }
+            out[2] += both
+        }
+    }
+    out
+}
+
+/// SIMULATED: the star with a slow drift, the same in all bands, that makes up `share` of its scatter and is forgotten after about `days`. The rest of the scatter shrinks,
+/// so that the star varies as much as before. The drift is the CAR(1) process of Kelly et al. 2009 (arXiv:0903.5315), equation 1, later called a "damped random walk".
+priv fn drifting(s: sky.Star, share: f64, days: f64, mut r: std.rand.Rng) -> sky.Star {
+    let nights = nights_of(s)
+    let points: Vec<sky.Point> = []
+    let bands = [(b, s.nights(b)) for b in sky.BANDS]
+    let now = r.normal()
+    for i in 0..nights.len() {
+        if i > 0 {
+            let kept = std.f64.exp((nights[i - 1][0].mjd - nights[i][0].mjd) / days)
+            now = now * kept + std.f64.sqrt(1.0 - kept * kept) * r.normal()
+        }
+        for p in nights[i] {
+            let q = p
+            for (b, ns) in bands {
+                if b != p.band || ns.mjd.len() < 2 || p.flux <= 0.0 { continue }
+                let mag = ns.centre + std.f64.sqrt(1.0 - share) * (sky.magnitude(p.flux) - ns.centre) + std.f64.sqrt(share) * ns.spread * now
+                q.flux = std.f64.pow(10.0, -0.4 * mag)
+                q.err = p.err * q.flux / p.flux
+            }
+            points.push(q)
+        }
+    }
+    sky.Star { points: move points, ..s.clone() }
+}
