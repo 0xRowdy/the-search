@@ -106,7 +106,7 @@ show.
 
 | Channel | What it takes |
 |---|---|
-| Radio | How often ordinary tones get as far in quiet bands. Price et al. 2020 list every hit of 2,089 searches of other stars. For five searches a release, at most about 70 such tones may be among them. The same count could answer `known-transmitters`, `lookalikes` and `false-alarms-nearby` (*ours:* [the last only where our own control finds no tone](#what-is-different-since-it-was-proposed)) |
+| Radio | How often ordinary tones get as far in quiet bands. Price et al. 2020 list every hit of 2,089 searches of other stars. For five searches a release, at most about 70 such tones may be among them. The same count could answer `known-transmitters`, `lookalikes` and `false-alarms-nearby` (*ours:* [the last only where our own control finds no tone](#what-is-different-since-it-was-proposed)). *Ours:* [this is counted now](../research/22-how-often-ordinary-tones-get-this-far.md), and too few tones would pass to [build it](#what-follows) |
 | Heat | **Out of reach, and likely to stay so.** Galaxies can be counted. Dust cannot be counted down to 0.2: see below |
 | Air | Out of reach. Nobody has a rate for gases made without life |
 | Rubin | Not this rule but a chance of noise (below), and a year of nights. A star that dims often and at no regular time passes the check for pairs as it is |
@@ -132,6 +132,8 @@ rules. It has to be below 0.01 per search, as for noise today.
 3. **How crowded a band is** has to be decided from others' data, before ours are looked at.
 4. **Is a control with shuffled nights fair to Rubin's slow fades?** Shuffling destroys the slow drift of ordinary stars. We have no answer. *Ours, later the same day:* it is not. For
    dips it is fair to scatter, and blind to what lasts ([note 23](../research/23-chance-of-noise-for-rubin.md)).
+5. *Ours:* **Is a case in radio a search or a tone?** This text counts tones. Ordinary tones come in groups, so counted by search they are far fewer, but then a person would have to be shown all such tones of one search as one lead. The owner has not decided it, and
+   nothing hangs on it while the types are not built.
 
 ## What is different since it was proposed
 
@@ -153,6 +155,8 @@ Counted on 2026-12-30, after the owner had accepted it, with the reports of resu
 This is the order of the proposal. Each is a pull request of its own.
 
 - **Radio first:** the count from Price et al., and the types in `evidence/` only if it comes out low enough to matter.
+  *Ours:* it is counted ([note 22](../research/22-how-often-ordinary-tones-get-this-far.md)), and **the types are not built.** The count gets below 0.2, but only for loud tones that hardly drift, in half to two thirds of the band, in small releases, and
+  if a case is a search and not a tone. That would bring at most about 2 of 500 SIMULATED tones to the top and none of our open ones. The note says what would change our mind.
 - **Then Rubin's chance of noise.** *Ours:* only if there is a fair control. A kind of change without one gets no number, and the report says why. There is none for
   dips, fades or stars that vanish ([note 23](../research/23-chance-of-noise-for-rubin.md)), so for now Rubin gives no chance.
 - **`published follow-up` is no ordinary cause.** It keeps its power to explain a star that others have solved. Where nothing is known it becomes a line of advice, not an open check.
