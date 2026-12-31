@@ -103,7 +103,9 @@ So it is no **known answer** and no **check**, and it changes no **status** (doc
 
 **Ceiling**: how far up the ladder the injections of one search got. Those that were found go through the checks as a real detection
 would. The ceiling is how many of them passed every check, and which checks held back the others. If none passed and nothing else is
-at the top, the checks may be the reason. It says nothing about places without an injection. It stands beside a report, not in it.
+at the top, the checks may be the reason. It says nothing about places without an injection. In radio some tones are hidden on purpose
+where nobody may send, because only there a tone can pass every check. They are a kind of their own, with the share of all that were
+hidden, and never count in the completeness. The ceiling stands beside a report, not in it.
 
 **Perfect signal**: the best injection a channel can be given: loud, seen every time, with nothing ordinary about it. A test in each channel
 names the checks that hold it back today.

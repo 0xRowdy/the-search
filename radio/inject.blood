@@ -34,8 +34,7 @@ pub fn completeness(looks: Vec<Look>, seen: Vec<Found>, axis: Axis, limits: Limi
     needs { std.tasks.Tasks }
     requires looks.len() > 0 && seen.len() == looks.len() && limits.max_steps > 0
 {
-    let tracks = follow(looks, seen, axis, limits)
-    completeness_and_tones(looks, seen, tracks, follow_added(looks, seen, tracks, axis, limits), axis, limits, seed).recovered
+    completeness_and_tones(looks, seen, all_tracks(looks, seen, axis, limits), axis, limits, seed).recovered
 }
 
 /// Every tone that is found, one way or the other.
@@ -64,8 +63,8 @@ priv struct Summed {
     snr: f64
 }
 
-/// `completeness`, and more of the tones that were found. `tracks` and `sums` are what `follow` and `follow_added` give without them.
-priv fn completeness_and_tones(looks: Vec<Look>, seen: Vec<Found>, tracks: Vec<Track>, sums: Vec<Track>, axis: Axis, limits: Limits, seed: u64) -> Measured
+/// `completeness`, and more of the tones that were found. `real` is what `all_tracks` gives without them.
+priv fn completeness_and_tones(looks: Vec<Look>, seen: Vec<Found>, real: Vec<Track>, axis: Axis, limits: Limits, seed: u64) -> Measured
     needs { std.tasks.Tasks }
     requires looks.len() > 0 && seen.len() == looks.len() && limits.max_steps > 0
 {
@@ -73,8 +72,6 @@ priv fn completeness_and_tones(looks: Vec<Look>, seen: Vec<Found>, tracks: Vec<T
     let slow = axis.width / axis.tsamp
     let fast = limits.max_steps.to_f64() * axis.width / span(axis, looks[0].s)
     let rng = std.rand.seeded(seed)
-    let real = tracks.clone()
-    for k in sums { real.push(k.clone()) }
     let levels = strengths(can_add(looks))
     let faint = levels.len() - LEVELS.len()
     let parts: Vec<Vec<evidence.Recovery>> = [[] for _ in levels]
@@ -138,6 +135,52 @@ const KINDS: u64 = 3
 priv fn recovered(
     looks: Vec<Look>, seen: Vec<Found>, real: Vec<Track>, axis: Axis, limits: Limits, level: f64, mut rng: std.rand.Rng,
 ) -> (Vec<evidence.Rate>, Vec<(u64, Track)>) needs { std.tasks.Tasks } {
+    let found: Vec<u64> = Vec.filled(KINDS, 0)
+    let n: Vec<u64> = Vec.filled(KINDS, 0)
+    let theirs: Vec<(u64, Track)> = []
+    for x in hide(looks, seen, real, axis, limits, { _, _ => .Some(level) }, mut rng) {
+        n[x.kind] = n[x.kind] + 1
+        if x.found is .Some(k) { found[x.kind] = found[x.kind] + 1; theirs.push((x.kind, k.clone())) }
+    }
+    ([evidence.Rate.of(found[i], n[i]) for i in 0..KINDS], theirs)
+}
+
+/// A simulated tone, and what the search made of it.
+priv struct Hidden {
+    /// Its strength, as in `LEVELS`, and its kind of drift, below `KINDS`.
+    level: f64
+    kind: u64
+    /// `None` if it was not found.
+    found: Option<Track>
+}
+
+/// Hides tones in the `parts`, MHz, of what is in memory, once for each of these `rounds`. All strengths take turns, and each gets the drifts that `completeness` uses in the
+/// same mixture. A round begins with the strength of its number, so that all get their turn even where only a few tones fit.
+priv fn hidden_in(parts: Vec<(f64, f64)>, rounds: Vec<u64>, looks: Vec<Look>, seen: Vec<Found>, real: Vec<Track>, axis: Axis, limits: Limits, seed: u64) -> Vec<Hidden>
+    needs { std.tasks.Tasks }
+    requires looks.len() > 0 && seen.len() == looks.len() && limits.max_steps > 0
+{
+    let levels = strengths(can_add(looks))
+    let rng = std.rand.seeded(seed)
+    let out: Vec<Hidden> = []
+    for round in rounds {
+        let some = hide(looks, seen, real, axis, limits, { k, chan =>
+            let mhz = beginning_at(axis, chan.to_u64()).freq / 1.0e6
+            if parts.any({ p => mhz >= p.0 && mhz < p.1 }) { .Some(levels[(k / DRIFTS + round) % levels.len()]) } else { .None }
+        }, mut rng)
+        for x in some { out.push(x.clone()) }
+    }
+    out
+}
+
+/// So many tones, one behind the other, have all kinds of drift in the mixture that every place gets.
+const DRIFTS: u64 = 4
+
+/// Injects at most one tone per stretch of band and searches again. `strength` gets the number of the stretch and the channel that the tone would begin at, and says how
+/// strong it is, or that there is none.
+priv fn hide(
+    looks: Vec<Look>, seen: Vec<Found>, real: Vec<Track>, axis: Axis, limits: Limits, strength: (u64, f64) -> Option<f64>, mut rng: std.rand.Rng,
+) -> Vec<Hidden> needs { std.tasks.Tasks } {
     let s = looks[0].s
     let last = s.last()
     let t = span(axis, s)
@@ -155,17 +198,18 @@ priv fn recovered(
     let slot = std.num.max(2 * sweep + 2 * limits.max_steps, looks[0].noise.span)
     // Nothing is added to the scans of other places, so they are not copied and what is in them is known.
     let power = [if l.on { std.slice.to_vec(l.s.power) } else { [] } for l in looks]
-    let tones: Vec<Tone> = []
+    let tones: Vec<(Tone, f64)> = []
     for k in 0..s.width / slot {
         let least = std.num.min(last, limits.max_steps).to_f64()
         let quarter = std.f64.min(last.to_f64() / 4.0, least)
         // Every other tone is a fast one, if the search goes that far, and every fourth one of the slowest. Those begin at
         // half a step: a slower one cannot be told from a transmitter on the ground.
-        let (from, to) = if k % 2 == 1 && limits.max_steps > last { (least, limits.max_steps.to_f64()) } else if k % 4 == 0 { (0.5f64, quarter) } else { (quarter, least) }
+        let (from, to) = if k % 2 == 1 && limits.max_steps > last { (least, limits.max_steps.to_f64()) } else if k % DRIFTS == 0 { (0.5f64, quarter) } else { (quarter, least) }
         let steps = from + (to - from) * rng.unit()
         if rng.below(2) == 1 { steps = -steps }
         let tone = Tone { chan: (k * slot + sweep).to_f64() + (2 * limits.max_steps).to_f64() * rng.unit(), steps }
-        tones.push(tone)
+        let .Some(level) = strength(k, tone.chan) else { continue }
+        tones.push((tone, level))
         for i in 0..looks.len() {
             let l = looks[i]
             if !l.on { continue }
@@ -186,18 +230,14 @@ priv fn recovered(
     let all = [f.clone() for f in seen]
     for i in 0..ons.len() { all[ons[i]] = heard[i].clone() }
     let tracks = all_tracks(with, all, axis, limits)
-    let found: Vec<u64> = Vec.filled(KINDS, 0)
-    let n: Vec<u64> = Vec.filled(KINDS, 0)
-    let theirs: Vec<(u64, Track)> = []
-    for tone in tones {
+    let out: Vec<Hidden> = []
+    for (tone, level) in tones {
         let each = tone.steps.abs() / last.to_f64()
         let kind: u64 = if each <= 0.25 { 0 } else if each <= 1.0 { 1 } else { 2 }
-        n[kind] = n[kind] + 1
-        if !is_found(tone, tracks, real, known) { continue }
-        found[kind] = found[kind] + 1
-        if among(tracks, tone, known) is .Some(i) { theirs.push((kind, tracks[i].clone())) }
+        let found: Option<Track> = if is_found(tone, tracks, real, known) && among(tracks, tone, known) is .Some(i) { .Some(tracks[i].clone()) } else { .None }
+        out.push(Hidden { level, kind, found })
     }
-    ([evidence.Rate.of(found[i], n[i]) for i in 0..KINDS], theirs)
+    out
 }
 
 /// The same measurements made at several places in the band, as one. Interference differs from place to place, so tones
