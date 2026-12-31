@@ -78,7 +78,8 @@ The scripts share no code with the program. The search is `the-search radio SCAN
 
 ---
 
-**Everything below was written after the plan.** Nothing above this line was changed after its first commit.
+**Everything below was written after the plan.** Nothing above this line was changed after [its first commit](https://github.com/0xRowdy/the-search/commit/0346d5d6fdc4509273b964b78b9555bed908f13e), which was on GitHub before the first of these searches began. [The commit with s](https://github.com/0xRowdy/the-search/commit/1dd0613f00bb88b98265603e320d59fe69b0256c)
+came before any answer of the rule for a whole band.
 
 ## Before the numbers of a whole band
 
@@ -131,4 +132,10 @@ So no scatter both keeps blc1 and lets half of the tones through.
 
 **blc1 leaves less room than we thought.** With the S/N that the search itself measures, its ratio to the line at 712 MHz is 0.09, 0.49, 0.08 and 0.19. With the numbers of note 06 it was 0.10, 0.16, 0.07 and 0.18. So the least scatter that keeps it is 0.4, not 0.2.
 
-The check stays as it is. In a band this crowded it goes on saying that nobody can tell.
+## Could one copy stand out instead?
+
+Then a tone could pass if the band follows its drift no better than it follows 400 other drifts, as the check asks today before it says `Explained`, provided that a copy would have been noticed that way. **It would not.** For 80 of the hidden tones of Ross 128 with S/N 70 (39 slow, 41 fast) we planted one SIMULATED copy in the
+real lists of the whole band. In no case did the band then follow this drift better than nearly all others. Nor did it with a copy of S/N 100 in all six scans, exactly on the track. That is not even close: of the first five to eight other
+drifts that were tried (medians), four were already followed as well, and the check allows three of 400 (`stands_out.py`). So nothing is left to build here.
+
+**The check stays as it is.** In a band this crowded it goes on saying that nobody can tell.
