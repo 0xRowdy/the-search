@@ -85,16 +85,16 @@ priv fn judge(looks: Vec<Look>, found: Vec<(u64, u64)>, lib: Library, tests: u64
         let flat = shown(look, lib, line).ln_b_flat
         let sources: Vec<evidence.Source> = []
         for v in look.versions { for s in look.subject.versions[v].sources { sources.push(s.clone()) } }
-        detected(look.subject.planet, gas, height, tests, flat, seen, rivals, line, sources,
+        detected(look.subject.planet, gas, height, tests, flat, seen, rivals, line, unsaid_in(look), sources,
             "The spectrum of $name fits better with $gas in the model: ln B $b, for up to ${fixed(height, 0)} ppm. With a real gas expected in 1 of the $tests tests, the best model without $gas keeps a chance of ${p_text(-ln_add(0.0, mean - std.f64.ln(tests.to_f64())))}.")
     }
 }
 
 /// What is reported of a gas that stands `ppm` high, real or simulated, with every check there is on one. The rest is as in `gas_checks`.
 priv fn detected(
-    p: Planet, gas: str, ppm: f64, tests: u64, ln_b_flat: f64, seen: Vec<(str, str, f64)>, rivals: Vec<(str, f64)>, line: f64, sources: Vec<evidence.Source>, summary: str,
+    p: Planet, gas: str, ppm: f64, tests: u64, ln_b_flat: f64, seen: Vec<(str, str, f64)>, rivals: Vec<(str, f64)>, line: f64, unsaid: str, sources: Vec<evidence.Source>, summary: str,
 ) -> evidence.Detection {
-    let checks = gas_checks(gas, ln_b_flat, seen, rivals, line)
+    let checks = gas_checks(gas, ln_b_flat, seen, rivals, line, unsaid)
     for w in without_life(p, gas, ppm) { checks.push(w.clone()) }
     evidence.Detection {
         id: "air/${p.target.name}/$gas".replace(" ", "-"),
@@ -112,18 +112,19 @@ priv fn detected(
 }
 
 /// A made-up gas on this planet that every fit favours, in two transits and in another reduction, while no other gas fits in its place.
-priv fn at_best(p: Planet, gas: str, ppm: f64, tests: u64, line: f64) -> evidence.Detection {
+priv fn at_best(p: Planet, gas: str, ppm: f64, tests: u64, line: f64, unsaid: str) -> evidence.Detection {
     let sure = std.f64.INFINITY
     let seen: Vec<(str, str, f64)> = [(name.clone(), "made up", sure) for name in ["Another reduction", "Another transit", "Another transit", "One odd point", "Binning", "Star", "Cloud or haze"]]
-    evidence.Detection { origin: .Simulated, ..detected(p, gas, ppm, tests, sure, seen, [], line, [], "Made up.") }
+    evidence.Detection { origin: .Simulated, ..detected(p, gas, ppm, tests, sure, seen, [], line, unsaid, [], "Made up.") }
 }
 
 /// The check for spectra whose own noise is in dispute.
 const DOUBTED: str = "Doubted spectrum"
 
 /// What the checks say. `seen` holds (check, how, ln B) for each twist, `rivals` how much better each other gas or pair of
-/// gases fits in the place of this one. `line` is the ln B it takes to tell a gas from none, and so from another gas.
-priv fn gas_checks(gas: str, ln_b_flat: f64, seen: Vec<(str, str, f64)>, rivals: Vec<(str, f64)>, line: f64) -> Vec<evidence.Check> {
+/// gases fits in the place of this one. `line` is the ln B it takes to tell a gas from none, and so from another gas. `unsaid` names the
+/// spectra of this find of which nobody said where one detector ends and the next begins.
+priv fn gas_checks(gas: str, ln_b_flat: f64, seen: Vec<(str, str, f64)>, rivals: Vec<(str, f64)>, line: f64, unsaid: str) -> Vec<evidence.Check> {
     let out: Vec<evidence.Check> = []
     let against_flat: evidence.Outcome = if ln_b_flat >= ENOUGH { .Survived } else { .Explained }
     out.push(check("Flat line", against_flat, "The model beats a flat line by ln B ${fixed(ln_b_flat, 1)}."))
@@ -149,7 +150,11 @@ priv fn gas_checks(gas: str, ln_b_flat: f64, seen: Vec<(str, str, f64)>, rivals:
         let ran = !(outcome is .NotRun(_))
         out.push(check(name, outcome, if ran { "$text." } else { "" }))
     }
-    out.push(check("Detector offset", .NotRun("every fit lets each detector sit higher or lower by any amount, so there is none without that to compare"), ""))
+    // `segments` cuts a spectrum where its detectors meet, so the fit that found the gas has an offset for each (docs/adr/0006). It takes one of which nobody
+    // said that for a single detector.
+    out.push(if unsaid.is_empty() {
+        check("Detector offset", .Survived, "The fit that found the gas lets each detector sit higher or lower by any amount. An error that changes within a detector, such as a slope or a jump, is not tested.")
+    } else { check("Detector offset", .NotRun("nobody said which detectors made $unsaid"), "") })
     out.push(another_gas(gas, rivals, line))
     out
 }
@@ -204,6 +209,9 @@ priv fn twists_of(looks: Vec<Look>, l: u64, g: u64, without: Evidence, lib: Libr
     }
     out
 }
+
+/// The spectra of which nobody said where one detector ends and the next begins.
+priv fn unsaid_in(l: Look) -> str { names_of(l, l.versions.filter { v => l.subject.versions[v].detectors is .Unknown }) }
 
 priv fn names_of(l: Look, versions: Vec<u64>) -> str { std.text.join(versions.map { v => l.subject.versions[v].name.clone() }, " and ") }
 
