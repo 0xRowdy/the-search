@@ -9,6 +9,10 @@ pub enum Error {
     Digest { url: str, want: str, got: str }
     /// The file on the server is no longer the one that was being read in parts.
     Changed { url: str, want: str, got: str }
+    /// This computer could not write down what it fetched: its disk is full, a quota is used up, or curl may not write there. `detail` is what curl or
+    /// the system said, and what that means. That is not the archive's fault, and nothing else can be kept either, so whoever gets this has to end and
+    /// not go on without the answer.
+    Full { url: str, detail: str }
 }
 
 /// A file on disk whose bytes hash to `source.sha256`.
@@ -38,8 +42,38 @@ const STILL_BYTES: u64 = 1000
 /// For files. The slowest of 108 parts of STScI's catalogues, of up to 4 MB, took 13 seconds from its start to its end on 2026-12-30.
 const STILL_SECONDS: u64 = 60
 const RETRIES: u64 = 4
-/// Curl does not say why.
-const NOT_WRITTEN: str = "This computer could not write the answer down: its disk may be full"
+/// Curl's exit code if it could not write down what it got (CURLE_WRITE_ERROR, https://curl.se/libcurl/c/libcurl-errors.html).
+const NOT_WRITTEN: u8 = 23
+
+/// The system's numbers for a used-up quota, EDQUOT, which `std.os` does not name: 122 on Linux (asm-generic/errno.h) and 69 on macOS (sys/errno.h).
+/// Each is looked for on both systems: 69 on Linux is ESRMNT, which has nothing to do with a file, and the numbers of macOS end at 107.
+const EDQUOT_LINUX: i32 = 122
+const EDQUOT_MACOS: i32 = 69
+
+/// What the system says about a file for which there is no room, and what to do. Nothing if anything else is wrong with it. This and `NOT_WRITTEN` are all
+/// that decides it, for every command.
+priv fn no_room_for(kind: std.sys.IoKind) -> Option<(str, str)> {
+    let .Other(code) = kind else { return .None }
+    if code == std.os.ENOSPC { return .Some(("$kind", "its disk is full. Make room first")) }
+    // The library knows no words for these.
+    if code == EDQUOT_LINUX || code == EDQUOT_MACOS { return .Some(("disk quota exceeded (error $code)", "your quota on its disk is used up. Delete some of your files first, or ask for a larger quota")) }
+    .None
+}
+
+const NOT_WRITTEN_DOWN: str = "This computer could not write an answer down"
+/// Curl does not say why it could not. It also ends with `NOT_WRITTEN` if it may not write there, and how much room an answer needs is not known either.
+const BY_CURL: str = "$NOT_WRITTEN_DOWN: there may be too little room for it on the disk or in your quota, or curl is not allowed to write to that folder"
+
+/// What came of writing a file of our own beside those that curl writes: every write of this package goes through here.
+priv fn written<T>(move done: std.Result<T, std.sys.IoError>, url: str) -> T fails { Error, std.sys.IoError } {
+    match move done {
+        .Ok(x) => x
+        .Err(e) => {
+            if no_room_for(e.kind) is .Some((says, why)) { fail Error.Full { url: url.clone(), detail: "${e.path}: $says. $NOT_WRITTEN_DOWN: $why" } }
+            fail e
+        }
+    }
+}
 
 /// The lowercase hex SHA-256 of a file and its length, read a piece at a time to its end.
 pub fn digest_file(path: str) -> (str, u64) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -101,7 +135,7 @@ pub fn fetch_live(
         }
     }
     let got = download(cache, url, max_bytes, want, "=https", "", still_seconds, agent, once, question)?.file
-    std.sys.Fs.write_atomic(index, "${got.source.sha256} $url")?
+    written(try std.sys.Fs.write_atomic(index, "${got.source.sha256} $url"), url)?
     got
 }
 
@@ -142,8 +176,8 @@ pub fn fetch_end(cache: str, url: str, len: u64, reuse: bool) -> (Remote, Fetche
     if std.sys.Fs.exists(part)? && recall(part, url, key)?.0 != file.source.sha256 {
         fail Error.Transfer { url: url.clone(), detail: "the server sent other bytes than before for the same tag ${of.tag}, so the tag does not say which file this is" }
     }
-    std.sys.Fs.write_atomic(part, "${file.source.sha256} $key")?
-    std.sys.Fs.write_atomic(index, "${file.source.sha256} ${of.size} ${of.tag} $len $url")?
+    written(try std.sys.Fs.write_atomic(part, "${file.source.sha256} $key"), url)?
+    written(try std.sys.Fs.write_atomic(index, "${file.source.sha256} ${of.size} ${of.tag} $len $url"), url)?
     (of, file)
 }
 
@@ -188,7 +222,7 @@ pub fn fetch_part(cache: str, of: Remote, at: u64, len: u64) -> Fetched
         want = .Some(sha.clone())
     }
     let file = check_part(download(cache, of.url, len, want, "=https", "$at-${at + len - 1}")?, of, at, len)?
-    std.sys.Fs.write_atomic(index, "${file.source.sha256} $key")?
+    written(try std.sys.Fs.write_atomic(index, "${file.source.sha256} $key"), of.url)?
     file
 }
 
@@ -203,7 +237,7 @@ pub fn fetch_pieces(cache: str, url: str, pieces: Vec<(u64, u64)>, sha256: str) 
     let ranges = std.text.join([part_url("", at, len).strip_prefix("#bytes=") ?? "" for (at, len) in pieces], ",")
     let named = "$url#bytes=$ranges"
     if cached(cache, named, sha256) is .Some(got) { return got }
-    let part = new_part(cache, url)?
+    let part = written(try new_part(cache, url), url)?
     defer { let _ = try std.sys.Fs.remove(part) }
     let most: u64 = 0
     for (_, len) in pieces { most += len + PIECE_HEAD }
@@ -213,7 +247,7 @@ pub fn fetch_pieces(cache: str, url: str, pieces: Vec<(u64, u64)>, sha256: str) 
     let got = hex(std.crypto.sha256(bytes))
     if got != sha256 { fail Error.Digest { url: url.clone(), want: sha256.clone(), got } }
     let path = std.path.join(cache, sha256)
-    std.sys.Fs.write_atomic(path, bytes)?
+    written(try std.sys.Fs.write_atomic(path, bytes), url)?
     Fetched { path, source: evidence.Source { url: named, sha256: got, bytes: bytes.len() } }
 }
 
@@ -314,7 +348,7 @@ priv fn download(
     needs { std.sys.Fs, std.sys.Process }
     fails { Error, std.sys.IoError }
 {
-    let part = new_part(cache, url)?
+    let part = written(try new_part(cache, url), url)?
     let kept = false
     // shortcut: a killed run leaves its part file behind; delete `part/` when nothing is running.
     defer { if !kept { let _ = try std.sys.Fs.remove(part) } }
@@ -330,7 +364,7 @@ priv fn download(
     if bytes > max_bytes { fail Error.Transfer { url: url.clone(), detail: "larger than $max_bytes bytes" } }
     if want is .Some(w) && w != sha { fail Error.Digest { url: url.clone(), want: w.clone(), got: sha } }
     let path = std.path.join(cache, sha)
-    std.sys.Fs.rename(part, path)?
+    written(try std.sys.Fs.rename(part, path), url)?
     kept = true
     let file = Fetched { path, source: evidence.Source { url: url.clone(), sha256: sha, bytes } }
     Answer { file, at, size, tag: if said.len() < 3 { "" } else { said[2].clone() } }
@@ -350,7 +384,9 @@ priv fn transfer(url: str, to: str, max_bytes: u64, protocols: str, range: str, 
         let all = out.stderr.trim()
         let said = [l.trim().clone() for l in all.split("\n") if l.starts_with("curl: (")]
         let why = if !said.is_empty() { said[said.len() - 1].clone() } else if !all.is_empty() { all.clone() } else { "curl ended with ${out.status}" }
-        fail Error.Transfer { url: url.clone(), detail: if timed_out(why) { "$why. $SILENT_OR_SLOW" } else if not_written(why) { "$why. $NOT_WRITTEN" } else { why } }
+        // By the number and not by the words: of a short answer curl 8.23.0 says "curl: curl: (23) Failed writing body".
+        if out.status is .Code(NOT_WRITTEN) { fail Error.Full { url: url.clone(), detail: "$why. $BY_CURL" } }
+        fail Error.Transfer { url: url.clone(), detail: if timed_out(why) { "$why. $SILENT_OR_SLOW" } else { why } }
     }
     let lines = out.stdout.split("\n")
     // `--fail` lets odd answers such as "300 Multiple Choices" through, and a server that cannot send

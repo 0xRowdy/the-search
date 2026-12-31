@@ -73,11 +73,17 @@ pub fn main() -> u8 {
 /// minutes in `heat` and 20 in `roman`. That is wanted, because a search that waits longer can still recover: see docs/adr/0002-fetch-with-curl.md.
 const WAIT_MINUTES: u64 = 10
 
-/// Runs a command, and sees to it that an archive that cannot be reached or stays silent is not asked again and again. `heat` and `roman` ask hundreds of
-/// questions, so they wait for it first. All others say what is missing at once.
+/// Runs a command, or all of `verify`, whose parts are commands of their own.
 priv fn started(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    if [a.clone() for a in args if a != "--live" && a != "--json"] == ["verify"] { return verify(args.contains("--live")) }
+    watched(args).0
+}
+
+/// Runs a command, and sees to it that an archive that cannot be reached or stays silent is not asked again and again. `heat` and `roman` ask hundreds of
+/// questions, so they wait for it first. All others say what is missing at once. Also gives whether an answer could not be written down.
+priv fn watched(args: Vec<str>) -> (u8, bool) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     let patience = if is_long(args) { WAIT_MINUTES } else { 0 }
-    provide { SayUnreachable, archive.SkipUnreachable(patience) } { guarded(args) }
+    provide { SayUnreachable, archive.SkipUnreachable(patience), archive.WatchDisk } { (guarded(args), archive.DiskFull.is_full()) }
 }
 
 /// Whether this is one of the searches that ask hundreds of questions. A new run of one goes on with the answers that an earlier one got.
@@ -94,6 +100,7 @@ layer SayUnreachable: archive.Notice needs { std.sys.Stdio } {
 priv fn guarded(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
     try { run(args)? } catch {
         archive.Error.Transfer { url, detail } => complain("cannot fetch ${briefly(url)}: $detail${if is_long(args) { ". What is complete is kept in the folder $CACHE, and a new run goes on from there" } else { "" }}")
+        archive.Error.Full { url, detail } => complain("cannot fetch ${briefly(url)}: $detail. What is complete is kept in the folder $CACHE, and a new run goes on from there")
         archive.Error.Digest { url, want, got } => complain("$url has SHA-256 $got, expected $want")
         air.Bad.Format { detail } => complain("cannot use this spectrum: $detail")
         archive.Error.Changed { url, want, got } => complain("$url changed while it was read: $got, not $want")
@@ -199,7 +206,6 @@ priv fn run(all: Vec<str>) -> u8
         std.sys.Stdio.write_out("$VERSION\n")?
         return 0
     }
-    if args.len() == 1 && args[0] == "verify" { return verify(live) }
     if args.len() == 2 && args[0] == "verify" && known_answers(args[1], live)? is .Some(known) { return show_known(known)? }
     if args[0] == "sky" && sweep_of(args.slice(1, args.len()), strip) is .Some(sweep) { return sky_now(sweep, json)? }
     if args.len() >= 1 && args[0] == "targets" { return show_targets(args.slice(1, args.len()), json)? }

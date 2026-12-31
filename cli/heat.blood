@@ -75,7 +75,7 @@ priv fn tools_from(got: archive.Fetched) -> HeatTools needs { std.sys.Fs, std.ta
 /// What came of one of several questions.
 priv enum Reply {
     Answer(archive.Fetched)
-    Lost { url: str, detail: str }
+    Lost(archive.Error)
     /// It was not put, because another was lost.
     NotPut
 }
@@ -92,9 +92,10 @@ priv fn ask_all(questions: Vec<str>, fresh: bool = false) -> Vec<archive.Fetched
     let answers = std.tasks.for_n_bounded(n, 5) { i =>
         if std.sync.Atomic.load(lost, .Acquire) { return Reply.NotPut }
         let got = try { Reply.Answer(ask_gaia(questions[i], waits, fresh)?) } catch {
-            archive.Error.Transfer { url, detail } => Reply.Lost { url, detail }
-            archive.Error.Digest { url, .. } | archive.Error.Changed { url, .. } => Reply.Lost { url, detail: "changed since it was last fetched" }
-            std.sys.IoError { path, kind } => Reply.Lost { url: gaia_url(questions[i]), detail: at_file(path, kind) }
+            archive.Error.Transfer { url, detail } => Reply.Lost(.Transfer { url, detail })
+            archive.Error.Full { url, detail } => Reply.Lost(.Full { url, detail })
+            archive.Error.Digest { url, .. } | archive.Error.Changed { url, .. } => Reply.Lost(.Transfer { url, detail: "changed since it was last fetched" })
+            std.sys.IoError { path, kind } => Reply.Lost(.Transfer { url: gaia_url(questions[i]), detail: at_file(path, kind) })
         }
         if got is .Answer(_) { std.sys.Stdio.eprintln("  Gaia question ${i + 1} of $n") } else { std.sync.Atomic.store(lost, true, .Release) }
         got
@@ -104,11 +105,13 @@ priv fn ask_all(questions: Vec<str>, fresh: bool = false) -> Vec<archive.Fetched
 
 /// Every answer, or why there is no such thing. A report from a part of the sample would look like one from all of it.
 priv fn all_of(replies: Vec<Reply>) -> Vec<archive.Fetched> fails { archive.Error } {
+    // Several can be lost at one time. Of a disk without room the user has to hear, because nobody else can mend that.
+    for r in replies { if r is .Lost(why) && why is .Full { .. } { fail why.clone() } }
     let out: Vec<archive.Fetched> = []
     for r in replies {
         match r {
             .Answer(f) => out.push(f.clone())
-            .Lost { url, detail } => fail archive.Error.Transfer { url: url.clone(), detail: detail.clone() }
+            .Lost(why) => fail why.clone()
             .NotPut => {}
         }
     }
@@ -157,20 +160,22 @@ priv fn all_tiles() -> Vec<heat.Tile> needs { std.sys.Fs, std.sys.Process } fail
 
 /// Asks IRSA for pictures and dust, and two copies of VizieR for catalogued sources, at a star's place.
 /// What does not answer stays `None`, and the checks then say they could not run. A made-up swarm is in no
-/// picture, so for those `pictures` is false. With `fresh`, answers in the cache do not count.
+/// picture, so for those `pictures` is false. With `fresh`, answers in the cache do not count. Like everything that asks, this fails only if an
+/// answer could not be written down: then every other one would be lost too, and no archive is to blame.
 priv fn look_around(s: heat.Star, tiles: Vec<heat.Tile>, pictures: bool, fresh: bool = false) -> (heat.Surroundings, Vec<evidence.Source>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { archive.Error }
 {
     let sources: Vec<evidence.Source> = []
-    let haze = ask_haze(s.ra, s.dec, fresh, mut sources)
+    let haze = ask_haze(s.ra, s.dec, fresh, mut sources)?
     if heat.too_hazy(haze) { return (heat.Surroundings { w3: .None, w4: .None, near: heat.nothing_searched(), haze, survey: .None, lotss: .None, made_up: .None }, move sources) }
     let around = heat.Surroundings {
         haze,
-        w3: if pictures { ask(picture_url(s, tiles, "w3"), fresh, mut sources) { file => try heat.read_image(file) } } else { .None },
-        w4: if pictures { ask(picture_url(s, tiles, "w4"), fresh, mut sources) { file => try heat.read_image(file) } } else { .None },
-        near: ask_vizier(near_question(s), fresh, mut sources),
-        survey: ask_survey(s, fresh, mut sources),
-        lotss: ask_lotss(s, fresh, mut sources),
+        w3: if pictures { ask(picture_url(s, tiles, "w3"), fresh, mut sources) { file => try heat.read_image(file) }? } else { .None },
+        w4: if pictures { ask(picture_url(s, tiles, "w4"), fresh, mut sources) { file => try heat.read_image(file) }? } else { .None },
+        near: ask_vizier(near_question(s), fresh, mut sources)?,
+        survey: ask_survey(s, fresh, mut sources)?,
+        lotss: ask_lotss(s, fresh, mut sources)?,
         made_up: .None,
     }
     (move around, move sources)
@@ -184,28 +189,28 @@ priv fn near_question(s: heat.Star) -> str {
 }
 
 /// Asks IRSA how bright the dust is at 100 micrometres at a place, in MJy/sr.
-priv fn ask_haze(ra: f64, dec: f64, fresh: bool, mut sources: Vec<evidence.Source>) -> Option<f64> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn ask_haze(ra: f64, dec: f64, fresh: bool, mut sources: Vec<evidence.Source>) -> Option<f64> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { archive.Error } {
     let signed = if dec < 0.0 { fixed(dec, 6) } else { "%2B${fixed(dec, 6)}" }
     ask("https://irsa.ipac.caltech.edu/cgi-bin/DUST/nph-dust?locstr=${fixed(ra, 6)}+$signed+equ+j2000&regSize=2", fresh, mut sources) { file =>
         try heat.read_haze(std.text.from_utf8_lossy(file))
-    }
+    }?
 }
 
 /// Asks the sky viewer of the DESI Legacy Surveys for everything in data release 11 within 15 arcseconds or so.
-priv fn ask_survey(s: heat.Star, fresh: bool, mut sources: Vec<evidence.Source>) -> Option<heat.Survey> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn ask_survey(s: heat.Star, fresh: bool, mut sources: Vec<evidence.Source>) -> Option<heat.Survey> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { archive.Error } {
     let up = 15.0 / 3600.0
     let across = up / std.f64.cos(s.dec * std.f64.PI / 180.0)
     ask("https://www.legacysurvey.org/viewer/ls-dr11/cat.fits?ralo=${fixed(s.ra - across, 6)}&rahi=${fixed(s.ra + across, 6)}&declo=${fixed(s.dec - up, 6)}&dechi=${fixed(s.dec + up, 6)}", fresh, mut sources) { file =>
         try heat.read_survey(file, s.id)
-    }
+    }?
 }
 
 /// Asks ASTRON what LoTSS DR3 lists around a star. South of the survey nobody needs to be asked.
-priv fn ask_lotss(s: heat.Star, fresh: bool, mut sources: Vec<evidence.Source>) -> Option<heat.Lotss> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn ask_lotss(s: heat.Star, fresh: bool, mut sources: Vec<evidence.Source>) -> Option<heat.Lotss> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { archive.Error } {
     let .Some(sql) = heat.query_lotss(s) else { return .Some(.TooFarSouth) }
     let url = "https://vo.astron.nl/tap/sync$QUESTION"
     std.enc.push_percent(mut url, sql, .Component)
-    ask(url, fresh, mut sources) { file => try heat.read_lotss(std.text.from_utf8_lossy(file), s) }
+    ask(url, fresh, mut sources) { file => try heat.read_lotss(std.text.from_utf8_lossy(file), s) }?
 }
 
 priv fn picture_url(s: heat.Star, tiles: Vec<heat.Tile>, band: str) -> str requires tiles.len() > 0 {
@@ -216,14 +221,20 @@ priv fn picture_url(s: heat.Star, tiles: Vec<heat.Tile>, band: str) -> str requi
 /// Whether to take answers from the cache, for each time we ask.
 priv fn from_cache(fresh: bool) -> Vec<bool> { if fresh { [false] } else { [true, false] } }
 
+/// Does `work` for 0 to `n` - 1, which asks archives, five at a time. Once an answer could not be written down, no other is begun, and this fails.
+priv fn five_at_a_time<T: std.Portable>(n: u64, work: |u64| -> std.Result<T, archive.Error> from {}) -> Vec<T> needs { std.tasks.Tasks } fails { archive.Error } {
+    std.tasks.all_n(n, 5, work)?
+}
+
 /// Fetches one answer and reads it. An unreadable answer in the cache is asked for once more: services
 /// sometimes send an error page as if all were well. A question that had no answer in its time is not.
 priv fn ask<T>(url: str, fresh: bool, mut sources: Vec<evidence.Source>, parse: |[u8]| -> std.Result<T, heat.Bad>) -> Option<T>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { archive.Error }
 {
     let (told, late) = (false, false)
     for reuse in from_cache(fresh) {
-        let got = if late { continue } else { answer(url, reuse, mut told, mut late) ?? continue }
+        let got = if late { continue } else { answer(url, reuse, mut told, mut late)? ?? continue }
         let file = std.sys.Fs.read(got.path) ?? continue
         match parse(file) {
             .Ok(read) => { sources.push(got.source.clone()); return .Some(read) }
@@ -236,12 +247,14 @@ priv fn ask<T>(url: str, fresh: bool, mut sources: Vec<evidence.Source>, parse: 
 
 /// `told` becomes whether the question was not put, because its archive could not be reached. The user has been told that
 /// once, and is not told again for every star. `late` becomes whether it was put and had no answer in its time.
-priv fn answer(url: str, reuse: bool, mut told: bool, mut late: bool) -> Option<archive.Fetched> needs { std.sys.Fs, std.sys.Process } {
+priv fn answer(url: str, reuse: bool, mut told: bool, mut late: bool) -> Option<archive.Fetched> needs { std.sys.Fs, std.sys.Process } fails { archive.Error } {
     told = false
     late = false
     try { .Some(archive.fetch_live(CACHE, url, 10_000_000, reuse, ANSWER_SECONDS)?) } catch {
         archive.Error.Transfer { detail, .. } => { told = archive.left_alone(detail); late = archive.timed_out(detail); .None }
         archive.Error.Digest { .. } | archive.Error.Changed { .. } | std.sys.IoError { .. } => .None
+        // No room to write it down.
+        _ => ?
     }
 }
 
@@ -253,12 +266,13 @@ const VIZIERS: [str; 2] = ["https://vizier.idia.ac.za", "https://vizier.cfa.harv
 /// the other. Answers in the cache can have gaps too, so with those alone we ask both copies afresh.
 priv fn ask_vizier(question: str, fresh: bool, mut sources: Vec<evidence.Source>) -> heat.Nearby
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { archive.Error }
 {
     let near = heat.nothing_searched()
     let (told, late) = ([false, false], [false, false])
     for reuse in from_cache(fresh) {
         for i in 0..VIZIERS.len() {
-            let got = if late[i] { continue } else { answer("${VIZIERS[i]}$question", reuse, mut told[i], mut late[i]) ?? continue }
+            let got = if late[i] { continue } else { answer("${VIZIERS[i]}$question", reuse, mut told[i], mut late[i])? ?? continue }
             let file = std.sys.Fs.read(got.path) ?? continue
             let read = try heat.read_near(std.text.from_utf8_lossy(file))
             if read is .Ok(more) && near.fill(more) { sources.push(got.source.clone()) }
@@ -302,22 +316,23 @@ priv fn in_silence(s: Silence, found: u64) -> str {
 /// are not counted at all, and if they are too many nothing is measured. Also how far the swarms got that the cuts let through.
 priv fn through_checks(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, tiles: Vec<heat.Tile>) -> (evidence.Recovery, Vec<ceiling.Ceiling>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+    fails { archive.Error }
 {
     let n = std.num.min(CHECKED, random.len())
-    let looked: Vec<(Option<bool>, Option<evidence.Detection>)> = std.tasks.for_n_bounded(n, 5) { i =>
+    let looked: Vec<(Option<bool>, Option<evidence.Detection>)> = five_at_a_time(n) { i =>
         let s = random[i * random.len() / n].clone()
-        let .Some(c) = heat.found(s, tools.templates, tools.coarse, usual, 0.5, 200.0, 2024) else { return (.Some(false), .None) }
-        let (around, _) = look_around(s, tiles, false)
-        if !all_answered(around) { return (.None, .None) }
+        let .Some(c) = heat.found(s, tools.templates, tools.coarse, usual, 0.5, 200.0, 2024) else { return .Ok((Option.Some(false), .None)) }
+        let (around, _) = match try look_around(s, tiles, false) { .Ok(x) => x, .Err(e) => return .Err(e) }
+        if !all_answered(around) { return .Ok((.None, .None)) }
         around.made_up = .Some(heat.measured_at_star(c.star, 2024))
         let d = heat.report_on(c, .None, tools.templates, around, usual, searched, [])
         // A made-up swarm is in no picture.
         d.checks = [k.clone() for k in d.checks if k.name != "heat beside the star"]
-        (.Some(!(d.checks.any { k => k.outcome is .Explained })), .Some(d))
-    }
+        .Ok((.Some(!(d.checks.any { k => k.outcome is .Explained })), .Some(d)))
+    }?
     let back = [through for (through, _) in looked]
     let silent = back.count { b => b is .None }
-    let fair = silent == 0 || enough(back, random, tools, usual)
+    let fair = silent == 0 || enough(back, random, tools, usual)?
     let unsure = if silent == 0 { "" } else { "${if fair { ". The true share is probably higher" } else { "" }}. Not counted: $silent that the cuts found, but about which there is no usable answer from some archive" }
     let hits: u64 = 0
     let asked: u64 = 0
@@ -334,13 +349,14 @@ priv fn through_checks(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
 /// the cuts miss their swarm, or they lie behind bright dust. All of those count as missed, so too many of them make a false share.
 priv fn enough(back: Vec<Option<bool>>, random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { archive.Error }
 {
     let need: u64 = 0
     let had: u64 = 0
     for i in 0..back.len() {
         if back[i] is .Some(false) {
             let s = random[i * random.len() / back.len()].clone()
-            if heat.found(s, tools.templates, tools.coarse, usual, 0.5, 200.0, 2024) is .None || heat.too_hazy(ask_haze(s.ra, s.dec, false, mut [])) { continue }
+            if heat.found(s, tools.templates, tools.coarse, usual, 0.5, 200.0, 2024) is .None || heat.too_hazy(ask_haze(s.ra, s.dec, false, mut [])?) { continue }
         }
         need += 1
         if back[i] is .Some(_) { had += 1 }
@@ -401,11 +417,11 @@ priv fn chance_control(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
 {
     if random.is_empty() { return .Err(NONE_NEAR) }
     let n = std.num.min(CHECKED, random.len())
-    let hazes = std.tasks.for_n_bounded(n, 5) { i =>
+    let hazes = five_at_a_time(n) { i =>
         let ignored: Vec<evidence.Source> = []
         let s = random[i * random.len() / n].clone()
-        ask_haze(s.ra, s.dec, false, mut ignored)
-    }
+        try ask_haze(s.ra, s.dec, false, mut ignored)
+    }?
     let answered: u64 = 0
     let clear: Vec<heat.Star> = []
     for i in 0..n {
@@ -466,15 +482,16 @@ const DRAWS: u64 = 50
 /// places of the stars. `silent_about` says what of `found` and `left` is due to archives that did not answer about the stars found.
 priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usual, searched: f64, tiles: Vec<heat.Tile>, found: u64, left: u64, silent_about: Silence) -> (Result<evidence.Control, str>, Result<evidence.Control, str>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+    fails { archive.Error }
 {
     if random.is_empty() { return (.Err(NONE_NEAR), .Err(NONE_NEAR)) }
     let each = searched / random.len().to_f64()
     let all = heat.lifted_by_noise(random, tools.templates, tools.coarse, usual, DRAWS, 2024)
-    let hazes = std.tasks.for_n_bounded(all.len(), 5) { i =>
+    let hazes = five_at_a_time(all.len()) { i =>
         let ignored: Vec<evidence.Source> = []
         let s = all[i][0].found.star.clone()
-        ask_haze(s.ra, s.dec, false, mut ignored)
-    }
+        try ask_haze(s.ra, s.dec, false, mut ignored)
+    }?
     let placed: Vec<Vec<heat.Spike>> = []
     let lifted: Vec<Vec<heat.Spike>> = []
     for i in 0..all.len() {
@@ -499,17 +516,18 @@ priv fn noise_controls(random: Vec<heat.Star>, tools: HeatTools, usual: heat.Usu
         passed: std.f64.round(stars).to_u64(),
     }
     // A place says the same about every spike of its star. The light at 12 micrometres is real, and so is its picture.
-    let looks: Vec<Option<Vec<heat.Spike>>> = std.tasks.for_n_bounded(lifted.len(), 5) { i =>
+    let looks: Vec<Option<Vec<heat.Spike>>> = five_at_a_time(lifted.len()) { i =>
         let s = lifted[i][0].found.star
-        let (around, ignored) = look_around(s, tiles, false)
-        if !all_answered(around) { return .None }
-        around.w3 = ask(picture_url(s, tiles, "w3"), false, mut ignored) { file => try heat.read_image(file) }
-        if around.w3 is .None { return .None }
+        let (around, ignored) = match try look_around(s, tiles, false) { .Ok(x) => x, .Err(e) => return .Err(e) }
+        if !all_answered(around) { return .Ok(.None) }
+        let picture = try ask(picture_url(s, tiles, "w3"), false, mut ignored) { file => try heat.read_image(file) }
+        around.w3 = match picture { .Ok(x) => x.clone(), .Err(e) => return .Err(e.clone()) }
+        if around.w3 is .None { return .Ok(.None) }
         let through: Vec<heat.Spike> = []
-        if heat.beside_at_12(s, around) { return .Some(through) }
+        if heat.beside_at_12(s, around) { return .Ok(.Some(through)) }
         for x in lifted[i] { if !(std.slice.any(heat.checks(x.found, tools.templates, around, usual, searched)) { k => k.outcome is .Explained }) { through.push(x.clone()) } }
-        .Some(move through)
-    }
+        .Ok(.Some(move through))
+    }?
     let known: Vec<Vec<heat.Spike>> = []
     let through: Vec<Vec<heat.Spike>> = []
     for i in 0..lifted.len() { if looks[i] is .Some(t) { known.push(lifted[i].clone()); through.push(t.clone()) } }
@@ -602,17 +620,17 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
         }
     }
 
-    let (through, ceilings) = through_checks(random, tools, usual, searched, tiles)
+    let (through, ceilings) = through_checks(random, tools, usual, searched, tiles)?
     recovered.push(through.clone())
     let n = last.kept.len()
-    let looked = std.tasks.for_n_bounded(n, 5) { i =>
+    let looked = five_at_a_time(n) { i =>
         let c = last.kept[i]
-        let (around, seen) = look_around(c.star, tiles, true)
+        let (around, seen) = match try look_around(c.star, tiles, true) { .Ok(x) => x, .Err(e) => return .Err(e) }
         seen.push(follow_ups[from.get(c.star.id) ?? 0].source.clone())
         std.sys.Stdio.eprintln("  looked around star ${i + 1} of $n")
         let look = (heat.report_on(c, tools.fine.fit(c.star.mag), tools.templates, around, usual, searched, seen), heat.heat_offset(c.star, around))
-        (move look, lacks_answer(around), around.haze is .None)
-    }
+        .Ok((move look, lacks_answer(around), around.haze is .None))
+    }?
     let detections: Vec<evidence.Detection> = []
     let looks: Vec<(evidence.Detection, Option<(f64, f64)>)> = []
     let silence = Silence { stars: 0, open: 0, dust: 0 }
@@ -625,7 +643,7 @@ priv fn search(tools: HeatTools, picked: Vec<archive.Fetched>, tiles: Vec<heat.T
     let places = by_place(looks)
     let by_chance = chance_control(random, tools, usual, searched, places, mut sources)?
     let left = detections.count { d => !(d.status() is .Rejected) }
-    let (noise, noise_left) = noise_controls(random, tools, usual, searched, tiles, places.clear, left, silence)
+    let (noise, noise_left) = noise_controls(random, tools, usual, searched, tiles, places.clear, left, silence)?
     let tried: Vec<(str, Result<evidence.Control, str>)> = [
         ("magnitudes turned around", if stars.is_empty() { .Err("the archive has no star so near that WISE detects cleanly in W3 and W4") } else { .Ok(evidence.Control { what: CONTROL.clone(), passed: fooled }) }),
         ("chance alignments", by_chance), ("noise at 22 micrometres", noise), ("noise at 22 micrometres that the checks leave", noise_left),

@@ -16,7 +16,7 @@ layer Curl(): std.sys.Process, Asked needs { std.sys.Fs, std.sys.Clock } {
         let stderr = std.sys.Fs.read_text("says") ?? ""
         if stderr == NO_CURL { fail std.sys.IoError { path: "curl", kind: .NotFound } }
         let at_last = std.sys.Fs.read_text("at_last") ?? ""
-        if !stderr.is_empty() && at_last.is_empty() { return std.sys.Output { status: .Code(28), stdout: std.sys.Fs.read_text("status") ?? "", stderr } }
+        if !stderr.is_empty() && at_last.is_empty() { return std.sys.Output { status: .Code(if stderr.contains("(23) ") { 23 } else { 28 }), stdout: std.sys.Fs.read_text("status") ?? "", stderr } }
         for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], "abc")? } }
         std.sys.Output { status: .Code(0), stdout: if at_last.is_empty() { "200" } else { at_last }, stderr }
     }
@@ -35,7 +35,7 @@ layer Heard: Notice needs { std.sys.Fs } {
 
 /// What went wrong with a question, or "" if it was answered.
 priv fn asking(url: str, seconds: u64 = 100, once: bool = false) -> str needs { std.sys.Fs, std.sys.Process } {
-    try { let _ = fetch_live("c", url, 100, false, seconds, "", once)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" }
+    try { let _ = fetch_live("c", url, 100, false, seconds, "", once)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Full { detail, .. } => "full: $detail", Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" }
 }
 
 // As curl said it on 2026-12-28, in https://github.com/0xRowdy/the-search/actions/runs/52285040417.
@@ -682,7 +682,7 @@ test "what the real curl says about a port where nothing listens is understood" 
                 // One second is enough for two tries.
                 let v: Vec<str> = []
                 for i in 0..2 {
-                    v.push(try { let _ = fetch_live(dir, "https://127.0.0.1:1/$i", 100, false, 1)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" })
+                    v.push(try { let _ = fetch_live(dir, "https://127.0.0.1:1/$i", 100, false, 1)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | Error.Full { .. } | std.sys.IoError { .. } => "something else" })
                 }
                 v
             }
@@ -703,7 +703,7 @@ test "a server that takes the connection and stays silent is asked three questio
                 let v: Vec<str> = []
                 for i in 0..200 {
                     // Archives are only asked over https. This is what `fetch_live` does, but without the encryption.
-                    v.push(try { let _ = transfer("http://127.0.0.1:$port/$i", "$dir/a", 100, "=http", "", 1)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | std.sys.IoError { .. } => "something else" })
+                    v.push(try { let _ = transfer("http://127.0.0.1:$port/$i", "$dir/a", 100, "=http", "", 1)?; "" } catch { Error.Transfer { detail, .. } => detail.clone(), Error.Digest { .. } | Error.Changed { .. } | Error.Full { .. } | std.sys.IoError { .. } => "something else" })
                 }
                 v
             }
@@ -714,3 +714,127 @@ test "a server that takes the connection and stays silent is asked three questio
         assert std.sys.Clock.now() - start < 30 * SECOND
     }
 }
+
+test "once an answer could not be written down nobody is asked anything more, whoever it is, and nobody is said to be out of reach" {
+    // Be it a question that curl may put again, or one that is put once, and whatever curl's words are.
+    for (once, says) in [(false, NO_ROOM), (true, NO_ROOM), (false, NO_ROOM_SHORT), (true, NO_ROOM_SHORT)] {
+        let full = "full: $says$EITHER"
+        provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Test, SkipUnreachable(10) } {
+            assert asking("https://a.example/1", 100, once) == ""
+            std.sys.write_text("says", "$says\n")?
+            std.sys.write_text("status", "200")?
+            assert asking("https://a.example/2", 100, once) == full
+            // Another task was still writing a file. What it meets is not what ended the search.
+            DiskFull.heard("c/$ABC: disk quota exceeded")
+            // There would be room again, but the search is over.
+            std.sys.Fs.remove("says")?
+            for again in [false, true] { for url in ["https://a.example/2", "https://a.example/3", "https://b.example/1"] { assert asking(url, 100, again) == full } }
+            assert Asked.times("example") == 2 && std.sys.Clock.now() == 10 * SECOND && !std.sys.Fs.exists("out")?
+            // Another program than curl is still run.
+            let other = std.sys.command("other")
+            other.args = ["other"]
+            assert std.sys.Process.run_status(other)?.status is .Code(0) && Asked.times("other") == 1
+        }
+    }
+}
+
+/// How often a.example was asked.
+service Knocks { fn times() -> u64 }
+
+/// Nobody is there at a.example. While that is waited for, b.example answers, and either curl cannot write it down, or `by_us`, the program cannot give
+/// it its name. The time is made up, but both tasks really run at once: the clock stands still until that has failed, or for ten seconds at most.
+layer FullMeanwhile(by_us: bool): std.sys.Process, std.sys.Clock, Knocks needs { std.sys.Fs, std.sys.Clock } {
+    let time: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let waits: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let failed: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let knocks: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if cmd.args[cmd.args.len() - 1].contains("a.example") {
+            let _ = std.sync.Atomic.fetch_add(knocks, 1, .AcqRel)
+            return std.sys.Output { status: .Code(28), stdout: "000\n\n", stderr: SILENT }
+        }
+        for _ in 0..10_000 { if std.sync.Atomic.load(waits, .Acquire) { break }; std.sys.Clock.sleep(std.time.millis(1)) }
+        std.sync.Atomic.store(failed, true, .Release)
+        if !by_us { return std.sys.Output { status: .Code(23), stdout: "200\n\n", stderr: "$NO_ROOM\n" } }
+        for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], "abc")? } }
+        std.sys.Output { status: .Code(0), stdout: "200\n\n", stderr: "" }
+    }
+    fn now() -> u64 { std.sync.Atomic.load(time, .Acquire) }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) {
+        std.sync.Atomic.store(waits, true, .Release)
+        for _ in 0..10_000 { if std.sync.Atomic.load(failed, .Acquire) { break }; std.sys.Clock.sleep(std.time.millis(1)) }
+        // The next question to a.example is 15 of these away.
+        std.sys.Clock.sleep(std.time.millis(20))
+        let _ = std.sync.Atomic.fetch_add(time, d.ns.to_u64(), .AcqRel)
+    }
+    fn times() -> u64 { std.sync.Atomic.load(knocks, .Acquire) }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+/// No file gets its last name: the disk is full.
+layer NoNames(): std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } { fail std.sys.IoError { path: to.clone(), kind: .Other { code: std.os.ENOSPC } } }
+    ..
+}
+
+test "a question that waits for an archive does not wait on once there is no room, whoever found that out" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (by_us, says) in [(false, "$NO_ROOM$EITHER"), (true, "c/$ABC: No space left on device")] {
+            provide { std.sys.MemFs, NoNames, Heard, FullMeanwhile(by_us) } {
+                provide { SkipUnreachable(10), WatchDisk } {
+                    let whys = std.tasks.for_n_bounded(2, 2) { i => asking(if i == 0 { "https://a.example/1" } else { "https://b.example/1" }) }
+                    // What the program finds out itself is told with it, in the words of the test above.
+                    assert whys.len() == 2 && whys.all({ w => w.starts_with("full: $says") })
+                }
+                // It was asked once and then waited for. Without the other it would be asked again and again for ten minutes.
+                assert Knocks.times() == 1
+            }
+        }
+    }
+}
+
+// Counted by hand, as in archive_tests.blood: the first answer takes 6 writes, and the second the next 6. Curl is run after the first two of them.
+test "once there is no room for a file of the program nobody is asked anything more, and any other trouble with a file ends one question only" {
+    for nth in 7u64..13 {
+        let put: u64 = if nth > 8 { 2 } else { 1 }
+        for (code, more, says) in [(std.os.ENOSPC, 0u64, "No space left on device"), (122, 0, "disk quota exceeded (error 122)"), (std.os.EIO, 3, "")] {
+            // Curl's own writes do not count.
+            provide { std.sys.MemFs, std.sys.Clock.Test, Curl, Heard } {
+                provide { OneFails(nth, code) } {
+                    provide { SkipUnreachable(10), WatchDisk } {
+                        assert asking("https://a.example/1") == "" && asking("https://a.example/2") != ""
+                        for url in ["https://a.example/3", "https://b.example/1", "https://b.example/2"] {
+                            // There is room again, but the search is over.
+                            assert asking(url) == (if says.is_empty() { "" } else { "full: c/somewhere: $says$EITHER" })
+                        }
+                        assert Asked.times("example") == put + more
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The write with this number fails with `code`, counted as in `NoRoom`, and all others are fine: somebody has made room again.
+layer OneFails(nth: u64, code: i32): std.sys.Fs needs { std.sys.Fs } {
+    let writes: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn make_dir_all(path: str) fails { std.sys.IoError } { if next(writes) == nth { fail gone(code) }; std.sys.Fs.make_dir_all(path)? }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if !(how is .Read) && next(writes) == nth { fail gone(code) }
+        std.sys.Fs.open(path, how)?
+    }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } { if next(writes) == nth { fail gone(code) }; std.sys.Fs.open_mode_os(path, how, mode)? }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { if next(writes) == nth { fail gone(code) }; std.sys.Fs.write_all(fd, bytes)? }
+    fn rename(from: str, to: str) fails { std.sys.IoError } { if next(writes) == nth { fail gone(code) }; std.sys.Fs.rename(from, to)? }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } { if next(writes) == nth { fail gone(code) }; std.sys.Fs.rename_os(from, to)? }
+    ..
+}
+
+priv fn next(writes: std.sync.Shared<std.sync.Mutex<u64>>) -> u64 { std.sync.Shared.with_mutex<u64, u64>(writes) { n => n += 1; n } }
+priv fn gone(code: i32) -> std.sys.IoError { std.sys.IoError { path: "c/somewhere", kind: .Other { code } } }

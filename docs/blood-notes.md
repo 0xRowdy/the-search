@@ -40,6 +40,8 @@ Things that cost us time in Blood 0.0.24. The compiler and `blood guide` win if 
 - `test_caps` covers `test` blocks. Test helper functions say `needs { .. }`.
 - A layer can keep state that tasks share: `let m: std.sync.Shared<std.sync.Mutex<T>> = std.sync.Shared.new_mutex<T>(..)`, and
   `std.sync.Shared.with_mutex<T, R>(m) { v => .. }` in its functions. A layer that wraps its own service needs no new signatures.
+- A layer that wraps its own service, such as `layer NoRoom(..): std.sys.Fs needs { std.sys.Fs }`, can end with `..`. What it does
+  not name goes on to the one below. That works for a layer of one service only.
 - A capability that a package gains has to be granted in every `package.blood` that depends on it, those in `tools/check` too.
 - `blood test --release` refuses a test that uses `Tasks.Deterministic` and nothing real, though the debug run takes it. Put it
   in a test that also reads a file (`std.sys.Host`) or uses `PoolTasks`.
