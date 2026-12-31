@@ -159,4 +159,7 @@ drifts that were tried (medians), four were already followed as well, and the ch
 This note is about one rule, in one form, and about one copy that stands out. It does not say that no fair rule exists. The reviewer found a lead: places must agree more closely than today. It was found after seeing these numbers, on the same three bands, so it proves nothing yet. It stands with its numbers in
 [issue 30](https://github.com/0xRowdy/the-search/issues/30), and needs its own plan, its own bar and other stars.
 
+**Added on 2026-12-31.** [Note 26](26-how-well-does-a-copy-fit.md) is such a plan, and it was not counted. One reason concerns this note too: Wolf 359 was observed in the same night as Ross 128, and its last scan starts 389 seconds before the first of Ross 128. So for a number chosen on Ross 128 it was never as independent as bar 6 takes
+it to be. It was not asked, so no result here changes.
+
 **The scans** are those of results-5. Their addresses and SHA-256 are in its reports ([docs/results.md](../results.md)).
