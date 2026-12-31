@@ -69,13 +69,23 @@ priv fn found(stars: Vec<Star>, limits: Limits, about: About) -> (evidence.Repor
     } else {
         "Made-up signals were hidden in the ${quiet.len()} light curves where nothing was found and that are not known to be galaxies, $PER_SIGNAL of each kind. A made-up dip is deepest on any day between the first and the last measurement of its light curve, whether the star was measured on that day or not. One counts as found if it passes the search and no check explains it away. The ranges given are those of one try on each light curve."
     }
+    let controls: Vec<evidence.Control> = []
+    let not_run = ""
+    // Where nothing was searched a control would show nothing either.
+    if !searched.is_empty() {
+        controls = upside_down(searched, limits)
+        match within_nights(searched, limits) {
+            .Ok(c) => { controls.push(c.clone()) }
+            .Err(why) => { not_run = " The control for dips within a night, one of 4, could not be run, because $why." }
+        }
+    }
     let r = evidence.Report {
         channel: .Sky,
         origin: .Real,
-        searched: "${about.searched} Passed the cuts, before any check: $passed.${not_searched(stars, limits)}${not_shown(searched, limits)} No change is given a chance of being noise, because nothing that we can count is fair. If the nights are put in another order, slow changes of ordinary stars are lost, and some of these stars seem to have them. If the light curves are turned upside down, too few false dips come up, because single nights are too faint more often than too bright. $hidden",
+        searched: "${about.searched} Passed the cuts, before any check: $passed.${not_searched(stars, limits)}${not_shown(searched, limits)}$not_run No change is given a chance of being noise, because nothing that we can count is fair. If the nights are put in another order, slow changes of ordinary stars are lost, and some of these stars seem to have them. If the light curves are turned upside down, too few false dips come up, because single nights are too faint more often than too bright. $hidden",
         targets: searched.len(),
         detections: move detections,
-        controls: controls(searched, limits),
+        controls: move controls,
         recovered: [],
         terms: about.terms.clone(),
         sources: about.sources.clone(),
@@ -136,27 +146,28 @@ priv fn not_shown(searched: Vec<Star>, limits: Limits) -> str {
 /// How many times the nights of every star are shuffled. One round finds a false dip or none, which says little.
 const SHUFFLES: u64 = 50
 
-/// The same search where nothing can have dimmed, before any check. The last one is left out if no star has enough
-/// nights for it.
-priv fn controls(searched: Vec<Star>, limits: Limits) -> Vec<evidence.Control> needs { std.tasks.Tasks } {
-    let upside_down = std.tasks.par_map_dynamic(searched, 1) { s => look(s.flipped(), limits) }
-    let out = [evidence.Control {
+/// The same search where nothing can have dimmed, before any check.
+priv fn upside_down(searched: Vec<Star>, limits: Limits) -> Vec<evidence.Control> needs { std.tasks.Tasks } {
+    let events = std.tasks.par_map_dynamic(searched, 1) { s => look(s.flipped(), limits) }
+    [evidence.Control {
         what: "${kind.plural()} upside down. The same light curves mirrored, so that only a brightening can pass. A fault that only takes light away cannot show here",
-        passed: number_of(upside_down, kind),
+        passed: number_of(events, kind),
     } for kind in [Kind.Dip, .Fade]]
+}
+
+/// The same within the nights, or why it could not be run.
+priv fn within_nights(searched: Vec<Star>, limits: Limits) -> Result<evidence.Control, str> needs { std.tasks.Tasks } {
     let steady: Vec<Star> = []
     for s in searched {
         let c = s.within_nights()
         if limits.can_search(c) { steady.push(c) }
     }
-    if !steady.is_empty() {
-        let within = std.tasks.par_map_dynamic(steady, 1) { s => look(s, limits) }
-        out.push(evidence.Control {
-            what: "dips within a night. The first exposure of each night against the others of that night in the same band, so that nothing slower than hours can pass, and a bad exposure can. A night that is bad as a whole cannot show here, nor one with a single exposure, nor measuring beside the star. ${steady.len()} of the ${searched.len()} light curves have enough nights with two exposures",
-            passed: number_of(within, .Dip),
-        })
-    }
-    out
+    if steady.is_empty() { return .Err("none of the ${searched.len()} light curves has enough nights with two exposures") }
+    let within = std.tasks.par_map_dynamic(steady, 1) { s => look(s, limits) }
+    .Ok(evidence.Control {
+        what: "dips within a night. The first exposure of each night against the others of that night in the same band, so that nothing slower than hours can pass, and a bad exposure can. A night that is bad as a whole cannot show here, nor one with a single exposure, nor measuring beside the star. ${steady.len()} of the ${searched.len()} light curves have enough nights with two exposures",
+        passed: number_of(within, .Dip),
+    })
 }
 
 /// How many dips come up when the nights are in no order. What is left are dips that ordinary scatter and bad nights make

@@ -18,7 +18,7 @@ description: Add a new search channel to The Search, such as a new telescope, wa
 7. Give every detection a `refute`: the observation that would show it has an ordinary cause.
 8. Set `ln_p_local` only from a real false-alarm probability, and `trials` over the whole search. If
    you cannot compute one, use `None`. Read statuses with `Report.status`, never `Detection.status`.
-9. Add a `Control`: the same search where nothing real can be found.
+9. Add a `Control`: the same search where nothing real can be found. If it cannot be run on some data, `searched` says so and why.
 10. Add injection and recovery. Fill `Report.recovered` with one `Rate` per signal strength. Run the checks on
    the signals that came back, and return `ceiling.of(...)` beside the report. Add `perfect_tests.blood`: the best
    signal you can make up, and exactly which checks hold it back.
