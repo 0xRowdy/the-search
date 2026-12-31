@@ -36,7 +36,7 @@ const REFERENCE_SHA: str = "f32970cbbd4f520e58eec983e6ec1b7a1636facb954f32cf4f41
 /// Gaia's answer about the templates and the candidates: the recorded one, or with `live` a new one, which
 /// must be the same.
 priv fn reference(live: bool) -> archive.Fetched
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
     fails { archive.Error, std.sys.IoError }
 {
     if !live { return recorded("gaia-stars.csv", REFERENCE_SHA)? }
@@ -44,7 +44,7 @@ priv fn reference(live: bool) -> archive.Fetched
     for i in heat.TEMPLATE_IDS { ids.push(i) }
     for i in CANDIDATES { ids.push(i) }
     for i in ROUNDED { ids.push(i) }
-    let got = ask_gaia(heat.query_ids(ids), true)?
+    let got = ask_gaia(heat.query_ids(ids), no_waits(), true)?
     if got.source.sha256 != REFERENCE_SHA {
         fail archive.Error.Digest { url: "Gaia's answer about the template stars", want: REFERENCE_SHA.clone(), got: got.source.sha256.clone() }
     }
@@ -52,7 +52,7 @@ priv fn reference(live: bool) -> archive.Fetched
 }
 
 priv fn heat_tools(live: bool) -> HeatTools
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, heat.Bad }
 {
     let got = reference(live)?
@@ -65,31 +65,47 @@ priv fn heat_tools(live: bool) -> HeatTools
     HeatTools { templates: move templates, known: move known, coarse: move coarse, fine: move fine, source: got.source }
 }
 
-/// Asks several questions, five at a time. With `fresh`, answers in the cache do not count.
+/// What came of one of several questions.
+priv enum Reply {
+    Answer(archive.Fetched)
+    Lost { url: str, detail: str }
+    /// It was not put, because another was lost.
+    NotPut
+}
+
+/// Asks several questions, five at a time. With `fresh`, answers in the cache do not count. The search needs every answer, so once a question is
+/// lost, no other is put, and this fails.
 priv fn ask_all(questions: Vec<str>, fresh: bool = false) -> Vec<archive.Fetched>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { archive.Error }
 {
     let n = questions.len()
+    let lost = std.sync.Atomic.new(false)
+    let waits = no_waits()
     let answers = std.tasks.for_n_bounded(n, 5) { i =>
-        let got: std.Result<archive.Fetched, (str, str)> = try {
-            let f = ask_gaia(questions[i], fresh)?
-            .Ok(f)
-        } catch {
-            archive.Error.Transfer { url, detail } => .Err((url, detail))
-            archive.Error.Digest { url, .. } | archive.Error.Changed { url, .. } => .Err((url, "changed since it was last fetched"))
-            std.sys.IoError { path, kind } => .Err((path, "$kind"))
+        if std.sync.Atomic.load(lost, .Acquire) { return Reply.NotPut }
+        let got = try { Reply.Answer(ask_gaia(questions[i], waits, fresh)?) } catch {
+            archive.Error.Transfer { url, detail } => Reply.Lost { url, detail }
+            archive.Error.Digest { url, .. } | archive.Error.Changed { url, .. } => Reply.Lost { url, detail: "changed since it was last fetched" }
+            std.sys.IoError { path, kind } => Reply.Lost { url: gaia_url(questions[i]), detail: at_file(path, kind) }
         }
-        std.sys.Stdio.eprintln("  Gaia question ${i + 1} of $n")
+        if got is .Answer(_) { std.sys.Stdio.eprintln("  Gaia question ${i + 1} of $n") } else { std.sync.Atomic.store(lost, true, .Release) }
         got
     }
+    all_of(answers)?
+}
+
+/// Every answer, or why there is no such thing. A report from a part of the sample would look like one from all of it.
+priv fn all_of(replies: Vec<Reply>) -> Vec<archive.Fetched> fails { archive.Error } {
     let out: Vec<archive.Fetched> = []
-    for a in answers {
-        match a {
-            .Ok(f) => out.push(f.clone())
-            .Err((url, detail)) => fail archive.Error.Transfer { url: url.clone(), detail: detail.clone() }
+    for r in replies {
+        match r {
+            .Answer(f) => out.push(f.clone())
+            .Lost { url, detail } => fail archive.Error.Transfer { url: url.clone(), detail: detail.clone() }
+            .NotPut => {}
         }
     }
+    if out.len() != replies.len() { fail archive.Error.Transfer { url: GAIA.clone(), detail: "only ${out.len()} of ${replies.len()} questions have an answer" } }
     out
 }
 
@@ -129,7 +145,7 @@ const TILES: str = "https://irsa.ipac.caltech.edu/TAP/sync?FORMAT=csv&QUERY=sele
 const TILES_SHA: str = "9c35faf3a92024ebb5e780fe87f9a92454adfc592dbe52083b2f14d58d89d546"
 
 priv fn all_tiles() -> Vec<heat.Tile> needs { std.sys.Fs, std.sys.Process } fails { archive.Error, std.sys.IoError, heat.Bad } {
-    heat.read_tiles(std.sys.Fs.read_text(archive.fetch_pinned(CACHE, TILES, TILES_SHA, 2_000_000)?.path) ?? "")?
+    heat.read_tiles(std.text.from_utf8_lossy(std.sys.Fs.read(archive.fetch_pinned(CACHE, TILES, TILES_SHA, 2_000_000)?.path)?))?
 }
 
 /// Asks IRSA for pictures and dust, and two copies of VizieR for catalogued sources, at a star's place.

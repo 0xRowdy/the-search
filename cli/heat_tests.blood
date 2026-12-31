@@ -97,13 +97,45 @@ test "with every archive down, verify still prints the answers that need none, a
 }
 
 test "a Gaia job that never starts is given up after ten minutes" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, FakeCurl([("/phase", "QUEUED"), ("/async?", "<uws:jobId><![CDATA[1]]></uws:jobId>")]) } {
-        let why = try { ask_gaia("select 1")?.path } catch {
-            archive.Error.Transfer { detail, .. } => detail
-            archive.Error.Digest { .. } | archive.Error.Changed { .. } => "changed"
-            std.sys.IoError { path, kind } => "$path: $kind"
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl([("/phase", "QUEUED"), ("/async?", "<uws:jobId><![CDATA[1]]></uws:jobId>")]) } {
+        assert one_question(no_waits()) == "no answer in 10 minutes"
+        assert std.sys.Fs.read_text("out")? == GAIA_WORKS
+    }
+}
+
+const GAIA_WORKS: str = "  Gaia still works on a question (QUEUED). Waiting for it, for up to 7 minutes more, and for others like it\n"
+
+/// Why Gaia gave no answer to a question.
+priv fn one_question(waits: GaiaWaits) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    try { ask_gaia("select 1", waits)?.path } catch {
+        archive.Error.Transfer { detail, .. } => detail
+        archive.Error.Digest { .. } | archive.Error.Changed { .. } => "changed"
+        std.sys.IoError { path, kind } => "$path: $kind"
+    }
+}
+
+const BUSY: str = "curl: (22) The requested URL returned error: 503"
+
+test "what several questions to Gaia wait for at one time is said once" {
+    let again = "  Gaia has not answered a question: $BUSY. It is asked again, up to 5 times and 15 seconds apart, and so are others like it\n"
+    // One that had no answer in its time is no archive out of reach: that is said too, and the next try is 15 seconds later.
+    let late = "$NO_ANSWER. Either the archive is silent or the line is too slow"
+    for (failing, says, why, told, seconds) in [
+        ("no.host", BUSY.clone(), "no answer in 10 minutes", GAIA_WORKS.clone(), 600u64), (GAIA_HOST.clone(), BUSY.clone(), BUSY.clone(), again.clone(), 6 * 100 + 5 * 15),
+        (GAIA_HOST.clone(), NO_ANSWER.clone(), late.clone(), again.replace(BUSY, late), 6 * 90 + 5 * 15),
+    ] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([("/phase", "QUEUED"), ("/async?", "<uws:jobId><![CDATA[1]]></uws:jobId>")]), Failing(failing.clone(), says.clone()) } {
+            // One after the other, each is told.
+            let waits = no_waits()
+            for _ in 0..2 { assert one_question(waits) == why }
+            assert std.sys.Clock.now() == 2 * seconds * 1_000_000_000
+            assert std.sys.Fs.read_text("out")? == told.repeat(2)
+            // While another is waited for, nothing more is said, also not after one that came later is over.
+            let _ = std.sync.Atomic.fetch_add(waits.again, 1, .AcqRel)
+            let _ = std.sync.Atomic.fetch_add(waits.slow, 1, .AcqRel)
+            for _ in 0..2 { assert one_question(waits) == why }
+            assert std.sys.Fs.read_text("out")? == told.repeat(2)
         }
-        assert why == "no answer in 10 minutes"
     }
 }
 
@@ -197,6 +229,12 @@ priv fn all_answer(vizier: str) -> Vec<(str, str)> {
     and([("nph-dust", DUST.clone()), ("vizier", vizier.clone()), ("legacysurvey", NOT_COVERED.clone()), ("vo.astron.nl", LOTSS_SILENT.clone())], gaia("$PLACES\n", "never"))
 }
 
+/// What is said when the wait for an archive begins at one time of day and ends at another.
+priv fn waits(from: str, until: str) -> str { "Waiting for it, for up to 10 minutes: from $from until about $until. What is complete is kept, and a new run goes on from there" }
+
+/// What is said once it is over. The next line says whether the search ended.
+const OR_ENDS: str = "The search ends if it cannot do without it. If it can, it goes on, and asks now and then whether it is back"
+
 const NO_CONNECTION: str = "curl: (28) Failed to connect to a host port 443 after 20002 ms: Timeout was reached"
 
 test "an archive that stays out of reach is waited for once and not once per star, and stars that needed it are not counted" {
@@ -206,7 +244,7 @@ test "an archive that stays out of reach is waited for once and not once per sta
         let tools = tools_of(stars[0])
         let usual = heat.usual_flicker(stars)
         for host in ["irsa.ipac.caltech.edu", "www.legacysurvey.org", "vo.astron.nl"] {
-            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("", 10) } {
+            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable(10) } {
                 // One star after the other, first for completeness and then for the control, which asks for dust again.
                 provide { std.tasks.Tasks.Deterministic } {
                     let made_up = through_checks(stars, tools, usual, 5.0e6, []).0
@@ -219,27 +257,30 @@ test "an archive that stays out of reach is waited for once and not once per sta
                 let (around, _) = look_around(stars[0], [], false)
                 assert around.near.missing().is_empty() && (around.haze is .None) == (host == "irsa.ipac.caltech.edu") && (around.survey is .None) == (host == "www.legacysurvey.org") && (around.lotss is .None) == (host == "vo.astron.nl")
                 let out = std.sys.Fs.read_text("out")?
-                assert out.split("$host cannot be reached, or this computer is offline: $NO_CONNECTION. Waiting for it, for up to 10 minutes\n").len() == 2
+                assert out.split("$host cannot be reached, or this computer is offline: $NO_CONNECTION. ${waits("00:00", "00:10")}\n").len() == 2
                 assert out.split("$host is still out of reach. ").len() == 2 && !out.contains("no usable answer")
             }
             // Five stars at a time, in whatever order: both things are said once, and not every star's question is put. Before the first is noted,
             // five questions have taken 500 seconds at most, so nobody has given up by then.
-            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("", 10) } {
+            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable(10) } {
                 assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.times() < 20
-                assert std.sys.Fs.read_text("out")? == "  $host cannot be reached, or this computer is offline: $NO_CONNECTION. Waiting for it, for up to 10 minutes\n  $host is still out of reach. What needs it goes without an answer, and it is asked now and then whether it is back\n"
+                // In this made-up time every question of another task takes 100 seconds from those that wait, which look like a stop to them.
+                let out = [l.clone() for l in std.sys.Fs.read_text("out")?.split("\n") if !l.starts_with("  $host is still waited for, now until about ")]
+                assert out.len() == 3 && out[0].starts_with("  $host cannot be reached, or this computer is offline: $NO_CONNECTION. Waiting for it, for up to 10 minutes: from ")
+                assert out[1] == "  $host is still out of reach. $OR_ENDS"
             }
             // One that answers, if only with an error, is there: each star's question is put, and once more, as ever.
-            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), "curl: (22) The requested URL returned error: 503"), SayUnreachable, archive.SkipUnreachable("", 10) } {
+            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), "curl: (22) The requested URL returned error: 503"), SayUnreachable, archive.SkipUnreachable(10) } {
                 assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.times() == 40
             }
         }
         // Without patience, both copies of VizieR are named, and no star is.
-        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing("vizier", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("", 0) } {
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing("vizier", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable(0) } {
             for s in stars { assert ask_vizier(near_question(s), false, mut []) == heat.nothing_searched() }
             assert Tried.times() == 2 && std.sys.Fs.read_text("out")?.split("\n").len() == 3
         }
         // If only one is out of reach, what the other leaves out is still said.
-        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([("vizier", whole.replace("#Name: VIII/65/nvss\n", ""))]), Failing("idia", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("", 0) } {
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([("vizier", whole.replace("#Name: VIII/65/nvss\n", ""))]), Failing("idia", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable(0) } {
             assert ask_vizier("/q", false, mut []).missing() == ["VIII/65/nvss"]
             assert std.sys.Fs.read_text("out")?.contains("VizieR did not search VIII/65/nvss for /q")
         }
@@ -258,7 +299,7 @@ test "an archive that takes the questions and says nothing costs a search a quar
         let tools = tools_of(stars[0])
         let usual = heat.usual_flicker(stars)
         for service in ["irsa.ipac.caltech.edu/cgi-bin", "www.legacysurvey.org/viewer", "vo.astron.nl/tap"] {
-            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(service.clone(), NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable("", 10) } {
+            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(service.clone(), NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable(10) } {
                 let start = std.sys.Clock.now()
                 provide { std.tasks.Tasks.Deterministic } {
                     let made_up = through_checks(stars, tools, usual, 5.0e6, []).0
@@ -268,17 +309,17 @@ test "an archive that takes the questions and says nothing costs a search a quar
                 // 795, with 15 seconds between. Nobody is asked about the other 17.
                 assert Tried.times() == 8 && (std.sys.Clock.now() - start) / 1_000_000_000 == 795
                 let out = std.sys.Fs.read_text("out")?
-                assert out.split("$service does not answer in time: $NO_ANSWER. Either the archive is silent or the line is too slow. Waiting for it, for up to 10 minutes\n").len() == 2
+                assert out.split("$service does not answer in time: $NO_ANSWER. Either the archive is silent or the line is too slow. ${waits("00:03", "00:13")}\n").len() == 2
                 // The three stars whose question was put are named, and the others are not.
                 assert out.split("$service is still out of reach. ").len() == 2 && out.split("no usable answer").len() == 4
             }
             // Five stars at a time, in whatever order.
-            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(service.clone(), NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable("", 10) } {
+            provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(service.clone(), NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable(10) } {
                 assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.times() < 20
             }
         }
         // Each copy of VizieR is asked about three stars, and once about each. No star is told from one without sources near it.
-        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing("vizier", NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable("", 0) } {
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing("vizier", NO_ANSWER.clone()), SayUnreachable, archive.SkipUnreachable(0) } {
             for s in stars { assert ask_vizier(near_question(s), false, mut []) == heat.nothing_searched() }
             assert Tried.times() == 6
         }
@@ -304,28 +345,37 @@ layer Offline(seconds: u64): std.sys.Process needs { std.sys.Process, std.sys.Cl
 
 // Worked out by hand. The first archive is asked every 30 seconds, and the 21st question ends at 615. That costs the first star its answer. The next
 // archive is asked from then on, and answers at 1215. This is why each archive has a wait of its own: see docs/adr/0002-fetch-with-curl.md.
-test "a search that is offline for twenty minutes loses one star and not all that are left" {
+test "a search that is offline for twenty minutes loses one star and not all that are left, and one that is offline while it asks Gaia goes on" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let whole = std.sys.Fs.read_text(VIZIER)?
         // Twenty stars in twenty places, so that no two questions are the same.
         let rows = COLUMNS.clone()
         for i in 1i64..21 { rows.push(sun_row(FIRST + 2 * i, 10.0 * i.to_f64(), [])) }
         let (stars, _) = heat.read_stars(rows)?
-        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Offline(1200), SayUnreachable, archive.SkipUnreachable("", WAIT_MINUTES) } {
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Offline(1200), SayUnreachable, archive.SkipUnreachable(WAIT_MINUTES) } {
             let start = std.sys.Clock.now()
             provide { std.tasks.Tasks.Deterministic } {
                 let made_up = through_checks(stars, tools_of(stars[0]), heat.usual_flicker(stars), 5.0e6, []).0
                 assert made_up.rate.n == 19 && (std.sys.Clock.now() - start) / 1_000_000_000 == 1215
             }
         }
+        // Worked out by hand: a question takes 15 seconds, and is put again 15 seconds later. The first is answered when it is put for the 11th time.
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(gaia("a,b", "never")), Offline(300), SayUnreachable, archive.SkipUnreachable(WAIT_MINUTES) } {
+            provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..3]) == "3 answers" && std.sys.Clock.now() == 300_000_000_000 }
+            assert std.sys.Fs.read_text("out")? == "  $GAIA_HOST cannot be reached, or this computer is offline: curl: (6) Could not resolve host. ${waits("00:00", "00:10")}\n  $GAIA_HOST answers again\n  Gaia question 1 of 3\n  Gaia question 2 of 3\n  Gaia question 3 of 3\n"
+        }
     }
 }
 
-test "a command asks an archive that cannot be reached as often as it should: once, or as often as `ask_gaia` says" {
+test "a command asks an archive that cannot be reached as often as it should, and a long search says that a new run goes on" {
     // `verify heat` compares three recorded answers, and with --live the first is Gaia's own.
-    for (words, args, times) in [("github.com", "verify heat", 1u64), ("github.com", "--json heat", 6), ("stsci", "roman 1018", 6), ("gea.esac.esa.int", "verify heat --live", 6)] {
+    for (words, args, times) in [("github.com", "verify heat", 1u64), ("github.com", "--json heat", 6), ("stsci", "roman 1018", 6), ("gea.esac.esa.int", "verify heat --live", 1)] {
         provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, KeepOutput, FakeCurl([]), Failing(words.clone(), NO_CONNECTION.clone()) } {
             assert started([a.clone() for a in args.split(" ")]) == 1 && Tried.times() == times
+            let out = std.sys.Fs.read_text("out")?
+            assert out.trim().ends_with(". What is complete is kept in the folder data, and a new run goes on from there") == (times == 6)
+            // Each was asked at least once.
+            assert !out.contains("not asked")
         }
     }
 }
@@ -414,19 +464,138 @@ priv fn gaia(csv: str, never: str) -> Vec<(str, str)> {
     [(never.clone(), "a failure"), ("/phase", "COMPLETED"), ("/results/result", csv.clone()), ("/async?", "<uws:jobId><![CDATA[1]]></uws:jobId>")]
 }
 
+/// One question, the one with `words` in its address, goes wrong in one of the ways that `ask_gaia` can fail.
+layer Loses(move words: str, how: u64): std.sys.Process needs { std.sys.Process, std.sys.Fs } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if !cmd.args[cmd.args.len() - 1].contains(words) { return std.sys.Process.run_status(cmd)? }
+        match how {
+            // What a read from an open file says if the disk fails: it does not know the file's name.
+            0 => fail std.sys.IoError { path: "", kind: .Other { code: std.os.EIO } }
+            1 => fail std.sys.IoError { path: "data/part/1", kind: .NotFound }
+            _ => std.sys.Output { status: .Code(22), stdout: "404\n\n", stderr: if how == 2 { "" } else { "curl: (22) The requested URL returned error: 404\n" } }
+        }
+    }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+test "an answer that is missing is never left out in silence" {
+    let f = archive.Fetched { path: "a", source: evidence.Source { url: "", sha256: "", bytes: 0 } }
+    assert all_of([.Answer(f.clone()), .Answer(f.clone())])?.len() == 2 && all_of([])?.is_empty()
+    // The one that was not put stands before the one that was lost, or no reason came with it, or none is known.
+    let cases: Vec<(Vec<Reply>, str)> = [([.NotPut, .Lost { url: "b", detail: "why" }], "why"), ([.Answer(f.clone()), .Lost { url: "", detail: "" }], ""), ([.Answer(f), .NotPut], "only 1 of 2 questions have an answer")]
+    for (replies, want) in cases {
+        assert (try { "${all_of(replies)?.len()} answers" } catch { archive.Error.Transfer { detail, .. } => detail, _ => ? }) == want
+    }
+}
+
+test "a lost question ends the search with its address and its reason, whatever went wrong and whichever it was" {
+    let whys = ["a file could not be read or written: Input/output error", "data/part/1: No such file or directory", "curl ended with ", "curl: (22) The requested URL returned error: 404"]
+    for how in 0..4 {
+        for i in [0u64, 7, 19] {
+            provide { std.sys.MemFs, KeepOutput, std.tasks.PoolTasks, std.sys.Clock.Fixed, FakeCurl(gaia("a,b", "never")), Loses("select%20$i%3B", how) } {
+                let (url, why) = try { ("", "${ask_all(["select $k;" for k in 0..20])?.len()} answers") } catch {
+                    archive.Error.Transfer { url, detail } => (url, detail)
+                    archive.Error.Digest { .. } | archive.Error.Changed { .. } => ("", "changed")
+                }
+                assert why.starts_with(whys[how]) && url.starts_with("https://$GAIA_HOST/")
+            }
+        }
+    }
+}
+
 priv fn ask_and_tell(questions: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
     try { "${ask_all(questions)?.len()} answers" } catch { archive.Error.Transfer { detail, .. } => detail, archive.Error.Digest { .. } | archive.Error.Changed { .. } => "changed" }
 }
 
-test "a question Gaia does not answer stops the search, so no part of the sample goes missing in silence" {
+test "a question Gaia does not answer stops the search and no other is put, so no part of the sample goes missing in silence and nothing looks like progress" {
     provide { std.sys.MemFs, KeepOutput, std.tasks.PoolTasks, std.sys.Clock.Fixed, FakeCurl(gaia("a,b", "select%202")) } {
         assert ask_and_tell(["select 1", "select 3"]) == "2 answers"
         assert ask_and_tell(["select 1", "select 2"]) == "no job id in the answer"
     }
+    // Worked out by hand: a question takes 100 seconds, and is put again 15 seconds later. The sixth ends after 675 seconds.
+    for (says, why, out) in [
+        (NO_CONNECTION.clone(), "$GAIA_HOST could not be reached, or did not answer, a short while ago, and is left alone for now", "  $GAIA_HOST cannot be reached, or this computer is offline: $NO_CONNECTION. ${waits("00:00", "00:10")}\n  $GAIA_HOST is still out of reach. $OR_ENDS\n"),
+        (BUSY.clone(), BUSY.clone(), "  Gaia has not answered a question: $BUSY. It is asked again, up to 5 times and 15 seconds apart, and so are others like it\n"),
+    ] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([]), Failing(GAIA_HOST.clone(), says.clone()), SayUnreachable, archive.SkipUnreachable(WAIT_MINUTES) } {
+            provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..241]) == why }
+            assert Tried.times() == 6 && std.sys.Clock.now() == 675_000_000_000
+            assert std.sys.Fs.read_text("out")? == out
+        }
+    }
+}
+
+/// How many questions were under way at one time, at most.
+service Most { fn at_once() -> u64 }
+
+/// Holds the first five questions until all five are under way, and then a moment longer, in which any other could begin. In real time: 50 milliseconds,
+/// or two seconds if fewer than five come.
+layer Crowd(): std.sys.Process, Most needs { std.sys.Process, std.sys.Clock } {
+    let under_way: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    let most: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let now = std.sync.Shared.with_mutex<u64, u64>(under_way) { n => n += 1; n }
+        let before = std.sync.Shared.with_mutex<u64, u64>(most) { m => let before = m; m = std.num.max(m, now); before }
+        if before < 5 {
+            for _ in 0..2000 {
+                if (std.sync.Shared.with_mutex<u64, u64>(most) { m => m }) >= 5 { break }
+                std.sys.Clock.sleep(std.time.millis(1))
+            }
+            std.sys.Clock.sleep(std.time.millis(50))
+        }
+        std.sync.Shared.with_mutex<u64, ()>(under_way) { n => n -= 1 }
+        std.sys.Process.run_status(cmd)?
+    }
+    fn at_once() -> u64 { std.sync.Shared.with_mutex<u64, u64>(most) { m => m } }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+test "Gaia is asked five questions at one time and never more" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        provide { std.sys.MemFs, KeepOutput, FakeCurl(gaia("a,b", "never")), Crowd } {
+            assert ask_and_tell(["select $i" for i in 0..60]) == "60 answers" && Most.at_once() == 5
+        }
+    }
+}
+
+/// A Gaia archive that gives each job a number. The first one ends in an error, and all others are answered.
+layer FirstJobFails(): std.sys.Process, Tried needs { std.sys.Fs } {
+    let jobs: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let url = cmd.args[cmd.args.len() - 1]
+        let body = if url.contains("/async?") { "<uws:jobId><![CDATA[${std.sync.Shared.with_mutex<u64, u64>(jobs) { n => n += 1; n }}]]></uws:jobId>" }
+            else if url.ends_with("/1/phase") { "ERROR" } else if url.ends_with("/phase") { "COMPLETED" } else { "a,b" }
+        for i in 0..cmd.args.len() { if cmd.args[i] == "--output" { std.sys.write_text(cmd.args[i + 1], body)? } }
+        std.sys.Output { status: .Code(0), stdout: "200", stderr: "" }
+    }
+    fn times() -> u64 { std.sync.Shared.with_mutex<u64, u64>(jobs) { n => n } }
+    fn pid() -> u32 { 7 }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } { () }
+    fn ignore_sigpipe() { () }
+    fn exit(code: u8) { () }
+}
+
+test "a question whose job failed gets a new job, and the next run takes up the one that worked" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FirstJobFails } {
+        for _ in 0..2 {
+            assert std.sys.Fs.read_text(ask_gaia("select 1", no_waits())?.path)? == "a,b"
+            assert Tried.times() == 2 && std.sys.Clock.now() == 15_000_000_000
+        }
+        assert std.sys.Fs.read_text("out")?.contains("Gaia has not answered a question: the job ended as ERROR. It is asked again")
+    }
 }
 
 /// What asking again about the template stars gives: the path of the answer, or what is wrong.
-priv fn asked_again() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn asked_again() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     try { reference(true)?.path } catch {
         archive.Error.Digest { want, .. } => want
         archive.Error.Transfer { detail, .. } => detail
@@ -792,6 +961,12 @@ test "the whole search, from the archives' answers to what it reports" {
             assert out.contains("None of the 8 simulated signals that were found and checked got to") && out.contains(" Held back all: ") && out.contains(ceiling.NO_CHANCE)
             assert out.contains("\n2 Unvetted: not explained, but not fully checked\n") && out.contains("\n2 Rejected: explained by something ordinary\n")
         }
+        // One question of the sample is lost, for a reason that names no file. Then there is no report.
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl(web.clone()), Loses(coded("g.parallax<800.0000"), 0) } {
+            std.sys.write_text("picked", "$picked\n")?
+            let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
+            assert (try { search(tools_of(stars[0]), [answer], tiles, 40.0)?.0.searched } catch { archive.Error.Transfer { detail, .. } => detail, _ => ? }) == "a file could not be read or written: Input/output error"
+        }
         // Without the dust map there is no saying which stars the control is for.
         provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl([w.clone() for w in web if w.1 != DUST && w.1 != NEBULA]) } {
             std.sys.write_text("picked", "$picked\n")?
@@ -812,7 +987,7 @@ test "the whole search, from the archives' answers to what it reports" {
             assert r.searched.contains(". The control for chance alignments, one of 4, $silent it was asked about. The control for noise at 22 micrometres, one of 4, $silent that noise lifts over the cuts. The control for noise at 22 micrometres that the checks leave, one of 4, $silent that noise lifts over the cuts. This search does not say how rare swarms are, because")
         }
         // Without the Legacy Surveys the check that needs them is not run, and says why. All others are.
-        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(web.clone()), Failing("legacysurvey", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("", 10) } {
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(web.clone()), Failing("legacysurvey", NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable(10) } {
             std.sys.write_text("picked", "$picked\n")?
             let answer = archive.Fetched { path: "picked", source: evidence.Source { url: "https://example.org/picked", sha256: "", bytes: 0 } }
             let (r, _) = search(tools_of(stars[0]), [answer], tiles, 40.0)?
