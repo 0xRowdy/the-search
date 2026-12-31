@@ -155,7 +155,8 @@ scans together. The whole band had 934,739 when the tables above were made. Thes
 - **The slow ones matter most.** The turning Earth alone gives a steady tone at 1.42 GHz a drift of at most 0.13 Hz/s at Green Bank (ω² R cos φ · f / c). So a tone from a sender that allows for its own motion, and does not know ours, is a slow one.
 
 In a whole band fast tones have matches as well. Of the 1,026 tones listed in the five reports of results-5, 600 move enough to be compared, and each of these has matches: at least 386 for Ross 128, 58 for Wolf 359, 45 for Lalande 21185, and 47 and 10 for the two bands of Barnard's star. The typical number is 570 to 4,942. No listed tone passed
-this check, and none of the 500 simulated ones that the checks looked at. So in a whole band this check says that the band is crowded, whatever the tone is. That is right as far as it goes: it does not call these tones explained. But no tone can pass it there.
+this check, and none of the 500 simulated ones that the checks looked at. Then we hid SIMULATED tones from 1400 to 1427 MHz in the whole band of Barnard's star, 1126 to 1876 MHz. Of those with S/N 20 or more, 624 were found and 600 move enough to be compared. Each of the 600 has at least 37 matches. Two are called
+explained, and for the others the matches could be there by chance. So in a whole band this check says that the band is crowded, whatever the tone is. That is right as far as it goes: it does not call these tones explained. But no tone can pass it there.
 
 How it was counted: a build that also writes out all signals and tracks, and a script that shares no code with the program. For all 590 tones with S/N 20 or more that were found, the script gives the number of matches that the program gives.
 
