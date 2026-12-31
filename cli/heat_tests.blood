@@ -97,13 +97,14 @@ test "with every archive down, verify still prints the answers that need none, a
 }
 
 test "a Gaia job that never starts is given up after ten minutes" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, FakeCurl([("/phase", "QUEUED"), ("/async?", "<uws:jobId><![CDATA[1]]></uws:jobId>")]) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, KeepOutput, FakeCurl([("/phase", "QUEUED"), ("/async?", "<uws:jobId><![CDATA[1]]></uws:jobId>")]) } {
         let why = try { ask_gaia("select 1")?.path } catch {
             archive.Error.Transfer { detail, .. } => detail
             archive.Error.Digest { .. } | archive.Error.Changed { .. } => "changed"
             std.sys.IoError { path, kind } => "$path: $kind"
         }
         assert why == "no answer in 10 minutes"
+        assert std.sys.Fs.read_text("out")? == "  Gaia still works on a question (QUEUED). Waiting for it, for up to 7 minutes more\n"
     }
 }
 
@@ -197,6 +198,9 @@ priv fn all_answer(vizier: str) -> Vec<(str, str)> {
     and([("nph-dust", DUST.clone()), ("vizier", vizier.clone()), ("legacysurvey", NOT_COVERED.clone()), ("vo.astron.nl", LOTSS_SILENT.clone())], gaia("$PLACES\n", "never"))
 }
 
+/// What is said when the wait for an archive begins at one time of day and ends at another.
+priv fn waits(from: str, until: str) -> str { "Waiting for it, for up to 10 minutes: from $from until about $until. What has arrived is kept, and a new run goes on from there" }
+
 const NO_CONNECTION: str = "curl: (28) Failed to connect to a host port 443 after 20002 ms: Timeout was reached"
 
 test "an archive that stays out of reach is waited for once and not once per star, and stars that needed it are not counted" {
@@ -219,14 +223,17 @@ test "an archive that stays out of reach is waited for once and not once per sta
                 let (around, _) = look_around(stars[0], [], false)
                 assert around.near.missing().is_empty() && (around.haze is .None) == (host == "irsa.ipac.caltech.edu") && (around.survey is .None) == (host == "www.legacysurvey.org") && (around.lotss is .None) == (host == "vo.astron.nl")
                 let out = std.sys.Fs.read_text("out")?
-                assert out.split("$host cannot be reached, or this computer is offline: $NO_CONNECTION. Waiting for it, for up to 10 minutes\n").len() == 2
+                assert out.split("$host cannot be reached, or this computer is offline: $NO_CONNECTION. ${waits("00:00", "00:10")}\n").len() == 2
                 assert out.split("$host is still out of reach. ").len() == 2 && !out.contains("no usable answer")
             }
             // Five stars at a time, in whatever order: both things are said once, and not every star's question is put. Before the first is noted,
             // five questions have taken 500 seconds at most, so nobody has given up by then.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), NO_CONNECTION.clone()), SayUnreachable, archive.SkipUnreachable("", 10) } {
                 assert through_checks(stars, tools, usual, 5.0e6, []).0.rate.n == 0 && Tried.times() < 20
-                assert std.sys.Fs.read_text("out")? == "  $host cannot be reached, or this computer is offline: $NO_CONNECTION. Waiting for it, for up to 10 minutes\n  $host is still out of reach. What needs it goes without an answer, and it is asked now and then whether it is back\n"
+                // In this made-up time every question of another task takes 100 seconds from those that wait, which look like a stop to them.
+                let out = [l.clone() for l in std.sys.Fs.read_text("out")?.split("\n") if !l.starts_with("  $host is still waited for, now until about ")]
+                assert out.len() == 3 && out[0].starts_with("  $host cannot be reached, or this computer is offline: $NO_CONNECTION. Waiting for it, for up to 10 minutes: from ")
+                assert out[1] == "  $host is still out of reach. What needs it goes without an answer, and it is asked now and then whether it is back"
             }
             // One that answers, if only with an error, is there: each star's question is put, and once more, as ever.
             provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(all_answer(whole)), Failing(host.clone(), "curl: (22) The requested URL returned error: 503"), SayUnreachable, archive.SkipUnreachable("", 10) } {
@@ -268,7 +275,7 @@ test "an archive that takes the questions and says nothing costs a search a quar
                 // 795, with 15 seconds between. Nobody is asked about the other 17.
                 assert Tried.times() == 8 && (std.sys.Clock.now() - start) / 1_000_000_000 == 795
                 let out = std.sys.Fs.read_text("out")?
-                assert out.split("$service does not answer in time: $NO_ANSWER. Either the archive is silent or the line is too slow. Waiting for it, for up to 10 minutes\n").len() == 2
+                assert out.split("$service does not answer in time: $NO_ANSWER. Either the archive is silent or the line is too slow. ${waits("00:03", "00:13")}\n").len() == 2
                 // The three stars whose question was put are named, and the others are not.
                 assert out.split("$service is still out of reach. ").len() == 2 && out.split("no usable answer").len() == 4
             }
@@ -321,11 +328,35 @@ test "a search that is offline for twenty minutes loses one star and not all tha
     }
 }
 
-test "a command asks an archive that cannot be reached as often as it should: once, or as often as `ask_gaia` says" {
+// Worked out by hand: a question takes 15 seconds, and is put again 15 seconds later. The first is answered when it is put for the 11th time.
+test "if this computer is offline while Gaia is asked, the search waits for it, says so, and then goes on" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl(gaia("a,b", "never")), Offline(300), SayUnreachable, archive.SkipUnreachable(GAIA_HOST.clone(), WAIT_MINUTES) } {
+        provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..3]) == "3 answers" && std.sys.Clock.now() == 300_000_000_000 }
+        assert std.sys.Fs.read_text("out")? == "  $GAIA_HOST cannot be reached, or this computer is offline: curl: (6) Could not resolve host. ${waits("00:00", "00:10")}\n  $GAIA_HOST answers again\n  Gaia question 1 of 3\n  Gaia question 2 of 3\n  Gaia question 3 of 3\n"
+    }
+}
+
+// Worked out by hand: a question takes 100 seconds, and is put again 15 seconds later. The sixth ends after 675 seconds.
+test "once a question to Gaia is lost no other is put, and what is said does not look like progress" {
+    let busy = "curl: (22) The requested URL returned error: 503"
+    for (says, out) in [
+        (NO_CONNECTION, "  $GAIA_HOST cannot be reached, or this computer is offline: $NO_CONNECTION. ${waits("00:00", "00:10")}\n  $GAIA_HOST is still out of reach. The search cannot do without it\n"),
+        (busy, "  Gaia has not answered a question: $busy. It is asked again, up to 5 times and 15 seconds apart\n"),
+    ] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, KeepOutput, FakeCurl([]), Failing(GAIA_HOST.clone(), says.clone()), SayUnreachable, archive.SkipUnreachable(GAIA_HOST.clone(), WAIT_MINUTES) } {
+            provide { std.tasks.Tasks.Deterministic } { assert ask_and_tell(["select $i" for i in 0..241]) == says }
+            assert Tried.times() == 6 && std.sys.Clock.now() == 675_000_000_000
+            assert std.sys.Fs.read_text("out")? == out
+        }
+    }
+}
+
+test "a command asks an archive that cannot be reached as often as it should, and a long search says that a new run goes on" {
     // `verify heat` compares three recorded answers, and with --live the first is Gaia's own.
-    for (words, args, times) in [("github.com", "verify heat", 1u64), ("github.com", "--json heat", 6), ("stsci", "roman 1018", 6), ("gea.esac.esa.int", "verify heat --live", 6)] {
+    for (words, args, times) in [("github.com", "verify heat", 1u64), ("github.com", "--json heat", 6), ("stsci", "roman 1018", 6), ("gea.esac.esa.int", "verify heat --live", 1)] {
         provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, KeepOutput, FakeCurl([]), Failing(words.clone(), NO_CONNECTION.clone()) } {
             assert started([a.clone() for a in args.split(" ")]) == 1 && Tried.times() == times
+            assert std.sys.Fs.read_text("out")?.trim().ends_with(". What has arrived is kept in the folder data, and a new run goes on from there") == (times == 6)
         }
     }
 }
@@ -426,7 +457,7 @@ test "a question Gaia does not answer stops the search, so no part of the sample
 }
 
 /// What asking again about the template stars gives: the path of the answer, or what is wrong.
-priv fn asked_again() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+priv fn asked_again() -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     try { reference(true)?.path } catch {
         archive.Error.Digest { want, .. } => want
         archive.Error.Transfer { detail, .. } => detail

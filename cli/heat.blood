@@ -36,7 +36,7 @@ const REFERENCE_SHA: str = "f32970cbbd4f520e58eec983e6ec1b7a1636facb954f32cf4f41
 /// Gaia's answer about the templates and the candidates: the recorded one, or with `live` a new one, which
 /// must be the same.
 priv fn reference(live: bool) -> archive.Fetched
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
     fails { archive.Error, std.sys.IoError }
 {
     if !live { return recorded("gaia-stars.csv", REFERENCE_SHA)? }
@@ -52,7 +52,7 @@ priv fn reference(live: bool) -> archive.Fetched
 }
 
 priv fn heat_tools(live: bool) -> HeatTools
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { archive.Error, std.sys.IoError, heat.Bad }
 {
     let got = reference(live)?
@@ -65,13 +65,16 @@ priv fn heat_tools(live: bool) -> HeatTools
     HeatTools { templates: move templates, known: move known, coarse: move coarse, fine: move fine, source: got.source }
 }
 
-/// Asks several questions, five at a time. With `fresh`, answers in the cache do not count.
+/// Asks several questions, five at a time. With `fresh`, answers in the cache do not count. The search needs every answer, so once a question is
+/// lost, no other is put.
 priv fn ask_all(questions: Vec<str>, fresh: bool = false) -> Vec<archive.Fetched>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks }
     fails { archive.Error }
 {
     let n = questions.len()
+    let lost = std.sync.Atomic.new(false)
     let answers = std.tasks.for_n_bounded(n, 5) { i =>
+        if std.sync.Atomic.load(lost, .Acquire) { return std.Result<archive.Fetched, (str, str)>.Err(("", "")) }
         let got: std.Result<archive.Fetched, (str, str)> = try {
             let f = ask_gaia(questions[i], fresh)?
             .Ok(f)
@@ -80,14 +83,15 @@ priv fn ask_all(questions: Vec<str>, fresh: bool = false) -> Vec<archive.Fetched
             archive.Error.Digest { url, .. } | archive.Error.Changed { url, .. } => .Err((url, "changed since it was last fetched"))
             std.sys.IoError { path, kind } => .Err((path, "$kind"))
         }
-        std.sys.Stdio.eprintln("  Gaia question ${i + 1} of $n")
+        if got is .Ok(_) { std.sys.Stdio.eprintln("  Gaia question ${i + 1} of $n") } else { std.sync.Atomic.store(lost, true, .Release) }
         got
     }
     let out: Vec<archive.Fetched> = []
     for a in answers {
         match a {
             .Ok(f) => out.push(f.clone())
-            .Err((url, detail)) => fail archive.Error.Transfer { url: url.clone(), detail: detail.clone() }
+            // A question that was not put has no address.
+            .Err((url, detail)) => if !url.is_empty() { fail archive.Error.Transfer { url: url.clone(), detail: detail.clone() } }
         }
     }
     out

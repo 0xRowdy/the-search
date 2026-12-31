@@ -86,6 +86,9 @@ layer Outage(move away: Vec<(u64, u64)>, wait: i64, answer: i64, start: u64): st
     fn exit(code: u8) { () }
 }
 
+/// What is said when a wait of ten minutes begins at one time of day and ends at another.
+priv fn waits(from: str, until: str) -> str { "Waiting for it, for up to 10 minutes: from $from until about $until. What has arrived is kept, and a new run goes on from there" }
+
 const FOR_GOOD: u64 = 1_000_000
 const SAYS_NOTHING: i64 = -1
 const GOES_AWAY: i64 = -2
@@ -128,7 +131,7 @@ test "an outage of minutes costs a search no answer, and one for good costs it m
                 }
                 let out = std.sys.Fs.read_text("out")?
                 assert (lost, Asked.times("a.example"), (std.sys.Clock.now() - start) / (60 * SECOND), out.split("\n").len() - 1) == cost
-                assert out.starts_with("a.example cannot be reached, or this computer is offline: ${SILENT.trim()}${if patience > 0 { ". Waiting for it, for up to 10 minutes" } else { "" }}\n")
+                assert out.starts_with("a.example cannot be reached, or this computer is offline: ${SILENT.trim()}${if patience > 0 { ". ${waits("00:01", "00:11")}" } else { "" }}\n")
                 assert out.contains("\na.example answers again\n") == (patience > 0 && lost < 100)
                 assert out.contains("\na.example is still out of reach. What needs it goes without an answer") == (patience > 0 && lost > 0)
             }
@@ -169,7 +172,7 @@ test "an archive that takes the questions and says nothing costs a search minute
                 }
                 let out = std.sys.Fs.read_text("out") ?? ""
                 assert (lost, Asked.times("a.example"), (std.sys.Clock.now() - start) / (60 * SECOND), out.split("\n").len() - 1) == cost
-                assert out.is_empty() || out.starts_with("a.example/ does not answer in time: ${NO_ANSWER.trim()}. $HINT${if patience > 0 { ". Waiting for it, for up to 10 minutes" } else { "" }}\n")
+                assert out.is_empty() || out.starts_with("a.example/ does not answer in time: ${NO_ANSWER.trim()}. $HINT${if patience > 0 { ". Waiting for it, for up to 10 minutes: from " } else { "\n" }}")
             }
         }
     }
@@ -220,7 +223,7 @@ test "if one of an archive's services is silent, only that one is left alone, an
                 assert timed_out(why) || why == "${NOT_ASKED}irsa.example/ibe"
             }
             assert Asked.times("/dust/") == 200 && Asked.times("/ibe/") == 11
-            assert std.sys.Fs.read_text("out")? == "irsa.example/ibe does not answer in time: ${NO_ANSWER.trim()}. $HINT. Waiting for it, for up to 10 minutes\nirsa.example/ibe $STILL\n"
+            assert std.sys.Fs.read_text("out")? == "irsa.example/ibe does not answer in time: ${NO_ANSWER.trim()}. $HINT. ${waits("00:03", "00:13")}\nirsa.example/ibe $STILL. $WITHOUT\n"
         }
     }
     provide { std.sys.MemFs, std.sys.Clock.Test } {
@@ -228,7 +231,7 @@ test "if one of an archive's services is silent, only that one is left alone, an
             // Three questions of 115 seconds, and 15 between them.
             for service in ["dust", "ibe", "TAP"] { assert asking("https://irsa.example/$service/a", 90) == "" }
             assert Asked.times("irsa.example") == 6
-            assert std.sys.Fs.read_text("out")? == "irsa.example cannot be reached, or this computer is offline: ${SILENT.trim()}. Waiting for it, for up to 10 minutes\nirsa.example answers again\n"
+            assert std.sys.Fs.read_text("out")? == "irsa.example cannot be reached, or this computer is offline: ${SILENT.trim()}. ${waits("00:00", "00:10")}\nirsa.example answers again\n"
         }
     }
 }
@@ -269,7 +272,7 @@ test "a server to which there is no route is waited for, and so is one that stan
         provide { std.sys.MemFs, std.sys.Clock.Test } {
             provide { Outage([(0, 180)], wait, 5, std.sys.Clock.now()), Heard, SkipUnreachable("", 10) } {
                 assert asking("https://a.example/1", 90) == "" && Asked.times("a.example") == times
-                assert std.sys.Fs.read_text("out")? == "a.example cannot be reached, or this computer is offline: ${NO_ROUTE.trim()}. Waiting for it, for up to 10 minutes\na.example answers again\n"
+                assert std.sys.Fs.read_text("out")? == "a.example cannot be reached, or this computer is offline: ${NO_ROUTE.trim()}. ${waits("00:00", "00:10")}\na.example answers again\n"
             }
         }
     }
@@ -439,7 +442,7 @@ layer Staged(): std.sys.Process, std.sys.Clock, Notice, Stage needs { std.sys.Fs
     fn missed() -> Vec<str> { std.sync.Shared.with_mutex<Scene, Vec<str>>(scene) { s => s.missed.clone() } }
     fn told() -> Vec<str> { std.sync.Shared.with_mutex<Scene, Vec<str>>(scene) { s => s.told.clone() } }
     fn now() -> u64 { std.sync.Shared.with_mutex<Scene, u64>(scene) { s => s.time } }
-    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: std.sync.Shared.with_mutex<Scene, u64>(scene) { s => s.time }.to_i64() } }
     fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
     fn sleep(d: std.time.Duration) { std.sync.Shared.with_mutex<Scene, ()>(scene) { s => s.time += d.ns.to_u64() } }
     fn pid() -> u32 { 7 }
@@ -456,7 +459,7 @@ test "what happens to an archive is told in the order in which it happens, also 
                 let whys = std.tasks.for_n_bounded(2, 2) { i => asking(if i == 0 { "https://a.example/first" } else { "https://a.example/late" }) }
                 assert Stage.missed().is_empty()
                 assert whys == ["", ""]
-                assert Stage.told() == ["a.example cannot be reached, or this computer is offline: ${SILENT.trim()}. Waiting for it, for up to 10 minutes", "a.example answers again"]
+                assert Stage.told() == ["a.example cannot be reached, or this computer is offline: ${SILENT.trim()}. ${waits("00:00", "00:10")}", "a.example answers again"]
             }
         }
     }
@@ -472,7 +475,8 @@ test "the time in which the user is told of one archive does not count for anoth
                 }
                 assert Stage.missed().is_empty()
                 assert whys == ["", ""]
-                assert [l.clone() for l in Stage.told() if l.starts_with("quiet")] == ["quiet.example cannot be reached, or this computer is offline: ${SILENT.trim()}. Waiting for it, for up to 10 minutes", "quiet.example answers again"]
+                let quiet = [l.clone() for l in Stage.told() if l.starts_with("quiet")]
+                assert quiet.len() == 2 && quiet[0].starts_with("quiet.example cannot be reached, or this computer is offline: ${SILENT.trim()}. Waiting for it, for up to 10 minutes: from ") && quiet[1] == "quiet.example answers again"
             }
         }
     }
@@ -491,7 +495,7 @@ test "nobody waits longer than was said if the question that is put for all hang
                 // Five minutes, and the five seconds of the answer that came at last.
                 assert std.sys.Clock.now() == 305 * SECOND
                 assert Stage.told() == [
-                    "mute.example cannot be reached, or this computer is offline: ${SILENT.trim()}. Waiting for it, for up to 5 minutes",
+                    "mute.example cannot be reached, or this computer is offline: ${SILENT.trim()}. Waiting for it, for up to 5 minutes: from 00:00 until about 00:05. $KEPT",
                     "mute.example is still out of reach. What needs it goes without an answer, and it is asked now and then whether it is back",
                     "mute.example answers again",
                 ]
@@ -507,16 +511,68 @@ test "nobody waits longer than was said if the question that is put for all hang
     assert note(mut hosts, "a", "why", 500 * SECOND, 700 * SECOND, 10) == ""
 }
 
-test "nobody is told that the search waits if it has given up already" {
+test "a stop of the program counts for no more than a question can take, and is left out once and not once per task" {
     let hosts: std.Map<str, Host> = std.Map.new()
-    // Someone stopped the program for a quarter of an hour. It goes on at once, and says what that means.
-    assert note(mut hosts, "a", "why", 0, 900 * SECOND, 10) == "cannot be reached, or this computer is offline: why. What needs it goes without an answer, and it is asked now and then whether it is back"
-    // Curl cannot have taken longer than two minutes of it, so it is asked again after three times that.
-    assert turn(mut hosts, "a", 901 * SECOND) is .Skip && turn(mut hosts, "a", 1259 * SECOND) is .Skip
-    // A question that others put in the meantime has nothing to add.
-    assert note(mut hosts, "a", "why", 800 * SECOND, 902 * SECOND, 10) == "" && turn(mut hosts, "a", 1260 * SECOND) is .Ask
+    // Someone stopped the program for a quarter of an hour. Curl cannot have taken longer than two minutes of it, so ten minutes are over at 1380 seconds.
+    assert note(mut hosts, "a", "why", 0, 900 * SECOND, 10) == "cannot be reached, or this computer is offline: why. Waiting for it, for up to 10 minutes"
+    assert !gave_up(mut hosts, "a", 1379 * SECOND, 10) && gave_up(mut hosts, "a", 1380 * SECOND, 10)
+    // The same again, now that nobody waits. It is asked after three times those two minutes.
+    assert turn(mut hosts, "a", 1381 * SECOND) is .Ask && note(mut hosts, "a", "why", 1381 * SECOND, 2281 * SECOND, 10) == ""
+    assert turn(mut hosts, "a", 2640 * SECOND) is .Skip && turn(mut hosts, "a", 2641 * SECOND) is .Ask
+    // Two tasks wait, and both find an hour gone after 116 seconds. Ten seconds of it count, so ten minutes are over at 4190.
+    assert note(mut hosts, "b", "why", 0, 115 * SECOND, 10).ends_with("Waiting for it, for up to 10 minutes")
+    for t in [116u64, 116, 3716, 3716] { leave_out(mut hosts, "b", t * SECOND, NAP) }
+    assert !gave_up(mut hosts, "b", 4189 * SECOND, 10) && gave_up(mut hosts, "b", 4190 * SECOND, 10)
     // Without patience nobody waited in the first place, and the command itself says what is missing.
-    assert note(mut hosts, "b", "why", 0, 115 * SECOND, 0) == "cannot be reached, or this computer is offline: why"
+    assert note(mut hosts, "c", "why", 0, 115 * SECOND, 0) == "cannot be reached, or this computer is offline: why"
+}
+
+/// Made-up time in which the program is stopped once, when so many seconds have passed since the start, or this computer sleeps: then only the time of day goes on.
+layer Halted(at: u64, stopped: i64, asleep: i64): std.sys.Clock needs { std.sys.Clock } {
+    let over: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex<bool>(false)
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn wall() -> std.time.Timestamp {
+        let slept = std.sync.Shared.with_mutex<bool, bool>(over) { o => o }
+        std.time.Timestamp { ns: std.sys.Clock.wall().ns + (if slept { asleep * SECOND.to_i64() } else { 0 }) }
+    }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) {
+        std.sys.Clock.sleep(d)
+        if std.sys.Clock.now() < at * SECOND { return }
+        let was = std.sync.Shared.with_mutex<bool, bool>(over) { o => let was = o; o = true; was }
+        if !was { std.sys.Clock.sleep(std.time.seconds(stopped)) }
+    }
+}
+
+// Worked out by hand. Without a stop, the questions of 115 seconds, with 15 between, begin at 0, 130, 260, 390 and 520, and the last ends at 635.
+test "time in which the program was stopped, or this computer slept, does not count for an archive that is waited for" {
+    // When it is stopped, for how long, and how long the computer sleeps instead. When a.example is back. Then how often it is asked, when that ends, whether
+    // there is an answer, and until when it is waited for, as is said after the stop.
+    let cases: Vec<(u64, i64, i64, u64, (u64, u64, bool, str))> = [
+        // An hour while the second question is under way, which ends at 3845. The third begins at 3860. Its first try that finds a.example begins at 3903.
+        // Before, a.example was given up at 3845. Of the second question's time 120 seconds count, so ten minutes are over at 4195, which is 01:09.
+        (200, 3600, 0, 3900, (3, 3908, true, "01:09")),
+        // An hour in the 15 seconds between the first two questions. The second begins at 3720, and the third at 3850. It is answered from 3917 on.
+        (120, 3600, 0, 3900, (3, 3922, true, "01:09")),
+        // The same, but it never comes back. It has the ten minutes that were promised: the second to the fifth question begin at 3720, 3850, 3980 and 4110.
+        (120, 3600, 0, FOR_GOOD, (5, 4225, false, "01:09")),
+        // Five hours asleep. The program's own clock stands still in them, but what the user reads has to be right. The third question's tries begin at
+        // 260, 281 and 303.
+        (120, 0, 18_000, 300, (3, 308, true, "05:10")),
+        // Ten seconds are no stop.
+        (120, 9, 0, FOR_GOOD, (5, 635, false, "")),
+    ]
+    for (at, stop, asleep, back, (times, ended, answered, until)) in cases {
+        provide { std.sys.MemFs, std.sys.Clock.Test } {
+            provide { Halted(at, stop, asleep) } {
+                provide { Outage([(0, back)], 20, 5, 0), Heard, SkipUnreachable("a.example", 10) } {
+                    assert (asking("https://a.example/1") == "") == answered
+                    assert (Asked.times("a.example"), std.sys.Clock.now() / SECOND) == (times, ended)
+                    assert std.sys.Fs.read_text("out")? == "a.example cannot be reached, or this computer is offline: ${SILENT.trim()}. ${waits("00:00", "00:10")}\n${if until.is_empty() { "" } else { "a.example is still waited for, now until about $until: time asleep or stopped does not count\n" }}a.example ${if answered { "answers again" } else { "is still out of reach. The search cannot do without it" }}\n"
+                }
+            }
+        }
+    }
 }
 
 test "that nobody waits any more is said once, also if an older failure is noted after it" {
@@ -538,23 +594,21 @@ test "an archive that answers, if only with an error, is asked the next question
     let refused = "curl: (7) Failed to connect to a.example port 443 after 1 ms: Couldn't connect to server\n"
     let slow = "curl: (28) Operation timed out after 1800001 milliseconds with 7000000 out of 8549025 bytes received\n"
     let full = "curl: (22) The requested URL returned error: 503\n"
-    // What curl says about the first question, its status, the host that is always asked, and whether the second is put.
-    let cases: Vec<(str, str, str, bool)> = [
+    // What curl says about the first question, its status, and whether the second is put.
+    let cases: Vec<(str, str, bool)> = [
         // An error about one place, a full queue, a slow answer, and a server that was reached in one of its tries.
-        ("curl: (22) The requested URL returned error: 404\n", "404", "", true), (full.repeat(5), "503", "", true), (slow.repeat(5), "000", "", true),
-        ("${SILENT.repeat(4)}$slow", "000", "", true), ("$full${SILENT.repeat(4)}", "000", "", true),
+        ("curl: (22) The requested URL returned error: 404\n", "404", true), (full.repeat(5), "503", true), (slow.repeat(5), "000", true),
+        ("${SILENT.repeat(4)}$slow", "000", true), ("$full${SILENT.repeat(4)}", "000", true),
         // No curl at all.
-        ("no such program", "", "", true),
+        ("no such program", "", true),
     ]
-    for says in [SILENT.repeat(5), refused.repeat(5), "curl: (6) Could not resolve host: a.example\n".repeat(5), "curl: (28) SSL connection timeout\n".repeat(5), "$refused$SILENT", NO_ROUTE.clone(), "$slow${refused.repeat(4)}"] {
-        cases.push((says.clone(), "000", "", false))
-        cases.push((says.clone(), "000", "b.example", false))
-        cases.push((says.clone(), "000", "a.example", true))
+    for says in [SILENT.repeat(5), refused.repeat(5), "curl: (6) Could not resolve host: a.example\n".repeat(5), "curl: (5) Could not resolve proxy: proxy.example\n".repeat(5), "curl: (28) SSL connection timeout\n".repeat(5), "$refused$SILENT", NO_ROUTE.clone(), "$slow${refused.repeat(4)}"] {
+        cases.push((says.clone(), "000", false))
         // It was there, and pointed to a server that was not.
-        cases.push((says.clone(), "302", "", true))
+        cases.push((says.clone(), "302", true))
     }
-    for (says, status, always, again) in cases {
-        provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Test, SkipUnreachable(always.clone(), 0) } {
+    for (says, status, again) in cases {
+        provide { std.sys.MemFs, Curl, Heard, std.sys.Clock.Test, SkipUnreachable("", 0) } {
             std.sys.write_text("says", says)?
             std.sys.write_text("status", "$status\n\n")?
             let _ = asking("https://a.example/1")

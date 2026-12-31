@@ -31,21 +31,32 @@ const PATIENCE: u64 = 120
 
 /// Asks the ESA Gaia archive a question and gives its CSV answer. The quick `sync` service refuses most
 /// questions, so this starts a job and waits for it. Answers are kept, so a run can be repeated offline; with
-/// `fresh`, the question is asked again.
+/// `fresh`, the question is asked again. If Gaia cannot be reached, `archive.SkipUnreachable` waits for it and says so. If it answers with an error,
+/// or a question has no answer in its time, this asks up to five times more.
 /// `source.url` is the `sync` form of the question: a job's own address expires after a day or so.
 priv fn ask_gaia(sql: str, fresh: bool = false) -> archive.Fetched
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
     fails { archive.Error, std.sys.IoError }
 {
     let url = gaia_url(sql)
     let tries: u64 = 0
+    let before = ""
+    let said = false
     let patience = PATIENCE
     loop {
         let got = try { gaia_job("${url.replace("/sync?", "/async?")}&PHASE=RUN", tries == 0 && !fresh, mut patience)? } catch {
             archive.Error.Transfer { url, detail } => {
+                // What went wrong with the question that was put says more than that this one was not.
+                let left = archive.left_alone(detail)
+                let detail = if left && tries > 0 { before.clone() } else { detail }
                 tries += 1
-                if tries == 6 || patience == 0 { fail archive.Error.Transfer { url, detail } }
-                std.time.sleep(std.time.seconds(15))
+                if left || tries == 6 || patience == 0 { fail archive.Error.Transfer { url, detail } }
+                if !archive.out_of_reach(detail) {
+                    if !said { std.sys.Stdio.eprintln(harmless(flat("  Gaia has not answered a question: $detail. It is asked again, up to ${6 - tries} times and 15 seconds apart"))) }
+                    said = true
+                    std.time.sleep(std.time.seconds(15))
+                }
+                before = detail
                 continue
             }
             _ => ?
@@ -56,7 +67,7 @@ priv fn ask_gaia(sql: str, fresh: bool = false) -> archive.Fetched
 
 /// One job, from its start or from wherever an earlier run left it.
 priv fn gaia_job(start: str, reuse: bool, mut patience: u64) -> archive.Fetched
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
     fails { archive.Error, std.sys.IoError }
 {
     let job = text_at(start, reuse)?
@@ -66,6 +77,8 @@ priv fn gaia_job(start: str, reuse: bool, mut patience: u64) -> archive.Fetched
     let phase = text_at("$here/phase", true)?
     while phase == "PENDING" || phase == "QUEUED" || phase == "EXECUTING" {
         if patience == 0 { fail archive.Error.Transfer { url: here, detail: "no answer in 10 minutes" } }
+        // After three minutes. Ours.
+        if patience == PATIENCE - 36 { std.sys.Stdio.eprintln("  Gaia still works on a question ($phase). Waiting for it, for up to 7 minutes more") }
         patience -= 1
         std.time.sleep(std.time.seconds(5))
         phase = text_at("$here/phase", false)?
