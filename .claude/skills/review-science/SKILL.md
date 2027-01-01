@@ -7,6 +7,12 @@ description: Review a change to The Search for scientific and software correctne
 
 Assume the change is wrong and try to show it. Read the diff, then the code it touches.
 
+**A PR from outside:** do not run it on our computers, so leave out steps 1, 3 and 5 there. Read first
+what it changes in `.github/`, `.claude/`, `tools/` and `AGENTS.md`: GitHub runs the PR's own version
+of the checks, so a green result proves little if it changes them. Then `package.lock` and every
+`package.blood`: they bring in foreign code and say what a package may touch. Tell the owner what you
+found.
+
 1. **Run it.** `tools/gate.sh`. Read the numbers, do not just note that it passed.
 2. **Check constants against the cited source.** Open the paper. Check value, unit, equation number.
    An uncited constant is a finding.
