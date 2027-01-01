@@ -63,7 +63,7 @@ tell. Then it is not a fault of the check. It is the reason why a person should 
 | Radio | lookalikes | only if the tone moves enough, 100 MHz of the band have data in every scan, and nothing else in it moves alike by accident | (b) |
 | Heat | background galaxy | **never** | (b), rarely (a), then (c) |
 | Heat | dust disk | **never** | (c) |
-| Heat | published follow-up | **never** when this was measured: it was `Explained` or `NotRun`. Since 2026-12-30 it is a line of advice where nothing is known. It is still open where a paper leaves the star open, or where the list of them did not answer | no ordinary cause, but a task |
+| Heat | published follow-up | **never** when this was measured: it was `Explained` or `NotRun`. Since 2026-12-30 it is a line of advice where nothing is known. It is still open where a paper or a note of ours leaves the star open, or where the list of them did not answer | no ordinary cause, but a task |
 | Air | Star | **never**. The model with spots can explain a gas away but not clear it, because its spots glow like black bodies | (a) |
 | Air | Detector offset, gas search | **never** when this was measured, though every fit already lets each detector shift. Since 2026-12-30 it says so, and passes | wording |
 | Air | Binning, Cloud or haze, Another gas, band search | **never**. The gas search does run them | (b) |
