@@ -48,6 +48,10 @@ way the code does.
 One concern per PR, green on `tools/gate.sh`. Say what you verified and how. Someone other than the
 author, person or agent, reviews it with `.claude/skills/review-science`.
 
+A PR from anybody but the owner needs the owner's own approval on GitHub. Agents use the owner's
+account, so GitHub cannot tell them apart: an agent never approves such a PR, never lets its checks
+run, and never merges it with `--admin`, unless the owner said so for that PR.
+
 ## Leave nothing behind
 
 On every computer you use, make one new folder for your work, named after the issue or PR and your
