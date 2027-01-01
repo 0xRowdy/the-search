@@ -64,7 +64,7 @@ SIMULATED errors in 12 spectra like those of the first row, 12 times for each si
 | jumps of 50 ppm | 50 (4 to 68) | 11 |
 | jumps of 150 ppm | 140 (88 to 255) | 11 |
 
-The spectra are read as published: 18 of 18 give the chi-squared of [note 2](02-exoplanet-air-channel.md), section 4.4. Slope and jump agree with plain least squares.
+The spectra are read as published: 18 of 18 give the chi-squared of [note 2](02-biosignature-landscape.md), section 4.4. Slope and jump agree with plain least squares.
 
 ## The table of the issue, once more
 
@@ -358,3 +358,24 @@ python3 -I tools/check/detector_errors/expected.py                              
 
 The number before the mode is the seed of the noise, 100 and the number of the part. The word after `added` and `compare` names the gases that were found on the planet: CO2+H2O+SO2 on WASP-39 b, CH4 on K2-18 b and TOI-270 d. The gases after it are added in place of the report's four, and the last number is how many draws of noise are passed over first. A file for the issue's table has its eight errors in turn, `jump:0:3.3:200`, `jump:0:3.3:-200`,
 `jump:1:4.4:200`, `jump:1:4.4:-200`, `slope:0:200`, `slope:0:400`, `slope:0:-200` and `slope:0:-400`, and is called `issue-felix_0` or `issue-holmberg_0`.
+
+**Which parts stand in the table of bars 1 and 2,** and the third word of the command, how many guesses the quick count takes for each gas. A part has 50 spectra, and part 0 is the first file that `split` makes:
+
+| Error | Parts with 2,000 guesses | Parts with 500 guesses |
+|---|---|---|
+| 50 ppm, each of the five planets, slopes and jumps | 0 | 1, 2, 3, 4 |
+| 100 ppm, the same | none | 0 |
+| The issue's table, points of Felix et al. | 3 | 0, 1, 2 |
+| The issue's table, points of Holmberg et al. | 4, 5, 6 | 0 |
+
+- **Parts 1, 2 and 3 of Holmberg et al. were never counted.** The parts were counted from both ends of the list, and there were enough finds before the middle was reached.
+- **Which parts had 2,000 guesses and which 500** comes from the log of the run. It was not counted again.
+
+**The 40 full fits** behind "Is the short-cut good enough?" are four commands. The first word after the versions is the number of draws of noise, and the second is how many spectra are fitted in full, at most: the first ones in which the gas is found.
+
+```
+./drive "K2-18 b" "G395H, three transits, Hu 2025+G235H, two transits, Hu 2025+NIRISS, Madhusudhan 2023+MIRI, JExoRES, Madhusudhan 2025" 100 12 compare CH4 CH4 120
+./drive "LHS 1140 b" "NIRISS, Cadieux 2024+G235H, Damiano 2024+G395H, Damiano 2024" 100 16 compare none CH4 120
+./drive "TOI-270 d" "G395H, Felix 2025+NIRISS, Felix 2025" 100 10 compare CH4 DMS 120
+./drive "L 98-59 c" "Visit 1, ExoTiC-JEDI, Scarsdale 2024+Visit 2, ExoTiC-JEDI, Scarsdale 2024" 100 2 compare none DMS 60
+```

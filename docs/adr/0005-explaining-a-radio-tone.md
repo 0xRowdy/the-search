@@ -618,7 +618,10 @@ that drift by 5 to 14 channels a scan.
 - A line in the scans of other places that runs 10 to 20 channels beside the track is not mentioned. If it has S/N
   40 and changes sides at random, 191 of 375 tones reach `FollowUp`.
 - One damaged sample can hide tones up to 100,000 channels away, and the report does not say so, if it is so large
-  that a transmitter could still have made it: up to 1e10 times the noise. Larger ones are left out.
+  that a transmitter could still have made it: up to 1e10 times the middle level of the channels around it, added up
+  over the scan (`LOUDEST` in `radio/noise.blood`). That level is far above the noise. Larger ones are left out.
+  SIMULATED, 20,000 channels from a tone of S/N 30: a sample of 9e9 times the level hides the tone, and one of
+  1.1e10 does not.
 - Noise is taken to be independent from channel to channel. In spectra made with a tapered transform it is not,
   and chances are then too small.
 
