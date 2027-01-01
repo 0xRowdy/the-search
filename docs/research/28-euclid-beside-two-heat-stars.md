@@ -131,7 +131,7 @@ WISE's fit to the star counts only about half (4.7″) or a third (5.9″) of th
 - Y has a cosmic ray at +1.6 -1.3.
 
 **Euclid's own catalogue is no help this close to a bright star.** Beside star 8 it lists four things within 6″ (+3.8 -3.3, -0.8 -4.3, -3.0 -3.0 and -3.4 +2.9). We find at most 2 errors at each, in all four bands. And it leaves out what is there: the two
-galaxies and the object 3.8″ south of star 5, and the second object of star 8.
+galaxies and the object 3.8″ south of star 5, and the second object of star 8 and the broad source beside it.
 
 ### How bright a galaxy had to be
 
@@ -167,8 +167,8 @@ Found means in two bands or more, because one band alone leaves something weak b
 | 8 | 1.0″, added later | 67% | 11% | 76% | 34% | 76% | 70% |
 
 - **Hidden beside our star itself** they give 68, 61 and 48% for star 5 and 93, 89 and 83% for star 8 (point, 0.3″, 0.6″). That leaves out the quarter of the places where something real is.
-- **The review's own code gives less for star 5**: 59% for points and 41% for 0.6″. Ours gives the same if its limits are made 1 magnitude shallower. It is not the way the star is taken away: with one average shape in place of the mix of stars we get 74 and 53%.
-  We do not have that code, so the difference is **not understood**. Who wants to be careful takes 40 to 60% for star 5.
+- **The review's own code first gave less for star 5**: 59% for points and 41% for 0.6″. For 0.6″ that was the review's fault, for points a part of it: it had scaled up the sky noise of fainter comparison stars, left the cosmic ray in J, and drew more places near the star. Repaired, and at our places, it gives 64 and 50%, where we have 72 and 52%.
+  The rest, for points nearer than 1.5″, is not understood. Who wants to be careful takes 50 to 65% for star 5.
 
 The plan asks for 90% before it calls a galaxy unlikely. **Star 5 misses that at every size**, so for it the pictures do not decide. About half of the chance for star 5 lies within 1.5″ of the star, where its light is hardest to take away; for star 8 it is 13%.
 The odds of such a galaxy against any other cause fall to between 28 and 48% of what they were for star 5. For star 8 we give no such number, because there something was found.
@@ -271,14 +271,14 @@ Four of those reach 11 to 17%, all with the double star below in them. One reach
 
 **3. It is in each exposure.** In five of the six long ones it is more than in every pair and every other star. In the sixth only the double star has more.
 
-**4. What it is like.** VIS **21.5 ± 0.1** (21.6 in the exposures, 21.5 in the mosaic, where it has 36 errors and none of 18 comparison stars shows as much). Half of its light within **0.25 ± 0.03″**. Place **+0.31 -0.74, ± 0.03″**, which is 0.80″ from the star. As a point it would be at +0.30 -0.78; the review has +0.33 -0.83.
+**4. What it is like.** VIS **21.5 ± 0.1** (21.6 in the exposures, 21.5 in the mosaic, where it has 36 errors and none of 18 comparison stars shows as much). Half of its light within **0.25 ± 0.03″**. Place **+0.31 -0.74, ± 0.03″**, which is 0.80″ from the star. As a point it would be at +0.30 -0.78; the review has +0.33 -0.83, 0.85″ from the star as in the heading.
 In all nine exposures a disc beats a point by more than it does for any SIMULATED point there (in eight of nine with the version that knows colour). 131 SIMULATED points as bright as the source come out with half of their light within 0.17″ or less in 99% of cases, and SIMULATED discs of 0.25″ with 0.24″. Two faint stars side by side would look the same to us.
 
 **5. Y, J and H do not measure it.** The fit gives Y 20.3, J 20.1 and H 19.4, each with about 4 errors, and 1, 2 and 1 of 19 comparison stars show as much. We ask for 5. So we only say that it is not brighter than Y 19.9, J 19.6 and H 19.0 (that light and 2 errors more). The sought galaxies with this VIS have H 19.7 to 21.2, so that fits and proves nothing.
 
 **6. Chance and ratio, in VIS, because H gives only a limit. That leaves the plan.** COSMOS2015 has 2.1 galaxies as bright in a square arcminute. That makes 0.024 in the 95% circle by chance. Our own pictures have 2.1 broad things as bright around star 5 and 2.9 around star 8, which makes 0.03.
 The ratio is **11 ± 3**: 9 to 12 by how we count, and it rests on 13 of the 75 sought galaxies. 49% of the sought are brighter. The shifts of WISE's pictures fit the place better (chi-square 3.1) than the second object (3.8) or the star (4.9).
-The review has chance 0.11 and ratio 6 to 8. Everything in star 8's picture that Gaia does not have would give 0.08, but nearly half of that is sharper than a star and so a cosmic ray.
+The review first had chance 0.11 and ratio 6 to 8, with stars and cosmic rays in the count. Repeated with galaxies only, it has 0.024 and 11 ± 3 too. The plan says "unrelated things": with Gaia's stars counted as well, chance is 0.04 to 0.05 and the ratio about 9. We count galaxies, because the source is broad.
 
 **What it counts as.** Chance is below the plan's 5%. The ratio lies on its line of 10, within the error. So we call it **possible**, at the edge of likely, and not likely.
 
