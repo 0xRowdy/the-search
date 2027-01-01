@@ -137,6 +137,7 @@ Our own search allows 130 above 50%: "fewer than 1 star in 38000" has a swarm at
 
 - **[Euclid DR1](https://irsa.ipac.caltech.edu/data/Euclid/docs/overview_dr1.html)**, public since 2026-11-12, has far sharper pictures of 2 of our 15 open stars. They can show a galaxy that ground pictures
   hide. They are not at the wavelengths where these stars are too bright, so they can hardly clear one ([issue 152](https://github.com/0xRowdy/the-search/issues/152)).
+  Since then we looked, and both stay open ([note 28](28-euclid-beside-two-heat-stars.md)).
 - **[SatNOGS DB](https://db.satnogs.org/about/)** (CC BY-SA 4.0) lists transmitters by satellite. It could explain more tones, and never clears one.
 - **[SPHINX](https://zenodo.org/records/7416042)** (CC BY 4.0, 235 MB) has spectra of cool stars with real lines in place of black bodies. With them the check on spots could pass.
 
