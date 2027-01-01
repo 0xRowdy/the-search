@@ -19,7 +19,7 @@ and 14.
 | 5 | `2956570141274256512` (candidate F) | unknown; Euclid finds no likely galaxy ([note 28](28-euclid-beside-two-heat-stars.md)) | open | A |
 | 6 | `6913401804588339456` | noise at 22 µm would be enough | open | B |
 | 7 | `2685938170277590656` | noise, or something hidden beside it | open | B |
-| 8 | `4679238604089329152` | noise, or unknown. The second object 0.6″ south is most likely a white dwarf, which gives no such heat ([note 28](28-euclid-beside-two-heat-stars.md)) | open | A |
+| 8 | `4679238604089329152` | noise, or perhaps a galaxy: Euclid sees something broad 0.8″ away. The second object 0.6″ south is most likely a white dwarf, which gives no such heat ([note 28](28-euclid-beside-two-heat-stars.md)) | open | A |
 | 9 | `326460090507878656` | a galaxy with radio light, 2.2″ away | likely | A |
 | 10 | `1161002781927857024` | a dust disk, or a galaxy behind the star | open | C |
 | 11 | `3839298551822333568` | a galaxy behind the star, or a dust disk | open | D |
@@ -165,7 +165,7 @@ pictures, for 3 and 4 to [Pan-STARRS](https://arxiv.org/abs/1612.05560).
 - **[5][s5].** Candidate F of [Hephaistos II](https://arxiv.org/abs/2405.02927). The heat is not at the galaxy of z
   21.5 that is 4.9″ south. S/N 4.47 at 22 µm is rare for noise. [Ren et al. 2026](https://arxiv.org/abs/2607.03619)
   find its light at 12 µm elongated, but no source close enough to explain it. **Added on 2026-12-31:** nor do we in Euclid's
-  sharper pictures ([note 28](28-euclid-beside-two-heat-stars.md)). They would miss 30 to 69% of the
+  sharper pictures ([note 28](28-euclid-beside-two-heat-stars.md)). They would miss 53 to 85% of the
   galaxies that matter if they are nearer than 1.5″ to the star.
 - **[6][s6].** The surveys list a faint point (r 22.9) 4.2″ west. The heat at 22 µm lies on the other side. The single
   exposures add up to S/N 4.0, and to 3.1 without the strongest. For a steady source that would be 3.4.
@@ -175,8 +175,9 @@ pictures, for 3 and 4 to [Pan-STARRS](https://arxiv.org/abs/1612.05560).
   in the picture show 0.013 with a scatter of 0.009. Two points fit far better than one, the second 0.55 to 0.60″ south
   with g 20.3 and r 20.0 (the reviewer: 0.6 to 0.7″, 20.5 and 20.3). It may be a galaxy or a cool white dwarf, and a
   white dwarf would not give the heat. The shift does not decide, and noise fits too. **Added on 2026-12-31:** it is most
-  likely a white dwarf. Gaia DR4 has it moving with the star, and for Euclid it is a point
-  ([note 28](28-euclid-beside-two-heat-stars.md)).
+  likely a white dwarf. Gaia DR4 has it moving with the star, and for Euclid it is a point. **And there is a third
+  thing:** Euclid has something broad, VIS 21.5, 0.31″ east and 0.74″ south of the star. A galaxy there is a possible
+  explanation of the heat, not a shown one ([note 28](28-euclid-beside-two-heat-stars.md#the-source-085-from-star-8)).
 - **[9][s9].** LoTSS has a source at 10 times its error, 1.9″ west and 1.2″ north. By chance that has odds of 1 in 280.
   Its radio light is what a galaxy with this much heat should have. **The galaxy is inferred, not seen:** the surveys
   have only a z picture there, and it shows nothing sure down to about 21.

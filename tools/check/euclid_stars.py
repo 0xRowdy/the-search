@@ -1,9 +1,11 @@
 """Looks beside two open heat stars in Euclid's pictures, for docs/research/28-euclid-beside-two-heat-stars.md.
 
-    python3 -I tools/check/euclid_stars.py fetch  DIR          # 430 MB in 22 pieces, one after the other, and four lists
+    python3 -I tools/check/euclid_stars.py fetch  DIR          # 430 MB in 22 pieces, one after the other, and six lists
     python3 -I tools/check/euclid_stars.py search DIR 5 VIS    # what is left when the star is taken away. Stars 5 and 8, bands VIS Y J H
-    python3 -I tools/check/euclid_stars.py hidden DIR 5 VIS    # SIMULATED galaxies beside comparison stars, 5 seconds
+    python3 -I tools/check/euclid_stars.py hidden DIR 5 VIS    # SIMULATED galaxies beside comparison stars, 10 seconds
     python3 -I tools/check/euclid_stars.py share  DIR 5        # how many of the sought galaxies would have been found. Needs all four
+    python3 -I tools/check/euclid_stars.py source DIR VIS      # the light of the source 0.8 arcsec from star 8
+    python3 -I tools/check/euclid_stars.py chance DIR          # how often a galaxy as bright lies there by chance, and the ratio of the plan
     python3 -I tools/check/euclid_stars.py motion DIR          # does the object beside star 8 move with it?
 
 Needs numpy, scipy and astropy. Every piece of a picture has its SHA-256 here. The pictures are ESA Euclid/Euclid Consortium/NASA/DR1-2026,
@@ -55,16 +57,24 @@ GAIA = "https://gea.esac.esa.int/tap-server/tap/sync"
 DR3 = "SELECT source_id,ra,dec,pmra,pmdec,phot_g_mean_mag FROM gaiadr3.gaia_source WHERE ra BETWEEN {} AND {} AND dec BETWEEN {} AND {}"
 DR4 = ("SELECT source_id,ra,dec,parallax,parallax_error,pmra,pmra_error,pmdec,pmdec_error,phot_g_mean_mag FROM gaiadr4.gaia_source "
        "WHERE source_id IN (4679238604089329152,4679238608383643264)")
-COSMOS = ("SELECT flux_24,splash_2_flux,r_mag_auto,ip_mag_auto,y_mag_auto,j_mag_auto,h_mag_auto,flag_hjmcc,flag_peter,flag_cosmos,type "
+PAIR = ("SELECT source_id,ra,dec,parallax,parallax_error,pmra,pmra_error,pmdec,pmdec_error,phot_g_mean_mag FROM gaiadr4.gaia_source_environment "
+        "WHERE parent_source_id=4679238604089329152")
+COSMOS = ("SELECT flux_24,splash_4_flux,splash_2_flux,r_mag_auto,ip_mag_auto,y_mag_auto,j_mag_auto,h_mag_auto,flag_hjmcc,flag_peter,flag_cosmos,type "
           "FROM cosmos2015 WHERE flux_24>900")
+ORDINARY = "SELECT r_mag_auto,ip_mag_auto,type FROM cosmos2015 WHERE flag_cosmos=1 AND flag_peter=0 AND flag_hjmcc=0 AND ip_mag_auto<23"
+CLEAN = 1.38 * 3600  # square arcminutes with these three flags: Table 7 of Laigle et al. 2016, arXiv:1604.02350
 LISTS = {"gaia5.csv": (GAIA, DR3.format(78.28, 78.88, -25.27, -24.733)), "gaia8.csv": (GAIA, DR3.format(64.68, 65.69, -57.767, -57.233)),
-         "gaia-dr4.csv": (GAIA, DR4), "cosmos.csv": ("https://irsa.ipac.caltech.edu/TAP/sync", COSMOS)}
+         "gaia-dr4.csv": (GAIA, DR4), "gaia-pair.csv": (GAIA, PAIR),
+         "cosmos.csv": ("https://irsa.ipac.caltech.edu/TAP/sync", COSMOS),
+         "cosmos-all.csv": ("https://irsa.ipac.caltech.edu/TAP/sync", ORDINARY)}
 
 ID = {5: "2956570141274256512", 8: "4679238604089329152"}
 EPOCH = {5: 2024.708, 8: 2024.565}  # of Euclid's exposures, from IRSA's list of pictures
 WITHIN = {"VIS": {5: 1.0, 8: 1.0}, "NIR": {5: 1.0, 8: 1.2}}  # how near in G a comparison star is
 # Star 8 in VIS, fitted by hand: where the second object and the star itself are, arcsec east and north of Gaia DR3's place for the star
 SECOND, FIRST = (-0.011, -0.587), (0.020, 0.006)
+# The same two and the source, from the single exposures (euclid_exposures.py), arcsec from the star itself
+SECOND_AGAIN, THIRD, THIRD_VIS = (-0.026, -0.582), (0.305, -0.745), 21.5
 # From note 13: shift at 12 and 22 um (arcsec east, north, error), its star's W3 and error, the extra light in errors, W4 and error, W1,
 # and the star's motion in mas a year
 NOTE13 = {5: ((-.4, .7, .9), (.5, -2.8, 1.9), 11.728, .192, 3.0, 8.498, .243, 12.752, (11.575, -20.615)),
@@ -87,11 +97,11 @@ def get(url, path, sha256=None, first=None, last=None, query=None):
     if not path.exists():
         part = path.with_suffix(".part")
         asked = ["-r", f"{first}-{last}"] if last else ["-G", "-d", "REQUEST=doQuery", "-d", "LANG=ADQL", "-d", "FORMAT=csv", "--data-urlencode", "QUERY=" + query]
-        subprocess.run(["curl", "--disable", "-fsSL", "--retry", "2", "--max-time", "300", "-A", "curl", "-o", part, *asked, url], check=True)
+        subprocess.run(["curl", "--disable", "-fsSL", "--retry", "6", "--max-time", "300", "-A", "curl", "-o", part, *asked, url], check=True)
         part.rename(path)
         time.sleep(1)
     data = path.read_bytes()
-    if (sha256 and hashlib.sha256(data).hexdigest() != sha256) or (query and not data.startswith((b"source_id,", b"flux_24,"))):
+    if (sha256 and hashlib.sha256(data).hexdigest() != sha256) or (query and not data.startswith((b"source_id,", b"flux_24,", b"r_mag_auto,"))):
         sys.exit(f"{path} is not what was asked for, so nothing is concluded. Delete it and run this again.")
     return data
 
@@ -314,8 +324,9 @@ class Beside:
         return kept
 
     def faintest(self, places, radii):
-        """Magnitude down to which a SIMULATED galaxy is found at each place beside each comparison star.
+        """Magnitude down to which a SIMULATED galaxy is found at each place beside each star, ours first.
 
+        Beside a comparison star the error is that of our star's own glare: in Y, J and H ours is up to 2.2 magnitudes brighter.
         -99: never. nan: something that is really there is found within 0.3 arcsec of the place, so nothing can be said."""
         reach, pad = 3, CORE + 10
         shapes = []
@@ -325,13 +336,13 @@ class Beside:
             s[np.hypot(*np.mgrid[-pad:pad + 1, -pad:pad + 1]) > CORE + 10 * radius] = 0
             shapes.append(s / s.sum())
         wide = pad + reach
-        out = np.full((len(places), len(radii), len(self.fits) - 1), np.nan)
+        out = np.full((len(places), len(radii), len(self.fits)), np.nan)
         framed = lambda a, fill: np.pad(a, [(wide, wide), (wide, wide)] + [(0, 0)] * (a.ndim - 2), constant_values=fill)
-        for star, f in enumerate(self.fits[1:], 1):
+        for star, f in enumerate(self.fits):
             index = np.full(SIDE * SIDE, -1)
             index[f["used"]] = np.arange(f["used"].sum())
             index, mix, good = framed(index.reshape(SIDE, SIDE), -1), framed(f["mix"], 0), framed(f["good"], False)
-            maps = [(framed(m["score"][star], np.nan), framed(m["weigh"][star] * m["error"][star], np.nan)) for m in self.maps]
+            maps = [(framed(m["score"][star], np.nan), framed(m["weigh"][star] * m["error"][0], np.nan)) for m in self.maps]
             for p, (east, north) in enumerate(places):
                 r, c = HALF + wide + int(round(north * 10)), HALF + wide - int(round(east * 10))
                 if not (wide + reach < r < wide + SIDE - reach and wide + reach < c < wide + SIDE - reach):
@@ -349,7 +360,7 @@ class Beside:
                         seen = np.lib.stride_tricks.sliding_window_view(left, k.shape)
                         gain = np.tensordot(seen, k, 2) / error[near]
                         need = min([need, *((FOUND - score[near]) / gain)[gain > 0]])
-                    out[p, g, star - 1] = self.magnitude(need) if np.isfinite(need) else -99
+                    out[p, g, star] = self.magnitude(need) if np.isfinite(need) else -99
         return out
 
 
@@ -375,7 +386,7 @@ def hidden(folder, star, band):
     around = [(d * np.cos(a), d * np.sin(a)) for d in DISTANCES for a in np.radians(np.arange(20, 380, 45))]
     middle, error, _ = circle(star)
     drawn = np.random.default_rng(1520 + star).normal(size=(120, 2)) * error + middle
-    limits = b.faintest(around, RADII).reshape(len(DISTANCES), 8, len(RADII), -1)
+    limits = b.faintest(around, RADII)[..., 1:].reshape(len(DISTANCES), 8, len(RADII), -1)
     np.savez(folder / f"hidden-{star}-{band}.npz", places=drawn, limits=b.faintest(drawn, RADII))
     print(f"star {star} {band}: SIMULATED galaxies beside {limits.shape[-1]} comparison stars, found in 50% / 90% of the cases down to")
     for g, radius in enumerate(RADII):
@@ -384,7 +395,8 @@ def hidden(folder, star, band):
 
 
 def sought(folder, star):
-    """Real galaxies of COSMOS2015 made as faint as the extra light at 22 um, if they add less than 10% at 4.6 um: VIS, Y, J, H."""
+    """Real galaxies of COSMOS2015 made as faint as the extra light at 22 um, if they add less than 10% at 4.6 um: VIS, Y, J, H,
+    and how much brighter each is at 24 than at 8 um."""
     number = lambda r, k: float(r[k]) if r[k] not in ("", "null") else math.nan
     out = []
     for r in table(folder, "cosmos.csv"):
@@ -396,48 +408,90 @@ def sought(folder, star):
         red, i, y, j, h = (q if 0 < q < 40 else math.nan for q in (number(r, k + "_mag_auto") for k in ("r", "ip", "y", "j", "h")))
         vis = -2.5 * math.log10((10 ** (-.4 * red) + 10 ** (-.4 * i)) / 2)
         if math.isfinite(vis) and math.isfinite(h):
-            out.append([m - 2.5 * math.log10(fainter) for m in (vis, y, j, h)])
+            out.append([m - 2.5 * math.log10(fainter) for m in (vis, y, j, h)] + [number(r, "flux_24") / number(r, "splash_4_flux")])
     return np.array(out)
+
+
+RED = 20  # times brighter at 24 than at 8 um: the heat itself, 12 to 22 um continued as a power law, has 58 to 61, and 20 to 22 at the end of its errors
 
 
 def share(folder, star):
     galaxies, bands = sought(folder, star), ("VIS", "Y", "J", "H")
     runs = [np.load(folder / f"hidden-{star}-{b}.npz") for b in bands]
-    far = np.hypot(*runs[0]["places"].T)
-    print(f"star {star}: {len(galaxies)} sought galaxies, the faintest {np.nanmax(galaxies[:, 0]):.1f} in VIS and {np.nanmax(galaxies[:, 3]):.1f} in H; "
+    far, red = np.hypot(*runs[0]["places"].T), galaxies[:, 4] > RED
+    print(f"star {star}: {len(galaxies)} sought galaxies, the faintest {np.nanmax(galaxies[:, 0]):.1f} in VIS and {np.nanmax(galaxies[:, 3]):.1f} in H; {red.sum()} are as red as the heat; "
           f"{np.mean(far < 1.5):.0%} of the places lie within 1.5 arcsec of the star")
-    for g, radius in enumerate(RADII):
-        rng, found = np.random.default_rng(7), []
-        for run, mag in zip(runs, galaxies.T):
-            limit = np.full((len(far), len(galaxies), 40), -99.)
-            for p, row in enumerate(run["limits"][:, g]):
-                free = row[np.isfinite(row)]  # comparison stars with nothing real at the place
-                if far[p] >= .6 and len(free) >= 4:
-                    limit[p] = rng.choice(free, size=limit[p].shape)
-            found.append(mag[None, :, None] <= limit)
-        n = np.sum(found, 0)
-        two, one = n >= 2, n >= 1
-        print(f"  {'point   ' if not radius else f'disc {radius:.1f}'} found in two bands or more {two.mean():.0%} (within 1.5 arcsec {two[far < 1.5].mean():.0%}, farther {two[far >= 1.5].mean():.0%}), "
-              f"in one or more {one.mean():.0%}; " + ", ".join(f"{b} {f.mean():.0%}" for b, f in zip(bands, found)))
+    for beside, stars, least in (("the comparison stars", np.s_[1:], 4), ("our star itself", np.s_[:1], 1)):
+        print(f"  SIMULATED beside {beside}, with the error of our star's own glare. Found in two bands or more:")
+        for g, radius in enumerate(RADII):
+            rng, found, known = np.random.default_rng(7), [], far >= 0
+            for run, mag in zip(runs, galaxies.T):
+                limit = np.full((len(far), len(galaxies), 40), -99.)
+                for p, row in enumerate(run["limits"][:, g, stars]):
+                    free = row[np.isfinite(row)]  # without the stars that have something real at the place
+                    if far[p] >= .6 and len(free) >= least:
+                        limit[p] = rng.choice(free, size=limit[p].shape)
+                    known[p] &= least > 1 or far[p] < .6 or len(free) > 0
+                found.append(mag[None, :, None] <= limit)
+            n = np.sum(found, 0)[known]
+            two, one, near = n >= 2, n >= 1, far[known] < 1.5
+            print(f"    {'point   ' if not radius else f'disc {radius:.1f}'} {two.mean():.0%} (within 1.5 arcsec {two[near].mean():.0%}, farther {two[~near].mean():.0%}; as red as the heat {two[:, red].mean():.0%}); "
+                  f"in one or more {one.mean():.0%}; " + ", ".join(f"{b} {f[known].mean():.0%}" for b, f in zip(bands, found)) + ("" if known.all() else f"; {(~known).sum()} places left out, where something real is"))
+
+
+def source(folder, band):
+    """Star 8, its second object and the source as a 0.25 arcsec disc, fitted together from 0.35 to 3 arcsec, and the same beside every comparison star."""
+    b = Beside(Picture(folder, 8, band))
+    wide = fftconvolve(np.pad(b.picture.shape, 10), disc(.25, CORE + 10), "same")[10:-10, 10:-10]
+    third, lights = moved(wide / wide.sum(), *np.add(THIRD, FIRST)), []
+    for i, (stamp, scale) in enumerate(zip(b.stars, b.scale)):
+        mix = [np.nan_to_num(b.clean[j] / b.scale[j]) for j in range(1, len(b.stars)) if j != i]
+        mix += [b.tilt[1], b.tilt[0], np.full((SIDE, SIDE), 1e-3 * np.nanmax(b.usual[R > 1])), b.second / b.second.max(), third / b.second.max()]
+        good = ~np.isnan(stamp) & ~b.hole & np.isfinite(b.usual) & (R > .35) & (R < 3)
+        a = np.array(mix)[:, good].T * b.weight[good, None]
+        square = a.T @ a
+        square[np.diag_indices_from(square)] *= 1 + 1e-5
+        lights.append(np.linalg.solve(square, a.T @ (stamp[good] * b.weight[good]))[-1] / b.second.max() * b.scale[0] / scale)
+    light, others = lights[0], np.array(lights[1:])
+    error = scatter(others)
+    print(f"star 8 {band}: the source has {b.magnitude(light):.2f} with {light / error:.1f} errors; {np.sum(others >= light)} of {len(others)} comparison stars show as much, as a share of their light. "
+          f"Light and 2 errors: {b.magnitude(light + 2 * error):.1f}; 5 errors: {b.magnitude(5 * error):.1f}")
+
+
+def chance(folder):
+    """The two numbers of the plan for the source beside star 8, in VIS, as H cannot be measured there. VIS is the mean of r and i."""
+    middle, error, _ = circle(8)
+    away = math.dist(np.add(THIRD, FIRST), middle) / error
+    there, area = math.exp(-away ** 2 / 2) / (2 * math.pi * error ** 2), math.pi * error ** 2 * 5.99
+    light = lambda r, k: 10 ** (-.4 * float(r[k])) if r[k] not in ("", "null") and 0 < float(r[k]) < 40 else math.nan
+    galaxies = np.array([-2.5 * math.log10((light(r, "r_mag_auto") + light(r, "ip_mag_auto")) / 2) for r in table(folder, "cosmos-all.csv") if r["type"] != "1"])
+    vis = sought(folder, 8)[:, 0]
+    print(f"the source lies {away:.2f} errors from the middle of the circle, whose 95% have {area:.1f} square arcsec")
+    for mag in (THIRD_VIS - .1, THIRD_VIS, THIRD_VIS + .1):
+        usual = np.sum(galaxies < mag) / CLEAN
+        ratios = [np.mean(abs(vis - mag) < w) * there / (np.sum(abs(galaxies - mag) < w) / CLEAN / 3600) for w in (.5, .75, 1)]
+        print(f"  VIS {mag:.1f}: {usual:.2f} galaxies as bright in a square arcminute, so {usual * area / 3600:.3f} in the circle by chance; ratio {ratios[0]:.1f}, {ratios[1]:.1f}, {ratios[2]:.1f} "
+              f"when counted within 0.5, 0.75, 1 magnitude ({np.sum(abs(vis - mag) < .5)} of {len(vis)} sought galaxies within 0.5); {np.mean(vis < mag):.0%} of the sought are brighter")
 
 
 def motion(folder):
     """Gaia DR4 is of 2017.5. Where should the object beside star 8 be for Euclid, if it stands still and if it moves with the star?"""
-    rows = {r["source_id"]: {k: float(v) for k, v in r.items() if v} for r in table(folder, "gaia-dr4.csv")}
-    star, other = rows[ID[8]], rows["4679238608383643264"]
-    then = ((other["ra"] - star["ra"]) * 3600 * math.cos(math.radians(star["dec"])), (other["dec"] - star["dec"]) * 3600)
+    one, two = ({r["source_id"]: {k: float(v) for k, v in r.items() if v} for r in table(folder, name)} for name in ("gaia-dr4.csv", "gaia-pair.csv"))
     years = EPOCH[8] - 2017.5
-    seen = np.subtract(SECOND, FIRST)
-    still = [a - star[k] * years / 1000 for a, k in zip(then, ("pmra", "pmdec"))]
-    print(f"2017.5: {then[0]:+.3f} {then[1]:+.3f}, {math.hypot(*then):.3f} arcsec from the star, G {other['phot_g_mean_mag']:.2f}")
-    for name, r in (("star", star), ("other", other)):
-        print(f"  {name}: {r['pmra']:+.2f} ± {r['pmra_error']:.2f} and {r['pmdec']:+.2f} ± {r['pmdec_error']:.2f} mas a year, parallax {r['parallax']:.2f} ± {r['parallax_error']:.2f}")
-    print(f"  {EPOCH[8]}: Euclid sees it at {seen[0]:+.3f} {seen[1]:+.3f}, {math.dist(seen, still):.3f} arcsec from where it would be if it stood still, and {math.dist(seen, then):.3f} from where it would be if it moved with the star")
-    print(f"  as far away as the star, {1000 / star['parallax']:.0f} pc, it has an absolute G of {other['phot_g_mean_mag'] + 5 * math.log10(star['parallax'] / 100):.1f} "
-          f"and is {math.hypot(*then) * 1000 / star['parallax']:.0f} au from it")
+    for name, star, other in (("usual", one[ID[8]], one["4679238608383643264"]), ("for close pairs", two["4679238604089329153"], two["4679238604089329155"])):
+        then = ((other["ra"] - star["ra"]) * 3600 * math.cos(math.radians(star["dec"])), (other["dec"] - star["dec"]) * 3600)
+        still = [a - star[k] * years / 1000 for a, k in zip(then, ("pmra", "pmdec"))]
+        apart = abs(star["parallax"] - other["parallax"]) / math.hypot(star["parallax_error"], other["parallax_error"])
+        print(f"Gaia's {name} solution, 2017.5: {then[0]:+.3f} {then[1]:+.3f}, {math.hypot(*then):.3f} arcsec from the star, G {other['phot_g_mean_mag']:.2f}; the parallaxes are {apart:.1f} errors apart")
+        for who, r in (("star", star), ("other", other)):
+            print(f"  {who}: {r['pmra']:+.2f} ± {r['pmra_error']:.2f} and {r['pmdec']:+.2f} ± {r['pmdec_error']:.2f} mas a year, parallax {r['parallax']:.2f} ± {r['parallax_error']:.2f}")
+        for how, seen in (("without the source", np.subtract(SECOND, FIRST)), ("with the source fitted too", SECOND_AGAIN)):
+            print(f"  {EPOCH[8]}: Euclid, fitted {how}, sees it at {seen[0]:+.3f} {seen[1]:+.3f}, {math.dist(seen, still):.3f} arcsec from where it would be if it stood still, and {math.dist(seen, then):.3f} from where it would be if it moved with the star")
+        print(f"  as far away as the star, {1000 / star['parallax']:.0f} pc, it has an absolute G of {other['phot_g_mean_mag'] + 5 * math.log10(star['parallax'] / 100):.1f} "
+              f"and is {math.hypot(*then) * 1000 / star['parallax']:.0f} au from it")
 
 
 if __name__ == "__main__":
     what, folder, *rest = sys.argv[1:]
     folder = Path(folder)
-    {"fetch": fetch, "search": search, "hidden": hidden, "share": share, "motion": motion}[what](folder, *(int(a) if a.isdigit() else a for a in rest))
+    {"fetch": fetch, "search": search, "hidden": hidden, "share": share, "source": source, "chance": chance, "motion": motion}[what](folder, *(int(a) if a.isdigit() else a for a in rest))

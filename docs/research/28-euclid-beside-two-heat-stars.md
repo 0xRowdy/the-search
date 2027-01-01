@@ -4,13 +4,14 @@ Our heat search leaves 15 stars open ([note 13](13-heat-stars-by-hand.md)). For 
 ([issue 152](https://github.com/0xRowdy/the-search/issues/152)). The question is whether something ordinary beside the star, most of all a dusty galaxy, can explain the extra light at 12 and
 22 µm. Euclid sees neither wavelength. So it can find an explanation, but it cannot clear a star.
 
-**In short** (2026-12-31, by an AI agent):
+**In short** (2026-12-31, repaired on 2027-01-01 after a review, by an AI agent):
 
 - **Star 5: no likely explanation, and the pictures do not decide.** Nothing that we find in the circle where a galaxy would have to be is brighter than H 23.9. Of the 47 real galaxies that could give this heat none is fainter than H 22.6.
-  But only 63 to 85% of such galaxies would have been found. The gap is close to the star: farther than 1.5″ from it 97 to 100% would have been found, nearer only 31 to 70%.
-- **Star 8: its second object is a star, most likely a white dwarf that belongs to it.** Euclid sees a point, and Gaia's fourth release has it moving across the sky with the star. Such a white dwarf gives no heat at 12 and 22 µm.
-  No galaxy is found. Of 75 that could give this heat 82 to 95% would have been.
-- **Both stars stay open.** A dusty galaxy is less likely than before, not ruled out. What gives the extra light, if it is not noise, is not known. A person should look again with a picture near 12 or 21 µm.
+  But only 52 to 72% of such galaxies would have been found, and 40 to 57% of those as red as the heat. The gap is close to the star: farther than 1.5″ from it 92 to 99% would have been found, nearer only 15 to 47%.
+- **Star 8: a galaxy is a possible explanation.** A broad source lies 0.8″ from the star, in the circle where a galaxy would have to be. It is in all nine exposures of three visits, with VIS 21.5 ± 0.1 and half of its light within 0.25″, and we could not make it
+  go away. A galaxy as bright lies in that circle by chance in 2 to 3% of cases, and half of the galaxies that could give this heat are brighter. **Nothing here shows that it gives the heat.** The first version of this note called it a leftover. That was wrong.
+- **Star 8's second object is a star**, most likely a white dwarf that belongs to it. Euclid sees a point, and Gaia's fourth release has it moving across the sky with the star. Such a white dwarf gives no heat at 12 and 22 µm.
+- **Both stars stay open.** For star 5 a dusty galaxy is less likely than before, not ruled out. For star 8 it is more likely than before, not shown. A person should look again with a picture near 12 or 21 µm.
 
 | | Gaia DR3 | Place (2016) | G |
 |---:|---|---|---:|
@@ -104,61 +105,73 @@ Everything in the 99% circle that is found in any band, and everything within 6�
 | +0.4 -3.8 | 3.8″ | 24.9 | 24.0 | 23.8 | 23.9 | in the 99% circle. Real, but we cannot say whether it is a star or a small galaxy. H is from the mosaic; the exposure that we search has 2 errors there |
 | -1.7 -4.4 | 4.7″ | 23.7 | 22.4 | 22.1 | 22.2 | the galaxy that note 13 names |
 | -2.7 +5.3 | 5.9″ | 23.0 | 22.7 | 22.2 | 21.6 | a galaxy, in VIS as 0.5″ wide |
+| +2.6 +2.8 | 3.8″ | 26.5 | - | - | 23.9 | outside the circles. 9 errors in VIS and 8 in H. The first version left it out |
 | -5.6 +2.5 | 6.1″ | 23.7 | 23.7 | 23.3 | 23.4 | faint, in VIS as 0.5″ wide; just outside 6″ |
 
 In one band only, and weak (5 to 8 errors):
 
 - **VIS, in the 95% circle:** +1.6 +1.2 (23.8 if it is 0.5″ wide), -0.3 -1.8 (26.3) and +1.5 -0.6 (26.1). In the 99% circle: -3.2 -2.5 (26.8).
 - **J, in the 95% circle:** +1.0 -2.3 (24.1), -1.2 +2.2, -2.5 -2.3 and -1.9 -1.7 (24.5 to 24.6). **H:** +2.4 +0.8 (24.2).
-- **Y, in the 99% circle:** -3.7 +0.6 (24.3). H has 23.0 about 0.4″ from there, with 18 errors, but 44% of that light is in one pixel. Of 97 faint stars none has more than 34%, so it is a cosmic ray.
+- **Y, in the 99% circle:** -3.7 +0.6 (24.3). H has 23.0 about 0.4″ from there, with 18 errors, but 44% of that light is in one pixel. Of 97 faint stars none has more than 34%, so it is not a star or a galaxy.
+  J, taken just before H, has ten flagged pixels there, up to 70% as bright as the star's own middle and with sharp edges: a cosmic ray. What H shows may be its afterglow. **J is blind at this place.**
 
 **Nothing of this is a likely explanation.** By chance 0.4 things down to H 24 lie in the 95% circle and 0.6 in the 99% circle, counted on 80 square arcminutes of the same picture. None of the 47 sought galaxies is fainter than H 22.6, so the ratio of
-the plan is zero for the finds in H. By the letter of the plan what is not shown to be a star stays "possible". The one we can say least about is +1.6 +1.2: a galaxy that is seen there in VIS and missed in H would be as faint in H as the faintest three of the 47.
+the plan is zero for the finds in H. By the letter of the plan what is not shown to be a star stays "possible". The one we can say least about is +1.6 +1.2: a galaxy that is seen there in VIS and missed in H would be as faint in H as the faintest four of the 47.
 
 The galaxies at 4.7″ and 5.9″ lie outside the circles. Note 13's finer sum gives 28 for the first, where the star gives 3.0. **Both together are not tested.** They lie on opposite sides, so their pulls could cancel. But of a galaxy that far away
 WISE's fit to the star counts only about half (4.7″) or a third (5.9″) of the light at 12 µm, so together they would have to be brighter than the one galaxy we looked for.
 
 ### Star 8
 
-- **The second object** is at -0.03″ -0.59″ from the star, VIS 20.10. The star has 16.97. What it is comes below.
+- **The second object** is at -0.03″ -0.58″ from the star, VIS 20.10. The star has 16.97. What it is comes below.
+- **A broad source** is at +0.31″ -0.74″ from the star, VIS 21.5, in the 95% circle and in the 68% one. It has [its own section](#the-source-085-from-star-8). The search lists it at +0.2 -0.8 with 18 errors, because it takes away only the star and the second object.
 - **One more thing shows in two bands**, outside the circles: at -4.0 -4.3 (5.9″ from the star) J has 23.2, and H 22.9 in the mosaic only.
-- **In one band only, in the 95% circle:** J has -0.1 -2.0 (23.8, 6 errors) and +0.7 -2.4 (22.5 if 0.5″ wide, 5.6 errors). VIS, Y and H have about 2 errors or less at both. The second lies near the middle of the circle, but 3 of 19 comparison stars show as much there. Y has a cosmic ray at +1.6 -1.3. VIS has a leftover of the second object at +0.2 -0.8.
+- **In J only, in the 95% circle:** -0.1 -2.0 (23.8, 6 errors) and +0.7 -2.4 (22.5 if 0.5″ wide, 5.6 errors). VIS, Y and H have about 2 errors or less at both. The second lies near the middle of the circle, but 3 of 19 comparison stars show as much there.
+  In J, which leaves the plan, 0.36 and 0.15 things as bright are expected in the circle by chance, and the ratio is 0.4 and 4. The sought galaxies with J near 22.5 have H 21.8 to 22.2, and H shows nothing there. So both may be noise, and by the letter of the plan they stay "possible".
+- Y has a cosmic ray at +1.6 -1.3.
 
 **Euclid's own catalogue is no help this close to a bright star.** Beside star 8 it lists four things within 6″ (+3.8 -3.3, -0.8 -4.3, -3.0 -3.0 and -3.4 +2.9). We find at most 2 errors at each, in all four bands. And it leaves out what is there: the two
 galaxies and the object 3.8″ south of star 5, and the second object of star 8.
 
 ### How bright a galaxy had to be
 
-The magnitude down to which SIMULATED galaxies beside the comparison stars are found, in half / in 90% of the cases. "Disc" has half of its light within 0.6″. The script prints Y, J and the other shapes.
+The magnitude down to which SIMULATED galaxies beside the comparison stars are found, in half / in 90% of the cases, **with the error of our star's own glare**. "Disc" has half of its light within 0.6″. The script prints Y, J and the other shapes.
 
 | | Band | Shape | 0.6″ | 1.0″ | 1.5″ | 2″ | 3″ | 5″ |
 |---:|---|---|---:|---:|---:|---:|---:|---:|
-| 5 | VIS | point | 23.4 / 22.6 | 24.9 / 24.2 | 26.4 / 25.7 | 26.9 / 26.3 | 27.1 / 26.8 | 27.2 / 27.0 |
-| 5 | VIS | disc | 21.6 / 20.7 | 23.0 / 22.1 | 24.1 / 23.4 | 24.6 / 24.1 | 24.9 / 24.6 | 25.0 / 24.8 |
-| 5 | H | point | 20.1 / 19.2 | 21.5 / 20.8 | 22.9 / 21.9 | 24.1 / 23.7 | 24.4 / 24.1 | 24.3 / 24.0 |
-| 5 | H | disc | none | 19.3 / 17.5 | 21.5 / 20.5 | 22.7 / 22.2 | 23.2 / 23.0 | 23.2 / 23.0 |
-| 8 | VIS | point | 23.3 / 22.5 | 25.0 / 24.3 | 25.9 / 25.5 | 26.2 / 25.9 | 26.2 / 25.9 | 26.2 / 25.9 |
-| 8 | VIS | disc | 20.8 / 19.7 | 22.6 / 22.0 | 23.5 / 23.2 | 23.9 / 23.6 | 24.1 / 23.9 | 24.1 / 23.8 |
-| 8 | H | point | 19.7 / 17.7 | 21.1 / 19.2 | 22.6 / 20.9 | 23.4 / 22.7 | 23.4 / 22.9 | 23.4 / 23.0 |
-| 8 | H | disc | none | 19.0 / 17.2 | 21.4 / 19.8 | 22.1 / 21.6 | 22.2 / 21.8 | 22.2 / 21.8 |
+| 5 | VIS | point | 22.9 / 22.5 | 24.5 / 24.2 | 26.0 / 25.7 | 26.6 / 26.3 | 27.0 / 26.7 | 27.2 / 27.0 |
+| 5 | VIS | disc | 21.0 / 20.7 | 22.5 / 22.2 | 23.7 / 23.4 | 24.4 / 24.0 | 24.8 / 24.5 | 25.0 / 24.8 |
+| 5 | H | point | 18.6 / 18.2 | 20.1 / 19.7 | 21.4 / 21.1 | 23.1 / 22.9 | 24.3 / 24.1 | 24.3 / 24.0 |
+| 5 | H | disc | none | 17.7 / 16.9 | 20.1 / 19.7 | 21.7 / 21.5 | 23.2 / 23.0 | 23.2 / 23.0 |
+| 8 | VIS | point | 22.4 / 22.0 | 24.3 / 24.0 | 25.5 / 25.3 | 26.1 / 25.8 | 26.2 / 25.9 | 26.2 / 25.9 |
+| 8 | VIS | disc | 20.1 / 19.1 | 22.0 / 21.8 | 23.2 / 23.0 | 23.8 / 23.6 | 24.1 / 23.9 | 24.1 / 23.8 |
+| 8 | H | point | 17.9 / 17.2 | 19.3 / 18.7 | 21.2 / 20.2 | 23.4 / 22.7 | 23.4 / 22.9 | 23.4 / 23.0 |
+| 8 | H | disc | none | 17.1 / 16.2 | 20.0 / 19.2 | 22.1 / 21.6 | 22.2 / 21.8 | 22.2 / 21.8 |
+
+The first version used the glare of the comparison stars. They are as bright as ours in G, but ours are red, so in H they are fainter, by the review's measurement 1.45 magnitudes (star 5) and 2.2 (star 8). That made the limits near the star up to 2 magnitudes too deep. From 2.5″ on hardly anything changes.
 
 ### The one number: how many of the sought galaxies would have been found
 
 Found means in two bands or more, because one band alone leaves something weak beside most comparison stars too. Nearer than 0.6″ we count everything as missed. The places are 120 draws from the circles, which makes each share uncertain by about 4 points.
+"As red as the heat" are those that are more than 20 times as bright at 24 µm as at 8: 8 of the 47 and 9 of the 75. So that column rests on few galaxies.
 
-| | Half of the light within | All | Nearer than 1.5″ to the star | Farther | In one band or more, all |
-|---:|---|---:|---:|---:|---:|
-| 5 | a point | **85%** | 70% | 100% | 89% |
-| 5 | 0.3″ | **79%** | 60% | 100% | 85% |
-| 5 | 0.6″ | **63%** | 31% | 97% | 78% |
-| 5 | 1.0″, added later | 48% | 10% | 89% | 68% |
-| 8 | a point | **95%** | 66% | 99% | 96% |
-| 8 | 0.3″ | **91%** | 58% | 96% | 93% |
-| 8 | 0.6″ | **82%** | 46% | 87% | 89% |
-| 8 | 1.0″, added later | 70% | 28% | 76% | 77% |
+| | Half of the light within | All | Nearer than 1.5″ to the star | Farther | As red as the heat | In one band or more, all | The first version said, all |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 5 | a point | **72%** | 47% | 99% | 57% | 88% | 85% |
+| 5 | 0.3″ | **65%** | 35% | 97% | 50% | 81% | 79% |
+| 5 | 0.6″ | **52%** | 15% | 92% | 40% | 74% | 63% |
+| 5 | 1.0″, added later | 42% | 4% | 82% | 30% | 63% | 48% |
+| 8 | a point | **92%** | 47% | 99% | 87% | 96% | 95% |
+| 8 | 0.3″ | **87%** | 38% | 95% | 68% | 92% | 91% |
+| 8 | 0.6″ | **78%** | 23% | 87% | 51% | 88% | 82% |
+| 8 | 1.0″, added later | 67% | 11% | 76% | 34% | 76% | 70% |
 
-The plan asks for 90% before it calls a galaxy unlikely. **Star 5 misses that at every size, star 8 at some. So for both the pictures do not decide.** About half of the chance for star 5 lies within 1.5″ of the star, where its light is hardest to take away; for star 8 it is 13%.
-The odds of such a galaxy against any other cause fall to between 15 and 37% of what they were for star 5, and to between 5 and 18% for star 8.
+- **Hidden beside our star itself** they give 68, 61 and 48% for star 5 and 93, 89 and 83% for star 8 (point, 0.3″, 0.6″). That leaves out the quarter of the places where something real is.
+- **The review's own code gives less for star 5**: 59% for points and 41% for 0.6″. Ours gives the same if its limits are made 1 magnitude shallower. It is not the way the star is taken away: with one average shape in place of the mix of stars we get 74 and 53%.
+  We do not have that code, so the difference is **not understood**. Who wants to be careful takes 40 to 60% for star 5.
+
+The plan asks for 90% before it calls a galaxy unlikely. **Star 5 misses that at every size**, so for it the pictures do not decide. About half of the chance for star 5 lies within 1.5″ of the star, where its light is hardest to take away; for star 8 it is 13%.
+The odds of such a galaxy against any other cause fall to between 28 and 48% of what they were for star 5. For star 8 we give no such number, because there something was found.
 
 ## The second object of star 8
 
@@ -170,11 +183,14 @@ The odds of such a galaxy against any other cause fall to between 15 and 37% of 
 |---|---:|---:|---:|
 | The star, mas a year | +4.90 ± 0.03 | -8.80 ± 0.03 | 4.55 ± 0.05 |
 | The second object | +5.35 ± 0.31 | -9.25 ± 0.23 | 2.18 ± 0.33 |
+| The same in Gaia's solution for close pairs, `4679238604089329155` | +4.10 ± 0.04 | -8.76 ± 0.15 | 3.26 ± 0.07 |
 
-- None of the other 1,519 stars of Gaia DR3 in the same 0.3 square degrees moves within 1 mas a year like it. A galaxy would stand still, and that is 44 errors away. Euclid, 7 years after Gaia, sees it 0.03″ from where it would be if it moved with
-  the star, and 0.09″ from where it would be if it stood still.
-- **The parallaxes do not agree**, by 7 errors. The object is 0.57″ from a star 11 times as bright, and Gaia's own figure of merit says that its fit is poor (RUWE 1.9). We take the motion as the better test, but somebody should look again when Gaia
-  says more about close pairs.
+- None of the other 1,519 stars of Gaia DR3 in the same 0.3 square degrees moves within 1 mas a year like it. Of 19,917 stars of DR4 with G 19 to 21 within 1.5° 37 others do. That makes one within 0.6″ by chance a matter of 5 in 10 million.
+  A galaxy would stand still, and that is 44 errors away in the first solution.
+- **Euclid's place**, 7 years after Gaia, is 0.016″ from where it would be if it moved with the star, and 0.083″ from where it would be if it stood still. When the broad source below is not fitted too, the first is 0.028″ (the review has 0.023″ that way). So a part of that gap was the source.
+  The rest is about 3 errors, and the answer changes by 0.01″ with the shape of a star that we use. We do not know what it is.
+- **The parallaxes do not agree**, by 7 errors in the first solution and by 15 in the one for close pairs (`gaiadr4.gaia_source_environment`, which the first version missed). Why we still think that the two belong together: for a pair this close that is usual.
+  The review took 1,947 pairs like it from that table, which move alike, and 47% of them have parallaxes at least as far apart in errors. We did not repeat that count. So the errors that Gaia gives for such pairs seem too small, and we take the motion as the better test.
 - **It is most likely a white dwarf.** At the star's distance, 220 pc, it has an absolute G of 13.4 and is 125 au from the star. With g 20.3 and r 20.0 (note 13) it is far too blue for a red dwarf that faint. A hydrogen white dwarf of log g 8 has this G near
   7,000 K, and then g 20.3 and r 20.2 ([Bergeron's tables](https://www.astro.umontreal.ca/~bergeron/CoolingModels/)). Nobody has a spectrum of it alone.
 - **It does not give the heat.** Bare, it would have about magnitude 19.2 at 12 µm, where the star has 12.4. Its blue light makes the star look bluer than it is. Without it the extra light is 2.6 errors instead of 2.7 at 12 µm, and 3.5 as before at 22.
@@ -225,6 +241,50 @@ half. At least 20 with a blue one. They are fitted like ours. *Colour explains t
 **What counts as what.** *An artefact*, if 1 or 2 says so. *A possible explanation*, if 1 and 2 do not, 3 says that it is there, and it is not shown to be a star; *a likely one* only with chance below 5% and ratio above 10. *Not decided* in all other cases, also if the pairs cannot be
 made. Nothing here can show that it gives the heat. That needs a picture at 12 or 21 µm.
 
+### What came out
+
+**It is there, it is broad, and it is on the sky. By the plan it is a possible explanation.** Everything here is from [`tools/check/euclid_exposures.py`](../../tools/check/euclid_exposures.py) if nothing else is said.
+
+One shape for all colours predicts left-out stars best (chi-square 1.8 to 10 a pixel in the nine exposures, with a term for colour 1.7 to 18, with one more 1.9 to 29). So that is what we used, and the version with colour is the check. Places are from the star itself, for a disc with half of its light within 0.25″.
+
+| Exposure | Quadrant | Light, of the second object's | Of the star's | East, north | Half of the light within | Most in a SIMULATED pair | Most in another star |
+|---|---|---:|---:|---|---:|---:|---:|
+| 2770-00, 561 s | F | 26% | 1.5% | +0.28 -0.72 | 0.24″ | 17% of 16 | 24%, a double star |
+| 2770-01, 561 s | F | 27% | 1.6% | +0.37 -0.78 | 0.32″ | 4% of 14 | 0.3% of 19 |
+| 2770-02, 561 s | G | 26% | 1.4% | +0.33 -0.73 | 0.26″ | 6% of 14 | 0.5% of 11 |
+| 2770-03, 561 s | G | 24% | 1.4% | +0.28 -0.77 | 0.22″ | 4% of 11 | 0.1% of 6 |
+| 2828-00, 561 s | H | 30% | 1.4% | +0.32 -0.74 | 0.26″ | 23% of 16 | 0.1% of 8 |
+| 2827-03, 561 s | E | 23% | 1.4% | +0.28 -0.75 | 0.22″ | 4% of 14 | 0.1% of 5 |
+| 2770-00, 90 s | F | 26% | 1.4% | +0.31 -0.76 | 0.22″ | 11% of 16 | 31%, the same double star |
+| 2770-01, 90 s | F | 26% | 1.3% | +0.31 -0.73 | 0.23″ | 4% of 14 | 0.5% of 17 |
+| 2828-00, 90 s | H | 27% | 1.3% | +0.27 -0.72 | 0.25″ | 3% of 16 | 0.1% of 27 |
+
+**1. The colour does not explain it.** 65 SIMULATED pairs with a blue second star, made from 15 stars with BP-RP 0.1 to 1.0, show on average 0.5% of the second object's light at the place, and at most 5%. Ours shows 26%. 66 pairs with a red one show 1.5% on average.
+Four of those reach 11 to 17%, all with the double star below in them. One reaches 23%, and that one we cannot explain. And it is no ring: 0.3 to 0.55″ from the second object, the side towards the source has 0.5% of its light in each pixel, and the opposite side nothing.
+
+**2. The camera does not explain it.**
+
+- Quadrants F and G, read out in opposite directions, show it on the same side with the same light (1.6 and 1.4% of the star's).
+- The short exposures, where star 8 is not saturated, show as much as the long ones (1.3 and 1.5%).
+- On the three detectors the places agree to 0.04″.
+- Of 82 other stars on the same detectors one shows as much there. Gaia has a second star 0.67″ from it. All others stay below 1%, and the usual is 0.0 ± 0.1%. So it is not fixed to the telescope, and no spike or ghost that every star has.
+
+**3. It is in each exposure.** In five of the six long ones it is more than in every pair and every other star. In the sixth only the double star has more.
+
+**4. What it is like.** VIS **21.5 ± 0.1** (21.6 in the exposures, 21.5 in the mosaic, where it has 36 errors and none of 18 comparison stars shows as much). Half of its light within **0.25 ± 0.03″**. Place **+0.31 -0.74, ± 0.03″**, which is 0.80″ from the star. As a point it would be at +0.30 -0.78; the review has +0.33 -0.83.
+In all nine exposures a disc beats a point by more than it does for any SIMULATED point there (in eight of nine with the version that knows colour). 131 SIMULATED points as bright as the source come out with half of their light within 0.17″ or less in 99% of cases, and SIMULATED discs of 0.25″ with 0.24″. Two faint stars side by side would look the same to us.
+
+**5. Y, J and H do not measure it.** The fit gives Y 20.3, J 20.1 and H 19.4, each with about 4 errors, and 1, 2 and 1 of 19 comparison stars show as much. We ask for 5. So we only say that it is not brighter than Y 19.9, J 19.6 and H 19.0 (that light and 2 errors more). The sought galaxies with this VIS have H 19.7 to 21.2, so that fits and proves nothing.
+
+**6. Chance and ratio, in VIS, because H gives only a limit. That leaves the plan.** COSMOS2015 has 2.1 galaxies as bright in a square arcminute. That makes 0.024 in the 95% circle by chance. Our own pictures have 2.1 broad things as bright around star 5 and 2.9 around star 8, which makes 0.03.
+The ratio is **11 ± 3**: 9 to 12 by how we count, and it rests on 13 of the 75 sought galaxies. 49% of the sought are brighter. The shifts of WISE's pictures fit the place better (chi-square 3.1) than the second object (3.8) or the star (4.9).
+The review has chance 0.11 and ratio 6 to 8. Everything in star 8's picture that Gaia does not have would give 0.08, but nearly half of that is sharper than a star and so a cosmic ray.
+
+**What it counts as.** Chance is below the plan's 5%. The ratio lies on its line of 10, within the error. So we call it **possible**, at the edge of likely, and not likely.
+
+**How sure we are.** That there is a broad source on the sky: very sure. Two codes, written apart, found it, the review's in the mosaic and ours in the single exposures. That it is a galaxy: fairly sure, as nothing else that broad is common, but we have no colour. Dust that the star lights, 0.25″ or 55 au wide, was not tested. That it gives the heat: not known.
+The exposures are of 23 and 26 July 2024. So it is no asteroid, but we cannot say whether it moves with the star. All of them are turned by the same angle, so only the other stars rule out something fixed to the telescope, and not turning.
+
 ## Where we left the plan
 
 - **Infrared from single exposures.** In the mosaics of Y, J and H 30 to 60% of the pixels within 2″ of star 5 have no data, and stripes across star 8. So the search there uses the stacked exposures of the same visits, 0.3″ a pixel. They have light everywhere, also in the pixels that are flagged.
@@ -234,17 +294,27 @@ made. Nothing here can show that it gives the heat. That needs a picture at 12 o
 - **Stars for comparison.** Within 1.2 magnitudes for star 8 in the infrared, and 1.5 for the size of its second object. Their number is 18 to 21.
 - **Point or not** is judged with 16 pairs of real stars, not with 99% of SIMULATED points. The colour VIS-H of the second object is not used: its infrared magnitudes (Y 20.4, J 21.1, H 19.6) cannot be trusted, as the same fit beside other stars scatters as much.
 - **A disc of 1.0″** was added at the end, after the other shares were known.
+- **VIS in place of H** for chance and ratio of the source beside star 8, and J for the two finds there, because H shows neither.
+- **Only two things were tested for being broad**, the second object of star 8 and the source beside it. The weak finds were not.
+
+**What the first version had wrong, found by the review of this pull request:**
+
+- It called the source beside star 8 "a leftover of the second object" and said that no galaxy was found there.
+- It hid the SIMULATED galaxies in the glare of stars that are fainter than ours in Y, J and H. So its shares were too high: 63 to 85% for star 5 in place of 52 to 72%.
+- It missed Gaia's solution for close pairs, the faint thing at +2.6 +2.8 beside star 5, and that J is blind at the cosmic ray.
 
 ## What stays open
 
 - **Star 5:** a galaxy nearer than 1.5″ to the star, a dust disk of its own, noise (rare at S/N 4.5), two galaxies together. No comparison here tests the last.
-- **Star 8:** the same, and noise is enough for it: 2.6 errors at 12 µm and S/N 3.7 at 22.
+- **Star 8:** whether the source 0.8″ away gives the heat, and what colour it has. Noise is enough for the heat too: 2.6 errors at 12 µm and S/N 3.7 at 22.
+- **A cheap next step for star 8:** an exposure by Euclid or anybody else with another orientation, or years later. It would show again that the source is on the sky, and whether it moves with the star.
 - **What would settle both** is what note 13 says: a picture near 12 or 21 µm sharper than 0.5″, by Webb's MIRI.
 - **The sizes of the sought galaxies** are not known, and the share depends on them most.
+- **The circles are a little too small.** They leave out the error of the light at 12 µm itself. With it the 95% circles hold 92 to 93%, and the 99% ones 97 to 98%.
 - **The heat may be fainter than measured.** Then the galaxy is too, and more would be missed. The same galaxies scaled to a smaller heat were not run.
 
 **Is a check in the program worth it?** We think not now. Euclid's first release covers [about 1,900 square degrees](https://irsa.ipac.caltech.edu/data/Euclid/docs/overview_dr1.html), 5% of the sky, and 2 of our 15 open stars. The cheap way, one question to its catalogue, would
-have missed everything in the circles that is real. The pictures need about 200 MB for each star and a fit like this one. Gaia DR4 is the better next step: one question finds close pairs such as this one. But the program's check "second source in the beam" calls
+have missed everything in the circles that is real, the source beside star 8 too. The pictures need about 200 MB for each star and a fit like this one. Gaia DR4 is the better next step: one question finds close pairs such as this one. But the program's check "second source in the beam" calls
 any second Gaia source an explanation, and for star 8 that would be wrong.
 
 ## The data
@@ -252,18 +322,22 @@ any second Gaia source an explanation, and for star 8 that would be wrong.
 | What | Address | SHA-256 |
 |---|---|---|
 | Pictures, 22 pieces, 434 MB | in [`tools/check/euclid_stars.py`](../../tools/check/euclid_stars.py), `PIECES`, with the bytes that we read | in the script |
+| Pieces of nine single exposures, 273 MB | in [`tools/check/euclid_exposures.py`](../../tools/check/euclid_exposures.py), `EXPOSURES` | in the script |
+| Gaia DR3 for the single exposures | `https://irsa.ipac.caltech.edu/TAP/sync`, query in the same script | `0a76083ab116d7b749f3b6375b72016d938c30aeb21382ec0ccf6cbb292b7ee2` |
 | Mosaic in H beside star 5, bytes 152232000 to 290471999 | `https://nasa-irsa-euclid-dr1.s3.amazonaws.com/dr1/MER/102048111/NISP/EUC_MER_BGSUB-MOSAIC-NIR-H_TILE102048111-13F66C_20250816T195305.523058Z_00.00.fits` | `c7858aa36f8495d953a86689df421fe7f9498b2eaed2a771117a0923713b1abd` |
 | The same beside star 8, bytes 721320000 to 859559999 | `https://nasa-irsa-euclid-dr1.s3.amazonaws.com/dr1/MER/102013156/NISP/EUC_MER_BGSUB-MOSAIC-NIR-H_TILE102013156-4EE140_20250803T061229.735210Z_00.00.fits` | `ccbe8494853d3b2af7eac4f87ec7c9b8874a542b4c01fe8d85b9d31473d4090e` |
 | Gaia DR3 around star 5 | `https://gea.esac.esa.int/tap-server/tap/sync`, query in the script | `25e685c259560b0b2fccd86008d3b47b1ef9a4686cf57b2c31bdb1da80cff630` |
 | Gaia DR3 around star 8 | the same | `3c54343e7a68d00a0be09cf6c21ebe03339b3cd9859dd7cb10662a7b8c8dcbb6` |
 | Gaia DR4, star 8 and its second object | the same | `a277160ad0589bd22a6f54340e5b2c3738965923e5d31f76e2d660b441f26850` |
-| COSMOS2015 | `https://irsa.ipac.caltech.edu/TAP/sync`, query in the script | `413d68523a61d0432c1592c75d07bcd027fb72430c72db5efd8ac6502018aeb1` |
+| Gaia DR4, its solution for close pairs | the same | `da46e3acbb9989673e118374d6445772a2954e20a84867c5e36689a861f37592` |
+| COSMOS2015, the sought galaxies | `https://irsa.ipac.caltech.edu/TAP/sync`, query in the script | `25087e05cd1468451b0a6a5eef4e77edb90cc131449836e699ddc1988f749fbb` |
+| COSMOS2015, all to i 23, on 1.38 square degrees (its Table 7) | the same | `7de081128e9c6ea8191d09f47853ec199dbf771625a9d7a4191ce0e0a4eb3e79` |
 | Galaxy spectra, for D and E | `http://www.iasf-milano.inaf.it/~polletta/templates/data/swire_library.tar.gz` | `34cce03a16fde1b3f0da0a39b84ac38ba5c1d526697200d72beed0fed3f9b48c` |
 | White dwarfs | `https://www.astro.umontreal.ca/~bergeron/CoolingModels/Tables/Table_DA` | `85017c5d59255aa81d378b7e7ad32b8c3345bc07b3e01a5ced4dadcc97fa342b` |
 
-All were read on 2026-12-31. The archives may send the rows of a list in another order, and then its sum changes; the script sorts them.
+All were read on 2026-12-31 or the night after. The archives may send the rows of a list in another order, and then its sum changes; the scripts do not depend on it. The pictures were all fetched twice, with the same sums.
 
-- **By the script:** both searches, the depths, the shares, the circles and the motion. About a minute for everything once the pieces are there.
-- **By hand, once:** the size and place of the second object, the counts of chance, the H magnitudes from the mosaics, the cosmic ray, Euclid's catalogue, the galaxies beside D and E, and the heat without the white dwarf.
+- **By the scripts:** both searches, the depths, the shares, the circles, the motion, and everything about the source beside star 8 but the counts in our own pictures. About four minutes each once the pieces are there.
+- **By hand, once:** the size of the second object and its place without the source, the counts of chance in our own pictures, the H magnitudes from the mosaics, the cosmic ray, Euclid's catalogue, the galaxies beside D and E, the heat without the white dwarf, and the two trials about the review's lower shares.
 - **Euclid's data may not be used commercially** ([CC BY-NC 3.0 IGO](https://creativecommons.org/licenses/by-nc/3.0/igo/)). The credit is "ESA Euclid/Euclid Consortium/NASA/DR1-2026" ([terms](https://www.cosmos.esa.int/web/euclid/dr1-data-credits)). This work has
-  made use of the Euclid DR1 data from the Euclid mission of the European Space Agency (ESA), 2026, https://doi.org/10.57780/esa-d079c51. We link to the pictures and do not copy them here.
+  made use of the Euclid DR1 data from the Euclid mission of the European Space Agency (ESA), 2026, https://doi.org/10.57780/esa-d079c51. That is the DOI that ESA asks for; on 2026-12-31 it led to a page that is not there. We link to the pictures and do not copy them here.
