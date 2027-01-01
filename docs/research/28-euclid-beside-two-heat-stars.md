@@ -179,6 +179,52 @@ The odds of such a galaxy against any other cause fall to between 15 and 37% of 
   7,000 K, and then g 20.3 and r 20.2 ([Bergeron's tables](https://www.astro.umontreal.ca/~bergeron/CoolingModels/)). Nobody has a spectrum of it alone.
 - **It does not give the heat.** Bare, it would have about magnitude 19.2 at 12 µm, where the star has 12.4. Its blue light makes the star look bluer than it is. Without it the extra light is 2.6 errors instead of 2.7 at 12 µm, and 3.5 as before at 22.
 
+## The source 0.85″ from star 8
+
+The first version of this note called a find at +0.2 -0.8 "a leftover of the second object". The review of the pull request fitted star and second object both, and found a broad source of VIS about 21.5 at +0.33 -0.83 that stays. It asked for a repeat.
+
+### The tests, written on 2026-12-31 before we ran them
+
+What stands here is not changed afterwards. We had the review's numbers and had seen the mosaic. Of the single exposures we had read lists, headers and Gaia's stars on them, and no pixel.
+
+**What is new here: Euclid's single exposures are public** (IRSA, `VIS_QUAD`). Star 8 is on nine of them, in three places of the camera:
+
+| Visit | Detector and quadrant | 561 s | 90 s | Direction of north, by visit |
+|---|---|---:|---:|---:|
+| 2770 | 6-6, quadrant F | 2 | 2 | 48.7° |
+| 2770 | 6-6, quadrant G | 2 | - | 48.7° |
+| 2828 | 1-4, quadrant H | 1 | 1 | 50.6° |
+| 2827 | 6-1, quadrant E | 1 | - | 50.6° |
+
+- No public exposure of the star has another orientation: the list of ESA's archive has none within reach whose angle differs by more than 2°. So a thing that is fixed to the telescope's directions, such as a spike, cannot be told from the sky by turning.
+- But quadrants E and F are read out towards one edge of the detector and G and H towards the other. What the readout does to a star lies on opposite sides in them.
+- In the long exposures the middle of star 8 is saturated by our sum (about three times), in the short ones not. Light spills along the columns of a saturated star. **The source lies 18° from the direction of the columns, seen from the star.** That makes this test needed.
+
+**How we measure.** In the original pixels of each exposure, without resampling. The shape of a star comes from Gaia's stars on the same detector in the same exposure, on a grid of half a pixel, and it may change with the colour BP-RP. How many terms it has is decided
+by how well it predicts stars that are left out, not by star 8. Then star, second object (with a colour of its own, 0.5, that of a white dwarf of 7,000 K) and a third light are fitted together. Flagged pixels do not count.
+
+**1. The colour of the second object.** SIMULATED pairs out of two real stars on the same exposures, put together at whole pixels: a red star (BP-RP above 2) and, as bright against it and as far away as the real one, a blue star (BP-RP below 1.0) in half of them and a red one in the other
+half. At least 20 with a blue one. They are fitted like ours. *Colour explains the source if* the pairs with a blue star show on average a third of its light or more at the same place, or if 5% of them show as much as ours. And we look at the light around the second object at 0.3 to
+0.55″ from it: *it is a ring and not a source if* the side opposite to the source has half as much or more.
+
+**2. The camera.** *It is an artefact if* one of these is so:
+
+- the third light is on another side, or differs by more than a factor of two, between quadrants F and G, which are read out in opposite directions;
+- it is missing in the short exposures: less than a third of its light in the long ones, by 3 errors;
+- its place against the star differs by more than 0.1″ between the three detectors, by 3 errors. Ghosts and the shape of a star change across the camera;
+- more than 5% of other stars on the same detectors show as much at the same place, as a share of their light.
+
+**3. The single exposures.** *It is there if* in at least five of the six long ones the third light is more than in all pairs and other stars of that exposure, and the places agree.
+
+**4. Size, brightness and place** from all exposures together, with errors from a SIMULATED source of the same kind hidden in the pairs. *It is broad if* a disc fits better than a point by more than in 99% of SIMULATED points. Else we say that star or galaxy is not decided.
+
+**5. Y, J and H:** the fitted light at that place or a limit, with the star's own glare.
+
+**6. Chance and ratio** as in the plan. If H gives only a limit we use VIS, which leaves the plan.
+
+**What counts as what.** *An artefact*, if 1 or 2 says so. *A possible explanation*, if 1 and 2 do not, 3 says that it is there, and it is not shown to be a star; *a likely one* only with chance below 5% and ratio above 10. *Not decided* in all other cases, also if the pairs cannot be
+made. Nothing here can show that it gives the heat. That needs a picture at 12 or 21 µm.
+
 ## Where we left the plan
 
 - **Infrared from single exposures.** In the mosaics of Y, J and H 30 to 60% of the pixels within 2″ of star 5 have no data, and stripes across star 8. So the search there uses the stacked exposures of the same visits, 0.3″ a pixel. They have light everywhere, also in the pixels that are flagged.
